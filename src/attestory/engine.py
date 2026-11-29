@@ -25,6 +25,13 @@ from attestory.rules import evaluate_rules
 from attestory.signing import ensure_signing_keypair, sign_manifest
 
 ATTESTORY_DIR = ".attestory"
+
+
+class CommitPublishedError(RuntimeError):
+    """The snapshot and history were written, but a later step failed.
+
+    Retrying the commit is wrong: the audit is already recorded.
+    """
 AUDIT_MANIFEST_SCHEMA_VERSION = 1
 
 
@@ -763,7 +770,7 @@ def _commit_file_locked(
         changelog = changelog_path.read_text(encoding="utf-8")
         _atomic_write_text(changelog_path, changelog + "\n".join(lines))
     except OSError as error:
-        raise RuntimeError(
+        raise CommitPublishedError(
             f"Snapshot {target_key} v{next_ver} was committed, but its changelog "
             f"could not be updated: {error}"
         ) from error
