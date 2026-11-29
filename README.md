@@ -166,7 +166,7 @@ For coverage boundaries and rule semantics, see
 
 - Report bugs or request Excel coverage through [GitHub Issues](https://github.com/attestory-hq/attestory/issues).
 - Propose changes through [Pull Requests](https://github.com/attestory-hq/attestory/pulls).
-- Current CI runs on Python 3.11 and 3.12.
+- CI runs Ruff and the tests on Python 3.11–3.13 (Linux), plus macOS and Windows on Python 3.12.
 
 Attestory is open source and processes artifacts locally. Audit history,
 snapshots, and signing keys must be secured as sensitive project evidence.
