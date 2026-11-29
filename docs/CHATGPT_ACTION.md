@@ -33,30 +33,45 @@ the candidate-only request returns `INCOMPLETE`.
 
 ## Operator setup
 
-1. Install Attestory with its server dependencies and start the bridge.
-   Version **0.3.2** is the minimum for workbook matching by file ID and
-   downloadable workbook and receipt attachments.
+1. Install Attestory with its server dependencies, generate a token, and
+   start the bridge. Version **0.3.2** is the minimum for workbook matching by
+   file ID and downloadable workbook and receipt attachments.
 
    ```sh
    python -m pip install "attestory[server]"
+   export ATTESTORY_SERVER_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
    attestory serve --host 127.0.0.1 --port 8765
    ```
 
-2. Keep the bridge local for local tests. A remotely hosted ChatGPT Action
-   cannot reach `127.0.0.1`; connect it only through an independently secured
-   HTTPS adapter with authentication and TLS. The bridge itself does not
-   provide remote authentication. Do not expose it directly to an untrusted
-   network.
+   With `ATTESTORY_SERVER_TOKEN` set (at least 32 characters), every route
+   requires `Authorization: Bearer <token>` except `/health` and the two
+   edit-and-verify download links. Those links are what the user's browser
+   opens, so they can't carry the token; each contains a random 128-bit audit
+   ID and expires after 15 minutes. Keep the token out of the command line and
+   shell history on shared machines, for example by loading it from a secrets
+   manager.
+
+   `attestory serve` refuses to listen on a non-loopback interface (such as
+   `--host 0.0.0.0`) without a token. `--allow-unauthenticated` overrides
+   this; use it only behind a proxy that authenticates every request.
+2. A remotely hosted ChatGPT Action cannot reach `127.0.0.1`. Put the bridge
+   behind an HTTPS endpoint (a TLS-terminating reverse proxy or a hosting
+   platform): the bridge serves plain HTTP, and the token must not travel
+   unencrypted.
 3. Extract the Action schema shipped with your installed wheel, then import
-   it into the GPT and replace its localhost server URL with the secured
-   HTTPS base URL.
+   it into the GPT and replace its localhost server URL with the HTTPS base
+   URL. Under the Action's **Authentication**, choose **API Key**, auth type
+   **Bearer**, and paste the token.
 
    ```sh
    python -c 'from importlib.resources import files; print(files("attestory").joinpath("chatgpt-action.openapi.yaml").read_text(encoding="utf-8"), end="")' > attestory-action.yaml
    ```
 
-   For Attestory 0.3.2, the same schema is available in the
-   [v0.3.2 source](https://github.com/attestory-hq/attestory/blob/v0.3.2/skills/chatgpt-action/openapi.yaml).
+   The schema contains only the health check and the edit-and-verify routes.
+   The bridge's workspace routes (`/v1/commit`, `/v1/context`, `/v1/diff`,
+   `/v1/report`) are for local integrations; don't add them to a remote
+   Action. Schemas shipped with 0.3.2 and earlier list them, so replace an
+   imported 0.3.2 schema with this one.
 4. Put the backend disclosure above in the GPT's visible description or
    instructions. Tell it to disclose before sending files, ask for consent if
    it is not already explicit, preserve the original, audit both files, and
@@ -83,6 +98,9 @@ fixture downloads over a local Action request. It can catch a missing route
 even when the server's health check succeeds.
 
 ## Analyst workflow
+
+For the first-run iPad configuration and live validation record, see the
+[Attestory on iPad guide](CHATGPT_IPAD.md).
 
 Attach the original workbook and ask, for example:
 

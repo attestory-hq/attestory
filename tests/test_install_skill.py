@@ -97,12 +97,12 @@ def test_install_skill_registers_post_tool_use_hook_idempotently(
     hooks = settings["hooks"]["PostToolUse"]
     assert len(hooks) == 2
     assert hooks[0]["hooks"][0]["command"] == "custom-audit"
-    assert hooks[1]["matcher"] == "Write|Edit|MultiEdit"
+    assert hooks[1]["matcher"] == "Write|Edit|MultiEdit|Bash"
     assert hooks[1]["hooks"][0]["command"] == "attestory hook-post-tool-use"
     pre_hooks = settings["hooks"]["PreToolUse"]
     assert pre_hooks == [
         {
-            "matcher": "Write|Edit|MultiEdit",
+            "matcher": "Write|Edit|MultiEdit|Bash",
             "hooks": [{"type": "command", "command": "attestory hook-pre-tool-use"}],
         }
     ]
@@ -135,7 +135,8 @@ def test_post_tool_use_hook_audits_supported_files_only(tmp_path: Path, monkeypa
 
     assert result.exit_code == 0, result.output
     payload = json.loads(result.stdout)
-    assert payload["passed"] is True
+    assert "decision" not in payload
+    assert "actuals.csv: PASS" in payload["hookSpecificOutput"]["additionalContext"]
     assert (tmp_path / ".attestory" / "history.json").is_file()
 
     ignored = runner.invoke(

@@ -11,6 +11,7 @@ import yaml
 from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
+import attestory
 import attestory.server as server_module
 from attestory.cli import app
 from attestory.engine import commit_file, init_workspace
@@ -214,7 +215,7 @@ def test_fastapi_bridge_endpoints(tmp_path: Path):
 
     health = client.get("/health")
     assert health.status_code == 200
-    assert health.json() == {"status": "ok", "version": "0.3.2"}
+    assert health.json() == {"status": "ok", "version": attestory.__version__}
     context = client.get("/v1/context")
     assert context.status_code == 200
     assert "must_be_formula" in context.json()["rules_yaml"]
@@ -249,7 +250,7 @@ def test_fastapi_bridge_endpoints(tmp_path: Path):
         data={"message": "uploaded source"},
     )
     assert upload.status_code == 200
-    assert upload.json()["file"] == "uploaded.csv"
+    assert upload.json()["file"] == ".attestory/uploads/uploaded.csv"
     assert not list((tmp_path / ".attestory" / ".incoming").glob("*/uploaded.csv"))
 
     outside = tmp_path.parent / f"{tmp_path.name}-outside.csv"

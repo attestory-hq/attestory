@@ -1,8 +1,9 @@
-"""Attestory — Local version control and deterministic math auditing for analytics."""
+"""Attestory — Local audit history and deterministic formula checks for analytics."""
 
 from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
+# The single source of the package version (read by hatch at build time).
 __version__ = "0.3.2"
 
 # Public names are loaded on first use, so lightweight modules such as

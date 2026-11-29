@@ -20,7 +20,7 @@ automated tests.
 | Product | Client/version and date | Permissions granted | Tested edit paths | FAIL/PASS/INCOMPLETE and output handoff |
 |---|---|---|---|---|
 | Claude Cowork | Pending desktop smoke test | Pending | Pending | Pending |
-| ChatGPT GPT Action | Pending configured-GPT smoke test | Pending | Pending | Pending |
+| ChatGPT GPT Action | [Pending configured-GPT iPad smoke test](CHATGPT_IPAD.md#live-ipad-test-record) | Pending | Pending | Pending |
 
 ## Test procedure
 

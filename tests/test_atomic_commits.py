@@ -144,3 +144,33 @@ def test_concurrent_commits_preserve_history_and_snapshot_digests(tmp_path: Path
             ).fetchone()
         finally:
             connection.close()
+
+
+def test_watcher_reports_a_changelog_failure_after_the_commit_was_recorded(
+    tmp_path: Path, monkeypatch
+):
+    import openpyxl
+    import pytest
+
+    from attestory import engine
+    from attestory.watcher import snapshot_if_changed
+
+    engine.init_workspace(tmp_path)
+    workbook = tmp_path / "Model.xlsx"
+    book = openpyxl.Workbook()
+    book.active["A1"] = 1
+    book.save(workbook)
+    real_write = engine._atomic_write_text
+
+    def failing_changelog(path, content):
+        if path.name == "changelog.md":
+            raise OSError("disk full")
+        return real_write(path, content)
+
+    monkeypatch.setattr(engine, "_atomic_write_text", failing_changelog)
+    with pytest.raises(engine.CommitPublishedError, match="disk full"):
+        snapshot_if_changed(tmp_path, workbook, retry_delay=0)
+    history = json.loads(
+        (tmp_path / ".attestory" / "history.json").read_text(encoding="utf-8")
+    )
+    assert len(history["commits"]) == 1
