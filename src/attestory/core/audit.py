@@ -59,6 +59,8 @@ class Finding:
     # Where the cell was in the original, when inserted or deleted rows or
     # columns moved it.
     moved_from: str | None = None
+    # constant_added: the typed numbers added to the formula.
+    constants: list[str] | None = None
 
 
 @dataclass
@@ -120,6 +122,7 @@ def _finding(kind: str, location: str, severity: str, **data) -> Finding:
         after=data.get("after"),
         locations=data.get("locations"),
         moved_from=data.get("moved_from"),
+        constants=data.get("constants"),
     )
 
 
