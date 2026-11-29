@@ -22,6 +22,7 @@ from attestory.cli import generate_report
 from attestory.engine import (
     ATTESTORY_DIR,
     artifact_key,
+    audited_baseline,
     commit_file,
     commits_for_artifact,
     diff_file_snapshots,
@@ -580,19 +581,20 @@ def create_app(root: Path | None = None) -> FastAPI:
         history = load_history()
         key = resolve_artifact_key(filename)
         commits = commits_for_artifact(history, key)
-        if len(commits) < 2:
+        baseline = audited_baseline(commits, commits[-1]) if commits else None
+        if baseline is None:
             raise HTTPException(
                 status_code=404,
-                detail=f"At least two versions of {key} are required.",
+                detail=f"The latest audit of {key} has no baseline to diff against.",
             )
         report = diff_file_snapshots(
-            workspace / commits[-2]["snapshot"],
+            workspace / baseline["snapshot"],
             workspace / commits[-1]["snapshot"],
             key,
         )
         return {
             "file": key,
-            "from_version": commits[-2]["version"],
+            "from_version": baseline["version"],
             "to_version": commits[-1]["version"],
             **report,
         }
