@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Attestory Local Audit API
-  version: 0.3.2
+  version: 0.4.0
   description: >
     Excel edit-and-verify Action for the Attestory bridge. Serve it over HTTPS
     and start the bridge with ATTESTORY_SERVER_TOKEN set; configure the Action's

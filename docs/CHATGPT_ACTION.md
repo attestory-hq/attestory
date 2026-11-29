@@ -83,14 +83,14 @@ The PyPI publishing workflow runs the packaged server in a fresh environment
 and sends two same-named XLSX references in reverse order. It verifies the
 formula override finding, the returned workbook bytes, and the receipt hash.
 To repeat the check after publication, save the
-[release smoke script](https://github.com/attestory-hq/attestory/blob/v0.3.2/scripts/smoke_chatgpt_release.py)
+[release smoke script](https://github.com/attestory-hq/attestory/blob/v0.4.0/scripts/smoke_chatgpt_release.py)
 in a directory outside the checkout and run:
 
 ```sh
 python -m venv .venv
 . .venv/bin/activate
 python -m pip install --index-url https://pypi.org/simple "attestory[server]"
-python smoke_chatgpt_release.py --version 0.3.2
+python smoke_chatgpt_release.py --version 0.4.0
 ```
 
 Use the published version you expect to test in `--version`. The check uses
