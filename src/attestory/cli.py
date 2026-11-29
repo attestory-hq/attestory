@@ -1,5 +1,7 @@
 import hashlib
+import ipaddress
 import json
+import os
 import sys
 from enum import Enum
 from html import escape
@@ -782,6 +784,16 @@ def diff(
             console.print(
                 f"  [red]FORMULA CELL REMOVED[/red] {item['location']}: {item['formula']}"
             )
+        for item in res.get("numbers_stored_as_text", []):
+            console.print(
+                f"  [red]NUMBER AS TEXT[/red] {item['location']}: {item['old_val']} -> {item['new_val']!r}"
+            )
+        for item in res.get("structural_changes", []):
+            console.print(f"  [blue]LAYOUT[/blue]   {item['location']}: {item['new_val']}")
+        for item in res.get("ranges_not_extended", []):
+            console.print(
+                f"  [yellow]RANGE[/yellow]    {item['location']}: {item['reason']}"
+            )
         for item in res["value_changes"][:20]:
             console.print(
                 f"  [cyan]VALUE[/cyan]    {item['location']}: {item['old_val']} -> {item['new_val']}"
@@ -955,13 +967,19 @@ def generate_report(
             ("Formula edit", diff["formula_changes"]),
             ("Formula cleared", diff.get("formula_to_blanks", [])),
             ("Formula cell removed", diff.get("missing_formula_cells", [])),
+            ("Number stored as text", diff.get("numbers_stored_as_text", [])),
             ("Constant added to formula", diff.get("formula_constants_added", [])),
             ("Value update", diff["value_changes"]),
+            ("Rows/columns moved", diff.get("structural_changes", [])),
+            ("Range not extended", diff.get("ranges_not_extended", [])),
         ):
             for change in entries:
+                location = change["location"]
+                if change.get("old_location"):
+                    location += f" (was {change['old_location'].split('!', 1)[-1]})"
                 rows.append(
                     (
-                        change["location"],
+                        location,
                         (
                             change.get("old_formula", "")
                             if category == "Hardcode override"
@@ -1467,22 +1485,61 @@ def demo(
     )
 
 
+def _is_loopback(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 @app.command()
 def serve(
     host: str = typer.Option("127.0.0.1", "--host", help="Interface to bind to."),
     port: int = typer.Option(8765, "--port", help="Port to listen on."),
+    allow_unauthenticated: bool = typer.Option(
+        False,
+        "--allow-unauthenticated",
+        help=(
+            "Listen on a non-loopback interface without ATTESTORY_SERVER_TOKEN. "
+            "Only behind a proxy that authenticates every request."
+        ),
+    ),
 ):
-    """Start the local FastAPI bridge for ChatGPT Actions and integrations."""
+    """Start the local FastAPI bridge for ChatGPT Actions and integrations.
+
+    Set ATTESTORY_SERVER_TOKEN (at least 32 characters) to require
+    `Authorization: Bearer <token>` on every route except /health and the
+    edit-and-verify download links. It is required to listen beyond loopback.
+    """
     try:
         import uvicorn
 
-        from attestory.server import create_app
+        from attestory.server import SERVER_TOKEN_ENV, create_app, validate_server_token
     except ImportError as error:
         console.print(
             '[yellow]Install server extras with: pip install "attestory[server]"[/yellow]'
         )
         raise typer.Exit(1) from error
-    uvicorn.run(create_app(Path.cwd()), host=host, port=port)
+    try:
+        token = validate_server_token(os.environ.get(SERVER_TOKEN_ENV))
+    except ValueError as error:
+        console.print(f"[red]{error}[/red]")
+        raise typer.Exit(1) from error
+    if token is None and not _is_loopback(host) and not allow_unauthenticated:
+        console.print(
+            f"[red]Refusing to listen on {host} without authentication.[/red] "
+            f"Set {SERVER_TOKEN_ENV}, or pass --allow-unauthenticated if a proxy "
+            "in front of the bridge authenticates every request."
+        )
+        raise typer.Exit(1)
+    if token is None:
+        console.print(
+            f"[yellow]No {SERVER_TOKEN_ENV} set: every route is open to anything "
+            f"that can reach {host}:{port}.[/yellow]"
+        )
+    uvicorn.run(create_app(Path.cwd(), token=token), host=host, port=port)
 
 
 if __name__ == "__main__":
