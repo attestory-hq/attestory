@@ -770,6 +770,10 @@ def diff(
             console.print(
                 f"  [yellow]FORMULA[/yellow]  {item['location']}: {item['old_formula']} -> {item['new_formula']}"
             )
+        for item in res.get("formula_constants_added", []):
+            console.print(
+                f"  [yellow]CONSTANT[/yellow] {item['location']}: {item['reason']}"
+            )
         for item in res.get("formula_to_blanks", []):
             console.print(
                 f"  [red]FORMULA CLEARED[/red] {item['location']}: {item['formula']} -> blank"
@@ -951,6 +955,7 @@ def generate_report(
             ("Formula edit", diff["formula_changes"]),
             ("Formula cleared", diff.get("formula_to_blanks", [])),
             ("Formula cell removed", diff.get("missing_formula_cells", [])),
+            ("Constant added to formula", diff.get("formula_constants_added", [])),
             ("Value update", diff["value_changes"]),
         ):
             for change in entries:
