@@ -1332,10 +1332,6 @@ def demo(
     meta_dir = init_workspace(target)
     rules = {
         "version": 1,
-        "guardrails": {
-            "flag_hardcoded_formula_overrides": True,
-            "flag_excel_errors": True,
-        },
         "must_be_formula": ["Revenue!B4"],
         "assertions": [],
         "cross_file_checks": [

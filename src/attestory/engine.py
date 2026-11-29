@@ -21,7 +21,7 @@ from attestory.parsers.excel import (
 )
 from attestory.parsers.html import diff_html_snapshots, extract_html_to_parquet
 from attestory.parsers.pptx import diff_pptx_snapshots, extract_pptx_to_parquet
-from attestory.rules import evaluate_rules
+from attestory.rules import evaluate_rules, rule_entries
 from attestory.signing import ensure_signing_keypair, sign_manifest
 
 ATTESTORY_DIR = ".attestory"
@@ -183,10 +183,6 @@ def _init_workspace_locked(root: Path) -> Path:
             yaml.safe_dump(
                 {
                     "version": 1,
-                    "guardrails": {
-                        "flag_hardcoded_formula_overrides": True,
-                        "flag_excel_errors": True,
-                    },
                     "must_be_formula": [],
                     "assertions": [],
                     "cross_file_checks": [],
@@ -480,6 +476,32 @@ def _commit_file_locked(
             "required": True,
             "reason": recalculation["error"],
         })
+    evaluated_rules = rule_entries(root)
+    previous_rules = file_commits[-1].get("evaluated_rules") if file_commits else None
+    if previous_rules is not None:
+        removed = sorted(set(previous_rules) - set(evaluated_rules))
+        if removed:
+            listed = "; ".join(removed[:5]) + (
+                f"; and {len(removed) - 5} more" if len(removed) > 5 else ""
+            )
+            reason = (
+                f"{len(removed)} rule(s) checked for the previous audit were "
+                f"removed or changed in .attestory/rules.yaml: {listed}"
+            )
+            incomplete_findings.append(
+                {
+                    "rule": "ruleset_change",
+                    "location": ".attestory/rules.yaml",
+                    "reason": reason,
+                }
+            )
+            required_checks.append({
+                "check": "ruleset_change",
+                "location": ".attestory/rules.yaml",
+                "status": "skipped",
+                "required": True,
+                "reason": reason,
+            })
     if extension == ".xlsx" and not file_commits:
         incomplete_findings.append(
             {
@@ -636,6 +658,7 @@ def _commit_file_locked(
         "rule_violations": rule_violations,
         "incomplete_findings": incomplete_findings,
         "audit_status": audit_status,
+        "evaluated_rules": evaluated_rules,
         "submitted_workbook_sha256": submitted_sha256,
         "recalculated_workbook_sha256": (
             recalculation["recalculated_sha256"] if recalculation else None
