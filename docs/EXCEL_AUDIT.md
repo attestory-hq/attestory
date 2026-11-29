@@ -13,7 +13,7 @@ formula errors against a saved baseline.
 | Formula changed | Included as a formula-edit finding |
 | Formula cleared or removed | `FAIL` |
 | Numeric assertion | `PASS` when executed and satisfied; `FAIL` on mismatch; `INCOMPLETE` when the value or cache is unavailable |
-| Named range | Supported for a single worksheet cell |
+| Named range | Supported for a workbook- or sheet-scoped name that refers to a single cell |
 | Formula cache | Missing/stale cached values are reported |
 | LibreOffice recalculation | Forces a full recalculation of a temporary copy, so stale and missing caches are replaced; failures make value-dependent checks `INCOMPLETE` |
 | Functions LibreOffice can't evaluate | A formula that returns `#NAME?` only after recalculation (for example XLOOKUP before LibreOffice 24.8) is `INCOMPLETE`, not a workbook error |
@@ -74,4 +74,4 @@ cover:
 - Missing formula caches
 - Unresolved external references
 
-The cases run in the pytest matrix in CI on Python 3.11 and 3.12.
+The cases run in the pytest matrix in CI.

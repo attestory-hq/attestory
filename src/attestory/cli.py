@@ -5,12 +5,15 @@ import os
 import sys
 import tempfile
 import time
+import zipfile
 from enum import Enum
 from html import escape
 from importlib.resources import files
 from pathlib import Path
 
+import duckdb
 import typer
+from openpyxl.utils.exceptions import InvalidFileException
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
@@ -38,9 +41,22 @@ from attestory.signing import (
 )
 
 app = typer.Typer(
-    help="Attestory — Local version control & deterministic math auditing for analytics."
+    help="Attestory — Local audit history & deterministic formula checks for analytics."
 )
 console = Console()
+
+# Errors that mean "this file could not be audited", shown without a traceback.
+AUDIT_ERRORS = (
+    OSError,
+    RuntimeError,
+    ValueError,
+    KeyError,
+    EOFError,
+    zipfile.BadZipFile,
+    InvalidFileException,
+    duckdb.Error,
+)
+MAX_RECEIPT_ROWS = 500
 
 
 def machine_output(
@@ -627,8 +643,8 @@ def commit(
         result = commit_file(
             Path.cwd(), file.resolve(), message=message, recalculate=recalculate
         )
-    except (OSError, RuntimeError) as error:
-        console.print(f"[red]{error}[/red]")
+    except AUDIT_ERRORS as error:
+        console.print(f"[red]Could not audit {file}: {error}[/red]")
         raise typer.Exit(1) from error
     rec = result["record"]
     diff = result["diff"]
@@ -1024,7 +1040,9 @@ def generate_report(
             verification = verify_audit(
                 latest,
                 load_public_key(public_key_path),
-                root / Path(key),
+                # Only the latest audit can be compared with the file on
+                # disk; an older audit describes an earlier version of it.
+                root / Path(key) if latest is commits[-1] else None,
             )
         except (OSError, ValueError):
             verification["key_status"] = "invalid"
@@ -1045,17 +1063,6 @@ def generate_report(
     violations = latest.get("rule_violations", [])
     incomplete_findings = latest.get("incomplete_findings", [])
     required_checks = latest.get("required_checks", [])
-    review_needed = bool(
-        latest.get("stats", {}).get("errors")
-        or formula_cache_warnings(latest.get("stats", {}))
-        or hardcodes
-        or formula_to_blanks
-        or missing_formula_cells
-        or violations
-        or latest.get("stats", {}).get("external_references")
-        or latest.get("identity_ambiguous")
-        or not latest.get("artifact_key")
-    )
     status = latest.get("audit_status")
     if status is None:
         status = (
@@ -1166,7 +1173,15 @@ def generate_report(
             f"<td>{escape(str(category))}</td></tr>"
         )
 
-    row_html = "".join(render_diff_row(row) for row in rows) or (
+    omitted_rows = max(0, len(rows) - MAX_RECEIPT_ROWS)
+    row_html = "".join(render_diff_row(row) for row in rows[:MAX_RECEIPT_ROWS])
+    if omitted_rows:
+        row_html += (
+            f'<tr><td colspan="5" class="empty">{omitted_rows} more changes are not '
+            "shown. Run <code>attestory diff --json</code> for the full list."
+            "</td></tr>"
+        )
+    row_html = row_html or (
         '<tr><td colspan="5" class="empty">No changes in this snapshot.</td></tr>'
     )
     violation_html = "".join(
@@ -1206,7 +1221,7 @@ def generate_report(
 @media(prefers-color-scheme:dark){{:root{{--bg:#111827;--card:#1f2937;--ink:#f3f4f6;--muted:#aab4c4;--line:#374151;--accent:#60a5fa;}}}}
 *{{box-sizing:border-box}}body{{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}}
 main{{max-width:1100px;margin:40px auto;padding:0 24px}}header,.card,.diff{{background:var(--card);border:1px solid var(--line);border-radius:14px}}
-header{{padding:26px;margin-bottom:18px}}h1{{margin:0 0 8px;font-size:25px}}p,.muted{{color:var(--muted)}}.badge{{display:inline-block;padding:6px 12px;border-radius:20px;font-weight:750;background:{"#b42318" if status == "FAIL" else "#ad6b00" if status == "INCOMPLETE" or review_needed else "#067647"};color:white}}
+header{{padding:26px;margin-bottom:18px}}h1{{margin:0 0 8px;font-size:25px}}p,.muted{{color:var(--muted)}}.badge{{display:inline-block;padding:6px 12px;border-radius:20px;font-weight:750;background:{"#b42318" if status == "FAIL" else "#ad6b00" if status == "INCOMPLETE" else "#067647"};color:white}}
 .meta{{display:flex;flex-wrap:wrap;gap:12px 24px;margin-top:18px}}.cards{{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:18px 0}}
 .card{{padding:18px}}.card span{{display:block;color:var(--muted);font-size:13px}}.card strong{{font-size:26px}}
 .diff{{overflow:hidden}}table{{border-collapse:collapse;width:100%;font-size:14px}}th,td{{padding:12px 14px;text-align:left;border-bottom:1px solid var(--line);overflow-wrap:anywhere}}
@@ -1518,8 +1533,8 @@ def log(
             f"v{c['version']}",
             c["timestamp"][:19],
             c["sha256"][:12] + "...",
-            str(c["diff_summary"]["total_changes"]),
-            str(c["diff_summary"]["hardcode_overrides"]),
+            str(c.get("diff_summary", {}).get("total_changes", "")),
+            str(c.get("diff_summary", {}).get("hardcode_overrides", "")),
             c["message"],
         )
     console.print(table)
@@ -1544,10 +1559,6 @@ def demo(
     meta_dir = init_workspace(target)
     rules = {
         "version": 1,
-        "guardrails": {
-            "flag_hardcoded_formula_overrides": True,
-            "flag_excel_errors": True,
-        },
         "must_be_formula": ["Revenue!B4"],
         "assertions": [],
         "cross_file_checks": [

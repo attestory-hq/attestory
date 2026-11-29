@@ -42,7 +42,8 @@ receipt bound to the candidate and baseline hashes. Only `PASS` sets
 Attestory keeps audit data in the `.attestory/` directory beside the
 workbook. It contains:
 
-- `snapshots/` — versioned, content-addressed Parquet snapshots.
+- `snapshots/` — versioned Parquet fingerprints of each file's cells and formulas
+  (for comparison; they can't restore a workbook).
 - `history.json` and `changelog.md` — recorded audit manifests and a readable
   change history.
 - `rules.yaml` — workspace checks and business rules.
