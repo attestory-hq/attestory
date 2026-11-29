@@ -109,6 +109,7 @@ def test_total_that_skips_the_inserted_row_is_flagged_for_review():
     [finding] = _by_kind(report, "range_not_extended")
     assert finding.location == "Revenue!B5"
     assert finding.severity == "review"
+    assert (finding.range, finding.inserted) == ("B2:B3", "4:4")
     assert "B2:B3" in finding.explanation and "4:4" in finding.explanation
 
 
