@@ -15,7 +15,8 @@ formula errors against a saved baseline.
 | Numeric assertion | `PASS` when executed and satisfied; `FAIL` on mismatch; `INCOMPLETE` when the value or cache is unavailable |
 | Named range | Supported for a single worksheet cell |
 | Formula cache | Missing/stale cached values are reported |
-| LibreOffice recalculation | Runs against a temporary copy; failures make required inputs `INCOMPLETE` |
+| LibreOffice recalculation | Forces a full recalculation of a temporary copy, so stale and missing caches are replaced; failures make value-dependent checks `INCOMPLETE` |
+| Functions LibreOffice can't evaluate | A formula that returns `#NAME?` only after recalculation (for example XLOOKUP before LibreOffice 24.8) is `INCOMPLETE`, not a workbook error |
 | External reference | Listed when detectable; it does not prove the external workbook is valid |
 | Excel formula error | Reported, for example `#REF!`, `#DIV/0!`, `#SPILL!`, or `#CALC!` |
 
