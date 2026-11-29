@@ -1524,6 +1524,7 @@ function finding(kind, location, severity, data = {}) {
   if (data.after) f.after = data.after;
   if (data.locations) f.locations = data.locations;
   if (data.moved_from) f.moved_from = data.moved_from;
+  if (data.constants) f.constants = data.constants;
   return f;
 }
 
