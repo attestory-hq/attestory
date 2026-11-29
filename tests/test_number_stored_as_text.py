@@ -108,10 +108,11 @@ def test_baseline_without_types_is_compared_as_before(tmp_path: Path):
     workbook = tmp_path / "Model.xlsx"
     _save(workbook, b2=200000)
     first = commit_file(tmp_path, workbook)["record"]
-    # Rewrite the baseline snapshot the way older versions stored it.
+    # Rewrite the baseline snapshot the way older versions stored it: no
+    # value types, and no core snapshot in its metadata.
     snapshot = tmp_path / first["snapshot"]
     table = pq.read_table(snapshot)
-    pq.write_table(table.drop(["val_type"]), snapshot)
+    pq.write_table(table.drop(["val_type"]).replace_schema_metadata(None), snapshot)
     history = tmp_path / ".attestory" / "history.json"
     data = json.loads(history.read_text())
     for commit in data["commits"]:
