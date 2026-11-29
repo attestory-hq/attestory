@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import hashlib
+import hmac
 import html
 import json
 import shutil
@@ -15,7 +16,7 @@ from urllib.request import HTTPRedirectHandler, build_opener
 from urllib.request import Request as URLRequest
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 
 from attestory import ExcelEditResult, __version__, verify_excel_edit
 from attestory.cli import generate_report
@@ -32,6 +33,37 @@ SUPPORTED_EXTENSIONS = {".xlsx", ".pptx", ".html", ".csv"}
 MAX_EXCEL_ACTION_UPLOAD_BYTES = 25 * 1024 * 1024
 MAX_OPENAI_FILE_RESPONSE_BYTES = 10 * 1024 * 1024
 EXCEL_ACTION_RESULT_TTL_SECONDS = 15 * 60
+SERVER_TOKEN_ENV = "ATTESTORY_SERVER_TOKEN"
+MIN_SERVER_TOKEN_LENGTH = 32
+UPLOAD_ARTIFACT_PREFIX = f"{ATTESTORY_DIR}/uploads"
+# Reachable without the bearer token: the health check, and the edit-and-verify
+# download links, which a browser follows without headers. Those links contain
+# a random 128-bit audit ID and expire after EXCEL_ACTION_RESULT_TTL_SECONDS.
+_PUBLIC_PATHS = {"/health"}
+_PUBLIC_DOWNLOAD_PREFIX = "/v1/excel/edit-verify/"
+_PUBLIC_DOWNLOAD_SUFFIXES = ("/candidate", "/receipt")
+
+
+def _is_public(method: str, path: str) -> bool:
+    if path in _PUBLIC_PATHS:
+        return True
+    return (
+        method in {"GET", "HEAD"}
+        and path.startswith(_PUBLIC_DOWNLOAD_PREFIX)
+        and path.endswith(_PUBLIC_DOWNLOAD_SUFFIXES)
+    )
+
+
+def validate_server_token(token: str | None) -> str | None:
+    """Return the token, or None when unset; reject tokens too short to be secret."""
+    if token is None or token == "":
+        return None
+    if len(token) < MIN_SERVER_TOKEN_LENGTH:
+        raise ValueError(
+            f"{SERVER_TOKEN_ENV} must be at least {MIN_SERVER_TOKEN_LENGTH} characters. "
+            'Generate one with: python -c "import secrets; print(secrets.token_urlsafe(32))"'
+        )
+    return token
 TRUSTED_OPENAI_FILE_HOSTS = {
     "files.oaiusercontent.com",
     "api.openai.com",
@@ -95,11 +127,31 @@ def _download_openai_file_reference(download_link: str) -> tuple[bytes, str]:
         raise TimeoutError("The file reference expired or timed out.") from error
 
 
-def create_app(root: Path | None = None) -> FastAPI:
-    """Create the local HTTP bridge scoped to a single workspace."""
+def create_app(root: Path | None = None, *, token: str | None = None) -> FastAPI:
+    """Create the local HTTP bridge scoped to a single workspace.
+
+    With ``token`` set, every route except the health check and the
+    edit-and-verify download links requires ``Authorization: Bearer <token>``.
+    """
     workspace = (root or Path.cwd()).resolve()
+    token = validate_server_token(token)
     app = FastAPI(title="Attestory Local Audit API", version=__version__)
     excel_action_results: dict[str, dict[str, Any]] = {}
+
+    if token is not None:
+        expected = f"Bearer {token}".encode()
+
+        @app.middleware("http")
+        async def require_bearer_token(request: Request, call_next):
+            if not _is_public(request.method, request.url.path):
+                supplied = request.headers.get("authorization", "").encode()
+                if not hmac.compare_digest(supplied, expected):
+                    return JSONResponse(
+                        status_code=401,
+                        content={"detail": "Missing or invalid bearer token."},
+                        headers={"WWW-Authenticate": "Bearer"},
+                    )
+            return await call_next(request)
 
     def resolve_workspace_file(file_path: str) -> Path:
         candidate = Path(file_path).expanduser()
@@ -109,6 +161,11 @@ def create_app(root: Path | None = None) -> FastAPI:
         if not resolved.is_relative_to(workspace):
             raise HTTPException(
                 status_code=400, detail="file_path must be inside the workspace."
+            )
+        if resolved.is_relative_to(workspace / ATTESTORY_DIR):
+            raise HTTPException(
+                status_code=400,
+                detail=f"file_path must not be inside {ATTESTORY_DIR}/.",
             )
         if resolved.suffix.lower() not in SUPPORTED_EXTENSIONS:
             raise HTTPException(
@@ -525,7 +582,10 @@ def create_app(root: Path | None = None) -> FastAPI:
                     )
                     staged_dir.mkdir(parents=True, exist_ok=False)
                     target_file = staged_dir / filename
-                    artifact_path = filename
+                    # Uploads get their own history, so an upload can't add
+                    # audits to (or become the baseline of) a workspace file
+                    # with the same name.
+                    artifact_path = f"{UPLOAD_ARTIFACT_PREFIX}/{filename}"
                     target_file.write_bytes(await upload.read())
                 elif file_path:
                     target_file = resolve_workspace_file(str(file_path))
@@ -568,6 +628,11 @@ def create_app(root: Path | None = None) -> FastAPI:
             "file": record["file"],
             "version": record["version"],
             "sha256": record["sha256"],
+            "audit_id": record.get("audit_id"),
+            "audit_status": record["audit_status"],
+            "passed": record["audit_status"] == "PASS",
+            "baseline_eligible": record.get("baseline_eligible"),
+            "incomplete_findings": record.get("incomplete_findings", []),
             "diff_summary": record["diff_summary"],
             "hardcode_overrides": diff.get("hardcode_overrides", []),
             "formula_changes": diff.get("formula_changes", []),

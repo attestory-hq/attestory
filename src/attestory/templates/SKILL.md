@@ -18,5 +18,6 @@ Whenever you work in a folder containing `.xlsx`, `.pptx`, `.html`, or `.csv` de
 ChatGPT users can follow these same CLI commands in a local terminal. Run
 `attestory serve --host 127.0.0.1 --port 8765` to start the optional local
 FastAPI bridge. For ChatGPT Actions integrations, use
-`skills/chatgpt-action/openapi.yaml` with a separately secured HTTPS adapter;
-do not expose the unauthenticated local bridge to an untrusted network.
+`skills/chatgpt-action/openapi.yaml` behind HTTPS and start the bridge with
+`ATTESTORY_SERVER_TOKEN` set (see docs/CHATGPT_ACTION.md); without a token the
+bridge is unauthenticated and must stay on localhost.
