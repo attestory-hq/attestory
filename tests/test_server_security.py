@@ -90,12 +90,15 @@ def test_health_and_download_links_stay_public(workspace: Path):
 
 def test_downloads_from_an_authenticated_audit_work_without_the_token(workspace: Path):
     client = TestClient(create_app(workspace, token=TOKEN))
+    # Built once: an .xlsx is a zip with timestamps, so rebuilding it can
+    # produce different bytes.
+    candidate = _workbook(412)
     response = client.post(
         "/v1/excel/edit-verify",
         headers={"Authorization": f"Bearer {TOKEN}"},
         files={
             "original_file": ("Forecast.xlsx", _workbook(), "application/octet-stream"),
-            "candidate_file": ("Forecast.xlsx", _workbook(412), "application/octet-stream"),
+            "candidate_file": ("Forecast.xlsx", candidate, "application/octet-stream"),
         },
         data={"confirm_backend_processing": "true"},
     )
@@ -103,7 +106,7 @@ def test_downloads_from_an_authenticated_audit_work_without_the_token(workspace:
     assert response.json()["status"] == "FAIL"
     download = client.get(response.json()["candidate_download_url"].split("testserver", 1)[1])
     assert download.status_code == 200
-    assert download.content == _workbook(412)
+    assert download.content == candidate
 
 
 def test_no_token_keeps_the_local_bridge_open(workspace: Path):
