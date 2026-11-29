@@ -1,9 +1,13 @@
 version: 1
 must_be_formula:
   - Revenue!B4
+  # Excel-style references work too, and file: limits a rule to one workbook.
+  - location: "'Q4 Plan'!$C$10"
+    file: Q4_Forecast.xlsx
 assertions:
   - location: Revenue!B4
     min_value: 100000
+    file: Q4_Forecast.xlsx
     description: Revenue total must remain above the approved floor.
 cross_file_checks:
   - pptx_file: Board_Deck.pptx

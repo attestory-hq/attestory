@@ -4,8 +4,11 @@ import json
 from pathlib import Path
 from typing import Any
 
+# Bash is matched because agents usually edit workbooks with scripts.
+HOOK_MATCHER = "Write|Edit|MultiEdit|Bash"
+
 PRE_TOOL_USE_ENTRY = {
-    "matcher": "Write|Edit|MultiEdit",
+    "matcher": HOOK_MATCHER,
     "hooks": [
         {
             "type": "command",
@@ -15,7 +18,7 @@ PRE_TOOL_USE_ENTRY = {
 }
 
 POST_TOOL_USE_ENTRY = {
-    "matcher": "Write|Edit|MultiEdit",
+    "matcher": HOOK_MATCHER,
     "hooks": [
         {
             "type": "command",
@@ -25,9 +28,11 @@ POST_TOOL_USE_ENTRY = {
 }
 
 
-def _has_attestory_hook(entries: list[Any], command: str) -> bool:
-    return any(
-        isinstance(entry, dict)
+def _attestory_entries(entries: list[Any], command: str) -> list[dict]:
+    return [
+        entry
+        for entry in entries
+        if isinstance(entry, dict)
         and isinstance(entry.get("hooks", []), list)
         and any(
             isinstance(hook, dict)
@@ -35,8 +40,7 @@ def _has_attestory_hook(entries: list[Any], command: str) -> bool:
             and hook.get("command") == command
             for hook in entry.get("hooks", [])
         )
-        for entry in entries
-    )
+    ]
 
 
 def register_tool_use_hooks(root: Path) -> dict[str, bool]:
@@ -59,10 +63,24 @@ def register_tool_use_hooks(root: Path) -> dict[str, bool]:
         entries = hooks.setdefault(event, [])
         if not isinstance(entries, list):
             raise TypeError(f"The '{event}' setting in {settings_path} must be a list.")
-        if _has_attestory_hook(entries, command):
-            registered[event] = False
+        existing = _attestory_entries(entries, command)
+        if existing:
+            # Upgrade entries written by earlier versions (without Bash).
+            # Entries that also run other commands are left as the user set them.
+            outdated = [
+                item
+                for item in existing
+                if item.get("matcher") != HOOK_MATCHER
+                and all(
+                    isinstance(hook, dict) and hook.get("command") == command
+                    for hook in item["hooks"]
+                )
+            ]
+            for item in outdated:
+                item["matcher"] = HOOK_MATCHER
+            registered[event] = bool(outdated)
             continue
-        entries.append(entry)
+        entries.append(dict(entry, hooks=[dict(hook) for hook in entry["hooks"]]))
         registered[event] = True
 
     settings_path.parent.mkdir(parents=True, exist_ok=True)

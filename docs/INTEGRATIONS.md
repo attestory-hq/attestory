@@ -64,9 +64,23 @@ attestory install-skill
 attestory install-skill --target claude-code --hook
 ```
 
-The Claude Code pre/post hooks preserve existing settings and only run for
-supported Claude tool events. A pre-edit capture is not a substitute for a
-candidate snapshot and cannot create a missing baseline for a new file.
+The Claude Code pre/post hooks preserve existing settings and run for `Write`,
+`Edit`, `MultiEdit` and `Bash` tool calls on `.xlsx`, `.pptx`, `.html` and
+`.csv` files:
+
+- `Write`/`Edit`/`MultiEdit` capture the named file before the edit and audit
+  it afterwards.
+- `Bash` captures tracked files whose contents changed since their last audit
+  before the command runs, then audits tracked files that changed and
+  supported files created or modified while it ran (skipping `.git`,
+  `.attestory`, virtual environments and `node_modules`).
+
+Results are returned to Claude: a `FAIL` with `"decision": "block"` and the
+findings as the reason; `PASS` and `INCOMPLETE` as additional context. If a
+pre-edit capture fails, the edit is blocked and the reason is written to
+stderr. Re-running `install-skill --hook` upgrades hook entries written by
+earlier versions. A pre-edit capture cannot create a missing baseline for a
+new file.
 
 ### Claude Cowork plugin
 
@@ -87,6 +101,16 @@ Supported rule groups include:
 - `assertions` / `numeric_assertions`
 - `cross_file_checks`
 - Presentation, HTML, and CSV selectors
+
+Cell locations accept Excel-style references (`'Q4 Plan'!$B$4`, `revenue!b4`)
+and defined names. A name scoped to one sheet can be written `'Q4 Plan'!Total`,
+or just `Total` when only one sheet defines it.
+
+Add `file:` to a `must_be_formula` entry or an assertion to apply it to one
+workbook (a workspace-relative path, or a bare file name). A rule without
+`file:` is skipped for a workbook only when the referenced sheet or name
+belongs to another tracked workbook and this workbook has never had it, so a
+deleted sheet or a typo in a rule is still reported.
 
 Missing baselines and unsupported required checks are `INCOMPLETE`. A mismatch
 or failed assertion is `FAIL`.

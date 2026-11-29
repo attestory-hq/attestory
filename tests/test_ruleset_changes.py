@@ -75,3 +75,30 @@ def test_adding_a_rule_is_not_reported(tmp_path: Path):
     _workbook(workbook, 2)
     record = commit_file(tmp_path, workbook)["record"]
     assert record["audit_status"] == "PASS"
+
+
+def test_recommitting_does_not_clear_a_removed_rule(tmp_path: Path):
+    # The removed rule is compared with the baseline, which an INCOMPLETE
+    # audit doesn't replace, so committing again can't make it disappear.
+    from attestory.engine import approve_baseline
+
+    init_workspace(tmp_path)
+    _rules(tmp_path, {"assertions": [{"location": "Data!A1", "min_value": 0}]})
+    workbook = tmp_path / "Data.xlsx"
+    _workbook(workbook, 1)
+    commit_file(tmp_path, workbook)
+    _workbook(workbook, 2)
+    assert commit_file(tmp_path, workbook)["record"]["audit_status"] == "PASS"
+
+    _rules(tmp_path, {"assertions": []})
+    for value in (3, 4):
+        _workbook(workbook, value)
+        record = commit_file(tmp_path, workbook)["record"]
+        assert record["audit_status"] == "INCOMPLETE"
+        assert "ruleset_change" in {f["rule"] for f in record["incomplete_findings"]}
+
+    approve_baseline(tmp_path, workbook)
+    _workbook(workbook, 5)
+    record = commit_file(tmp_path, workbook)["record"]
+    assert "ruleset_change" not in {f["rule"] for f in record["incomplete_findings"]}
+    assert record["audit_status"] == "PASS"
