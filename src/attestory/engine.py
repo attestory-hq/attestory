@@ -35,7 +35,9 @@ def engine_version() -> str:
 
         return version("attestory")
     except PackageNotFoundError:
-        return "0.3.2"
+        from attestory import __version__
+
+        return __version__
 
 
 def _sha256_bytes(content: bytes) -> str:
