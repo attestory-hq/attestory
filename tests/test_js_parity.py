@@ -130,7 +130,7 @@ def _everything() -> bytes:
     sheet["A2"] = True
     sheet["A3"] = 1.5
     sheet["A4"] = -0.25
-    sheet["A5"] = dt.datetime(2026, 3, 1, 14, 30, 15)  # noqa: DTZ001 - Excel dates have no time zone
+    sheet["A5"] = dt.datetime(2026, 3, 1, 14, 30, 15)
     sheet["A6"] = dt.date(2025, 12, 31)
     sheet["A7"] = dt.time(9, 15)
     sheet["A8"] = "#N/A"
@@ -239,6 +239,102 @@ def _libreoffice_saved(tmp_path: Path) -> bytes | None:
 # ------------------------------------------------------------------ cases
 
 
+def _sheets(cells: dict, cached: dict | None = None) -> bytes:
+    """Workbook with one sheet per key; ``cached`` sets saved formula results."""
+    book = openpyxl.Workbook()
+    book.remove(book.active)
+    for name, values in cells.items():
+        sheet = book.create_sheet(name)
+        for ref, value in values.items():
+            sheet[ref] = value
+    data = _save(book)
+    for index, name in enumerate(cells, start=1):
+        if cached and cached.get(name):
+            data = _cache(data, cached[name], sheet=index)
+    return data
+
+
+def _layout_cases() -> list[tuple]:
+    """Moved rows and columns, constants and numbers retyped as text (#104)."""
+    revenue = {
+        "A1": "Region", "B1": "Amount", "A2": "North", "B2": 200000,
+        "A3": "South", "B3": 212000, "A4": "Total", "B4": "=SUM(B2:B3)",
+    }
+    base_cells = {"Revenue": revenue, "Summary": {"A1": "x2", "B1": "=Revenue!B4*2"}}
+    base = _sheets(base_cells, {"Revenue": {"B4": 412000}, "Summary": {"B1": 824000}})
+
+    def with_east(total, summary="=Revenue!B5*2", value=462000):
+        cells = {k: v for k, v in revenue.items() if not k.endswith("4")}
+        cells.update({"A4": "East", "B4": 50000, "A5": "Total", "B5": total})
+        cache = {"Summary": {"B1": value * 2}}
+        if isinstance(total, str):
+            cache["Revenue"] = {"B5": value}
+        return _sheets({"Revenue": cells, "Summary": {"A1": "x2", "B1": summary}}, cache)
+
+    deleted = _sheets(
+        {
+            "Revenue": {"A1": "Region", "B1": "Amount", "A2": "North", "B2": 200000,
+                        "A3": "Total", "B3": "=SUM(B2:B2)"},
+            "Summary": {"A1": "x2", "B1": "=Revenue!B3*2"},
+        },
+        {"Revenue": {"B3": 200000}, "Summary": {"B1": 400000}},
+    )
+
+    def table(order):
+        cells = {"A1": "Name", "B1": "Qty", "C1": "Price", "D1": "Total"}
+        cache = {}
+        for row, (name, qty, price) in enumerate(order, start=2):
+            cells.update({f"A{row}": name, f"B{row}": qty, f"C{row}": price,
+                          f"D{row}": f"=B{row}*C{row}"})
+            cache[f"D{row}"] = qty * price
+        return _sheets({"T": cells}, {"T": cache})
+
+    rows = [("a", 5, 2), ("b", 1, 9), ("c", 3, 4), ("d", 8, 1)]
+    columns_before = _sheets(
+        {"S": {"A1": "x", "B1": 1, "C1": 2, "D1": "=B1+C1", "A2": "y", "B2": 3, "C2": 4, "D2": "=B2+C2"}},
+        {"S": {"D1": 3, "D2": 7}},
+    )
+    columns_after = _sheets(
+        {"S": {"A1": "x", "B1": "n", "C1": 1, "D1": 2, "E1": "=C1+D1",
+               "A2": "y", "B2": "n", "C2": 3, "D2": 4, "E2": "=C2+D2"}},
+        {"S": {"E1": 3, "E2": 7}},
+    )
+    error_before = _sheets({"S": {"A1": "x", "B1": "=NA()", "A2": "y", "B2": 1}}, {"S": {"B1": "#N/A"}})
+    error_after = _sheets(
+        {"S": {"A1": "new", "B1": 5, "A2": "x", "B2": "=NA()", "A3": "y", "B3": 1}},
+        {"S": {"B2": "#N/A"}},
+    )
+
+    def formula(total, value):
+        return _sheets(
+            {"Revenue": {**revenue, "B4": total}, "Summary": base_cells["Summary"]},
+            {"Revenue": {"B4": value}, "Summary": {"B1": value * 2}},
+        )
+
+    def b2(value):
+        return _sheets(
+            {"Revenue": {**revenue, "B2": value}, "Summary": base_cells["Summary"]},
+            {"Revenue": {"B4": 412000}, "Summary": {"B1": 824000}},
+        )
+
+    return [
+        ("row_inserted", base, with_east("=SUM(B2:B4)"), None),
+        ("row_inserted_then_hardcoded", base, with_east(462000), None),
+        ("row_inserted_range_not_extended", base, with_east("=SUM(B2:B3)", value=412000), None),
+        ("row_inserted_stale_reference", base, with_east("=SUM(B2:B4)", summary="=Revenue!B4*2"), None),
+        ("row_inserted_constant", base, with_east("=SUM(B2:B3)+100", value=412100), None),
+        ("row_deleted", base, deleted, {"must_be_formula": ["Revenue!B3"]}),
+        ("column_inserted", columns_before, columns_after, None),
+        ("rows_sorted", table(rows), table([rows[1], rows[2], rows[0], rows[3]]), None),
+        ("moved_existing_error", error_before, error_after, None),
+        ("constant_added", base, formula("=SUM(B2:B3)+5000", 417000), None),
+        ("constants_percent", base, formula("=SUM(B2:B3)*(1+10%)", 453200), None),
+        ("number_as_text", base, b2("200000"), {"assertions": [{"location": "Revenue!B2", "min_value": 0}]}),
+        ("currency_text", base, b2("$200,000"), None),
+        ("non_numeric_text", base, b2("n/a"), None),
+    ]
+
+
 def _cases(tmp_path: Path) -> list[dict]:
     forecast = _forecast()
     everything = _everything()
@@ -329,6 +425,7 @@ def _cases(tmp_path: Path) -> list[dict]:
             {"must_be_formula": ["'Q4 Plan'!B4"]},
         ),
     ]
+    cases.extend(_layout_cases())
     saved = _libreoffice_saved(tmp_path)
     if saved is not None:
         book = openpyxl.load_workbook(io.BytesIO(saved))
@@ -417,7 +514,13 @@ def _first_difference(expected, actual, path="") -> str | None:
 def test_corpus_covers_the_interesting_outcomes(results):
     outcomes = {python["report"]["outcome"] for _, python, _ in results}
     assert outcomes == {"PASS", "FAIL", "INCOMPLETE"}
-    assert len(results) >= 17
+    assert len(results) >= 31
+    kinds = {f["kind"] for _, python, _ in results for f in python["report"]["findings"]}
+    assert {
+        "rows_inserted", "rows_deleted", "columns_inserted", "range_not_extended",
+        "constant_added", "number_stored_as_text", "existing_error",
+    } <= kinds
+    assert any("moved_from" in f for _, p, _ in results for f in p["report"]["findings"])
 
 
 def test_javascript_matches_python(results):

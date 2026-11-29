@@ -887,12 +887,56 @@ function show(value, valueType) {
   return pyStr(value);
 }
 
+// Port of attestory.core.messages._span: 'Revenue!4:5' -> [sheet, 'rows 4 to 5', 'row', 2].
+function span(location) {
+  const [sheet, ref] = splitSheet(location);
+  const at = ref.indexOf(":");
+  const start = at < 0 ? ref : ref.slice(0, at);
+  const end = (at < 0 ? "" : ref.slice(at + 1)) || start;
+  const isRow = /^[0-9]+$/.test(start);
+  const axis = isRow ? "row" : "column";
+  const n = isRow ? Number(end) - Number(start) + 1 : columnIndex(end) - columnIndex(start) + 1;
+  const noun = n === 1 ? axis : `${axis}s`;
+  return [sheet, `${noun} ${start === end ? start : `${start} to ${end}`}`, axis, n];
+}
+
 function describe(kind, location, data) {
-  const where = place(location);
+  let where = place(location);
+  if (data.moved_from) where += ` (previously ${splitSheet(data.moved_from)[1]})`;
   const before = data.before || {};
   const after = data.after || {};
   const get = (obj, key) => pyStr(obj[key]);
   switch (kind) {
+    case "rows_inserted":
+    case "rows_deleted":
+    case "columns_inserted":
+    case "columns_deleted": {
+      const [sheet, lines, axis, n] = span(location);
+      const inserted = kind.endsWith("inserted");
+      const title = `${n} ${axis}${n !== 1 ? "s" : ""} ${inserted ? "inserted" : "deleted"}`;
+      const verb = n === 1 ? "was" : "were";
+      const them = n === 1 ? "it" : "them";
+      if (inserted) {
+        return [title, `${upperFirst(lines)} ${verb} inserted on the ${pyStr(sheet)} sheet. The cells after ${them} moved, and each was compared with where it moved to.`,
+          "Check the inserted cells, listed below as new values."];
+      }
+      return [title, `${upperFirst(lines)} ${verb} deleted from the ${pyStr(sheet)} sheet. The cells after ${them} moved, and each was compared with where it moved to. Values and formulas that were on the deleted cells are listed separately.`,
+        "Check that the deleted cells held nothing still needed."];
+    }
+    case "range_not_extended":
+      return ["Range may leave out inserted cells",
+        `${upperFirst(where)} uses ${pyStr(data.range)}, which ends next to the cells inserted at ${pyStr(data.inserted)}. Those cells hold values the range doesn't include, so a total or lookup may be missing them.`,
+        "Extend the range if the inserted cells should be included."];
+    case "number_stored_as_text":
+      return ["Number replaced by text",
+        `${upperFirst(where)} held the number ${show(before.value, before.value_type)}. It now holds ${show(after.value, after.value_type)}, which looks like a number but is text. SUM and most formulas skip text, so totals that depend on this cell change without showing an error.`,
+        "Enter it as a number, without quotes or text formatting."];
+    case "constant_added": {
+      const constants = data.constants || [];
+      return ["Typed number added to a formula",
+        `${upperFirst(where)} changed from ${get(before, "formula")} to ${get(after, "formula")}. It still uses the same cells, but now also adds the typed number${constants.length !== 1 ? "s" : ""} ${constants.map(pyStr).join(", ")}. A fixed adjustment like this is a common way to force a result.`,
+        "Check that the adjustment is intended; remove it if it isn't."];
+    }
     case "formula_replaced":
       return ["Formula replaced by a typed value",
         `${upperFirst(where)} used to calculate its value with ${get(before, "formula")}. It now holds the fixed value ${show(after.value, after.value_type)}, so it won't update when its inputs change, even if the number looks right today.`,
@@ -945,6 +989,518 @@ function describe(kind, location, data) {
   }
 }
 
+// ---------------------------------------------------------------- difflib
+
+// Port of Python's difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes().
+// Elements are compared with ===, so callers pass strings.
+function opcodes(a, b) {
+  const b2j = new Map();
+  b.forEach((element, index) => {
+    if (!b2j.has(element)) b2j.set(element, []);
+    b2j.get(element).push(index);
+  });
+  const longest = (alo, ahi, blo, bhi) => {
+    let besti = alo;
+    let bestj = blo;
+    let bestsize = 0;
+    let j2len = new Map();
+    for (let i = alo; i < ahi; i++) {
+      const next = new Map();
+      for (const j of b2j.get(a[i]) || []) {
+        if (j < blo) continue;
+        if (j >= bhi) break;
+        const k = (j2len.get(j - 1) || 0) + 1;
+        next.set(j, k);
+        if (k > bestsize) { besti = i - k + 1; bestj = j - k + 1; bestsize = k; }
+      }
+      j2len = next;
+    }
+    while (besti > alo && bestj > blo && a[besti - 1] === b[bestj - 1]) { besti--; bestj--; bestsize++; }
+    while (besti + bestsize < ahi && bestj + bestsize < bhi && a[besti + bestsize] === b[bestj + bestsize]) bestsize++;
+    return [besti, bestj, bestsize];
+  };
+  const queue = [[0, a.length, 0, b.length]];
+  const blocks = [];
+  while (queue.length) {
+    const [alo, ahi, blo, bhi] = queue.pop();
+    const [i, j, k] = longest(alo, ahi, blo, bhi);
+    if (k) {
+      blocks.push([i, j, k]);
+      if (alo < i && blo < j) queue.push([alo, i, blo, j]);
+      if (i + k < ahi && j + k < bhi) queue.push([i + k, ahi, j + k, bhi]);
+    }
+  }
+  blocks.sort((x, y) => x[0] - y[0] || x[1] - y[1] || x[2] - y[2]);
+  const merged = [];
+  let [i1, j1, k1] = [0, 0, 0];
+  for (const [i2, j2, k2] of blocks) {
+    if (i1 + k1 === i2 && j1 + k1 === j2) k1 += k2;
+    else {
+      if (k1) merged.push([i1, j1, k1]);
+      [i1, j1, k1] = [i2, j2, k2];
+    }
+  }
+  if (k1) merged.push([i1, j1, k1]);
+  merged.push([a.length, b.length, 0]);
+  const codes = [];
+  let i = 0;
+  let j = 0;
+  for (const [ai, bj, size] of merged) {
+    let tag = "";
+    if (i < ai && j < bj) tag = "replace";
+    else if (i < ai) tag = "delete";
+    else if (j < bj) tag = "insert";
+    if (tag) codes.push([tag, i, ai, j, bj]);
+    i = ai + size;
+    j = bj + size;
+    if (size) codes.push(["equal", ai, i, bj, j]);
+  }
+  return codes;
+}
+
+// ---------------------------------------------------------------- align
+
+// Port of attestory.core.align: realign an original's cells across inserted
+// and deleted rows and columns.
+
+const MAX_ALIGNED_CELLS = 200000;
+const CELL_PART = /^(\$?)([A-Z]{1,3})(\$?)([0-9]+)$/;
+const COL_PART = /^(\$?)([A-Z]{1,3})$/;
+const ROW_PART = /^(\$?)([0-9]+)$/;
+const CELL_ID = /^([A-Z]{1,3})([0-9]+)$/;
+const DELETED_SUFFIX = " (deleted)";
+
+function compareCodePoints(a, b) {
+  const x = [...a].map((c) => c.codePointAt(0));
+  const y = [...b].map((c) => c.codePointAt(0));
+  for (let k = 0; k < Math.min(x.length, y.length); k++) if (x[k] !== y[k]) return x[k] - y[k];
+  return x.length - y.length;
+}
+
+class AxisMap {
+  constructor(mapping, oldCount, newCount) {
+    this.mapping = mapping;
+    this.oldCount = oldCount;
+    this.newCount = newCount;
+    this.lastOld = mapping.size ? Math.max(...mapping.keys()) : 0;
+    const lastNew = mapping.size ? Math.max(...mapping.values()) : 0;
+    const image = new Set(mapping.values());
+    this.deleted = [];
+    for (let i = 1; i <= this.lastOld; i++) if (!mapping.has(i)) this.deleted.push(i);
+    this.inserted = [];
+    for (let j = 1; j <= lastNew; j++) if (!image.has(j)) this.inserted.push(j);
+  }
+
+  get isIdentity() { return !this.deleted.length && !this.inserted.length; }
+
+  mapIndex(index) {
+    if (this.mapping.has(index)) return this.mapping.get(index);
+    if (!this.mapping.size) return index;
+    if (index > this.lastOld) return index + this.mapping.get(this.lastOld) - this.lastOld;
+    return null;
+  }
+
+  mapSpan(start, end) {
+    const survivors = [];
+    for (let i = start; i <= end; i++) {
+      const mapped = this.mapIndex(i);
+      if (mapped !== null) survivors.push(mapped);
+    }
+    return survivors.length ? [survivors[0], survivors[survivors.length - 1]] : null;
+  }
+}
+
+function mapCell(alignment, col, row) {
+  const newRow = alignment.rows.mapIndex(row);
+  const newCol = alignment.cols.mapIndex(col);
+  return newRow === null || newCol === null ? null : [newCol, newRow];
+}
+
+function splitCellId(cellId) {
+  const match = CELL_ID.exec(cellId || "");
+  return match ? [columnIndex(match[1]), Number(match[2])] : null;
+}
+
+function splitOperand(value) {
+  let sheet;
+  let reference;
+  if (value.startsWith("'")) {
+    let index = 1;
+    while (index < value.length) {
+      if (value[index] === "'") {
+        if (index + 1 < value.length && value[index + 1] === "'") { index += 2; continue; }
+        break;
+      }
+      index++;
+    }
+    if (index + 1 >= value.length || value[index + 1] !== "!") return null;
+    sheet = value.slice(1, index).replaceAll("''", "'");
+    reference = value.slice(index + 2);
+  } else if (value.includes("!")) {
+    const at = value.lastIndexOf("!");
+    sheet = value.slice(0, at);
+    reference = value.slice(at + 1);
+  } else {
+    return [null, value];
+  }
+  if (sheet.includes("[") || sheet.includes(":")) return null;
+  return [sheet.toUpperCase(), reference];
+}
+
+function parseReference(reference) {
+  const parts = reference.split(":");
+  if (parts.length !== 1 && parts.length !== 2) return null;
+  if (parts.every((p) => CELL_PART.test(p))) return parts.map((p) => ["cell", CELL_PART.exec(p)]);
+  if (parts.length === 2 && parts.every((p) => COL_PART.test(p))) return parts.map((p) => ["col", COL_PART.exec(p)]);
+  if (parts.length === 2 && parts.every((p) => ROW_PART.test(p))) return parts.map((p) => ["row", ROW_PART.exec(p)]);
+  return null;
+}
+
+function rewriteFormula(normFormula, rewriteOperand) {
+  if (!normFormula) return normFormula;
+  let body = normFormula;
+  const wrapped = body.startsWith("{") && body.endsWith("}");
+  if (wrapped) body = body.slice(1, -1);
+  let tokens;
+  try { tokens = tokenize(`=${body}`); } catch (error) {
+    if (error instanceof TokenizerError) return normFormula;
+    throw error;
+  }
+  const pieces = tokens.map((t) => {
+    let value = t.value;
+    if (t.type === T.OPERAND && t.subtype === T.RANGE) {
+      const split = splitOperand(value);
+      if (split !== null) {
+        const [sheet, reference] = split;
+        const parsed = parseReference(reference);
+        if (parsed !== null) {
+          const replacement = rewriteOperand(sheet, parsed);
+          if (replacement !== null && replacement !== undefined) {
+            value = value.slice(0, value.length - reference.length) + replacement;
+          }
+        }
+      }
+    }
+    return value;
+  });
+  const rebuilt = pieces.join("");
+  return wrapped ? `{${rebuilt}}` : rebuilt;
+}
+
+function relativeForm(normFormula, col, row) {
+  return rewriteFormula(normFormula, (sheet, parsed) => parsed.map(([kind, m]) => {
+    if (kind === "cell") return `R[${Number(m[4]) - row}]C[${columnIndex(m[2]) - col}]`;
+    if (kind === "col") return `C[${columnIndex(m[2]) - col}]`;
+    return `R[${Number(m[2]) - row}]`;
+  }).join(":"));
+}
+
+function translateMoved(normFormula, ownSheet, alignments) {
+  const own = ownSheet.toUpperCase();
+  return rewriteFormula(normFormula, (sheet, parsed) => {
+    const alignment = alignments.get(sheet || own);
+    if (alignment === undefined) return null;
+    const kind = parsed[0][0];
+    if (kind === "cell") {
+      const cols = parsed.map(([, m]) => columnIndex(m[2]));
+      const rows = parsed.map(([, m]) => Number(m[4]));
+      if (parsed.length === 1) {
+        const mapped = mapCell(alignment, cols[0], rows[0]);
+        if (mapped === null) return "#REF!";
+        const m = parsed[0][1];
+        return `${m[1]}${columnLetter(mapped[0])}${m[3]}${mapped[1]}`;
+      }
+      const colSpan = alignment.cols.mapSpan(Math.min(...cols), Math.max(...cols));
+      const rowSpan = alignment.rows.mapSpan(Math.min(...rows), Math.max(...rows));
+      if (colSpan === null || rowSpan === null) return "#REF!";
+      const [first, last] = [parsed[0][1], parsed[1][1]];
+      return `${first[1]}${columnLetter(colSpan[0])}${first[3]}${rowSpan[0]}:`
+        + `${last[1]}${columnLetter(colSpan[1])}${last[3]}${rowSpan[1]}`;
+    }
+    const axis = kind === "col" ? alignment.cols : alignment.rows;
+    const values = parsed.map(([, m]) => (kind === "col" ? columnIndex(m[2]) : Number(m[2])));
+    const span = axis.mapSpan(Math.min(...values), Math.max(...values));
+    if (span === null) return "#REF!";
+    const render = kind === "col" ? columnLetter : String;
+    const [first, last] = [parsed[0][1], parsed[1][1]];
+    return `${first[1]}${render(span[0])}:${last[1]}${render(span[1])}`;
+  });
+}
+
+// (col,row) -> [kind, value], keyed "col,row".
+function grid(rows) {
+  const cells = new Map();
+  for (const record of rows) {
+    const position = splitCellId(record.cell_id || "");
+    if (position === null) continue;
+    const [col, row] = position;
+    if (record.is_formula) cells.set(`${col},${row}`, {col, row, sig: ["=", relativeForm(record.norm_formula || "", col, row)]});
+    else if (record.val_str) cells.set(`${col},${row}`, {col, row, sig: ["v", record.val_str]});
+  }
+  return cells;
+}
+
+const sameSig = (x, y) => x !== undefined && y !== undefined && x[0] === y[0] && x[1] === y[1];
+
+function looseSig(sig) {
+  return sig[0] === "=" || PY_FLOAT.test(sig[1]) ? null : sig;
+}
+
+function lineSignatures(cells, axis, count, loose) {
+  const lines = Array.from({length: count}, () => []);
+  for (const cell of cells.values()) {
+    const sig = loose ? looseSig(cell.sig) : cell.sig;
+    if (sig === null) continue;
+    const at = axis === 1 ? cell.row : cell.col;
+    const other = axis === 1 ? cell.col : cell.row;
+    lines[at - 1].push([other, sig[0], sig[1]]);
+  }
+  return lines.map((line) => JSON.stringify(line.sort((x, y) => x[0] - y[0])));
+}
+
+function matchLines(old, now, oldLoose, nowLoose) {
+  const mapping = new Map();
+  const pair = (i1, j1, length) => { for (let o = 0; o < length; o++) mapping.set(i1 + o + 1, j1 + o + 1); };
+  for (const [tag, i1, i2, j1, j2] of opcodes(old, now)) {
+    if (tag === "equal" || (tag === "replace" && i2 - i1 === j2 - j1)) pair(i1, j1, i2 - i1);
+    else if (tag === "replace") {
+      for (const [inner, a1, a2, b1, b2] of opcodes(oldLoose.slice(i1, i2), nowLoose.slice(j1, j2))) {
+        if (inner === "equal" || (inner === "replace" && a2 - a1 === b2 - b1)) pair(i1 + a1, j1 + b1, a2 - a1);
+      }
+    }
+  }
+  return mapping;
+}
+
+const maxAxis = (cells, axis) => {
+  let max = 0;
+  for (const cell of cells.values()) max = Math.max(max, axis === 1 ? cell.row : cell.col);
+  return max;
+};
+
+function axisMap(oldGrid, newGrid, axis) {
+  const oldCount = maxAxis(oldGrid, axis);
+  const newCount = maxAxis(newGrid, axis);
+  const mapping = matchLines(
+    lineSignatures(oldGrid, axis, oldCount, false), lineSignatures(newGrid, axis, newCount, false),
+    lineSignatures(oldGrid, axis, oldCount, true), lineSignatures(newGrid, axis, newCount, true));
+  return new AxisMap(mapping, oldCount, newCount);
+}
+
+function identityAxis(oldCount, newCount) {
+  const mapping = new Map();
+  for (let i = 1; i <= Math.min(oldCount, newCount); i++) mapping.set(i, i);
+  return new AxisMap(mapping, oldCount, newCount);
+}
+
+function score(oldGrid, newGrid, alignment) {
+  let total = 0;
+  for (const cell of oldGrid.values()) {
+    const mapped = mapCell(alignment, cell.col, cell.row);
+    if (mapped !== null && sameSig(newGrid.get(`${mapped[0]},${mapped[1]}`)?.sig, cell.sig)) total++;
+  }
+  return total;
+}
+
+function hasMoves(oldGrid, newGrid, map, axis) {
+  if (!map.deleted.length || !map.inserted.length) return false;
+  const oldLines = lineSignatures(oldGrid, axis, map.oldCount, false);
+  const newLines = lineSignatures(newGrid, axis, map.newCount, false);
+  const deleted = new Set(map.deleted.map((i) => oldLines[i - 1]).filter((line) => line !== "[]"));
+  return map.inserted.some((j) => deleted.has(newLines[j - 1]));
+}
+
+function alignSheet(oldRows, newRows) {
+  const oldGrid = grid(oldRows);
+  const newGrid = grid(newRows);
+  if (!oldGrid.size || !newGrid.size) return null;
+  if (oldGrid.size + newGrid.size > MAX_ALIGNED_CELLS) return null;
+  const oldRowCount = maxAxis(oldGrid, 1);
+  const newRowCount = maxAxis(newGrid, 1);
+  const oldColCount = maxAxis(oldGrid, 0);
+  const newColCount = maxAxis(newGrid, 0);
+  const identity = {rows: identityAxis(oldRowCount, newRowCount), cols: identityAxis(oldColCount, newColCount)};
+
+  const rows = axisMap(oldGrid, newGrid, 1);
+  if (hasMoves(oldGrid, newGrid, rows, 1)) return null;
+  const shifted = new Map();
+  for (const cell of oldGrid.values()) {
+    const newRow = rows.mapIndex(cell.row);
+    if (newRow !== null) shifted.set(`${cell.col},${newRow}`, {col: cell.col, row: newRow, sig: cell.sig});
+  }
+  let cols = shifted.size ? axisMap(shifted, newGrid, 0) : identity.cols;
+  cols = new AxisMap(cols.mapping, oldColCount, newColCount);
+  if (hasMoves(shifted, newGrid, cols, 0)) return null;
+  const candidate = {rows, cols};
+  if (candidate.rows.isIdentity && candidate.cols.isIdentity) return null;
+  if (score(oldGrid, newGrid, candidate) <= score(oldGrid, newGrid, identity)) return null;
+  return candidate;
+}
+
+function alignSnapshots(oldRows, newRows) {
+  const group = (rows) => {
+    const bySheet = new Map();
+    for (const record of rows) {
+      const sheet = record.sheet_name || "";
+      if (!bySheet.has(sheet)) bySheet.set(sheet, []);
+      bySheet.get(sheet).push(record);
+    }
+    return bySheet;
+  };
+  const oldBySheet = group(oldRows);
+  const newBySheet = group(newRows);
+  const alignments = new Map();
+  for (const [sheet, rows] of oldBySheet) {
+    if (!sheet || !newBySheet.has(sheet)) continue;
+    const alignment = alignSheet(rows, newBySheet.get(sheet));
+    if (alignment !== null) alignments.set(sheet.toUpperCase(), alignment);
+  }
+  return alignments;
+}
+
+function remapOldRows(oldRows, alignments) {
+  const moved = new Map();
+  const remapped = oldRows.map((original) => {
+    const record = {...original};
+    const sheet = record.sheet_name || "";
+    const alignment = alignments.get(sheet.toUpperCase());
+    const position = splitCellId(record.cell_id || "");
+    if (alignment !== undefined && position !== null) {
+      const mapped = mapCell(alignment, ...position);
+      if (mapped === null) record.cell_id += DELETED_SUFFIX;
+      else {
+        const newId = `${columnLetter(mapped[0])}${mapped[1]}`;
+        if (newId !== record.cell_id) moved.set(`${sheet}!${newId}`, `${sheet}!${record.cell_id}`);
+        record.cell_id = newId;
+      }
+    }
+    if (record.is_formula && record.norm_formula) record.norm_formula = translateMoved(record.norm_formula, sheet, alignments);
+    return record;
+  });
+  return [remapped, moved];
+}
+
+function runs(indices) {
+  const out = [];
+  for (const index of [...indices].sort((a, b) => a - b)) {
+    if (out.length && index === out[out.length - 1][1] + 1) out[out.length - 1][1] = index;
+    else out.push([index, index]);
+  }
+  return out;
+}
+
+function structuralChanges(alignments, sheetNames) {
+  const changes = [];
+  for (const key of [...alignments.keys()].sort(compareCodePoints)) {
+    const alignment = alignments.get(key);
+    const sheet = sheetNames.get(key) ?? key;
+    for (const [axisName, axis, render] of [["row", alignment.rows, String], ["column", alignment.cols, columnLetter]]) {
+      for (const [action, indices] of [["inserted", axis.inserted], ["deleted", axis.deleted]]) {
+        for (const [start, end] of runs(indices)) {
+          changes.push({location: `${sheet}!${render(start)}:${render(end)}`, change: `${axisName}s_${action}`, count: end - start + 1});
+        }
+      }
+    }
+  }
+  return changes;
+}
+
+function rangesNotExtended(newRows, alignments, newValues) {
+  const findings = [];
+  const insertedRows = new Map([...alignments].map(([k, a]) => [k, runs(a.rows.inserted)]));
+  const insertedCols = new Map([...alignments].map(([k, a]) => [k, runs(a.cols.inserted)]));
+  for (const record of newRows) {
+    if (!record.is_formula || !record.norm_formula) continue;
+    const own = (record.sheet_name || "").toUpperCase();
+    const seen = new Set();
+    rewriteFormula(record.norm_formula, (sheet, parsed) => {
+      const key = sheet || own;
+      if (!alignments.has(key) || parsed[0][0] !== "cell" || parsed.length !== 2) return null;
+      const cols = parsed.map(([, m]) => columnIndex(m[2])).sort((a, b) => a - b);
+      const rows = parsed.map(([, m]) => Number(m[4])).sort((a, b) => a - b);
+      const text = parsed.map(([, m]) => m[0]).join(":");
+      const hasData = (c0, c1, r0, r1) => {
+        for (let c = c0; c <= c1; c++) for (let r = r0; r <= r1; r++) if (newValues.get(`${key}|${c}|${r}`)) return true;
+        return false;
+      };
+      for (const [start, end] of insertedRows.get(key) || []) {
+        if ((rows[1] === start - 1 || rows[0] === end + 1) && hasData(cols[0], cols[1], start, end) && !seen.has(text)) {
+          seen.add(text);
+          findings.push({location: `${record.sheet_name}!${record.cell_id}`, formula: record.formula || "", range: text, inserted: `${start}:${end}`});
+        }
+      }
+      for (const [start, end] of insertedCols.get(key) || []) {
+        if ((cols[1] === start - 1 || cols[0] === end + 1) && hasData(start, end, rows[0], rows[1]) && !seen.has(text)) {
+          seen.add(text);
+          findings.push({location: `${record.sheet_name}!${record.cell_id}`, formula: record.formula || "", range: text,
+            inserted: `${columnLetter(start)}:${columnLetter(end)}`});
+        }
+      }
+      return null;
+    });
+  }
+  return findings;
+}
+
+// ---------------------------------------------------------------- values and constants
+
+// Port of attestory.core.values.looks_numeric (Python's \d is any Unicode digit).
+const NUMERIC_TEXT = /^\s*[-+−(]?\s*[$€£¥]?\s*(\p{Nd}{1,3}(,\p{Nd}{3})+|\p{Nd}+)?(\.\p{Nd}+)?([eE][-+]?\p{Nd}+)?\s*%?\s*\)?\s*$/u;
+
+function looksNumeric(text) {
+  return typeof text === "string" && /\p{Nd}/u.test(text) && NUMERIC_TEXT.test(text);
+}
+
+const ARITHMETIC = new Set(["+", "-", "*", "/"]);
+
+// Port of attestory.core.formulas._formula_terms: multisets as insertion-ordered Maps.
+function formulaTerms(formula) {
+  if (!formula) return null;
+  let body = formula.startsWith("=") ? formula.slice(1) : formula;
+  if (body.startsWith("{") && body.endsWith("}")) body = body.slice(1, -1);
+  let tokens;
+  try { tokens = tokenize(`=${body}`).filter((t) => t.type !== T.WSPACE); } catch (error) {
+    if (error instanceof TokenizerError) return null;
+    throw error;
+  }
+  const add = (map, key) => map.set(key, (map.get(key) || 0) + 1);
+  const isArithmetic = (t) => t !== undefined && t.type === T.OP_IN && ARITHMETIC.has(t.value);
+  const references = new Map();
+  const constants = new Map();
+  tokens.forEach((t, index) => {
+    if (t.type !== T.OPERAND) return;
+    if (t.subtype === T.RANGE) { add(references, t.value.toUpperCase()); return; }
+    if (t.subtype !== T.NUMBER) return;
+    let start = index;
+    let sign = "";
+    if (index && tokens[index - 1].type === T.OP_PRE) {
+      start = index - 1;
+      sign = tokens[index - 1].value === "-" ? "-" : "";
+    }
+    let end = index;
+    if (index + 1 < tokens.length && tokens[index + 1].type === T.OP_POST) end = index + 1;
+    const before = start ? tokens[start - 1] : undefined;
+    const after = end + 1 < tokens.length ? tokens[end + 1] : undefined;
+    if (isArithmetic(before) || isArithmetic(after)) add(constants, `${sign}${t.value}${end !== index ? tokens[end].value : ""}`);
+  });
+  return [references, constants];
+}
+
+function addedConstants(oldFormula, newFormula) {
+  const oldTerms = formulaTerms(oldFormula);
+  const newTerms = formulaTerms(newFormula);
+  if (oldTerms === null || newTerms === null) return [];
+  const [oldReferences, oldConstants] = oldTerms;
+  const [newReferences, newConstants] = newTerms;
+  if (!oldReferences.size) return [];
+  for (const [key, n] of oldReferences) if ((newReferences.get(key) || 0) < n) return [];
+  const added = [];
+  for (const [key, n] of newConstants) {
+    for (let k = 0; k < n - (oldConstants.get(key) || 0); k++) added.push(key);
+  }
+  return added;
+}
+
 // ---------------------------------------------------------------- audit
 
 const BLOCKING = "blocking";
@@ -967,42 +1523,87 @@ function finding(kind, location, severity, data = {}) {
   if (data.before) f.before = data.before;
   if (data.after) f.after = data.after;
   if (data.locations) f.locations = data.locations;
+  if (data.moved_from) f.moved_from = data.moved_from;
   return f;
 }
 
-function compare(baseline, candidate) {
-  const findings = [];
-  const keys = [...Object.keys(baseline.cells), ...Object.keys(candidate.cells).filter((k) => !(k in baseline.cells))];
+// Port of attestory.core.audit._rows / _layout.
+function snapshotRows(snapshot) {
+  return Object.entries(snapshot.cells).map(([location, cell]) => {
+    const at = location.lastIndexOf("!");
+    return {
+      sheet_name: location.slice(0, at), cell_id: location.slice(at + 1), is_formula: isFormula(cell),
+      formula: cell.formula || "", norm_formula: cell.normalized_formula || "",
+      val_str: cell.value === null || cell.value === undefined ? "" : pyStr(cell.value),
+    };
+  });
+}
+
+function layoutOf(baseline, candidate) {
+  const oldRows = snapshotRows(baseline);
+  const newRows = snapshotRows(candidate);
+  const alignments = alignSnapshots(oldRows, newRows);
+  if (!alignments.size) return {cells: {...baseline.cells}, moved: new Map(), findings: []};
+  const [remapped, moved] = remapOldRows(oldRows, alignments);
+  const cells = {};
+  Object.entries(baseline.cells).forEach(([location, cell], index) => {
+    const row = remapped[index];
+    const sheet = location.slice(0, location.lastIndexOf("!"));
+    cells[`${sheet}!${row.cell_id}`] = {...cell, normalized_formula: row.norm_formula || cell.normalized_formula};
+  });
+  const sheetNames = new Map(candidate.sheets.map((name) => [name.toUpperCase(), name]));
+  const findings = structuralChanges(alignments, sheetNames)
+    .map((change) => finding(change.change, change.location, INFO, {count: change.count}));
+  const values = new Map();
+  for (const row of newRows) {
+    const position = splitCellId(row.cell_id);
+    if (position && row.val_str) values.set(`${row.sheet_name.toUpperCase()}|${position[0]}|${position[1]}`, row.val_str);
+  }
+  for (const item of rangesNotExtended(newRows, alignments, values)) {
+    findings.push(finding("range_not_extended", item.location, REVIEW,
+      {range: item.range, inserted: item.inserted, after: {formula: item.formula}}));
+  }
+  return {cells, moved, findings};
+}
+
+function compare(layout, candidate) {
+  const findings = [...layout.findings];
+  const keys = [...Object.keys(layout.cells), ...Object.keys(candidate.cells).filter((k) => !(k in layout.cells))];
   for (const location of keys) {
-    const old = baseline.cells[location] ?? NO_CELL;
+    const old = layout.cells[location] ?? NO_CELL;
     const now = candidate.cells[location] ?? NO_CELL;
-    const before = state(old);
-    const after = state(now);
+    const where = {before: state(old), after: state(now), moved_from: layout.moved.get(location)};
     if (isFormula(old)) {
       if (!isFormula(now)) {
-        findings.push(finding(now.value_type === "empty" ? "formula_removed" : "formula_replaced", location, BLOCKING, {before, after}));
+        findings.push(finding(now.value_type === "empty" ? "formula_removed" : "formula_replaced", location, BLOCKING, where));
         continue;
       }
       if ((old.normalized_formula || old.formula) !== (now.normalized_formula || now.formula)) {
-        findings.push(finding("formula_changed", location, REVIEW, {before, after}));
+        const constants = addedConstants(old.normalized_formula, now.normalized_formula);
+        if (constants.length) findings.push(finding("constant_added", location, REVIEW, {...where, constants}));
+        else findings.push(finding("formula_changed", location, REVIEW, where));
         continue;
       }
     } else if (isFormula(now)) {
-      findings.push(finding("formula_added", location, INFO, {before, after}));
+      findings.push(finding("formula_added", location, INFO, where));
+      continue;
+    }
+    if (!isFormula(old) && !isFormula(now) && old.value_type === "number" && now.value_type === "text" && looksNumeric(now.value)) {
+      findings.push(finding("number_stored_as_text", location, BLOCKING, where));
       continue;
     }
     if (!(old.value_type === now.value_type && old.value === now.value) && !uncalculated(now)) {
-      findings.push(finding("value_changed", location, INFO, {before, after}));
+      findings.push(finding("value_changed", location, INFO, where));
     }
   }
   return findings;
 }
 
-function errors(baseline, candidate) {
+function errors(layout, candidate) {
   const out = [];
   for (const [location, cell] of Object.entries(candidate.cells)) {
     if (cell.value_type !== "error") continue;
-    const old = baseline ? baseline.cells[location] : undefined;
+    const old = layout ? layout.cells[location] : undefined;
     const existing = old !== undefined && old.value_type === "error" && old.value === cell.value;
     const data = {after: state(cell)};
     if (old) data.before = state(old);
@@ -1124,6 +1725,7 @@ function headline(outcome, checks, findings) {
 export function audit(baseline, candidate, rules = null, {artifact = null} = {}) {
   const findings = [];
   const checks = [];
+  let layout = null;
   if (!baseline) {
     checks.push({id: "baseline", label: "Original available for comparison", status: "incomplete", required: true,
       detail: "No original workbook was provided."});
@@ -1132,13 +1734,17 @@ export function audit(baseline, candidate, rules = null, {artifact = null} = {})
     findings.push(finding("no_baseline", "workbook", BLOCKING));
   } else {
     checks.push({id: "baseline", label: "Original available for comparison", status: "passed", required: true, detail: ""});
-    const comparison = compare(baseline, candidate);
-    const broken = comparison.filter((f) => f.severity === BLOCKING);
+    layout = layoutOf(baseline, candidate);
+    const comparison = compare(layout, candidate);
+    const broken = comparison.filter((f) => f.kind === "formula_replaced" || f.kind === "formula_removed");
     checks.push({id: "formulas_kept", label: "No formulas replaced or deleted", status: broken.length ? "failed" : "passed",
       required: true, detail: broken.length ? `${count(broken.length, "formula was", "formulas were")} replaced or deleted.` : ""});
+    const retyped = comparison.filter((f) => f.kind === "number_stored_as_text");
+    checks.push({id: "numbers_kept", label: "No numbers turned into text", status: retyped.length ? "failed" : "passed",
+      required: true, detail: retyped.length ? `${count(retyped.length, "number was", "numbers were")} replaced by text.` : ""});
     findings.push(...comparison);
   }
-  const errorFindings = errors(baseline, candidate);
+  const errorFindings = errors(layout, candidate);
   findings.push(...errorFindings);
   const newErrors = errorFindings.filter((f) => f.kind === "new_error");
   const missing = Object.entries(candidate.cells).filter(([, c]) => uncalculated(c)).map(([k]) => k);
