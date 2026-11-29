@@ -53,4 +53,4 @@ cover:
 - Missing formula caches
 - Unresolved external references
 
-The cases run in the pytest matrix in CI on Python 3.11 and 3.12.
+The cases run in the pytest matrix in CI.
