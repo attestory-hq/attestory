@@ -10,6 +10,55 @@ audit outcome, with **Download workbook** and **View audit receipt** together.
 The organization configures the GPT and backend once. The analyst's workflow
 uses the iPad app and ChatGPT's upload and download controls.
 
+## Deploy the synthetic pilot on Render
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https%3A%2F%2Fgithub.com%2Fattestory-hq%2Fattestory%2Ftree%2Fdocs%2Fissue-41-chatgpt-ipad)
+
+1. Sign in to your Render workspace and use the button above. The
+   [Blueprint](../render.yaml) sets project **attestory-pilot**, environment
+   **pilot**, and the **Free** web service **attestory-ipad-pilot**.
+   If using **New → Blueprint** instead, connect this repository, select
+   branch `docs/issue-41-chatgpt-ipad`, and select `render.yaml`.
+2. Generate a dedicated random secret with at least 32 printable characters
+   and no spaces. Enter it as `ATTESTORY_PILOT_TOKEN` in Render when prompted.
+   Keep it in your password manager for GPT Builder.
+3. Deploy. When the web service is live, copy its `https://…onrender.com`
+   origin and share only that URL. The build installs
+   `attestory[server]==0.3.2` from PyPI. Confirm the version in the build log.
+
+The gateway serves only `POST /v1/excel/edit-verify` over Render HTTPS. It
+requires bearer authentication before it passes the request to the private,
+in-process Attestory bridge. Render uses its default TCP health check. The
+bridge's routes for workspace access and recovery downloads are private.
+
+### Verify the deployed gateway
+
+An unauthenticated request to the audit route should return HTTP 401:
+
+```sh
+curl -i -X POST https://YOUR-SERVICE.onrender.com/v1/excel/edit-verify
+```
+
+For the authenticated check, run the owner smoke script from this branch,
+substitute your actual origin, and enter the secret at the hidden prompt:
+
+```sh
+python -m pip install openpyxl
+python scripts/smoke_render_pilot.py https://YOUR-SERVICE.onrender.com docs/examples/Forecast.xlsx
+```
+
+The script sends the synthetic original and a copy with `Revenue!B4` set to
+its displayed value. Expect HTTP 401 without a token and an authenticated
+audit that reports `FAIL` at `Revenue!B4` and verifies the returned workbook
+and receipt hash. This checks the deployed endpoint using its multipart
+request format. The live GPT checks exercise ChatGPT file references and
+attachment delivery.
+
+Render Free can sleep when idle. Open the service origin before testing on
+iPad and wait for it to respond. The origin returns HTTP 404 when warm
+because only the audit POST is exposed.
+[Render Free instance behavior](https://render.com/docs/free)
+
 ## Connect the owner's GPT
 
 This setup needs an existing editable, unmigrated GPT or an eligible workspace
@@ -19,7 +68,8 @@ domain. [GPT editor and availability](https://help.openai.com/en/articles/855439
 [Action configuration and authentication](https://help.openai.com/en/articles/9442513-configuring-actions-in-gpts)
 
 The backend prerequisite is an authenticated HTTPS origin reachable by
-ChatGPT. On that host, install `attestory[server]==0.3.2` and run
+ChatGPT. The Render Blueprint handles this for the pilot. For a different
+host, install `attestory[server]==0.3.2` and run
 `attestory serve --host 127.0.0.1 --port 8765` behind the HTTPS gateway.
 Configure the gateway to accept only bearer-authenticated
 `POST /v1/excel/edit-verify` and forward it to the same path on the local
