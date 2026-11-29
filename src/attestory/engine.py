@@ -1,7 +1,9 @@
 import hashlib
 import json
 import os
+import re
 import stat
+import tempfile
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -9,6 +11,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import duckdb
+import pyarrow as pa
+import pyarrow.parquet as pq
 import yaml
 
 from attestory.parsers.csv_extract import (
@@ -16,8 +20,16 @@ from attestory.parsers.csv_extract import (
     extract_csv_to_parquet,
 )
 from attestory.parsers.excel import (
+    added_constants,
     extract_xlsx_to_parquet,
     recalculate_xlsx_with_metadata,
+)
+from attestory.parsers.excel_align import (
+    align_snapshots,
+    ranges_not_extended,
+    remap_old_rows,
+    split_cell_id,
+    structural_changes,
 )
 from attestory.parsers.html import diff_html_snapshots, extract_html_to_parquet
 from attestory.parsers.pptx import diff_pptx_snapshots, extract_pptx_to_parquet
@@ -153,6 +165,57 @@ def commits_for_artifact(
     ]
 
 
+def is_baseline_eligible(commit: dict) -> bool:
+    """Return whether a recorded audit may serve as the baseline for later audits.
+
+    A FAIL audit never becomes a baseline on its own; otherwise re-committing a
+    broken file would compare it against itself and report PASS. Audits without
+    the ``baseline_eligible`` field predate this rule and are eligible unless
+    they failed. An explicit approval always makes an audit eligible.
+    """
+    if commit.get("approved_baseline"):
+        return True
+    if "baseline_eligible" in commit:
+        return bool(commit["baseline_eligible"])
+    return commit.get("audit_status") != "FAIL"
+
+
+def latest_baseline(commits: list[dict]) -> dict | None:
+    """Return the most recent baseline-eligible audit among ``commits``."""
+    for commit in reversed(commits):
+        if is_baseline_eligible(commit):
+            return commit
+    return None
+
+
+def audited_baseline(commits: list[dict], record: dict) -> dict | None:
+    """Return the audit that ``record`` was compared against, if any.
+
+    ``commits`` must be the audit history of the record's artifact. Records
+    without baseline metadata predate it and were compared with the
+    immediately preceding audit.
+    """
+    if "baseline_version" in record or "baseline_audit_id" in record:
+        audit_id = record.get("baseline_audit_id")
+        version = record.get("baseline_version")
+        if audit_id is None and version is None:
+            return None
+        for commit in commits:
+            if audit_id is not None and commit.get("audit_id") == audit_id:
+                return commit
+        for commit in commits:
+            if audit_id is None and commit.get("version") == version:
+                return commit
+        return None
+    index = next(
+        (position for position, commit in enumerate(commits) if commit is record),
+        None,
+    )
+    if index is None:
+        index = commits.index(record)
+    return commits[index - 1] if index > 0 else None
+
+
 def init_workspace(root: Path) -> Path:
     """Initialize a local .attestory/ directory safely alongside concurrent commits."""
     root = root.expanduser().resolve()
@@ -200,8 +263,88 @@ def _init_workspace_locked(root: Path) -> Path:
     return meta_dir
 
 
+# Text that reads as a number: optional sign or parentheses, currency symbol,
+# thousands separators, decimals, exponent and percent.
+_NUMERIC_TEXT = re.compile(
+    r"^\s*[-+\u2212(]?\s*[$\u20ac\u00a3\u00a5]?\s*"
+    r"(\d{1,3}(,\d{3})+|\d+)?(\.\d+)?([eE][-+]?\d+)?\s*%?\s*\)?\s*$"
+)
+
+
+def _looks_numeric(text: str | None) -> bool:
+    return bool(text and re.search(r"\d", text) and _NUMERIC_TEXT.match(text))
+
+
+def _has_value_types(*snapshots: Path) -> bool:
+    return all("val_type" in pq.read_schema(path).names for path in snapshots)
+
+
+def _align_previous_snapshot(prev_pq: Path, curr_pq: Path, workdir: Path) -> tuple[Path, dict]:
+    """Move baseline cells past inserted/deleted rows and columns.
+
+    Returns the snapshot to compare against (the baseline itself when nothing
+    moved) and the structural findings.
+    """
+    old_rows = pq.read_table(prev_pq).to_pylist()
+    new_rows = pq.read_table(curr_pq).to_pylist()
+    alignments = align_snapshots(old_rows, new_rows)
+    if not alignments:
+        return prev_pq, {}
+    remapped, moved = remap_old_rows(old_rows, alignments)
+    aligned_pq = workdir / "baseline-aligned.parquet"
+    pq.write_table(
+        pa.Table.from_pylist(remapped, schema=pq.read_schema(prev_pq)),
+        aligned_pq,
+    )
+    sheet_names = {}
+    new_values = {}
+    for row in new_rows:
+        sheet = row.get("sheet_name") or ""
+        sheet_names[sheet.upper()] = sheet
+        position = split_cell_id(row.get("cell_id") or "")
+        if position and row.get("val_str"):
+            new_values[(sheet.upper(), *position)] = row["val_str"]
+    return aligned_pq, {
+        "moved": moved,
+        "structural_changes": structural_changes(alignments, sheet_names),
+        "ranges_not_extended": ranges_not_extended(new_rows, alignments, new_values),
+    }
+
+
 def diff_snapshots(prev_pq: Path, curr_pq: Path) -> dict:
-    """Use DuckDB FULL OUTER JOIN over Parquet snapshots to detect hardcode overrides, formula edits, and value changes."""
+    """Use DuckDB FULL OUTER JOIN over Parquet snapshots to detect hardcode overrides, formula edits, and value changes.
+
+    Cells are matched by address after accounting for inserted and deleted
+    rows and columns, so a cell that moved is compared with where it went.
+    """
+    with tempfile.TemporaryDirectory(prefix="attestory-align-") as workdir:
+        compare_pq, layout = _align_previous_snapshot(prev_pq, curr_pq, Path(workdir))
+        result = _diff_cell_snapshots(compare_pq, curr_pq)
+    moved = layout.get("moved", {})
+    for key in (
+        "hardcode_overrides",
+        "formula_changes",
+        "formula_to_blanks",
+        "missing_formula_cells",
+        "value_changes",
+    ):
+        for entry in result[key]:
+            old_location = moved.get(entry["location"])
+            if old_location:
+                entry["old_location"] = old_location
+    result["structural_changes"] = layout.get("structural_changes", [])
+    result["ranges_not_extended"] = layout.get("ranges_not_extended", [])
+    return result
+
+
+def _diff_cell_snapshots(prev_pq: Path, curr_pq: Path) -> dict:
+    typed = _has_value_types(prev_pq, curr_pq)
+    type_columns = (
+        "p.val_type AS old_type, c.val_type AS new_type"
+        if typed
+        else "NULL AS old_type, NULL AS new_type"
+    )
+    type_changed = "OR p.val_type IS DISTINCT FROM c.val_type" if typed else ""
     con = duckdb.connect(":memory:")
     query = f"""
         SELECT
@@ -213,13 +356,17 @@ def diff_snapshots(prev_pq: Path, curr_pq: Path) -> dict:
             p.formula AS old_formula,
             c.formula AS new_formula,
             p.val_str AS old_val,
-            c.val_str AS new_val
-        FROM read_parquet('{prev_pq.as_posix()}') p
-        FULL OUTER JOIN read_parquet('{curr_pq.as_posix()}') c
+            c.val_str AS new_val,
+            p.norm_formula AS old_norm,
+            c.norm_formula AS new_norm,
+            {type_columns}
+        FROM read_parquet(?) p
+        FULL OUTER JOIN read_parquet(?) c
             ON p.sheet_name = c.sheet_name AND p.cell_id = c.cell_id
         WHERE (
             p.norm_formula IS DISTINCT FROM c.norm_formula
             OR p.val_str IS DISTINCT FROM c.val_str
+            {type_changed}
         )
           AND (
               COALESCE(p.norm_formula, '') != ''
@@ -229,7 +376,7 @@ def diff_snapshots(prev_pq: Path, curr_pq: Path) -> dict:
           )
         ORDER BY sheet_name, cell_id
     """
-    changes = con.execute(query).fetchall()
+    changes = con.execute(query, [prev_pq.as_posix(), curr_pq.as_posix()]).fetchall()
     con.close()
 
     hardcode_overrides = []
@@ -237,8 +384,23 @@ def diff_snapshots(prev_pq: Path, curr_pq: Path) -> dict:
     formula_to_blanks = []
     missing_formula_cells = []
     value_changes = []
+    numbers_stored_as_text = []
 
-    for sheet, cell, was_f, is_f, is_present, old_f, new_f, old_v, new_v in changes:
+    for (
+        sheet,
+        cell,
+        was_f,
+        is_f,
+        is_present,
+        old_f,
+        new_f,
+        old_v,
+        new_v,
+        old_norm,
+        new_norm,
+        old_type,
+        new_type,
+    ) in changes:
         loc = f"{sheet}!{cell}"
         if was_f and not is_present:
             missing_formula_cells.append(
@@ -257,7 +419,7 @@ def diff_snapshots(prev_pq: Path, curr_pq: Path) -> dict:
                     "new_hardcoded_val": new_v,
                 }
             )
-        elif old_f != new_f:
+        elif (old_norm or "") != (new_norm or ""):
             formula_changes.append(
                 {
                     "location": loc,
@@ -268,7 +430,45 @@ def diff_snapshots(prev_pq: Path, curr_pq: Path) -> dict:
                 }
             )
         else:
-            value_changes.append({"location": loc, "old_val": old_v, "new_val": new_v})
+            change = {"location": loc, "old_val": old_v, "new_val": new_v}
+            if old_type and new_type and old_type != new_type:
+                change["old_type"] = old_type
+                change["new_type"] = new_type
+            value_changes.append(change)
+            if (
+                not was_f
+                and not is_f
+                and old_type == "number"
+                and new_type == "text"
+                and _looks_numeric(new_v)
+            ):
+                numbers_stored_as_text.append(
+                    {"location": loc, "old_val": old_v, "new_val": new_v}
+                )
+
+    # A typed number added to an otherwise unchanged calculation is a common
+    # way to force a total. It isn't a failure, but it's worth a look.
+    formula_constants_added = []
+    for change in formula_changes:
+        constants = added_constants(change["old_formula"], change["new_formula"])
+        if constants:
+            change["added_constants"] = constants
+            listed = ", ".join(constants)
+            formula_constants_added.append(
+                {
+                    "location": change["location"],
+                    "old_formula": change["old_formula"],
+                    "new_formula": change["new_formula"],
+                    "constants": constants,
+                    "old_val": change["old_formula"],
+                    "new_val": change["new_formula"],
+                    "reason": (
+                        f"The formula still uses the same cells but now also adds "
+                        f"the typed number {listed}. Check that it isn't a manual "
+                        "adjustment to force the result."
+                    ),
+                }
+            )
 
     return {
         "total_changes": len(changes),
@@ -277,6 +477,8 @@ def diff_snapshots(prev_pq: Path, curr_pq: Path) -> dict:
         "formula_to_blanks": formula_to_blanks,
         "missing_formula_cells": missing_formula_cells,
         "value_changes": value_changes,
+        "numbers_stored_as_text": numbers_stored_as_text,
+        "formula_constants_added": formula_constants_added,
     }
 
 
@@ -421,9 +623,10 @@ def _commit_file_locked(
         )
         stats["formula_cache_warnings"] = list(warnings_by_location.values())
 
+    baseline_commit = latest_baseline(file_commits)
     diff_report = None
-    if file_commits:
-        prev_pq = root / file_commits[-1]["snapshot"]
+    if baseline_commit:
+        prev_pq = root / baseline_commit["snapshot"]
         diff_report = diff_file_snapshots(prev_pq, curr_pq, target_key)
 
     rule_results = evaluate_rules(
@@ -432,8 +635,34 @@ def _commit_file_locked(
     rule_violations = rule_results["violations"]
     incomplete_findings = rule_results["incomplete_findings"]
     required_checks = list(rule_results.get("check_statuses", []))
+    # A number retyped as text drops out of SUM and other arithmetic without
+    # an error, so the workbook's totals silently change. It's a built-in
+    # check, reported like a rule so every interface treats it as a failure.
+    for change in (diff_report or {}).get("numbers_stored_as_text", []):
+        rule_violations.append(
+            {
+                "rule": "number_stored_as_text",
+                "location": change["location"],
+                "expected": f"a number (was {change['old_val']})",
+                "actual": f"text {change['new_val']!r}",
+                "description": (
+                    "This cell held a number and now holds text that looks like a "
+                    "number. Excel's SUM and most formulas skip text, so totals that "
+                    "depend on it change. Enter it as a number."
+                ),
+            }
+        )
+        required_checks.append({
+            "check": "number_stored_as_text",
+            "location": change["location"],
+            "status": "failed",
+            "required": True,
+            "reason": "A number was replaced by text.",
+        })
     if recalculation and recalculation["status"] == "failed":
-        required_rules = {"must_be_formula", "numeric_assertion", "cross_file_check"}
+        # Only checks that read calculated values depend on recalculation.
+        # must_be_formula inspects formula structure, so its failures stand.
+        required_rules = {"numeric_assertion", "cross_file_check"}
         retained_violations = []
         for violation in rule_violations:
             if violation.get("rule") in required_rules:
@@ -471,12 +700,25 @@ def _commit_file_locked(
             "required": True,
             "reason": recalculation["error"],
         })
-    if extension == ".xlsx" and not file_commits:
+    if extension == ".xlsx" and baseline_commit is None:
+        if file_commits:
+            reason = (
+                "Earlier snapshots exist, but every earlier audit failed, so none "
+                "can serve as a baseline; comparative checks cannot run. Approve a "
+                "known-good version with `attestory approve`."
+            )
+            check_reason = "No earlier audit is eligible to serve as a baseline."
+        else:
+            reason = (
+                "No prior snapshot exists for this workbook; comparative checks "
+                "cannot run."
+            )
+            check_reason = "No prior snapshot exists for this workbook."
         incomplete_findings.append(
             {
                 "rule": "missing_baseline",
                 "location": target_key,
-                "reason": "No prior snapshot exists for this workbook; comparative checks cannot run.",
+                "reason": reason,
             }
         )
         required_checks.append({
@@ -484,7 +726,7 @@ def _commit_file_locked(
             "location": target_key,
             "status": "skipped",
             "required": True,
-            "reason": "No prior snapshot exists for this workbook.",
+            "reason": check_reason,
         })
     for warning in stats.get("formula_cache_warnings", []):
         if warning["warning"] == "uncached":
@@ -549,7 +791,12 @@ def _commit_file_locked(
             "audit_artifact_sha256": recalculation["audit_artifact_sha256"],
             "error": recalculation["error"],
         }
-    baseline_commit = file_commits[-1] if file_commits else None
+    # Only a PASS advances the baseline. When no baseline exists yet, the first
+    # audit that did not fail becomes it (for example a first capture, which is
+    # INCOMPLETE only because it has nothing to compare against).
+    baseline_eligible = audit_status == "PASS" or (
+        baseline_commit is None and audit_status != "FAIL"
+    )
     rules_path = meta_dir / "rules.yaml"
     ruleset_digest = (
         _sha256_bytes(rules_path.read_bytes())
@@ -571,6 +818,9 @@ def _commit_file_locked(
             ("formula_to_blank", diff_report.get("formula_to_blanks", [])),
             ("missing_formula_cell", diff_report.get("missing_formula_cells", [])),
             ("value_change", diff_report.get("value_changes", [])),
+            ("structural_change", diff_report.get("structural_changes", [])),
+            ("range_not_extended", diff_report.get("ranges_not_extended", [])),
+            ("formula_constant_added", diff_report.get("formula_constants_added", [])),
         ):
             for finding in entries:
                 findings.append({"kind": kind, **finding})
@@ -583,6 +833,8 @@ def _commit_file_locked(
         "candidate_hash": file_hash,
         "baseline": {
             "status": "available" if baseline_commit else "missing",
+            "version": baseline_commit.get("version") if baseline_commit else None,
+            "audit_id": baseline_commit.get("audit_id") if baseline_commit else None,
             "sha256": baseline_commit.get("sha256") if baseline_commit else None,
             "snapshot_sha256": (
                 baseline_commit.get("snapshot_sha256") if baseline_commit else None
@@ -627,6 +879,11 @@ def _commit_file_locked(
         "rule_violations": rule_violations,
         "incomplete_findings": incomplete_findings,
         "audit_status": audit_status,
+        "baseline_eligible": baseline_eligible,
+        "baseline_version": baseline_commit.get("version") if baseline_commit else None,
+        "baseline_audit_id": (
+            baseline_commit.get("audit_id") if baseline_commit else None
+        ),
         "submitted_workbook_sha256": submitted_sha256,
         "recalculated_workbook_sha256": (
             recalculation["recalculated_sha256"] if recalculation else None
@@ -696,6 +953,16 @@ def _commit_file_locked(
         f"- **SHA-256:** `{file_hash[:16]}...` | **Note:** {record['message']}",
         f"- **Audit status:** {audit_status}",
     ]
+    if not baseline_eligible:
+        lines.append(
+            "- **Baseline:** not advanced; the next audit is compared against "
+            + (
+                f"v{baseline_commit['version']}"
+                if baseline_commit
+                else "an approved version (none yet)"
+            )
+            + "."
+        )
     for finding in incomplete_findings:
         lines.append(
             f"- **INCOMPLETE** ({finding['rule']}) at `{finding['location']}`: "
@@ -726,7 +993,7 @@ def _commit_file_locked(
     if diff_report:
         if extension == ".xlsx":
             lines.append(
-                f"- **Diff vs v{next_ver - 1}:** {diff_report['total_changes']} changes "
+                f"- **Diff vs v{baseline_commit['version']}:** {diff_report['total_changes']} changes "
                 f"({len(diff_report['hardcode_overrides'])} hardcoded formula overrides, "
                 f"{len(diff_report['formula_changes'])} formula edits, "
                 f"{len(diff_report['formula_to_blanks'])} formulas cleared, "
@@ -736,13 +1003,19 @@ def _commit_file_locked(
                 lines.append(
                     f"  - ⚠️ **HARDCODE OVERRIDE** at `{ov['location']}`: `{ov['old_formula']}` -> `{ov['new_hardcoded_val']}`"
                 )
+            for change in diff_report.get("structural_changes", []):
+                lines.append(f"  - **Layout:** {change['new_val']} at `{change['location']}`")
+            for finding in diff_report.get("ranges_not_extended", []):
+                lines.append(
+                    f"  - **Range not extended** at `{finding['location']}`: {finding['reason']}"
+                )
         elif extension == ".pptx":
             lines.append(
-                f"- **Diff vs v{next_ver - 1}:** {diff_report['total_changes']} presentation changes"
+                f"- **Diff vs v{baseline_commit['version']}:** {diff_report['total_changes']} presentation changes"
             )
         else:
             lines.append(
-                f"- **Diff vs v{next_ver - 1}:** {diff_report['total_changes']} "
+                f"- **Diff vs v{baseline_commit['version']}:** {diff_report['total_changes']} "
                 f"{'HTML' if extension == '.html' else 'CSV'} changes"
             )
     if rule_violations:
@@ -795,6 +1068,82 @@ def snapshot_before(root: Path, target_file: Path, message: str = "") -> dict:
             root, target_file, message=message or "Pre-edit baseline"
         )
         return {"captured": True, **result}
+
+
+def approve_baseline(
+    root: Path,
+    target_file: Path,
+    *,
+    version: int | None = None,
+    audit_id: str | None = None,
+    force: bool = False,
+    note: str = "",
+) -> dict:
+    """Mark one recorded audit as an approved baseline for later audits.
+
+    Defaults to the latest audit of the artifact. Approving a FAIL audit
+    requires ``force=True``. The approval is recorded in ``history.json`` and
+    ``changelog.md``; it does not change the signed audit manifest.
+    """
+    root = root.expanduser().resolve()
+    key = artifact_key(root, target_file)
+    with _workspace_lock(root / ATTESTORY_DIR):
+        manifest_path = root / ATTESTORY_DIR / "history.json"
+        if not manifest_path.exists():
+            raise FileNotFoundError(
+                "No .attestory/ history found. Run `attestory commit` first."
+            )
+        history = json.loads(manifest_path.read_text(encoding="utf-8"))
+        commits = commits_for_artifact(history, key)
+        if not commits:
+            raise FileNotFoundError(f"No audits recorded for {key}.")
+        if audit_id is not None:
+            matches = [c for c in commits if c.get("audit_id") == audit_id]
+        elif version is not None:
+            matches = [c for c in commits if c.get("version") == version]
+        else:
+            matches = [commits[-1]]
+        if not matches:
+            selector = f"audit {audit_id}" if audit_id else f"version {version}"
+            raise FileNotFoundError(f"No {selector} recorded for {key}.")
+        record = matches[-1]
+        status = record.get("audit_status")
+        if status == "FAIL" and not force:
+            raise ValueError(
+                f"{key} v{record['version']} failed its audit. Re-run with --force "
+                "only if a person has reviewed and accepted its findings."
+            )
+        approval = {
+            "approved_at": datetime.now(UTC).isoformat(),
+            "audit_status_at_approval": status,
+            "forced": status == "FAIL",
+            "note": note,
+        }
+        record["approved_baseline"] = approval
+        _atomic_write_text(manifest_path, json.dumps(history, indent=2))
+
+        changelog_path = root / ATTESTORY_DIR / "changelog.md"
+        line = (
+            f"## `{key}` — v{record['version']} approved as baseline "
+            f"({approval['approved_at']})\n"
+            f"- **Audit status at approval:** {status}"
+            + (" (forced)" if approval["forced"] else "")
+            + (f" | **Note:** {note}" if note else "")
+            + "\n\n"
+        )
+        try:
+            changelog = (
+                changelog_path.read_text(encoding="utf-8")
+                if changelog_path.exists()
+                else "# Attestory Changelog\n\n"
+            )
+            _atomic_write_text(changelog_path, changelog + line)
+        except OSError as error:
+            raise RuntimeError(
+                f"{key} v{record['version']} was approved, but its changelog "
+                f"could not be updated: {error}"
+            ) from error
+        return record
 
 
 def workspace_status(root: Path) -> list[dict]:

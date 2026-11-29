@@ -165,3 +165,27 @@ def test_sheet_scoped_names_resolve(tmp_path: Path):
     assert "several sheets" in reasons["Total"]
     assert "'Q4 Plan'!Total" not in reasons
     assert "onlyhere" not in reasons
+
+
+def test_external_defined_names_are_still_reported(tmp_path: Path):
+    # #92 reports names that point at another workbook; scoping names to
+    # sheets (#72) must keep doing so for both kinds of names.
+    from openpyxl.workbook.defined_name import DefinedName
+
+    from attestory.engine import commit_file, init_workspace
+
+    init_workspace(tmp_path)
+    workbook = tmp_path / "Model.xlsx"
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = "Revenue"
+    sheet["B2"] = 1
+    book.defined_names.add(DefinedName("Budget", attr_text="'[Budget.xlsx]Revenue'!$B$4"))
+    sheet.defined_names.add(DefinedName("Local", attr_text="'[Budget.xlsx]Revenue'!$B$5"))
+    book.save(workbook)
+
+    record = commit_file(tmp_path, workbook)["record"]
+    external = {
+        f["location"] for f in record["incomplete_findings"] if f["rule"] == "external_reference"
+    }
+    assert external == {"name:Budget", "name:Revenue!Local"}

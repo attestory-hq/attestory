@@ -1,11 +1,14 @@
+import datetime
 import hashlib
 import json
 import os
 import posixpath
+import re
 import shutil
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
+from collections import Counter
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -14,6 +17,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 from openpyxl.formula import Tokenizer
 from openpyxl.formula.tokenizer import TokenizerError
+from openpyxl.worksheet.formula import ArrayFormula, DataTableFormula
 
 EXCEL_ERRORS = {
     "#NULL!",
@@ -34,14 +38,76 @@ EXCEL_ERRORS = {
     "#BUSY!",
 }
 
+# An external reference names another workbook in brackets before a sheet or
+# defined name and a "!": [1]Sheet1!A1, '[Book.xlsx]Q4 Plan'!B4, [1]!Rate.
+# Sheet names cannot contain brackets, so structured references such as
+# Table1[Amount] or Table1[[#This Row],[Amount]] never match.
+_EXTERNAL_REFERENCE = re.compile(r"\[[^\[\]]+\][^!\[\]]*!")
+
+
+def formula_text(raw: object) -> str | None:
+    """Return the formula text of an openpyxl cell value, or None.
+
+    openpyxl returns ordinary formulas as strings, array (CSE) formulas as
+    ArrayFormula objects and what-if data tables as DataTableFormula objects.
+    """
+    if isinstance(raw, str):
+        return raw if raw.startswith("=") else None
+    if isinstance(raw, ArrayFormula):
+        text = raw.text or ""
+        return text if text.startswith("=") else f"={text}"
+    if isinstance(raw, DataTableFormula):
+        inputs = ",".join(value for value in (raw.r1, raw.r2) if value)
+        return f"=TABLE({inputs})"
+    return None
+
+
+def _formula_kind(raw: object) -> str:
+    if isinstance(raw, ArrayFormula):
+        return "array"
+    if isinstance(raw, DataTableFormula):
+        return "data_table"
+    return "normal"
+
+
+def has_external_reference(formula: str) -> bool:
+    """Return whether a formula refers to another workbook."""
+    try:
+        operands = [
+            token.value
+            for token in Tokenizer(formula).items
+            if token.type == "OPERAND" and token.subtype == "RANGE"
+        ]
+    except TokenizerError:
+        operands = [formula]
+    return any(_EXTERNAL_REFERENCE.search(operand) for operand in operands)
+
+
+def _worksheets(workbook) -> list[tuple[str, object]]:
+    """Return (name, worksheet) pairs, skipping chartsheets.
+
+    Read-only worksheets trust the <dimension> tag written by the producing
+    application, which can be wrong (for example "A1" on a populated sheet).
+    Resetting it makes openpyxl read every stored row and column.
+    """
+    sheets = []
+    for sheet_name in workbook.sheetnames:
+        worksheet = workbook[sheet_name]
+        if not hasattr(worksheet, "iter_rows"):
+            continue
+        if hasattr(worksheet, "reset_dimensions"):
+            worksheet.reset_dimensions()
+        sheets.append((sheet_name, worksheet))
+    return sheets
+
 
 def _formula_cache_values(xlsx_path: Path) -> dict[str, tuple[str, object]]:
     wb_formulas = openpyxl.load_workbook(xlsx_path, data_only=False, read_only=True)
     wb_values = openpyxl.load_workbook(xlsx_path, data_only=True, read_only=True)
+    value_sheets = dict(_worksheets(wb_values))
     formulas = {}
-    for sheet_name in wb_formulas.sheetnames:
-        ws_formulas = wb_formulas[sheet_name]
-        ws_values = wb_values[sheet_name]
+    for sheet_name, ws_formulas in _worksheets(wb_formulas):
+        ws_values = value_sheets[sheet_name]
         for row_idx, (formula_row, value_row) in enumerate(
             zip(
                 ws_formulas.iter_rows(values_only=True),
@@ -52,9 +118,10 @@ def _formula_cache_values(xlsx_path: Path) -> dict[str, tuple[str, object]]:
             for col_idx, (formula, value) in enumerate(
                 zip(formula_row, value_row), start=1
             ):
-                if isinstance(formula, str) and formula.startswith("="):
+                text = formula_text(formula)
+                if text is not None:
                     cell = openpyxl.utils.get_column_letter(col_idx) + str(row_idx)
-                    formulas[f"{sheet_name}!{cell}"] = (formula, value)
+                    formulas[f"{sheet_name}!{cell}"] = (text, value)
     wb_formulas.close()
     wb_values.close()
     return formulas
@@ -266,6 +333,21 @@ def normalize_formula(formula: str | None) -> str | None:
     return "".join(normalized)
 
 
+def value_type(value: object) -> str:
+    """Excel-level type of a cell value as openpyxl returns it."""
+    if value is None:
+        return "empty"
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, (int, float)):
+        return "number"
+    if isinstance(value, (datetime.datetime, datetime.date, datetime.time, datetime.timedelta)):
+        return "date"
+    if isinstance(value, str) and value in EXCEL_ERRORS:
+        return "error"
+    return "text"
+
+
 def _describe_defined_name(defined_name) -> dict:
     """Resolve a defined name to one cell, several cells, or unsupported."""
     try:
@@ -285,6 +367,21 @@ def _describe_defined_name(defined_name) -> dict:
     return {"status": "unsupported"}
 
 
+def _describe_name(label: str, defined_name, external_references: list[dict]) -> dict:
+    """Describe a defined name, recording it when it points to another workbook."""
+    attr_text = getattr(defined_name, "attr_text", "") or ""
+    if _EXTERNAL_REFERENCE.search(attr_text):
+        external_references.append(
+            {
+                "location": f"name:{label}",
+                "formula": attr_text,
+                "reason": "Defined name refers to an external workbook.",
+            }
+        )
+        return {"status": "unsupported"}
+    return _describe_defined_name(defined_name)
+
+
 def extract_xlsx_to_parquet(xlsx_path: Path, parquet_out: Path) -> dict:
     """Parse an .xlsx workbook in read-only mode and write a Zstandard-compressed Parquet fingerprint."""
     wb_formulas = openpyxl.load_workbook(xlsx_path, data_only=False, read_only=True)
@@ -294,33 +391,30 @@ def extract_xlsx_to_parquet(xlsx_path: Path, parquet_out: Path) -> dict:
     errors = []
     formula_cache_warnings = []
     unresolved_external_references = []
-    sheet_names = list(wb_formulas.sheetnames)
+    worksheets = _worksheets(wb_formulas)
+    value_sheets = dict(_worksheets(wb_values))
+    sheet_names = [sheet_name for sheet_name, _ in worksheets]
     stored_cells = _stored_cell_ids(xlsx_path)
-    external_link_parts = []
-    with ZipFile(xlsx_path) as workbook:
-        external_link_parts = [
-            name
-            for name in workbook.namelist()
-            if name.startswith("xl/externalLinks/")
-        ]
 
     # Workbook-scoped names are keyed by name; names scoped to one worksheet
     # are keyed "Sheet!Name", the way Excel qualifies them.
     named_ranges: dict[str, dict] = {}
     for name, defined_name in wb_formulas.defined_names.items():
-        named_ranges[name] = _describe_defined_name(defined_name)
+        named_ranges[name] = _describe_name(
+            name, defined_name, unresolved_external_references
+        )
     for sheet_name in sheet_names:
         sheet_names_scope = getattr(wb_formulas[sheet_name], "defined_names", {}) or {}
         for name, defined_name in sheet_names_scope.items():
-            named_ranges[f"{sheet_name}!{name}"] = _describe_defined_name(
-                defined_name
+            qualified = f"{sheet_name}!{name}"
+            named_ranges[qualified] = _describe_name(
+                qualified, defined_name, unresolved_external_references
             )
 
     named_ranges_json = json.dumps(named_ranges, sort_keys=True)
 
-    for sheet_name in sheet_names:
-        ws_f = wb_formulas[sheet_name]
-        ws_v = wb_values[sheet_name]
+    for sheet_name, ws_f in worksheets:
+        ws_v = value_sheets[sheet_name]
 
         for r_idx, (row_f, row_v) in enumerate(
             zip(ws_f.iter_rows(values_only=True), ws_v.iter_rows(values_only=True)),
@@ -336,21 +430,23 @@ def extract_xlsx_to_parquet(xlsx_path: Path, parquet_out: Path) -> dict:
                 ):
                     continue
 
-                is_formula = isinstance(raw_f, str) and raw_f.startswith("=")
-                formula_str = raw_f if is_formula else ""
-                norm_formula = normalize_formula(raw_f) or ""
+                text = formula_text(raw_f)
+                is_formula = text is not None
+                formula_str = text or ""
+                norm_formula = normalize_formula(text) or ""
+                kind = _formula_kind(raw_f)
+                if norm_formula and kind != "normal":
+                    # Keep array and data-table formulas distinct from an
+                    # ordinary formula with the same text.
+                    norm_formula = f"{{{norm_formula}}}"
                 val_str = "" if raw_v is None else str(raw_v)
 
-                if is_formula and ("[" in formula_str or external_link_parts):
+                if is_formula and has_external_reference(formula_str):
                     unresolved_external_references.append(
                         {
                             "location": f"{sheet_name}!{cell_id}",
                             "formula": formula_str,
-                            "reason": (
-                                "Formula contains an external workbook reference."
-                                if "[" in formula_str
-                                else "Workbook contains external link parts."
-                            ),
+                            "reason": "Formula contains an external workbook reference.",
                         }
                     )
 
@@ -380,6 +476,7 @@ def extract_xlsx_to_parquet(xlsx_path: Path, parquet_out: Path) -> dict:
                         "formula": formula_str,
                         "norm_formula": norm_formula,
                         "val_str": val_str,
+                        "val_type": value_type(raw_v),
                         "named_ranges": named_ranges_json,
                     }
                 )
@@ -393,6 +490,7 @@ def extract_xlsx_to_parquet(xlsx_path: Path, parquet_out: Path) -> dict:
                 "formula": "",
                 "norm_formula": "",
                 "val_str": "",
+                "val_type": "empty",
                 "named_ranges": named_ranges_json,
             }
         )
@@ -408,6 +506,7 @@ def extract_xlsx_to_parquet(xlsx_path: Path, parquet_out: Path) -> dict:
             ("formula", pa.string()),
             ("norm_formula", pa.string()),
             ("val_str", pa.string()),
+            ("val_type", pa.string()),
             ("named_ranges", pa.string()),
         ]
     )
@@ -422,3 +521,74 @@ def extract_xlsx_to_parquet(xlsx_path: Path, parquet_out: Path) -> dict:
         "external_references": len(unresolved_external_references),
         "unresolved_external_references": unresolved_external_references,
     }
+
+
+_ARITHMETIC_OPERATORS = {"+", "-", "*", "/"}
+
+
+def _formula_terms(formula: str | None) -> tuple[Counter, Counter] | None:
+    """References and arithmetic constants of a formula, as multisets.
+
+    A constant is a number that is a direct operand of + - * / (with its sign),
+    as in ``SUM(B2:B10)+5000`` or ``B4*1.1``. Numbers that are function
+    arguments or comparisons, as in ``ROUND(B4,2)`` or ``IF(A1>5,...)``, are not.
+    """
+    if not formula:
+        return None
+    body = formula.removeprefix("=")
+    if body.startswith("{") and body.endswith("}"):
+        body = body[1:-1]
+    try:
+        tokens = [t for t in Tokenizer("=" + body).items if t.type != "WHITE-SPACE"]
+    except TokenizerError:
+        return None
+
+    def is_arithmetic(token) -> bool:
+        return (
+            token is not None
+            and token.type == "OPERATOR-INFIX"
+            and token.value in _ARITHMETIC_OPERATORS
+        )
+
+    references: Counter = Counter()
+    constants: Counter = Counter()
+    for index, token in enumerate(tokens):
+        if token.type != "OPERAND":
+            continue
+        if token.subtype == "RANGE":
+            references[token.value.upper()] += 1
+            continue
+        if token.subtype != "NUMBER":
+            continue
+        start = index
+        sign = ""
+        if index and tokens[index - 1].type == "OPERATOR-PREFIX":
+            start = index - 1
+            sign = "-" if tokens[index - 1].value == "-" else ""
+        end = index
+        if index + 1 < len(tokens) and tokens[index + 1].type == "OPERATOR-POSTFIX":
+            end = index + 1
+        before = tokens[start - 1] if start else None
+        after = tokens[end + 1] if end + 1 < len(tokens) else None
+        if is_arithmetic(before) or is_arithmetic(after):
+            suffix = tokens[end].value if end != index else ""
+            constants[f"{sign}{token.value}{suffix}"] += 1
+    return references, constants
+
+
+def added_constants(old_formula: str | None, new_formula: str | None) -> list[str]:
+    """Constants added to a formula that still uses all of its references.
+
+    ``=SUM(B2:B10)`` -> ``=SUM(B2:B10)+5000`` returns ``["5000"]``: the
+    calculation is unchanged except for a typed number, a common way to force
+    a total. A rewrite that drops a reference returns nothing.
+    """
+    old_terms = _formula_terms(old_formula)
+    new_terms = _formula_terms(new_formula)
+    if old_terms is None or new_terms is None:
+        return []
+    old_references, old_constants = old_terms
+    new_references, new_constants = new_terms
+    if not old_references or old_references - new_references:
+        return []
+    return list((new_constants - old_constants).elements())

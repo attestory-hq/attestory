@@ -1,4 +1,5 @@
 import json
+import math
 import re
 from pathlib import Path
 
@@ -70,14 +71,43 @@ def _cell_value(snapshot: Path, location: str) -> tuple[bool, str, bool]:
     return (row is not None, row[0] if row else "", bool(row[1]) if row else False)
 
 
+def _cell_type(snapshot: Path, location: str) -> str | None:
+    """The stored value type, or None for snapshots written before types were recorded."""
+    normalized = normalize_cell_location(location)
+    if normalized is None:
+        return None
+    sheet_name, cell_id = normalized.rsplit("!", 1)
+    con = duckdb.connect(":memory:")
+    try:
+        # Matched like _cell_value: Excel sheet names are case-insensitive.
+        row = con.execute(
+            "SELECT val_type FROM read_parquet(?) "
+            "WHERE lower(sheet_name) = lower(?) AND cell_id = ?",
+            [snapshot.as_posix(), sheet_name, cell_id],
+        ).fetchone()
+    except duckdb.BinderException:
+        return None
+    finally:
+        con.close()
+    return row[0] if row else None
+
+
 def _numeric_cell(snapshot: Path, location: str) -> tuple[bool, float | None]:
+    """A cell's number, or None when it doesn't hold one.
+
+    Text such as "412000", "NaN" or "inf" is not a number: Excel's arithmetic
+    skips it, so it must not satisfy a numeric assertion.
+    """
     exists, value, _ = _cell_value(snapshot, location)
     if not exists or value == "":
         return exists, None
+    if _cell_type(snapshot, location) not in (None, "number"):
+        return exists, None
     try:
-        return exists, float(value)
+        number = float(value)
     except (TypeError, ValueError):
         return exists, None
+    return exists, number if math.isfinite(number) else None
 
 
 def _named_ranges(snapshot: Path) -> tuple[dict | None, str | None]:
@@ -522,7 +552,13 @@ def evaluate_rules(
                         "rule": "numeric_assertion",
                         "location": location,
                         "expected": expected,
-                        "actual": value if exists else "missing cell",
+                        "actual": (
+                            value
+                            if value is not None
+                            else f"not a number: {_cell_value(curr_pq, resolved)[1]!r}"
+                            if exists
+                            else "missing cell"
+                        ),
                         "description": assertion.get("description", ""),
                     }
                 )
