@@ -1,4 +1,4 @@
-"""Attestory — Local version control and deterministic math auditing for analytics."""
+"""Attestory — Local audit history and deterministic formula checks for analytics."""
 
 from attestory.api import (
     AuditResult,

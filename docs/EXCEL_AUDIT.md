@@ -13,8 +13,8 @@ formula errors against a saved baseline.
 | Formula changed | Included as a formula-edit finding |
 | Formula cleared or removed | `FAIL` |
 | Numeric assertion | `PASS` when executed and satisfied; `FAIL` on mismatch; `INCOMPLETE` when the value or cache is unavailable |
-| Named range | Supported for a single worksheet cell |
-| Formula cache | Missing/stale cached values are reported |
+| Named range | Supported for a workbook-scoped name that refers to a single cell |
+| Formula cache | Missing cached values are reported. With `--recalculate`, values that differ after LibreOffice's pass are reported as stale |
 | LibreOffice recalculation | Runs against a temporary copy; failures make required inputs `INCOMPLETE` |
 | External reference | Listed when detectable; it does not prove the external workbook is valid |
 | Excel formula error | Reported, for example `#REF!`, `#DIV/0!`, `#SPILL!`, or `#CALC!` |
