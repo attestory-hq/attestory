@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 
 from openpyxl.formula import Tokenizer
 from openpyxl.formula.tokenizer import TokenizerError
@@ -97,3 +98,74 @@ def has_external_reference(formula: str) -> bool:
     except TokenizerError:
         operands = [formula]
     return any(EXTERNAL_REFERENCE.search(operand) for operand in operands)
+
+
+_ARITHMETIC_OPERATORS = {"+", "-", "*", "/"}
+
+
+def _formula_terms(formula: str | None) -> tuple[Counter, Counter] | None:
+    """References and arithmetic constants of a formula, as multisets.
+
+    A constant is a number that is a direct operand of + - * / (with its sign),
+    as in ``SUM(B2:B10)+5000`` or ``B4*1.1``. Numbers that are function
+    arguments or comparisons, as in ``ROUND(B4,2)`` or ``IF(A1>5,...)``, are not.
+    """
+    if not formula:
+        return None
+    body = formula.removeprefix("=")
+    if body.startswith("{") and body.endswith("}"):
+        body = body[1:-1]
+    try:
+        tokens = [t for t in Tokenizer("=" + body).items if t.type != "WHITE-SPACE"]
+    except TokenizerError:
+        return None
+
+    def is_arithmetic(token) -> bool:
+        return (
+            token is not None
+            and token.type == "OPERATOR-INFIX"
+            and token.value in _ARITHMETIC_OPERATORS
+        )
+
+    references: Counter = Counter()
+    constants: Counter = Counter()
+    for index, token in enumerate(tokens):
+        if token.type != "OPERAND":
+            continue
+        if token.subtype == "RANGE":
+            references[token.value.upper()] += 1
+            continue
+        if token.subtype != "NUMBER":
+            continue
+        start = index
+        sign = ""
+        if index and tokens[index - 1].type == "OPERATOR-PREFIX":
+            start = index - 1
+            sign = "-" if tokens[index - 1].value == "-" else ""
+        end = index
+        if index + 1 < len(tokens) and tokens[index + 1].type == "OPERATOR-POSTFIX":
+            end = index + 1
+        before = tokens[start - 1] if start else None
+        after = tokens[end + 1] if end + 1 < len(tokens) else None
+        if is_arithmetic(before) or is_arithmetic(after):
+            suffix = tokens[end].value if end != index else ""
+            constants[f"{sign}{token.value}{suffix}"] += 1
+    return references, constants
+
+
+def added_constants(old_formula: str | None, new_formula: str | None) -> list[str]:
+    """Constants added to a formula that still uses all of its references.
+
+    ``=SUM(B2:B10)`` -> ``=SUM(B2:B10)+5000`` returns ``["5000"]``: the
+    calculation is unchanged except for a typed number, a common way to force
+    a total. A rewrite that drops a reference returns nothing.
+    """
+    old_terms = _formula_terms(old_formula)
+    new_terms = _formula_terms(new_formula)
+    if old_terms is None or new_terms is None:
+        return []
+    old_references, old_constants = old_terms
+    new_references, new_constants = new_terms
+    if not old_references or old_references - new_references:
+        return []
+    return list((new_constants - old_constants).elements())
