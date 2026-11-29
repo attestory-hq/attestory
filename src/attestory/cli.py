@@ -780,6 +780,10 @@ def diff(
             console.print(
                 f"  [red]FORMULA CELL REMOVED[/red] {item['location']}: {item['formula']}"
             )
+        for item in res.get("numbers_stored_as_text", []):
+            console.print(
+                f"  [red]NUMBER AS TEXT[/red] {item['location']}: {item['old_val']} -> {item['new_val']!r}"
+            )
         for item in res.get("structural_changes", []):
             console.print(f"  [blue]LAYOUT[/blue]   {item['location']}: {item['new_val']}")
         for item in res.get("ranges_not_extended", []):
@@ -959,6 +963,7 @@ def generate_report(
             ("Formula edit", diff["formula_changes"]),
             ("Formula cleared", diff.get("formula_to_blanks", [])),
             ("Formula cell removed", diff.get("missing_formula_cells", [])),
+            ("Number stored as text", diff.get("numbers_stored_as_text", [])),
             ("Value update", diff["value_changes"]),
             ("Rows/columns moved", diff.get("structural_changes", [])),
             ("Range not extended", diff.get("ranges_not_extended", [])),
