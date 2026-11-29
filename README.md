@@ -33,6 +33,12 @@ Submitted workbooks are never uploaded or modified by an audit.
 | **FAIL** | A required formula, numeric, cross-file, or cell check failed. |
 | **INCOMPLETE** | Required evidence was unavailable, such as a missing baseline, formula cache, or external input. |
 
+Each audit is compared with the latest **baseline**, not simply the previous
+audit. Only a `PASS` advances the baseline; the first audit that doesn't fail
+becomes the initial baseline. Committing a failed workbook again therefore still
+fails. When a person accepts a reviewed change, they can make it the baseline
+with `attestory approve <file.xlsx>` (`--force` is required for a `FAIL`).
+
 A formula cache can be unavailable when openpyxl or LibreOffice has not supplied
 a calculated value. Use `attestory commit <file.xlsx> --recalculate` when
 LibreOffice is installed. Required incomplete checks block PASS.

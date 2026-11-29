@@ -182,3 +182,18 @@ def test_registration_upgrades_old_matchers_and_keeps_mixed_entries(tmp_path: Pa
         "PreToolUse": False,
         "PostToolUse": False,
     }
+
+
+def test_bash_scan_skips_dependency_and_metadata_folders(tmp_path: Path):
+    from attestory.cli import _supported_files_modified_since
+
+    for folder in ("node_modules/pkg", ".venv/lib", ".git", "reports"):
+        (tmp_path / folder).mkdir(parents=True)
+        (tmp_path / folder / "Model.xlsx").write_bytes(b"x")
+    (tmp_path / "Top.xlsx").write_bytes(b"x")
+
+    found = _supported_files_modified_since(tmp_path, since=0)
+    assert [p.relative_to(tmp_path).as_posix() for p in found] == [
+        "Top.xlsx",
+        "reports/Model.xlsx",
+    ]
