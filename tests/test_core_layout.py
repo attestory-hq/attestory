@@ -181,6 +181,7 @@ def test_constant_added_to_a_formula_is_flagged_for_review():
     assert finding.location == "Revenue!B4"
     assert finding.severity == "review"
     assert "5000" in finding.explanation
+    assert finding.constants == ["5000"]
     assert not _by_kind(report, "formula_changed")
     assert "1 formula change to look over" in report.headline
 
