@@ -711,7 +711,7 @@ def test_claude_hooks_capture_excel_before_first_and_repeated_edits(
     history_path = tmp_path / ".attestory" / "history.json"
     history = json.loads(history_path.read_text(encoding="utf-8"))
     assert len(history["commits"]) == 2
-    assert json.loads(before_repeated_edit.stdout)["captured"] is False
+    assert before_repeated_edit.stdout == ""
 
     wb = openpyxl.load_workbook(workbook)
     wb.active["B3"] = 170000
@@ -766,7 +766,8 @@ def test_new_excel_file_without_pre_edit_contents_remains_incomplete(
 
     before_write = runner.invoke(app, ["hook-pre-tool-use"], input=event)
     assert before_write.exit_code == 0
-    assert json.loads(before_write.stdout)["status"] == "INCOMPLETE"
+    context = json.loads(before_write.stdout)["hookSpecificOutput"]
+    assert "no pre-edit baseline" in context["additionalContext"]
     assert not (tmp_path / ".attestory").exists()
 
     wb = openpyxl.Workbook()
@@ -774,8 +775,10 @@ def test_new_excel_file_without_pre_edit_contents_remains_incomplete(
     wb.save(workbook)
     after_write = runner.invoke(app, ["hook-post-tool-use"], input=event)
 
-    assert after_write.exit_code == 1
-    assert json.loads(after_write.stdout)["status"] == "INCOMPLETE"
+    assert after_write.exit_code == 0
+    payload = json.loads(after_write.stdout)
+    assert "decision" not in payload
+    assert "New.xlsx: INCOMPLETE" in payload["hookSpecificOutput"]["additionalContext"]
     history = json.loads(
         (tmp_path / ".attestory" / "history.json").read_text(encoding="utf-8")
     )
