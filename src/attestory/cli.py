@@ -3,6 +3,8 @@ import ipaddress
 import json
 import os
 import sys
+import tempfile
+import time
 from enum import Enum
 from html import escape
 from importlib.resources import files
@@ -24,6 +26,7 @@ from attestory.engine import (
     diff_file_snapshots,
     init_workspace,
     is_baseline_eligible,
+    sha256_file,
     snapshot_before,
     workspace_status,
 )
@@ -352,84 +355,227 @@ def status(
     Console(width=140).print(table)
 
 
-@app.command("hook-post-tool-use")
-def hook_post_tool_use():
-    """Audit supported files reported by a Claude Code PostToolUse event."""
+HOOK_EXTENSIONS = {".xlsx", ".pptx", ".html", ".csv"}
+HOOK_SKIPPED_DIRECTORIES = {
+    ".attestory",
+    ".git",
+    ".venv",
+    "venv",
+    "node_modules",
+    "__pycache__",
+}
+
+
+def _read_hook_event() -> tuple[dict, Path]:
     event = json.load(sys.stdin)
     if not isinstance(event, dict):
         raise typer.BadParameter("Hook input must be a JSON object.")
     tool_input = event.get("tool_input", {})
     if not isinstance(tool_input, dict):
         raise typer.BadParameter("Hook input 'tool_input' must be an object.")
-    file_path = tool_input.get("file_path")
-    if not isinstance(file_path, str) or not file_path:
-        return
-    target = Path(file_path)
-    if target.suffix.lower() not in {".xlsx", ".pptx", ".csv"}:
-        return
-
     root_value = event.get("cwd", str(Path.cwd()))
     if not isinstance(root_value, str) or not root_value:
         raise typer.BadParameter("Hook input 'cwd' must be a non-empty path.")
-    root = Path(root_value).expanduser().resolve()
-    if not target.is_absolute():
-        target = root / target
+    return event, Path(root_value).expanduser().resolve()
 
-    result = verify(target, message="Claude Code PostToolUse hook", root=root)
-    print_machine_output(result.to_dict())
-    if not result.passed:
-        raise typer.Exit(1)
+
+def _edited_file(event: dict, root: Path) -> Path | None:
+    """The supported file named by a Write/Edit/MultiEdit event, if any."""
+    file_path = event.get("tool_input", {}).get("file_path")
+    if not isinstance(file_path, str) or not file_path:
+        return None
+    target = Path(file_path).expanduser()
+    if target.suffix.lower() not in HOOK_EXTENSIONS:
+        return None
+    return target if target.is_absolute() else root / target
+
+
+def _latest_commits(root: Path) -> dict[str, dict]:
+    history_path = root / ATTESTORY_DIR / "history.json"
+    if not history_path.is_file():
+        return {}
+    latest = {}
+    for commit in json.loads(history_path.read_text(encoding="utf-8")).get(
+        "commits", []
+    ):
+        if commit.get("artifact_key"):
+            latest[commit["artifact_key"]] = commit
+    return latest
+
+
+def _changed_tracked_files(root: Path) -> list[Path]:
+    """Tracked files whose bytes differ from their latest recorded audit."""
+    changed = []
+    for key, commit in sorted(_latest_commits(root).items()):
+        path = root / key
+        if path.is_file() and sha256_file(path) != commit.get("sha256"):
+            changed.append(path)
+    return changed
+
+
+def _supported_files_modified_since(root: Path, since: float) -> list[Path]:
+    """Supported files modified at or after ``since``.
+
+    This runs after every Bash command, so skipped directories are pruned
+    before descending rather than filtered afterwards.
+    """
+    found = []
+    for directory, subdirectories, filenames in os.walk(root):
+        subdirectories[:] = [
+            name for name in subdirectories if name not in HOOK_SKIPPED_DIRECTORIES
+        ]
+        for filename in filenames:
+            path = Path(directory) / filename
+            if (
+                path.suffix.lower() in HOOK_EXTENSIONS
+                and not filename.startswith("~$")
+                and path.is_file()
+                and path.stat().st_mtime >= since
+            ):
+                found.append(path)
+    return sorted(found)
+
+
+def _bash_marker(root: Path, event: dict) -> Path:
+    """Where the pre-Bash hook records when the command started.
+
+    Stored outside the workspace so a hook never creates files in it.
+    """
+    identity = "\0".join(
+        (str(root), str(event.get("session_id", "")), str(event.get("tool_use_id", "")))
+    )
+    digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()
+    return Path(tempfile.gettempdir()) / "attestory-hooks" / f"{digest}.json"
+
+
+def _print_hook_output(
+    event_name: str, context: str, *, block_reason: str = ""
+) -> None:
+    output: dict = {
+        "hookSpecificOutput": {
+            "hookEventName": event_name,
+            "additionalContext": context,
+        }
+    }
+    if block_reason:
+        output = {"decision": "block", "reason": block_reason, **output}
+    typer.echo(json.dumps(output))
+
+
+def _describe_audit(label: str, result: AuditResult) -> str:
+    details = []
+    for item in result.hardcoded_regressions:
+        details.append(
+            f"{item['cell']}: formula {item['old_formula']} was replaced by the "
+            f"value {item['new_hardcoded_value']}"
+        )
+    for item in result.formula_to_blanks:
+        details.append(f"{item['location']}: formula {item['formula']} was cleared")
+    for item in result.missing_formula_cells:
+        details.append(f"{item['location']}: formula {item['formula']} was removed")
+    for item in result.formula_errors:
+        details.append(f"{item['cell']}: {item['error_type']}")
+    for item in result.rule_violations:
+        details.append(
+            f"{item['location']}: rule {item['rule_id']} failed "
+            f"(expected {item['expected']}, actual {item['actual']})"
+        )
+    if result.status == "INCOMPLETE":
+        for item in result.incomplete_findings or []:
+            details.append(f"{item['location']}: {item['reason']}")
+    shown = details[:10]
+    if len(details) > len(shown):
+        shown.append(f"{len(details) - len(shown)} more findings")
+    summary = f"Attestory audit of {label}: {result.status}."
+    return summary + ("\n- " + "\n- ".join(shown) if shown else "")
+
+
+@app.command("hook-post-tool-use")
+def hook_post_tool_use():
+    """Audit supported files changed by a Claude Code tool call.
+
+    Write/Edit/MultiEdit events audit the edited file. Bash events audit
+    tracked files whose contents changed and supported files created or
+    modified while the command ran. Results are returned to Claude: a FAIL
+    is reported with decision "block", other outcomes as additional context.
+    """
+    event, root = _read_hook_event()
+    if event.get("tool_name") == "Bash":
+        targets = _changed_tracked_files(root)
+        marker = _bash_marker(root, event)
+        if marker.is_file():
+            try:
+                started = json.loads(marker.read_text(encoding="utf-8"))["started"]
+            except (OSError, ValueError, KeyError, TypeError):
+                started = None
+            marker.unlink(missing_ok=True)
+            if started is not None:
+                latest = _latest_commits(root)
+                for path in _supported_files_modified_since(root, started):
+                    if path in targets:
+                        continue
+                    key = path.relative_to(root).as_posix()
+                    if key in latest and sha256_file(path) == latest[key].get("sha256"):
+                        continue  # unchanged since its last audit
+                    targets.append(path)
+    else:
+        edited = _edited_file(event, root)
+        targets = [edited] if edited is not None and edited.is_file() else []
+    if not targets:
+        return
+
+    summaries = []
+    failed = False
+    for target in targets:
+        label = (
+            target.relative_to(root).as_posix()
+            if target.is_relative_to(root)
+            else str(target)
+        )
+        try:
+            result = verify(target, message="Claude Code PostToolUse hook", root=root)
+        except (OSError, ValueError, RuntimeError) as error:
+            summaries.append(f"Attestory could not audit {label}: {error}")
+            continue
+        failed = failed or result.status == "FAIL"
+        summaries.append(_describe_audit(label, result))
+    context = "\n".join(summaries)
+    _print_hook_output("PostToolUse", context, block_reason=context if failed else "")
 
 
 @app.command("hook-pre-tool-use")
 def hook_pre_tool_use():
-    """Capture a supported file before a Claude Code edit tool changes it."""
-    event = json.load(sys.stdin)
-    if not isinstance(event, dict):
-        raise typer.BadParameter("Hook input must be a JSON object.")
-    tool_input = event.get("tool_input", {})
-    if not isinstance(tool_input, dict):
-        raise typer.BadParameter("Hook input 'tool_input' must be an object.")
-    file_path = tool_input.get("file_path")
-    if not isinstance(file_path, str) or not file_path:
-        return
-    target = Path(file_path)
-    if target.suffix.lower() not in {".xlsx", ".pptx", ".csv"}:
-        return
+    """Capture supported files before a Claude Code tool call changes them.
 
-    root_value = event.get("cwd", str(Path.cwd()))
-    if not isinstance(root_value, str) or not root_value:
-        raise typer.BadParameter("Hook input 'cwd' must be a non-empty path.")
-    root = Path(root_value).expanduser().resolve()
-    if not target.is_absolute():
-        target = root / target
-    if not target.is_file():
-        print_machine_output(
-            {
-                "status": "INCOMPLETE",
-                "captured": False,
-                "reason": (
-                    "The file does not exist before this edit; no pre-edit baseline "
-                    "can be captured."
-                ),
-            }
-        )
-        return
+    Write/Edit/MultiEdit events capture the named file. Bash events capture
+    tracked files whose contents changed since their last audit, and record
+    when the command started so new files can be audited afterwards.
+    """
+    event, root = _read_hook_event()
+    if event.get("tool_name") == "Bash":
+        marker = _bash_marker(root, event)
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(json.dumps({"started": time.time() - 1}), encoding="utf-8")
+        targets = _changed_tracked_files(root)
+    else:
+        edited = _edited_file(event, root)
+        if edited is None:
+            return
+        if not edited.is_file():
+            _print_hook_output(
+                "PreToolUse",
+                f"{edited.name} does not exist before this edit, so Attestory has "
+                "no pre-edit baseline for it; its first audit will be INCOMPLETE.",
+            )
+            return
+        targets = [edited]
 
-    try:
-        result = snapshot_before(
-            root, target, message="Claude Code PreToolUse baseline"
-        )
-    except (OSError, ValueError, RuntimeError) as error:
-        console.print(f"[red]Could not capture pre-edit baseline: {error}[/red]")
-        raise typer.Exit(2) from error
-    print_machine_output(
-        {
-            "status": result["record"].get("audit_status", "INCOMPLETE"),
-            "captured": result["captured"],
-            "sha256": result["record"]["sha256"],
-        }
-    )
+    for target in targets:
+        try:
+            snapshot_before(root, target, message="Claude Code PreToolUse baseline")
+        except (OSError, ValueError, RuntimeError) as error:
+            typer.echo(f"Could not capture pre-edit baseline: {error}", err=True)
+            raise typer.Exit(2) from error
 
 
 @app.command("snapshot-before")
