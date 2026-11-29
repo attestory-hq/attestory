@@ -63,9 +63,23 @@ attestory install-skill
 attestory install-skill --target claude-code --hook
 ```
 
-The Claude Code pre/post hooks preserve existing settings and only run for
-supported Claude tool events. A pre-edit capture is not a substitute for a
-candidate snapshot and cannot create a missing baseline for a new file.
+The Claude Code pre/post hooks preserve existing settings and run for `Write`,
+`Edit`, `MultiEdit` and `Bash` tool calls on `.xlsx`, `.pptx`, `.html` and
+`.csv` files:
+
+- `Write`/`Edit`/`MultiEdit` capture the named file before the edit and audit
+  it afterwards.
+- `Bash` captures tracked files whose contents changed since their last audit
+  before the command runs, then audits tracked files that changed and
+  supported files created or modified while it ran (skipping `.git`,
+  `.attestory`, virtual environments and `node_modules`).
+
+Results are returned to Claude: a `FAIL` with `"decision": "block"` and the
+findings as the reason; `PASS` and `INCOMPLETE` as additional context. If a
+pre-edit capture fails, the edit is blocked and the reason is written to
+stderr. Re-running `install-skill --hook` upgrades hook entries written by
+earlier versions. A pre-edit capture cannot create a missing baseline for a
+new file.
 
 ### Claude Cowork plugin
 
