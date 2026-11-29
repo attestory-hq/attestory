@@ -1,5 +1,7 @@
 import hashlib
+import ipaddress
 import json
+import os
 import sys
 import tempfile
 import time
@@ -16,11 +18,14 @@ from rich.table import Table
 from attestory.api import AuditResult, verify
 from attestory.engine import (
     ATTESTORY_DIR,
+    approve_baseline,
     artifact_key,
+    audited_baseline,
     commit_file,
     commits_for_artifact,
     diff_file_snapshots,
     init_workspace,
+    is_baseline_eligible,
     sha256_file,
     snapshot_before,
     workspace_status,
@@ -252,12 +257,11 @@ def status(
             else []
         )
         latest_by_file = {}
-        previous_by_file = {}
+        commits_by_file: dict[str, list[dict]] = {}
         for commit in commits:
             identity = commit.get("artifact_key") or f"legacy:{commit['file']}"
-            if identity in latest_by_file:
-                previous_by_file[identity] = latest_by_file[identity]
             latest_by_file[identity] = commit
+            commits_by_file.setdefault(identity, []).append(commit)
         formula_errors = []
         violations = []
         incomplete_findings = []
@@ -279,7 +283,7 @@ def status(
                         "actual": "basename-only legacy history",
                     }
                 )
-            previous = previous_by_file.get(identity)
+            previous = audited_baseline(commits_by_file[identity], commit)
             if previous:
                 diff = diff_file_snapshots(
                     root / previous["snapshot"],
@@ -410,18 +414,25 @@ def _changed_tracked_files(root: Path) -> list[Path]:
 
 
 def _supported_files_modified_since(root: Path, since: float) -> list[Path]:
+    """Supported files modified at or after ``since``.
+
+    This runs after every Bash command, so skipped directories are pruned
+    before descending rather than filtered afterwards.
+    """
     found = []
-    for path in root.rglob("*"):
-        relative = path.relative_to(root)
-        if any(part in HOOK_SKIPPED_DIRECTORIES for part in relative.parts[:-1]):
-            continue
-        if (
-            path.suffix.lower() in HOOK_EXTENSIONS
-            and not path.name.startswith("~$")
-            and path.is_file()
-            and path.stat().st_mtime >= since
-        ):
-            found.append(path)
+    for directory, subdirectories, filenames in os.walk(root):
+        subdirectories[:] = [
+            name for name in subdirectories if name not in HOOK_SKIPPED_DIRECTORIES
+        ]
+        for filename in filenames:
+            path = Path(directory) / filename
+            if (
+                path.suffix.lower() in HOOK_EXTENSIONS
+                and not filename.startswith("~$")
+                and path.is_file()
+                and path.stat().st_mtime >= since
+            ):
+                found.append(path)
     return sorted(found)
 
 
@@ -684,6 +695,15 @@ def commit(
         f"[bold]File:[/bold] {rec['file']}  |  [bold]Version:[/bold] v{rec['version']}",
         f"[bold]SHA-256:[/bold] {rec['sha256'][:20]}...",
     ]
+    if not rec.get("baseline_eligible", True):
+        summary_lines.append(
+            "[bold]Baseline:[/bold] not advanced; the next audit is compared against "
+            + (
+                f"v{rec['baseline_version']}"
+                if rec.get("baseline_version") is not None
+                else "an approved version (none yet; see `attestory approve`)"
+            )
+        )
     extension = file.suffix.lower()
     if extension == ".xlsx":
         summary_lines.append(
@@ -716,7 +736,7 @@ def commit(
     if diff:
         if "hardcode_overrides" in diff:
             summary_lines.append(
-                f"[bold]Changes vs v{rec['version'] - 1}:[/bold] {diff['total_changes']} total "
+                f"[bold]Changes vs v{rec['baseline_version']}:[/bold] {diff['total_changes']} total "
                 f"([red]{len(diff['hardcode_overrides'])} hardcode overrides[/red], "
                 f"{len(diff['formula_changes'])} formula edits, "
                 f"{len(diff['formula_to_blanks'])} formulas cleared, "
@@ -725,12 +745,12 @@ def commit(
             )
         elif extension == ".pptx":
             summary_lines.append(
-                f"[bold]Changes vs v{rec['version'] - 1}:[/bold] "
+                f"[bold]Changes vs v{rec['baseline_version']}:[/bold] "
                 f"{diff['total_changes']} presentation changes"
             )
         else:
             summary_lines.append(
-                f"[bold]Changes vs v{rec['version'] - 1}:[/bold] "
+                f"[bold]Changes vs v{rec['baseline_version']}:[/bold] "
                 f"{diff['total_changes']} {extension[1:].upper()} changes"
             )
 
@@ -797,7 +817,7 @@ def diff(
         False, "--json", help="Output strict machine-readable JSON."
     ),
 ):
-    """Compare the latest two Parquet snapshots of a tracked file."""
+    """Compare the latest snapshot of a tracked file with the baseline it was audited against."""
     root = Path.cwd()
     manifest = root / ATTESTORY_DIR / "history.json"
     if not manifest.exists():
@@ -823,7 +843,8 @@ def diff(
     history = json.loads(manifest.read_text(encoding="utf-8"))
     key = artifact_key(root, file)
     commits = commits_for_artifact(history, key)
-    if len(commits) < 2:
+    baseline = audited_baseline(commits, commits[-1]) if commits else None
+    if baseline is None:
         if json_output:
             print_machine_output(
                 machine_output(
@@ -831,7 +852,7 @@ def diff(
                         {
                             "rule": "missing_baseline",
                             "location": key,
-                            "reason": f"No prior snapshot exists for {key}.",
+                            "reason": f"No baseline exists for the latest audit of {key}.",
                         }
                     ],
                     summary_stats={"total_changes": 0, "rule_violations": 0},
@@ -839,12 +860,12 @@ def diff(
             )
             raise typer.Exit(1)
         console.print(
-            f"[yellow]Need at least 2 versions of {file.name} to diff.[/yellow]"
+            f"[yellow]The latest audit of {file.name} has no baseline to diff against.[/yellow]"
         )
         raise typer.Exit(0)
 
     res = diff_file_snapshots(
-        root / commits[-2]["snapshot"],
+        root / baseline["snapshot"],
         root / commits[-1]["snapshot"],
         key,
     )
@@ -885,7 +906,7 @@ def diff(
             raise typer.Exit(1)
         return
     console.print(
-        f"[bold]Diff {file.name}: v{commits[-2]['version']} -> v{commits[-1]['version']}[/bold] "
+        f"[bold]Diff {file.name}: v{baseline['version']} -> v{commits[-1]['version']}[/bold] "
         f"({res['total_changes']} changes)"
     )
     if "hardcode_overrides" in res:
@@ -897,6 +918,10 @@ def diff(
             console.print(
                 f"  [yellow]FORMULA[/yellow]  {item['location']}: {item['old_formula']} -> {item['new_formula']}"
             )
+        for item in res.get("formula_constants_added", []):
+            console.print(
+                f"  [yellow]CONSTANT[/yellow] {item['location']}: {item['reason']}"
+            )
         for item in res.get("formula_to_blanks", []):
             console.print(
                 f"  [red]FORMULA CLEARED[/red] {item['location']}: {item['formula']} -> blank"
@@ -904,6 +929,16 @@ def diff(
         for item in res.get("missing_formula_cells", []):
             console.print(
                 f"  [red]FORMULA CELL REMOVED[/red] {item['location']}: {item['formula']}"
+            )
+        for item in res.get("numbers_stored_as_text", []):
+            console.print(
+                f"  [red]NUMBER AS TEXT[/red] {item['location']}: {item['old_val']} -> {item['new_val']!r}"
+            )
+        for item in res.get("structural_changes", []):
+            console.print(f"  [blue]LAYOUT[/blue]   {item['location']}: {item['new_val']}")
+        for item in res.get("ranges_not_extended", []):
+            console.print(
+                f"  [yellow]RANGE[/yellow]    {item['location']}: {item['reason']}"
             )
         for item in res["value_changes"][:20]:
             console.print(
@@ -963,7 +998,7 @@ def generate_report(
         latest = matches[-1]
     else:
         latest = commits[-1]
-    latest_index = commits.index(latest)
+    baseline = audited_baseline(commits, latest)
     manifest = latest.get("audit_manifest")
     if manifest is None:
         manifest = {
@@ -995,11 +1030,11 @@ def generate_report(
             verification["key_status"] = "invalid"
     diff = (
         diff_file_snapshots(
-            root / commits[latest_index - 1]["snapshot"],
+            root / baseline["snapshot"],
             root / latest["snapshot"],
             key,
         )
-        if latest_index > 0
+        if baseline is not None
         else None
     )
     hardcodes = len(diff.get("hardcode_overrides", [])) if diff else 0
@@ -1078,12 +1113,19 @@ def generate_report(
             ("Formula edit", diff["formula_changes"]),
             ("Formula cleared", diff.get("formula_to_blanks", [])),
             ("Formula cell removed", diff.get("missing_formula_cells", [])),
+            ("Number stored as text", diff.get("numbers_stored_as_text", [])),
+            ("Constant added to formula", diff.get("formula_constants_added", [])),
             ("Value update", diff["value_changes"]),
+            ("Rows/columns moved", diff.get("structural_changes", [])),
+            ("Range not extended", diff.get("ranges_not_extended", [])),
         ):
             for change in entries:
+                location = change["location"]
+                if change.get("old_location"):
+                    location += f" (was {change['old_location'].split('!', 1)[-1]})"
                 rows.append(
                     (
-                        change["location"],
+                        location,
                         (
                             change.get("old_formula", "")
                             if category == "Hardcode override"
@@ -1180,6 +1222,8 @@ th{{background:color-mix(in srgb,var(--accent) 10%,var(--card));color:var(--ink)
 <span><strong>Engine version</strong> {escape(manifest.get("engine_version") or "unavailable (legacy history)")}</span>
 <span><strong>Evaluated ruleset digest</strong> {escape(manifest.get("evaluated_ruleset_digest") or "unavailable")}</span>
 <span><strong>Baseline SHA-256</strong> {escape(manifest.get("baseline_sha256") or "not available")}</span>
+<span><strong>Compared against</strong> {f"v{baseline['version']}" if baseline is not None else "no baseline"}</span>
+<span><strong>Becomes baseline</strong> {"yes" if is_baseline_eligible(latest) else "no"}</span>
 <span><strong>Baseline snapshot digest</strong> {escape(manifest.get("baseline_snapshot_sha256") or "not available")}</span>
 <span><strong>Signature</strong> {"VALID" if verification["signature_valid"] else "INVALID"} ({escape(verification["key_status"])})</span>
 <span><strong>Workbook match</strong> {"MATCH" if verification["workbook_match"] is True else "MISMATCH" if verification["workbook_match"] is False else "NOT CHECKED"}</span>
@@ -1243,6 +1287,8 @@ th{{background:color-mix(in srgb,var(--accent) 10%,var(--card));color:var(--ink)
             "workbook_match": verification["workbook_match"],
             "audit_outcome": status,
             "required_checks": required_checks,
+            "baseline_version": baseline["version"] if baseline is not None else None,
+            "baseline_eligible": is_baseline_eligible(latest),
         },
     }
 
@@ -1306,7 +1352,7 @@ def report(
             latest = latest_matches[-1]
         else:
             latest = file_commits[-1]
-        latest_index = file_commits.index(latest)
+        baseline = audited_baseline(file_commits, latest)
         violations = latest.get("rule_violations", [])
         formula_errors = (
             latest.get("stats", {}).get("errors", [])
@@ -1315,11 +1361,11 @@ def report(
         )
         diff = (
             diff_file_snapshots(
-                root / file_commits[latest_index - 1]["snapshot"],
+                root / baseline["snapshot"],
                 root / latest["snapshot"],
                 key,
             )
-            if latest_index > 0
+            if baseline is not None
             else None
         )
         hardcodes = diff.get("hardcode_overrides", []) if diff else []
@@ -1350,6 +1396,48 @@ def report(
     console.print(
         f"[{status_style}]{result['status']} — HTML audit receipt written to "
         f"{result['path']}[/{status_style}]"
+    )
+
+
+@app.command()
+def approve(
+    file: Path = typer.Argument(
+        ..., help="Tracked file whose audit should become the baseline."
+    ),
+    version: int | None = typer.Option(
+        None, "--version", "-v", help="Approve a specific saved audit version."
+    ),
+    audit_id: str | None = typer.Option(
+        None, "--audit-id", help="Approve a specific saved audit ID."
+    ),
+    force: bool = typer.Option(
+        False, "--force", help="Allow approving an audit whose outcome is FAIL."
+    ),
+    note: str = typer.Option(
+        "", "-m", "--message", help="Why this version is approved."
+    ),
+):
+    """Approve a recorded audit as the baseline for later audits.
+
+    Only PASS audits advance the baseline automatically. Use this when a person
+    has reviewed a version (for example an intended formula change) and accepts
+    it as the new reference.
+    """
+    try:
+        record = approve_baseline(
+            Path.cwd(),
+            file,
+            version=version,
+            audit_id=audit_id,
+            force=force,
+            note=note,
+        )
+    except (OSError, ValueError, RuntimeError) as error:
+        console.print(f"[red]{error}[/red]")
+        raise typer.Exit(1) from error
+    console.print(
+        f"[bold green]Approved[/bold green] {record['file']} v{record['version']} "
+        f"({record.get('audit_status', 'UNKNOWN')}) as the baseline for later audits."
     )
 
 
@@ -1543,22 +1631,61 @@ def demo(
     )
 
 
+def _is_loopback(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 @app.command()
 def serve(
     host: str = typer.Option("127.0.0.1", "--host", help="Interface to bind to."),
     port: int = typer.Option(8765, "--port", help="Port to listen on."),
+    allow_unauthenticated: bool = typer.Option(
+        False,
+        "--allow-unauthenticated",
+        help=(
+            "Listen on a non-loopback interface without ATTESTORY_SERVER_TOKEN. "
+            "Only behind a proxy that authenticates every request."
+        ),
+    ),
 ):
-    """Start the local FastAPI bridge for ChatGPT Actions and integrations."""
+    """Start the local FastAPI bridge for ChatGPT Actions and integrations.
+
+    Set ATTESTORY_SERVER_TOKEN (at least 32 characters) to require
+    `Authorization: Bearer <token>` on every route except /health and the
+    edit-and-verify download links. It is required to listen beyond loopback.
+    """
     try:
         import uvicorn
 
-        from attestory.server import create_app
+        from attestory.server import SERVER_TOKEN_ENV, create_app, validate_server_token
     except ImportError as error:
         console.print(
             '[yellow]Install server extras with: pip install "attestory[server]"[/yellow]'
         )
         raise typer.Exit(1) from error
-    uvicorn.run(create_app(Path.cwd()), host=host, port=port)
+    try:
+        token = validate_server_token(os.environ.get(SERVER_TOKEN_ENV))
+    except ValueError as error:
+        console.print(f"[red]{error}[/red]")
+        raise typer.Exit(1) from error
+    if token is None and not _is_loopback(host) and not allow_unauthenticated:
+        console.print(
+            f"[red]Refusing to listen on {host} without authentication.[/red] "
+            f"Set {SERVER_TOKEN_ENV}, or pass --allow-unauthenticated if a proxy "
+            "in front of the bridge authenticates every request."
+        )
+        raise typer.Exit(1)
+    if token is None:
+        console.print(
+            f"[yellow]No {SERVER_TOKEN_ENV} set: every route is open to anything "
+            f"that can reach {host}:{port}.[/yellow]"
+        )
+    uvicorn.run(create_app(Path.cwd(), token=token), host=host, port=port)
 
 
 if __name__ == "__main__":

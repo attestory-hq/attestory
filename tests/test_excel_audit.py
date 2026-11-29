@@ -630,8 +630,9 @@ def test_historical_receipt_is_immutable_across_workbook_and_rule_changes(
     wb = openpyxl.Workbook()
     wb.active["B4"] = 250
     wb.save(workbook)
+    # The first audit must not FAIL: a failed audit never becomes a baseline.
     rules_path.write_text(
-        yaml.safe_dump({"must_be_formula": ["Sheet!B4"]}),
+        yaml.safe_dump({"assertions": [{"location": "Sheet!B4", "min_value": 0}]}),
         encoding="utf-8",
     )
     first = commit_file(tmp_path, workbook)
@@ -925,6 +926,14 @@ def test_labeled_excel_verification_corpus(tmp_path: Path, monkeypatch):
         elif "unresolved_external_reference" == case["id"]:
             assert record["outcome"] == "INCOMPLETE"
             assert "external_reference" in finding_rules
+        elif "row_insertion_named_range" == case["id"]:
+            # The inserted row moves the total; it isn't a hardcode. openpyxl
+            # writes no cached values, which is the only thing left open.
+            assert "hardcode_override" not in finding_kinds
+            assert "formula_change" in finding_kinds
+            assert "structural_change" in finding_kinds
+            assert record["outcome"] == "INCOMPLETE"
+            assert finding_rules == {"formula_cache"}
         else:
             assert record["outcome"] in {"PASS", "FAIL"}
 
