@@ -250,7 +250,7 @@ def test_fastapi_bridge_endpoints(tmp_path: Path):
         data={"message": "uploaded source"},
     )
     assert upload.status_code == 200
-    assert upload.json()["file"] == "uploaded.csv"
+    assert upload.json()["file"] == ".attestory/uploads/uploaded.csv"
     assert not list((tmp_path / ".attestory" / ".incoming").glob("*/uploaded.csv"))
 
     outside = tmp_path.parent / f"{tmp_path.name}-outside.csv"
