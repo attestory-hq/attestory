@@ -2,16 +2,15 @@
 
 import base64
 import importlib.util
-import io
 import json
 import re
 import shutil
 import subprocess
-import sys
-import zipfile
 from pathlib import Path
 
 import pytest
+
+from attestory.core import audit_files
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location(
@@ -19,6 +18,14 @@ spec = importlib.util.spec_from_file_location(
 )
 build_web = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(build_web)
+CHROME = next(
+    (
+        shutil.which(name)
+        for name in ("google-chrome", "chromium", "chromium-browser")
+        if shutil.which(name)
+    ),
+    None,
+)
 
 
 @pytest.fixture(scope="module")
@@ -26,103 +33,36 @@ def page() -> str:
     return build_web.build_page()
 
 
-def _script(page: str, element_id: str) -> str:
-    return re.search(rf'id="{element_id}">(.*?)</script>', page, re.DOTALL).group(1)
+def _module_script(page: str) -> str:
+    return re.search(r'<script type="module">(.*?)</script>', page, re.DOTALL).group(1)
 
 
-def test_page_is_complete_and_loads_only_pyodide(page: str):
+def test_page_is_complete_and_loads_nothing_but_its_font(page: str):
     assert not re.findall(r"__[A-Z_]+__", page)
+    assert "pyodide" not in page.lower()
     hosts = set(re.findall(r"https://([a-z0-9.-]+)/", page))
-    assert hosts <= {
-        "cdn.jsdelivr.net",
-        "fonts.googleapis.com",
-        "fonts.gstatic.com",
-        "github.com",
-    }
-    assert "cdn.jsdelivr.net/pyodide/v${version}/full/pyodide.mjs" in page
-    assert (
-        f'["{build_web.PYODIDE_VERSION}", "{build_web.PYODIDE_FALLBACK_VERSION}"]'
-        in page
+    assert hosts <= {"fonts.googleapis.com", "fonts.gstatic.com", "github.com"}
+
+
+def test_engine_is_inlined_without_module_syntax(page: str):
+    script = _module_script(page)
+    assert build_web.inline_core() in script
+    assert not re.search(r"^\s*(export|import)\b", script, re.MULTILINE)
+
+
+def test_sample_workbooks_show_a_failed_check(page: str):
+    sample = json.loads(
+        re.search(r'id="sample">(.*?)</script>', page, re.DOTALL).group(1)
     )
-
-
-def test_bundle_holds_the_core_its_dependencies_and_licences(page: str):
-    bundle = zipfile.ZipFile(io.BytesIO(base64.b64decode(_script(page, "bundle"))))
-    names = set(bundle.namelist())
-    assert {
-        "attestory/__init__.py",
-        "attestory/core/audit.py",
-        "openpyxl/__init__.py",
-    } <= names
-    assert any(name.startswith("et_xmlfile/") for name in names)
-    assert {"licences/attestory/LICENSE", "licences/openpyxl/LICENCE.rst"} <= names
-    assert not any(
-        name.startswith(("attestory/engine", "attestory/cli")) for name in names
-    )
-
-
-def test_example_result_comes_from_the_core(page: str):
-    sample = json.loads(_script(page, "sample"))
-    assert sample["report"]["outcome"] == "FAIL"
-    assert sample["report"]["findings"][0]["kind"] == "formula_replaced"
-    assert set(sample["files"]) == {"original", "edited"}
-
-
-def test_glue_runs_on_the_bundle_alone(page: str, tmp_path: Path):
-    """Run the page's Python as the browser does: only the bundle, no site-packages."""
-    bundle_dir = tmp_path / "bundle"
-    zipfile.ZipFile(io.BytesIO(base64.b64decode(_script(page, "bundle")))).extractall(
-        bundle_dir
-    )
-    sample = json.loads(_script(page, "sample"))
-    (tmp_path / "glue.py").write_text(
-        _script(page, "glue").replace("/home/pyodide/bundle", bundle_dir.as_posix()),
-        encoding="utf-8",
-    )
-    (tmp_path / "inputs.json").write_text(json.dumps(sample["files"]), encoding="utf-8")
-    driver = """
-import base64, json, sys
-sys.path.insert(0, sys.argv[1])
-import glue
-
-class JsBytes:  # stands in for a Pyodide proxy of a Uint8Array
-    def __init__(self, data): self.data = data
-    def to_py(self): return memoryview(self.data)
-
-files = {k: base64.b64decode(v) for k, v in json.load(open(sys.argv[2])).items()}
-both = json.loads(glue.run(JsBytes(files["original"]), JsBytes(files["edited"]), "Q4.xlsx"))
-alone = json.loads(glue.run(JsBytes(b""), JsBytes(files["edited"]), "Q4.xlsx"))
-broken = json.loads(glue.run(JsBytes(b""), JsBytes(b"not a workbook"), "x.xlsx"))
-print(json.dumps([both["outcome"], alone["outcome"], broken["error"],
-                  "openpyxl" in sys.modules and sys.modules["openpyxl"].__file__]))
-"""
-    (tmp_path / "driver.py").write_text(driver, encoding="utf-8")
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-I",
-            "-S",
-            str(tmp_path / "driver.py"),
-            str(tmp_path),
-            str(tmp_path / "inputs.json"),
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
-    both, alone, broken, openpyxl_path = json.loads(result.stdout)
-    assert (both, alone) == ("FAIL", "INCOMPLETE")
-    assert "couldn't be read" in broken
-    assert openpyxl_path.startswith(str(bundle_dir))
+    files = {k: base64.b64decode(v) for k, v in sample["files"].items()}
+    report = audit_files(files["original"], files["edited"])
+    assert report.outcome == "FAIL"
+    assert report.findings[0].kind == "formula_replaced"
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_page_script_is_valid_javascript(page: str, tmp_path: Path):
-    script = re.search(r'<script type="module">(.*?)</script>', page, re.DOTALL).group(
-        1
-    )
-    (tmp_path / "app.mjs").write_text(script, encoding="utf-8")
+    (tmp_path / "app.mjs").write_text(_module_script(page), encoding="utf-8")
     result = subprocess.run(
         ["node", "--check", str(tmp_path / "app.mjs")],
         capture_output=True,
@@ -130,3 +70,36 @@ def test_page_script_is_valid_javascript(page: str, tmp_path: Path):
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.skipif(CHROME is None, reason="Chrome is not installed")
+def test_engine_runs_in_a_real_browser(page: str, tmp_path: Path):
+    """The example shown on load is computed by the JavaScript engine in the page."""
+    path = tmp_path / "index.html"
+    path.write_text(page, encoding="utf-8")
+    result = subprocess.run(
+        [
+            CHROME,
+            "--headless=new",
+            "--no-sandbox",
+            "--disable-gpu",
+            "--virtual-time-budget=5000",
+            "--dump-dom",
+            path.as_uri(),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    dom = result.stdout
+    assert 'class="stamp FAIL"' in dom, dom[-2000:]
+    assert "Formula replaced by a typed value" in dom
+    assert (
+        "Cell B4 on the Revenue sheet used to calculate its value with =SUM(B2:B3)"
+        in dom
+    )
+    assert re.search(r"SHA-256 <code>[0-9a-f]{64}</code>", dom)
+    assert "couldn't" not in re.search(
+        r'id="error"[^>]*>(.*?)</div>', dom, re.DOTALL
+    ).group(1)
