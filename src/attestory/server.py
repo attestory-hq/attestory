@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import hashlib
 import html
 import json
@@ -28,6 +29,7 @@ from attestory.engine import (
 
 SUPPORTED_EXTENSIONS = {".xlsx", ".pptx", ".html", ".csv"}
 MAX_EXCEL_ACTION_UPLOAD_BYTES = 25 * 1024 * 1024
+MAX_OPENAI_FILE_RESPONSE_BYTES = 10 * 1024 * 1024
 EXCEL_ACTION_RESULT_TTL_SECONDS = 15 * 60
 TRUSTED_OPENAI_FILE_HOSTS = {
     "files.oaiusercontent.com",
@@ -132,7 +134,13 @@ def create_app(root: Path | None = None) -> FastAPI:
         result = excel_action_results.get(audit_id)
         if result is None or result["expires_at"] <= time.monotonic():
             excel_action_results.pop(audit_id, None)
-            raise HTTPException(status_code=404, detail="Audit download has expired.")
+            raise HTTPException(
+                status_code=410,
+                detail=(
+                    "Audit download has expired. Re-upload the workbook and run "
+                    "the audit again to obtain new downloadable files."
+                ),
+            )
         return result
 
     async def expire_excel_action_result(audit_id: str) -> None:
@@ -334,20 +342,97 @@ def create_app(root: Path | None = None) -> FastAPI:
         asyncio.create_task(expire_excel_action_result(audit_id))
 
         base_url = str(request.base_url).rstrip("/")
+        incomplete_findings = result.outcome.get("incomplete_findings", [])
+        actionable_findings = [
+            finding
+            for finding in result.cell_findings
+            if finding.get("kind") != "incomplete"
+        ]
+        openai_file_response: list[dict[str, str]] = []
+        undelivered_files: list[dict[str, str]] = []
+
+        if len(candidate_bytes) <= MAX_OPENAI_FILE_RESPONSE_BYTES:
+            openai_file_response.append(
+                {
+                    "name": candidate_name,
+                    "mime_type": (
+                        "application/vnd.openxmlformats-officedocument."
+                        "spreadsheetml.sheet"
+                    ),
+                    "content": base64.b64encode(candidate_bytes).decode("ascii"),
+                }
+            )
+        else:
+            undelivered_files.append(
+                {
+                    "name": candidate_name,
+                    "reason": (
+                        "The audited workbook exceeds the 10 MiB ChatGPT "
+                        "attachment limit."
+                    ),
+                }
+            )
+
+        if len(receipt_bytes) <= MAX_OPENAI_FILE_RESPONSE_BYTES:
+            openai_file_response.append(
+                {
+                    "name": "audit-receipt.html",
+                    "mime_type": "text/html",
+                    "content": base64.b64encode(receipt_bytes).decode("ascii"),
+                }
+            )
+        else:
+            undelivered_files.append(
+                {
+                    "name": "audit-receipt.html",
+                    "reason": (
+                        "The audit receipt exceeds the 10 MiB ChatGPT "
+                        "attachment limit."
+                    ),
+                }
+            )
+
+        if undelivered_files:
+            attachment_delivery = {
+                "status": "partial" if openai_file_response else "failed",
+                "undelivered": undelivered_files,
+                "recovery": (
+                    "The audit outcome is preserved. The 10 MiB attachment limit "
+                    "was exceeded. Reduce the workbook size and re-upload it, "
+                    "or retry the audit to generate attachments."
+                ),
+            }
+        else:
+            attachment_delivery = {
+                "status": "delivered",
+                "undelivered": [],
+                "recovery": None,
+            }
+
         return {
             "audit_id": audit_id,
             "filename": candidate_name,
             "status": result.status,
+            "audit_outcome": result.status,
             "verified": result.verified,
+            "outcome": {
+                "status": result.status,
+                "passed": result.status == "PASS",
+                "verified": result.verified,
+            },
             "original_sha256": result.original_sha256,
             "candidate_sha256": candidate_sha256,
             "baseline_sha256": result.baseline_sha256,
+            "receipt_sha256": receipt_sha256,
             "findings": result.findings,
             "cell_findings": result.cell_findings,
-            "incomplete_findings": result.outcome.get("incomplete_findings", []),
+            "actionable_findings": actionable_findings,
+            "incomplete_findings": incomplete_findings,
             "required_checks": result.record.get("required_checks", [])
             if result.record
             else [],
+            "openaiFileResponse": openai_file_response,
+            "attachment_delivery": attachment_delivery,
             "candidate_download_url": (
                 f"{base_url}/v1/excel/edit-verify/{audit_id}/candidate"
             ),
