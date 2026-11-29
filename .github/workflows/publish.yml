@@ -29,5 +29,17 @@ jobs:
       - name: Build sdist and wheel
         run: python -m build
 
+      - name: Smoke-test the built wheel outside the checkout
+        run: |
+          wheel=$(realpath dist/*.whl)
+          smoke="$RUNNER_TEMP/attestory-release-smoke"
+          python -m venv "$smoke/venv"
+          cp scripts/smoke_chatgpt_release.py "$smoke/"
+          cd "$smoke"
+          venv/bin/python -m pip install "${wheel}[server]"
+          venv/bin/python smoke_chatgpt_release.py \
+            --version "${GITHUB_REF_NAME#v}" \
+            --schema "$GITHUB_WORKSPACE/skills/chatgpt-action/openapi.yaml"
+
       - name: Publish package to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
