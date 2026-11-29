@@ -134,7 +134,9 @@ def run(original, edited, artifact):
 </script>
 <script type="module">
 {
-const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v__PYODIDE_VERSION__/full/pyodide.mjs";
+// Tried in order: the current release, then an older one in case a browser
+// can't start the newer runtime.
+const PYODIDE = ["__PYODIDE_VERSION__", "__PYODIDE_FALLBACK_VERSION__"];
 const $ = (id) => document.getElementById(id);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const files = {original: null, edited: null};
@@ -142,11 +144,28 @@ const LABEL = {passed: "Passed", failed: "Failed", incomplete: "Not checked", no
 const STAMP = {PASS: "Pass", FAIL: "Fail", INCOMPLETE: "Not fully checked"};
 let runCheck = null;
 let current = null;
+let pending = null;
+const log = [];
 
 const sample = JSON.parse($("sample").textContent);
 
 function status(text) { $("status").textContent = text; }
-function showError(text) { const e = $("error"); e.textContent = text; e.style.display = text ? "block" : "none"; }
+function showError(text, details) {
+  const e = $("error");
+  e.textContent = text;
+  if (details) {
+    const d = document.createElement("details");
+    const s = document.createElement("summary");
+    s.textContent = "Technical details";
+    const pre = document.createElement("pre");
+    pre.style.whiteSpace = "pre-wrap";
+    pre.textContent = details;
+    d.append(s, pre);
+    e.append(d);
+  }
+  e.style.display = text ? "block" : "none";
+}
+function step(text) { log.push(`${new Date().toISOString().slice(11, 19)} ${text}`); status(text); }
 
 function findingHtml(f) {
   return `<div class="finding ${esc(f.severity)}"><div class="t">${esc(f.title)}</div>` +
@@ -227,7 +246,7 @@ function setFile(role, file) {
   $(`tray-${role}`).classList.toggle("filled", !!file);
   $(`name-${role}`).textContent = file ? `${file.name} · ${(file.size / 1024).toFixed(0)} KB` :
     (role === "original" ? "Drop the original .xlsx here, or tap to choose" : "Drop the edited .xlsx here, or tap to choose");
-  $("check").disabled = !files.edited || !runCheck;
+  $("check").disabled = !files.edited;
   $("clear").hidden = !files.original && !files.edited;
 }
 
@@ -240,6 +259,11 @@ for (const role of ["original", "edited"]) {
 }
 
 async function check(originalBytes, editedBytes, meta) {
+  if (!runCheck) {
+    pending = () => check(originalBytes, editedBytes, meta);
+    status("Your check will start as soon as the checker is ready…");
+    return;
+  }
   status("Checking…");
   showError("");
   await new Promise((r) => setTimeout(r, 30));
@@ -256,7 +280,6 @@ $("check").addEventListener("click", async () => {
 });
 
 $("try").addEventListener("click", async () => {
-  if (!runCheck) { status("The checker is still loading…"); return; }
   const bytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
   await check(bytes(sample.files.original), bytes(sample.files.edited), {...sample.meta, when: new Date().toLocaleString()});
 });
@@ -265,21 +288,46 @@ $("clear").addEventListener("click", () => { for (const r of ["original", "edite
 
 render(sample.report, {...sample.meta, example: true});
 
+async function start(version) {
+  step(`Downloading Python for the browser (step 1 of 3, Pyodide ${version})…`);
+  const {loadPyodide} = await import(`https://cdn.jsdelivr.net/pyodide/v${version}/full/pyodide.mjs`);
+  step("Starting Python (step 2 of 3)…");
+  const py = await loadPyodide({stdout: (t) => log.push(t), stderr: (t) => log.push(t)});
+  step("Loading the Attestory checker (step 3 of 3)…");
+  const zip = Uint8Array.from(atob($("bundle").textContent.trim()), (c) => c.charCodeAt(0));
+  py.unpackArchive(zip, "zip", {extractDir: "/home/pyodide/bundle"});
+  py.runPython($("glue").textContent);
+  const run = py.globals.get("run");
+  return (o, e, name) => run(o, e, name);
+}
+
 (async () => {
-  try {
-    const {loadPyodide} = await import(PYODIDE);
-    const py = await loadPyodide();
-    const zip = Uint8Array.from(atob($("bundle").textContent.trim()), (c) => c.charCodeAt(0));
-    py.unpackArchive(zip, "zip", {extractDir: "/home/pyodide/bundle"});
-    py.runPython($("glue").textContent);
-    const run = py.globals.get("run");
-    runCheck = (o, e, name) => run(o, e, name);
-    status("Ready. Your files stay on this device.");
-    $("check").disabled = !files.edited;
-  } catch (e) {
+  if (typeof WebAssembly !== "object") {
     status("");
-    showError("The checker couldn't load. It needs an internet connection the first time, to download Python for the browser (about 10 MB). Reload the page to try again.");
+    showError("This browser has WebAssembly turned off, which the checker needs. On iPhone or iPad this happens in Lockdown Mode; you can exclude this site from it in Settings.");
+    return;
   }
+  const slow = setTimeout(() => {
+    if (!runCheck) log.push("Still loading after 60 s");
+    if (!runCheck) status(`${$("status").textContent} This is taking longer than usual; a slow connection can need a few minutes.`);
+  }, 60000);
+  for (const version of PYODIDE) {
+    try {
+      runCheck = await start(version);
+      break;
+    } catch (error) {
+      log.push(`Pyodide ${version} failed: ${error && (error.stack || error.message || error)}`);
+    }
+  }
+  clearTimeout(slow);
+  if (!runCheck) {
+    status("");
+    showError("The checker couldn't start in this browser. Reload the page to try again; if it still fails, send the technical details below to the Attestory maintainers.",
+      `${navigator.userAgent}\n${log.join("\n")}`);
+    return;
+  }
+  step("Ready. Your files stay on this device.");
+  if (pending) { const next = pending; pending = null; await next(); }
 })();
 }
 </script>

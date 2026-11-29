@@ -23,6 +23,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE = ROOT / "web" / "index.template.html"
 PYODIDE_VERSION = "314.0.8"
+# Used if a browser can't start the current release.
+PYODIDE_FALLBACK_VERSION = "0.28.2"
 BUNDLED_PACKAGES = ("openpyxl", "et_xmlfile")
 
 
@@ -125,6 +127,7 @@ def build_page() -> str:
         "__ATTESTORY_VERSION__": _attestory_version(),
         "__OPENPYXL_VERSION__": openpyxl.__version__,
         "__PYODIDE_VERSION__": PYODIDE_VERSION,
+        "__PYODIDE_FALLBACK_VERSION__": PYODIDE_FALLBACK_VERSION,
     }
     for placeholder, value in replacements.items():
         if placeholder not in page:
