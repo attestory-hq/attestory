@@ -630,8 +630,9 @@ def test_historical_receipt_is_immutable_across_workbook_and_rule_changes(
     wb = openpyxl.Workbook()
     wb.active["B4"] = 250
     wb.save(workbook)
+    # The first audit must not FAIL: a failed audit never becomes a baseline.
     rules_path.write_text(
-        yaml.safe_dump({"must_be_formula": ["Sheet!B4"]}),
+        yaml.safe_dump({"assertions": [{"location": "Sheet!B4", "min_value": 0}]}),
         encoding="utf-8",
     )
     first = commit_file(tmp_path, workbook)

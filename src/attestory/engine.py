@@ -153,6 +153,57 @@ def commits_for_artifact(
     ]
 
 
+def is_baseline_eligible(commit: dict) -> bool:
+    """Return whether a recorded audit may serve as the baseline for later audits.
+
+    A FAIL audit never becomes a baseline on its own; otherwise re-committing a
+    broken file would compare it against itself and report PASS. Audits without
+    the ``baseline_eligible`` field predate this rule and are eligible unless
+    they failed. An explicit approval always makes an audit eligible.
+    """
+    if commit.get("approved_baseline"):
+        return True
+    if "baseline_eligible" in commit:
+        return bool(commit["baseline_eligible"])
+    return commit.get("audit_status") != "FAIL"
+
+
+def latest_baseline(commits: list[dict]) -> dict | None:
+    """Return the most recent baseline-eligible audit among ``commits``."""
+    for commit in reversed(commits):
+        if is_baseline_eligible(commit):
+            return commit
+    return None
+
+
+def audited_baseline(commits: list[dict], record: dict) -> dict | None:
+    """Return the audit that ``record`` was compared against, if any.
+
+    ``commits`` must be the audit history of the record's artifact. Records
+    without baseline metadata predate it and were compared with the
+    immediately preceding audit.
+    """
+    if "baseline_version" in record or "baseline_audit_id" in record:
+        audit_id = record.get("baseline_audit_id")
+        version = record.get("baseline_version")
+        if audit_id is None and version is None:
+            return None
+        for commit in commits:
+            if audit_id is not None and commit.get("audit_id") == audit_id:
+                return commit
+        for commit in commits:
+            if audit_id is None and commit.get("version") == version:
+                return commit
+        return None
+    index = next(
+        (position for position, commit in enumerate(commits) if commit is record),
+        None,
+    )
+    if index is None:
+        index = commits.index(record)
+    return commits[index - 1] if index > 0 else None
+
+
 def init_workspace(root: Path) -> Path:
     """Initialize a local .attestory/ directory safely alongside concurrent commits."""
     root = root.expanduser().resolve()
@@ -435,9 +486,10 @@ def _commit_file_locked(
         )
         stats["formula_cache_warnings"] = list(warnings_by_location.values())
 
+    baseline_commit = latest_baseline(file_commits)
     diff_report = None
-    if file_commits:
-        prev_pq = root / file_commits[-1]["snapshot"]
+    if baseline_commit:
+        prev_pq = root / baseline_commit["snapshot"]
         diff_report = diff_file_snapshots(prev_pq, curr_pq, target_key)
 
     rule_results = evaluate_rules(
@@ -487,12 +539,25 @@ def _commit_file_locked(
             "required": True,
             "reason": recalculation["error"],
         })
-    if extension == ".xlsx" and not file_commits:
+    if extension == ".xlsx" and baseline_commit is None:
+        if file_commits:
+            reason = (
+                "Earlier snapshots exist, but every earlier audit failed, so none "
+                "can serve as a baseline; comparative checks cannot run. Approve a "
+                "known-good version with `attestory approve`."
+            )
+            check_reason = "No earlier audit is eligible to serve as a baseline."
+        else:
+            reason = (
+                "No prior snapshot exists for this workbook; comparative checks "
+                "cannot run."
+            )
+            check_reason = "No prior snapshot exists for this workbook."
         incomplete_findings.append(
             {
                 "rule": "missing_baseline",
                 "location": target_key,
-                "reason": "No prior snapshot exists for this workbook; comparative checks cannot run.",
+                "reason": reason,
             }
         )
         required_checks.append({
@@ -500,7 +565,7 @@ def _commit_file_locked(
             "location": target_key,
             "status": "skipped",
             "required": True,
-            "reason": "No prior snapshot exists for this workbook.",
+            "reason": check_reason,
         })
     for warning in stats.get("formula_cache_warnings", []):
         if warning["warning"] == "uncached":
@@ -565,7 +630,12 @@ def _commit_file_locked(
             "audit_artifact_sha256": recalculation["audit_artifact_sha256"],
             "error": recalculation["error"],
         }
-    baseline_commit = file_commits[-1] if file_commits else None
+    # Only a PASS advances the baseline. When no baseline exists yet, the first
+    # audit that did not fail becomes it (for example a first capture, which is
+    # INCOMPLETE only because it has nothing to compare against).
+    baseline_eligible = audit_status == "PASS" or (
+        baseline_commit is None and audit_status != "FAIL"
+    )
     rules_path = meta_dir / "rules.yaml"
     ruleset_digest = (
         _sha256_bytes(rules_path.read_bytes())
@@ -599,6 +669,8 @@ def _commit_file_locked(
         "candidate_hash": file_hash,
         "baseline": {
             "status": "available" if baseline_commit else "missing",
+            "version": baseline_commit.get("version") if baseline_commit else None,
+            "audit_id": baseline_commit.get("audit_id") if baseline_commit else None,
             "sha256": baseline_commit.get("sha256") if baseline_commit else None,
             "snapshot_sha256": (
                 baseline_commit.get("snapshot_sha256") if baseline_commit else None
@@ -643,6 +715,11 @@ def _commit_file_locked(
         "rule_violations": rule_violations,
         "incomplete_findings": incomplete_findings,
         "audit_status": audit_status,
+        "baseline_eligible": baseline_eligible,
+        "baseline_version": baseline_commit.get("version") if baseline_commit else None,
+        "baseline_audit_id": (
+            baseline_commit.get("audit_id") if baseline_commit else None
+        ),
         "submitted_workbook_sha256": submitted_sha256,
         "recalculated_workbook_sha256": (
             recalculation["recalculated_sha256"] if recalculation else None
@@ -712,6 +789,16 @@ def _commit_file_locked(
         f"- **SHA-256:** `{file_hash[:16]}...` | **Note:** {record['message']}",
         f"- **Audit status:** {audit_status}",
     ]
+    if not baseline_eligible:
+        lines.append(
+            "- **Baseline:** not advanced; the next audit is compared against "
+            + (
+                f"v{baseline_commit['version']}"
+                if baseline_commit
+                else "an approved version (none yet)"
+            )
+            + "."
+        )
     for finding in incomplete_findings:
         lines.append(
             f"- **INCOMPLETE** ({finding['rule']}) at `{finding['location']}`: "
@@ -742,7 +829,7 @@ def _commit_file_locked(
     if diff_report:
         if extension == ".xlsx":
             lines.append(
-                f"- **Diff vs v{next_ver - 1}:** {diff_report['total_changes']} changes "
+                f"- **Diff vs v{baseline_commit['version']}:** {diff_report['total_changes']} changes "
                 f"({len(diff_report['hardcode_overrides'])} hardcoded formula overrides, "
                 f"{len(diff_report['formula_changes'])} formula edits, "
                 f"{len(diff_report['formula_to_blanks'])} formulas cleared, "
@@ -754,11 +841,11 @@ def _commit_file_locked(
                 )
         elif extension == ".pptx":
             lines.append(
-                f"- **Diff vs v{next_ver - 1}:** {diff_report['total_changes']} presentation changes"
+                f"- **Diff vs v{baseline_commit['version']}:** {diff_report['total_changes']} presentation changes"
             )
         else:
             lines.append(
-                f"- **Diff vs v{next_ver - 1}:** {diff_report['total_changes']} "
+                f"- **Diff vs v{baseline_commit['version']}:** {diff_report['total_changes']} "
                 f"{'HTML' if extension == '.html' else 'CSV'} changes"
             )
     if rule_violations:
@@ -811,6 +898,82 @@ def snapshot_before(root: Path, target_file: Path, message: str = "") -> dict:
             root, target_file, message=message or "Pre-edit baseline"
         )
         return {"captured": True, **result}
+
+
+def approve_baseline(
+    root: Path,
+    target_file: Path,
+    *,
+    version: int | None = None,
+    audit_id: str | None = None,
+    force: bool = False,
+    note: str = "",
+) -> dict:
+    """Mark one recorded audit as an approved baseline for later audits.
+
+    Defaults to the latest audit of the artifact. Approving a FAIL audit
+    requires ``force=True``. The approval is recorded in ``history.json`` and
+    ``changelog.md``; it does not change the signed audit manifest.
+    """
+    root = root.expanduser().resolve()
+    key = artifact_key(root, target_file)
+    with _workspace_lock(root / ATTESTORY_DIR):
+        manifest_path = root / ATTESTORY_DIR / "history.json"
+        if not manifest_path.exists():
+            raise FileNotFoundError(
+                "No .attestory/ history found. Run `attestory commit` first."
+            )
+        history = json.loads(manifest_path.read_text(encoding="utf-8"))
+        commits = commits_for_artifact(history, key)
+        if not commits:
+            raise FileNotFoundError(f"No audits recorded for {key}.")
+        if audit_id is not None:
+            matches = [c for c in commits if c.get("audit_id") == audit_id]
+        elif version is not None:
+            matches = [c for c in commits if c.get("version") == version]
+        else:
+            matches = [commits[-1]]
+        if not matches:
+            selector = f"audit {audit_id}" if audit_id else f"version {version}"
+            raise FileNotFoundError(f"No {selector} recorded for {key}.")
+        record = matches[-1]
+        status = record.get("audit_status")
+        if status == "FAIL" and not force:
+            raise ValueError(
+                f"{key} v{record['version']} failed its audit. Re-run with --force "
+                "only if a person has reviewed and accepted its findings."
+            )
+        approval = {
+            "approved_at": datetime.now(UTC).isoformat(),
+            "audit_status_at_approval": status,
+            "forced": status == "FAIL",
+            "note": note,
+        }
+        record["approved_baseline"] = approval
+        _atomic_write_text(manifest_path, json.dumps(history, indent=2))
+
+        changelog_path = root / ATTESTORY_DIR / "changelog.md"
+        line = (
+            f"## `{key}` — v{record['version']} approved as baseline "
+            f"({approval['approved_at']})\n"
+            f"- **Audit status at approval:** {status}"
+            + (" (forced)" if approval["forced"] else "")
+            + (f" | **Note:** {note}" if note else "")
+            + "\n\n"
+        )
+        try:
+            changelog = (
+                changelog_path.read_text(encoding="utf-8")
+                if changelog_path.exists()
+                else "# Attestory Changelog\n\n"
+            )
+            _atomic_write_text(changelog_path, changelog + line)
+        except OSError as error:
+            raise RuntimeError(
+                f"{key} v{record['version']} was approved, but its changelog "
+                f"could not be updated: {error}"
+            ) from error
+        return record
 
 
 def workspace_status(root: Path) -> list[dict]:
