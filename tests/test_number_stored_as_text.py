@@ -155,3 +155,15 @@ def test_receipt_and_cli_diff_show_the_retyped_cell(tmp_path: Path, monkeypatch)
 )
 def test_looks_numeric(text: str, numeric: bool):
     assert _looks_numeric(text) is numeric
+
+
+@pytest.mark.parametrize("location", ["Revenue!B2", "'Revenue'!$B$2", "revenue!b2"])
+def test_numeric_assertions_require_a_number_for_excel_style_references(
+    tmp_path: Path, location: str
+):
+    rules = {"assertions": [{"location": location, "min_value": 0}]}
+    record = _audit(tmp_path, {"b2": 5}, {"b2": "412000"}, rules)
+
+    violations = [v for v in record["rule_violations"] if v["rule"] == "numeric_assertion"]
+    assert violations
+    assert violations[0]["actual"] == "not a number: '412000'"
