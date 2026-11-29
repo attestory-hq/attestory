@@ -33,7 +33,7 @@ from attestory.signing import (
 )
 
 app = typer.Typer(
-    help="Attestory — Local version control & deterministic math auditing for analytics."
+    help="Attestory — Local audit history & deterministic formula checks for analytics."
 )
 console = Console()
 
