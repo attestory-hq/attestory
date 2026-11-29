@@ -20,7 +20,17 @@ automated tests.
 | Product | Client/version and date | Permissions granted | Tested edit paths | FAIL/PASS/INCOMPLETE and output handoff |
 |---|---|---|---|---|
 | Claude Cowork | Pending desktop smoke test | Pending | Pending | Pending |
-| ChatGPT GPT Action | Pending configured-GPT smoke test | Pending | Pending | Pending |
+| ChatGPT GPT Action | Backend-only retest at `9297f70`, 2026-11-29; ChatGPT client version not recorded | UI consent and file-access prompts not tested | Backend request with custom workbook roles; standard documented file references returned HTTP 422 | Custom-role backend request returned byte-matching candidate and receipt; configured-GPT delivery and all three scenarios remain unverified |
+
+The ChatGPT backend retest does not establish the end-user workflow: the
+documented reference objects were rejected because workbook roles were
+required, while custom roles succeeded. Do not treat this as a configured-GPT
+smoke test or advertise parity. Repeat it with standard runtime file
+references after the compatibility fix and released server are available
+(tracked by #53 and #50); then record the configured GPT version, consent and
+re-upload prompts, supported edit path, and in-conversation candidate/receipt
+hash check here. Cowork's fresh-install and managed-candidate workflow also
+remain pending (#39).
 
 ## Test procedure
 
