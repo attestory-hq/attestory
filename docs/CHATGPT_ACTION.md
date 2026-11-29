@@ -31,9 +31,11 @@ fallback receipt for an unavailable audit is explicitly labeled
 The original upload may be omitted only to exercise the missing-baseline case;
 the candidate-only request returns `INCOMPLETE`.
 
-## Configure a GPT Action
+## Operator setup
 
-1. Install the optional server dependencies and start the bridge:
+1. Install Attestory with its server dependencies and start the bridge.
+   Version **0.3.2** is the minimum for workbook matching by file ID and
+   downloadable workbook and receipt attachments.
 
    ```sh
    python -m pip install "attestory[server]"
@@ -45,15 +47,42 @@ the candidate-only request returns `INCOMPLETE`.
    HTTPS adapter with authentication and TLS. The bridge itself does not
    provide remote authentication. Do not expose it directly to an untrusted
    network.
-3. Configure the GPT Action using
-   [`skills/chatgpt-action/openapi.yaml`](../skills/chatgpt-action/openapi.yaml)
-   and replace its localhost server URL with the secured HTTPS base URL.
+3. Extract the Action schema shipped with your installed wheel, then import
+   it into the GPT and replace its localhost server URL with the secured
+   HTTPS base URL.
+
+   ```sh
+   python -c 'from importlib.resources import files; print(files("attestory").joinpath("chatgpt-action.openapi.yaml").read_text(encoding="utf-8"), end="")' > attestory-action.yaml
+   ```
+
+   For Attestory 0.3.2, the same schema is available in the
+   [v0.3.2 source](https://github.com/attestory-hq/attestory/blob/v0.3.2/skills/chatgpt-action/openapi.yaml).
 4. Put the backend disclosure above in the GPT's visible description or
    instructions. Tell it to disclose before sending files, ask for consent if
    it is not already explicit, preserve the original, audit both files, and
    never claim `INCOMPLETE` is verified.
 
-## One-prompt request
+### Release smoke test
+
+The PyPI publishing workflow runs the packaged server in a fresh environment
+and sends two same-named XLSX references in reverse order. It verifies the
+formula override finding, the returned workbook bytes, and the receipt hash.
+To repeat the check after publication, save the
+[release smoke script](https://github.com/attestory-hq/attestory/blob/v0.3.2/scripts/smoke_chatgpt_release.py)
+in a directory outside the checkout and run:
+
+```sh
+python -m venv .venv
+. .venv/bin/activate
+python -m pip install --index-url https://pypi.org/simple "attestory[server]"
+python smoke_chatgpt_release.py --version 0.3.2
+```
+
+Use the published version you expect to test in `--version`. The check uses
+fixture downloads over a local Action request. It can catch a missing route
+even when the server's health check succeeds.
+
+## Analyst workflow
 
 Attach the original workbook and ask, for example:
 
