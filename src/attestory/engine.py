@@ -3,6 +3,7 @@ import json
 import os
 import re
 import stat
+import tempfile
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -10,6 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import duckdb
+import pyarrow as pa
 import pyarrow.parquet as pq
 import yaml
 
@@ -20,6 +22,13 @@ from attestory.parsers.csv_extract import (
 from attestory.parsers.excel import (
     extract_xlsx_to_parquet,
     recalculate_xlsx_with_metadata,
+)
+from attestory.parsers.excel_align import (
+    align_snapshots,
+    ranges_not_extended,
+    remap_old_rows,
+    split_cell_id,
+    structural_changes,
 )
 from attestory.parsers.html import diff_html_snapshots, extract_html_to_parquet
 from attestory.parsers.pptx import diff_pptx_snapshots, extract_pptx_to_parquet
@@ -269,8 +278,65 @@ def _has_value_types(*snapshots: Path) -> bool:
     return all("val_type" in pq.read_schema(path).names for path in snapshots)
 
 
+def _align_previous_snapshot(prev_pq: Path, curr_pq: Path, workdir: Path) -> tuple[Path, dict]:
+    """Move baseline cells past inserted/deleted rows and columns.
+
+    Returns the snapshot to compare against (the baseline itself when nothing
+    moved) and the structural findings.
+    """
+    old_rows = pq.read_table(prev_pq).to_pylist()
+    new_rows = pq.read_table(curr_pq).to_pylist()
+    alignments = align_snapshots(old_rows, new_rows)
+    if not alignments:
+        return prev_pq, {}
+    remapped, moved = remap_old_rows(old_rows, alignments)
+    aligned_pq = workdir / "baseline-aligned.parquet"
+    pq.write_table(
+        pa.Table.from_pylist(remapped, schema=pq.read_schema(prev_pq)),
+        aligned_pq,
+    )
+    sheet_names = {}
+    new_values = {}
+    for row in new_rows:
+        sheet = row.get("sheet_name") or ""
+        sheet_names[sheet.upper()] = sheet
+        position = split_cell_id(row.get("cell_id") or "")
+        if position and row.get("val_str"):
+            new_values[(sheet.upper(), *position)] = row["val_str"]
+    return aligned_pq, {
+        "moved": moved,
+        "structural_changes": structural_changes(alignments, sheet_names),
+        "ranges_not_extended": ranges_not_extended(new_rows, alignments, new_values),
+    }
+
+
 def diff_snapshots(prev_pq: Path, curr_pq: Path) -> dict:
-    """Use DuckDB FULL OUTER JOIN over Parquet snapshots to detect hardcode overrides, formula edits, and value changes."""
+    """Use DuckDB FULL OUTER JOIN over Parquet snapshots to detect hardcode overrides, formula edits, and value changes.
+
+    Cells are matched by address after accounting for inserted and deleted
+    rows and columns, so a cell that moved is compared with where it went.
+    """
+    with tempfile.TemporaryDirectory(prefix="attestory-align-") as workdir:
+        compare_pq, layout = _align_previous_snapshot(prev_pq, curr_pq, Path(workdir))
+        result = _diff_cell_snapshots(compare_pq, curr_pq)
+    moved = layout.get("moved", {})
+    for key in (
+        "hardcode_overrides",
+        "formula_changes",
+        "formula_to_blanks",
+        "missing_formula_cells",
+        "value_changes",
+    ):
+        for entry in result[key]:
+            old_location = moved.get(entry["location"])
+            if old_location:
+                entry["old_location"] = old_location
+    result["structural_changes"] = layout.get("structural_changes", [])
+    result["ranges_not_extended"] = layout.get("ranges_not_extended", [])
+    return result
+
+
+def _diff_cell_snapshots(prev_pq: Path, curr_pq: Path) -> dict:
     typed = _has_value_types(prev_pq, curr_pq)
     type_columns = (
         "p.val_type AS old_type, c.val_type AS new_type"
@@ -726,6 +792,8 @@ def _commit_file_locked(
             ("formula_to_blank", diff_report.get("formula_to_blanks", [])),
             ("missing_formula_cell", diff_report.get("missing_formula_cells", [])),
             ("value_change", diff_report.get("value_changes", [])),
+            ("structural_change", diff_report.get("structural_changes", [])),
+            ("range_not_extended", diff_report.get("ranges_not_extended", [])),
         ):
             for finding in entries:
                 findings.append({"kind": kind, **finding})
@@ -907,6 +975,12 @@ def _commit_file_locked(
             for ov in diff_report["hardcode_overrides"][:10]:
                 lines.append(
                     f"  - ⚠️ **HARDCODE OVERRIDE** at `{ov['location']}`: `{ov['old_formula']}` -> `{ov['new_hardcoded_val']}`"
+                )
+            for change in diff_report.get("structural_changes", []):
+                lines.append(f"  - **Layout:** {change['new_val']} at `{change['location']}`")
+            for finding in diff_report.get("ranges_not_extended", []):
+                lines.append(
+                    f"  - **Range not extended** at `{finding['location']}`: {finding['reason']}"
                 )
         elif extension == ".pptx":
             lines.append(
