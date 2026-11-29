@@ -103,7 +103,7 @@ def test_total_that_skips_the_inserted_row_is_flagged(tmp_path: Path):
     assert finding["location"] == "Revenue!B5"
     assert finding["range"] == "B2:B3"
     assert finding["inserted"] == "4:4"
-    assert "isn't included" in finding["reason"]
+    assert "doesn't include" in finding["reason"]
     assert not _findings(record, "hardcode_override")
 
 
