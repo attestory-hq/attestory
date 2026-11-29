@@ -99,6 +99,9 @@ even when the server's health check succeeds.
 
 ## Analyst workflow
 
+For the first-run iPad configuration and live validation record, see the
+[Attestory on iPad guide](CHATGPT_IPAD.md).
+
 Attach the original workbook and ask, for example:
 
 > Update the assumptions on the Inputs sheet as follows: [describe the edit].
