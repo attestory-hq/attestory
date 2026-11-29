@@ -12,6 +12,7 @@ from watchdog.observers import Observer
 
 from attestory.engine import (
     ATTESTORY_DIR,
+    CommitPublishedError,
     artifact_key,
     commit_file,
     commits_for_artifact,
@@ -57,6 +58,9 @@ def snapshot_if_changed(
                     return None
 
             return commit_file(root, path, message="Auto-snapshot on file save")
+        except CommitPublishedError:
+            # Already recorded; a retry would find the commit and hide this.
+            raise
         except Exception as error:  # noqa: BLE001 - async read failures are reported after bounded retries
             last_error = error
             if attempt + 1 < attempts:

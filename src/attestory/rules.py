@@ -1,4 +1,6 @@
 import json
+import math
+import re
 from pathlib import Path
 
 import duckdb
@@ -26,34 +28,89 @@ def _resolve_snapshot(root: Path, snapshot: Path | None) -> Path | None:
     return root / snapshot
 
 
+_CELL_REFERENCE = re.compile(r"^\$?([A-Za-z]{1,3})\$?([1-9][0-9]*)$")
+
+
+def _split_sheet(reference: str) -> tuple[str | None, str]:
+    """Split "Sheet!Ref" or "'My Sheet'!Ref" into (sheet, ref)."""
+    if "!" not in reference:
+        return None, reference.strip()
+    sheet, rest = reference.rsplit("!", 1)
+    sheet = sheet.strip()
+    if len(sheet) >= 2 and sheet[0] == sheet[-1] == "'":
+        sheet = sheet[1:-1].replace("''", "'")
+    return sheet, rest.strip()
+
+
+def normalize_cell_location(location: str) -> str | None:
+    """Return "Sheet!A1" for an Excel cell reference, or None if it isn't one.
+
+    Accepts quoted sheet names, absolute references and lowercase columns:
+    "'Q4 Plan'!$b$4" -> "Q4 Plan!B4".
+    """
+    sheet, reference = _split_sheet(location)
+    match = _CELL_REFERENCE.match(reference)
+    if sheet is None or match is None:
+        return None
+    return f"{sheet}!{match.group(1).upper()}{match.group(2)}"
+
+
 def _cell_value(snapshot: Path, location: str) -> tuple[bool, str, bool]:
-    if "!" not in location:
+    normalized = normalize_cell_location(location)
+    if normalized is None:
         raise ValueError(f"Invalid Excel cell location {location!r}; expected Sheet!A1")
-    sheet_name, cell_id = location.rsplit("!", 1)
+    sheet_name, cell_id = normalized.rsplit("!", 1)
     con = duckdb.connect(":memory:")
+    # Excel sheet names are case-insensitive.
     row = con.execute(
-        "SELECT val_str, is_formula FROM read_parquet(?) WHERE sheet_name = ? AND cell_id = ?",
+        "SELECT val_str, is_formula FROM read_parquet(?) "
+        "WHERE lower(sheet_name) = lower(?) AND cell_id = ?",
         [snapshot.as_posix(), sheet_name, cell_id],
     ).fetchone()
     con.close()
     return (row is not None, row[0] if row else "", bool(row[1]) if row else False)
 
 
+def _cell_type(snapshot: Path, location: str) -> str | None:
+    """The stored value type, or None for snapshots written before types were recorded."""
+    normalized = normalize_cell_location(location)
+    if normalized is None:
+        return None
+    sheet_name, cell_id = normalized.rsplit("!", 1)
+    con = duckdb.connect(":memory:")
+    try:
+        # Matched like _cell_value: Excel sheet names are case-insensitive.
+        row = con.execute(
+            "SELECT val_type FROM read_parquet(?) "
+            "WHERE lower(sheet_name) = lower(?) AND cell_id = ?",
+            [snapshot.as_posix(), sheet_name, cell_id],
+        ).fetchone()
+    except duckdb.BinderException:
+        return None
+    finally:
+        con.close()
+    return row[0] if row else None
+
+
 def _numeric_cell(snapshot: Path, location: str) -> tuple[bool, float | None]:
+    """A cell's number, or None when it doesn't hold one.
+
+    Text such as "412000", "NaN" or "inf" is not a number: Excel's arithmetic
+    skips it, so it must not satisfy a numeric assertion.
+    """
     exists, value, _ = _cell_value(snapshot, location)
     if not exists or value == "":
         return exists, None
+    if _cell_type(snapshot, location) not in (None, "number"):
+        return exists, None
     try:
-        return exists, float(value)
+        number = float(value)
     except (TypeError, ValueError):
         return exists, None
+    return exists, number if math.isfinite(number) else None
 
 
-def _resolve_excel_location(snapshot: Path, location: str) -> tuple[str | None, str | None]:
-    """Resolve a coordinate or a snapshot-specific named range to one cell."""
-    if "!" in location:
-        return location, None
-
+def _named_ranges(snapshot: Path) -> tuple[dict | None, str | None]:
     con = duckdb.connect(":memory:")
     try:
         columns = {
@@ -64,25 +121,62 @@ def _resolve_excel_location(snapshot: Path, location: str) -> tuple[str | None, 
             ).fetchall()
         }
         if "named_ranges" not in columns:
-            return None, (
-                f"Named range {location!r} is unavailable in this legacy snapshot."
-            )
+            return None, "unavailable in this legacy snapshot"
         row = con.execute(
             "SELECT named_ranges FROM read_parquet(?) LIMIT 1",
             [snapshot.as_posix()],
         ).fetchone()
     finally:
         con.close()
-
     if row is None or not row[0]:
-        return None, f"Named range {location!r} was not found in the workbook."
+        return {}, None
     try:
         metadata = json.loads(row[0])
     except (TypeError, json.JSONDecodeError):
-        return None, f"Named range {location!r} metadata is unsupported."
+        return None, "metadata is unsupported"
+    return (metadata if isinstance(metadata, dict) else None), None
 
-    resolved = metadata.get(location)
+
+def _lookup_name(metadata: dict, location: str) -> tuple[list[str], dict | None]:
+    """Find a defined name the way Excel does: names are case-insensitive, and
+    "Sheet!Name" refers to a name scoped to that sheet."""
+    sheet, name = _split_sheet(location)
+    folded = {key.casefold(): key for key in metadata}
+    if sheet is not None:
+        for candidate in (f"{sheet}!{name}", name):
+            key = folded.get(candidate.casefold())
+            if key is not None:
+                return [key], metadata[key]
+        return [], None
+    key = folded.get(name.casefold())
+    if key is not None:
+        return [key], metadata[key]
+    scoped = [
+        original
+        for folded_key, original in folded.items()
+        if "!" in folded_key and folded_key.rsplit("!", 1)[1] == name.casefold()
+    ]
+    if len(scoped) == 1:
+        return scoped, metadata[scoped[0]]
+    return scoped, None
+
+
+def _resolve_excel_location(snapshot: Path, location: str) -> tuple[str | None, str | None]:
+    """Resolve a cell reference or a snapshot-specific defined name to one cell."""
+    coordinate = normalize_cell_location(location)
+    if coordinate is not None:
+        return coordinate, None
+
+    metadata, problem = _named_ranges(snapshot)
+    if metadata is None:
+        return None, f"Named range {location!r} is {problem}."
+    matches, resolved = _lookup_name(metadata, location)
     if resolved is None:
+        if len(matches) > 1:
+            return None, (
+                f"Named range {location!r} is defined on several sheets; "
+                "qualify it as 'Sheet'!Name."
+            )
         return None, f"Named range {location!r} was not found in the workbook."
     status = resolved.get("status")
     if status == "single":
@@ -96,6 +190,34 @@ def _resolve_excel_location(snapshot: Path, location: str) -> tuple[str | None, 
             f"(resolves to {len(resolved.get('locations', []))} cells)."
         )
     return None, f"Named range {location!r} is unsupported; use a single-cell range."
+
+
+def _snapshot_knows(snapshot: Path, location: str) -> bool:
+    """Whether the referenced sheet (for a cell) or defined name exists."""
+    coordinate = normalize_cell_location(location)
+    if coordinate is not None:
+        sheet = coordinate.rsplit("!", 1)[0]
+        con = duckdb.connect(":memory:")
+        try:
+            row = con.execute(
+                "SELECT 1 FROM read_parquet(?) WHERE lower(sheet_name) = lower(?) LIMIT 1",
+                [snapshot.as_posix(), sheet],
+            ).fetchone()
+        finally:
+            con.close()
+        return row is not None
+    metadata, _ = _named_ranges(snapshot)
+    return bool(metadata) and bool(_lookup_name(metadata, location)[0])
+
+
+def _rule_targets(rule_file: object, target_key: str) -> bool:
+    """Whether a rule's optional ``file`` names the artifact being audited."""
+    if rule_file is None:
+        return True
+    rule_path = str(rule_file).replace("\\", "/").removeprefix("./")
+    if rule_path == target_key:
+        return True
+    return "/" not in rule_path and Path(target_key).name == rule_path
 
 
 def _pptx_metric(snapshot: Path, check: dict) -> tuple[bool, float | None]:
@@ -242,6 +364,30 @@ def _validate_metric(filename: str, selector: dict, check: dict) -> None:
     raise ValueError(f"Unsupported cross-file metric format: {filename}")
 
 
+RULE_SECTIONS = (
+    "must_be_formula",
+    "assertions",
+    "numeric_assertions",
+    "cross_file_checks",
+)
+
+
+def rule_entries(root: Path) -> list[str]:
+    """Canonical text of every configured check, for comparing rule sets."""
+    rules_path = root / ".attestory" / "rules.yaml"
+    if not rules_path.exists():
+        return []
+    config = yaml.safe_load(rules_path.read_text(encoding="utf-8")) or {}
+    if not isinstance(config, dict):
+        return []
+    entries = []
+    for section in RULE_SECTIONS:
+        items = config.get(section) or []
+        for item in items if isinstance(items, list) else [items]:
+            entries.append(json.dumps({section: item}, sort_keys=True, default=str))
+    return sorted(entries)
+
+
 def evaluate_rules(
     root: Path,
     target_file: Path,
@@ -259,6 +405,19 @@ def evaluate_rules(
     incomplete_findings = []
     check_statuses = []
     target_is_excel = target_file.suffix.lower() == ".xlsx"
+    if isinstance(config.get("guardrails"), dict):
+        # Hardcoded formula overrides and Excel errors always fail an audit;
+        # these switches were never read, so say so instead of ignoring them.
+        check_statuses.append({
+            "check": "guardrails",
+            "location": ".attestory/rules.yaml",
+            "status": "unsupported",
+            "required": False,
+            "reason": (
+                "The guardrails settings are not supported and have no effect; "
+                "hardcoded formula overrides and Excel errors always fail."
+            ),
+        })
     target_key = artifact_key or target_file.relative_to(root).as_posix()
 
     def incomplete(rule: str, location: str, reason: str) -> None:
@@ -275,8 +434,77 @@ def evaluate_rules(
             }
         )
 
+    prior_snapshots = [
+        snapshot
+        for snapshot in (
+            _resolve_snapshot(root, Path(commit["snapshot"]))
+            for commit in history.get("commits", [])
+            if commit.get("artifact_key") == target_key and commit.get("snapshot")
+        )
+        if snapshot is not None and snapshot.is_file()
+    ]
+
+    other_workbooks: dict[str, Path] = {}
+    for commit in history.get("commits", []):
+        key = commit.get("artifact_key")
+        if key and key != target_key and key.lower().endswith(".xlsx"):
+            snapshot = _resolve_snapshot(root, Path(commit["snapshot"]))
+            if snapshot is not None and snapshot.is_file():
+                other_workbooks[key] = snapshot
+
+    def applies(rule: str, location: str, rule_file: object) -> bool:
+        """Decide whether a cell rule applies to this workbook.
+
+        A rule with ``file`` applies only to that workbook. A rule without one
+        is skipped only when the referenced sheet or defined name belongs to a
+        different tracked workbook and this workbook has never had it.
+        Otherwise it is checked, so a deleted sheet still fails and a typo in
+        a rule is still reported.
+        """
+        if not _rule_targets(rule_file, target_key):
+            return False
+        if rule_file is not None:
+            return True
+        if any(
+            _snapshot_knows(snapshot, location)
+            for snapshot in (curr_pq, *reversed(prior_snapshots))
+        ):
+            return True
+        owners = sorted(
+            key
+            for key, snapshot in other_workbooks.items()
+            if _snapshot_knows(snapshot, location)
+        )
+        if not owners:
+            return True
+        check_statuses.append({
+            "check": rule,
+            "location": location,
+            "status": "not_applicable",
+            "required": False,
+            "reason": (
+                f"The referenced sheet or name belongs to {', '.join(owners)}; "
+                "add file: to the rule to require it in this workbook."
+            ),
+        })
+        return False
+
     if target_is_excel:
-        for location in config.get("must_be_formula", []):
+        for entry in config.get("must_be_formula", []):
+            if isinstance(entry, dict):
+                location = entry.get("location")
+                rule_file = entry.get("file")
+            else:
+                location, rule_file = entry, None
+            if not isinstance(location, str) or not location:
+                incomplete(
+                    "must_be_formula",
+                    target_key,
+                    "Each must_be_formula entry needs a location.",
+                )
+                continue
+            if not applies("must_be_formula", location, rule_file):
+                continue
             resolved, resolution_error = _resolve_excel_location(curr_pq, location)
             if resolution_error:
                 incomplete(
@@ -314,7 +542,16 @@ def evaluate_rules(
                 })
 
         for assertion in config.get("assertions", config.get("numeric_assertions", [])):
-            location = assertion["location"]
+            location = assertion.get("location") if isinstance(assertion, dict) else None
+            if not isinstance(location, str) or not location:
+                incomplete(
+                    "numeric_assertion",
+                    target_key,
+                    "Each assertion needs a location.",
+                )
+                continue
+            if not applies("numeric_assertion", location, assertion.get("file")):
+                continue
             resolved, resolution_error = _resolve_excel_location(curr_pq, location)
             if resolution_error:
                 incomplete(
@@ -352,7 +589,13 @@ def evaluate_rules(
                         "rule": "numeric_assertion",
                         "location": location,
                         "expected": expected,
-                        "actual": value if exists else "missing cell",
+                        "actual": (
+                            value
+                            if value is not None
+                            else f"not a number: {_cell_value(curr_pq, resolved)[1]!r}"
+                            if exists
+                            else "missing cell"
+                        ),
                         "description": assertion.get("description", ""),
                     }
                 )

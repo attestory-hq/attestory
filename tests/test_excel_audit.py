@@ -630,8 +630,9 @@ def test_historical_receipt_is_immutable_across_workbook_and_rule_changes(
     wb = openpyxl.Workbook()
     wb.active["B4"] = 250
     wb.save(workbook)
+    # The first audit must not FAIL: a failed audit never becomes a baseline.
     rules_path.write_text(
-        yaml.safe_dump({"must_be_formula": ["Sheet!B4"]}),
+        yaml.safe_dump({"assertions": [{"location": "Sheet!B4", "min_value": 0}]}),
         encoding="utf-8",
     )
     first = commit_file(tmp_path, workbook)
@@ -711,7 +712,7 @@ def test_claude_hooks_capture_excel_before_first_and_repeated_edits(
     history_path = tmp_path / ".attestory" / "history.json"
     history = json.loads(history_path.read_text(encoding="utf-8"))
     assert len(history["commits"]) == 2
-    assert json.loads(before_repeated_edit.stdout)["captured"] is False
+    assert before_repeated_edit.stdout == ""
 
     wb = openpyxl.load_workbook(workbook)
     wb.active["B3"] = 170000
@@ -766,7 +767,8 @@ def test_new_excel_file_without_pre_edit_contents_remains_incomplete(
 
     before_write = runner.invoke(app, ["hook-pre-tool-use"], input=event)
     assert before_write.exit_code == 0
-    assert json.loads(before_write.stdout)["status"] == "INCOMPLETE"
+    context = json.loads(before_write.stdout)["hookSpecificOutput"]
+    assert "no pre-edit baseline" in context["additionalContext"]
     assert not (tmp_path / ".attestory").exists()
 
     wb = openpyxl.Workbook()
@@ -774,8 +776,10 @@ def test_new_excel_file_without_pre_edit_contents_remains_incomplete(
     wb.save(workbook)
     after_write = runner.invoke(app, ["hook-post-tool-use"], input=event)
 
-    assert after_write.exit_code == 1
-    assert json.loads(after_write.stdout)["status"] == "INCOMPLETE"
+    assert after_write.exit_code == 0
+    payload = json.loads(after_write.stdout)
+    assert "decision" not in payload
+    assert "New.xlsx: INCOMPLETE" in payload["hookSpecificOutput"]["additionalContext"]
     history = json.loads(
         (tmp_path / ".attestory" / "history.json").read_text(encoding="utf-8")
     )
@@ -922,6 +926,14 @@ def test_labeled_excel_verification_corpus(tmp_path: Path, monkeypatch):
         elif "unresolved_external_reference" == case["id"]:
             assert record["outcome"] == "INCOMPLETE"
             assert "external_reference" in finding_rules
+        elif "row_insertion_named_range" == case["id"]:
+            # The inserted row moves the total; it isn't a hardcode. openpyxl
+            # writes no cached values, which is the only thing left open.
+            assert "hardcode_override" not in finding_kinds
+            assert "formula_change" in finding_kinds
+            assert "structural_change" in finding_kinds
+            assert record["outcome"] == "INCOMPLETE"
+            assert finding_rules == {"formula_cache"}
         else:
             assert record["outcome"] in {"PASS", "FAIL"}
 

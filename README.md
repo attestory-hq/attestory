@@ -20,10 +20,19 @@ in a local audit receipt.
 [View a sample receipt](docs/examples/sample_receipt.md) ·
 [Try the Excel audit](#try-the-excel-audit)
 
-Everything runs locally. Attestory catches formula regressions, formula
-deletions, calculation errors, and rule violations. It stores content-addressed
-snapshots beside the workbook and produces a signed, self-contained receipt.
-Submitted workbooks are never uploaded or modified by an audit.
+The CLI, Python API and Cowork plugin run locally. Attestory catches formula
+regressions, formula deletions, calculation errors, and rule violations. It
+stores versioned snapshots of each workbook's cells and formulas beside the
+workbook, records a signed audit manifest, and writes a self-contained HTML
+receipt. An audit never modifies the submitted workbook. The optional ChatGPT
+Action is the exception to local processing: it sends both workbooks to the
+backend you configure.
+
+Snapshots are fingerprints for comparison, not copies: Attestory can't restore
+an earlier version of a workbook. The signing key lives in the workspace's
+`.attestory/signing/` folder, so a valid signature shows the record hasn't
+changed since it was signed by something with access to that folder; it isn't
+independent proof of who signed it.
 
 ## Outcomes
 
@@ -32,6 +41,12 @@ Submitted workbooks are never uploaded or modified by an audit.
 | **PASS** | An existing baseline was checked; every required check completed and passed. |
 | **FAIL** | A required formula, numeric, cross-file, or cell check failed. |
 | **INCOMPLETE** | Required evidence was unavailable, such as a missing baseline, formula cache, or external input. |
+
+Each audit is compared with the latest **baseline**, not simply the previous
+audit. Only a `PASS` advances the baseline; the first audit that doesn't fail
+becomes the initial baseline. Committing a failed workbook again therefore still
+fails. When a person accepts a reviewed change, they can make it the baseline
+with `attestory approve <file.xlsx>` (`--force` is required for a `FAIL`).
 
 A formula cache can be unavailable when openpyxl or LibreOffice has not supplied
 a calculated value. Use `attestory commit <file.xlsx> --recalculate` when
@@ -129,8 +144,8 @@ flowchart LR
 - Formula edits and formula-to-hardcode overrides
 - Formula deletion and missing formula cells
 - Workbook formula errors such as `#REF!`, `#DIV/0!`, `#SPILL!`, and `#CALC!`
-- Missing formula caches and stale recalculated values
-- Numeric assertions and single-cell named ranges
+- Missing formula caches
+- Numeric assertions and single-cell, workbook-scoped named ranges
 - Snapshot diffs, row/cell changes, and external-reference review
 - Versioned, signed manifests and offline verification
 
@@ -143,7 +158,7 @@ For coverage boundaries and rule semantics, see
 |---|---|---|
 | Workbook format | `.xlsx` | Macro execution is not supported. |
 | Formula values | Formula structure, cached values, and LibreOffice recalculation | Missing caches can make required checks `INCOMPLETE`; external workbook results are not recalculated. |
-| Named ranges | A single-cell workbook or worksheet range | Ambiguous, dynamic, or unsupported ranges are incomplete/unsupported. |
+| Named ranges | A single-cell, workbook-scoped name | Names scoped to one sheet, ambiguous, dynamic, or unsupported ranges are incomplete/unsupported. |
 | External references | Detection and receipt reporting | Attestory does not resolve or verify external workbook contents. |
 | Other formats | PowerPoint, HTML, and CSV snapshots/diffs | Feature coverage differs from Excel; SmartArt and unstructured presentation content remain limited. |
 | Local access | Workspace files, history, and receipts | Cloud synchronization and OneDrive/SharePoint conflict behavior are deployment-specific. |
@@ -166,7 +181,7 @@ For coverage boundaries and rule semantics, see
 
 - Report bugs or request Excel coverage through [GitHub Issues](https://github.com/attestory-hq/attestory/issues).
 - Propose changes through [Pull Requests](https://github.com/attestory-hq/attestory/pulls).
-- Current CI runs on Python 3.11 and 3.12.
+- CI runs Ruff and the tests on Python 3.11–3.13 (Linux), plus macOS and Windows on Python 3.12.
 
-Attestory is open source and processes artifacts locally. Audit history,
+Attestory is open source; except for the optional ChatGPT Action, it processes artifacts locally. Audit history,
 snapshots, and signing keys must be secured as sensitive project evidence.
