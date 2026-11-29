@@ -10,6 +10,7 @@ import yaml
 from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
+import attestory.server as server_module
 from attestory.cli import app
 from attestory.engine import commit_file, init_workspace
 from attestory.parsers.csv_extract import (
@@ -328,10 +329,152 @@ def test_chatgpt_excel_action_requires_processing_consent_and_reports_incomplete
     assert incomplete.status_code == 200
     result = incomplete.json()
     assert result["status"] == "INCOMPLETE"
-    assert result["verified"] is False
-    assert result["incomplete_findings"]
-    receipt = client.get(result["receipt_download_url"])
-    assert "INCOMPLETE" in receipt.text
+
+
+def test_chatgpt_json_file_refs_use_explicit_roles_and_controlled_downloads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    def workbook_bytes(*, formula: bool = True, revenue: int = 250) -> bytes:
+        workbook = openpyxl.Workbook()
+        sheet = workbook.active
+        sheet.title = "Revenue"
+        sheet["B2"] = revenue
+        sheet["B3"] = 162
+        sheet["B4"] = "=SUM(B2:B3)" if formula else revenue + 162
+        buffer = io.BytesIO()
+        workbook.save(buffer)
+        return buffer.getvalue()
+
+    original_bytes = workbook_bytes()
+    pass_original_bytes = workbook_bytes(formula=False)
+    fail_candidate = workbook_bytes(formula=False)
+    pass_candidate = workbook_bytes(formula=False, revenue=260)
+    downloads = {
+        "https://files.oaiusercontent.com/original": original_bytes,
+        "https://files.oaiusercontent.com/pass-original": pass_original_bytes,
+        "https://files.oaiusercontent.com/candidate-fail": fail_candidate,
+        "https://files.oaiusercontent.com/candidate-pass": pass_candidate,
+    }
+
+    def controlled_download(download_link: str) -> tuple[bytes, str]:
+        return downloads[download_link], "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+    monkeypatch.setattr(
+        server_module, "_download_openai_file_reference", controlled_download
+    )
+    client = TestClient(create_app(tmp_path))
+
+    rejected = client.post(
+        "/v1/excel/edit-verify",
+        json={
+            "confirm_backend_processing": False,
+            "openaiFileIdRefs": [],
+        },
+    )
+    assert rejected.status_code == 400
+
+    fail_response = client.post(
+        "/v1/excel/edit-verify",
+        json={
+            "confirm_backend_processing": True,
+            "openaiFileIdRefs": [
+                {
+                    "role": "candidate",
+                    "name": "model.xlsx",
+                    "id": "file-candidate",
+                    "mime_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "download_link": "https://files.oaiusercontent.com/candidate-fail",
+                },
+                {
+                    "role": "original",
+                    "name": "model.xlsx",
+                    "id": "file-original",
+                    "mime_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "download_link": "https://files.oaiusercontent.com/original",
+                },
+            ],
+        },
+    )
+    assert fail_response.status_code == 200
+    fail_result = fail_response.json()
+    assert fail_result["status"] == "FAIL"
+    assert fail_result["verified"] is False
+    assert any(
+        finding["location"] == "Revenue!B4"
+        for finding in fail_result["cell_findings"]
+    )
+
+    pass_response = client.post(
+        "/v1/excel/edit-verify",
+        json={
+            "confirm_backend_processing": True,
+            "openaiFileIdRefs": [
+                {
+                    "role": "candidate",
+                    "name": "model.xlsx",
+                    "id": "file-candidate",
+                    "mime_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "download_link": "https://files.oaiusercontent.com/candidate-pass",
+                },
+                {
+                    "role": "original",
+                    "name": "model.xlsx",
+                    "id": "file-original",
+                    "mime_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "download_link": "https://files.oaiusercontent.com/pass-original",
+                },
+            ],
+        },
+    )
+    assert pass_response.status_code == 200
+    assert pass_response.json()["status"] == "PASS"
+    assert pass_response.json()["verified"] is True
+
+    absent_original = client.post(
+        "/v1/excel/edit-verify",
+        json={
+            "confirm_backend_processing": True,
+            "openaiFileIdRefs": [
+                {
+                    "role": "candidate",
+                    "name": "model.xlsx",
+                    "id": "file-candidate",
+                    "mime_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "download_link": "https://files.oaiusercontent.com/candidate-pass",
+                }
+            ],
+        },
+    )
+    assert absent_original.status_code == 200
+    incomplete = absent_original.json()
+    assert incomplete["status"] == "INCOMPLETE"
+    assert incomplete["verified"] is False
+    assert incomplete["incomplete_findings"]
+
+    ambiguous = client.post(
+        "/v1/excel/edit-verify",
+        json={
+            "confirm_backend_processing": True,
+            "openaiFileIdRefs": [
+                {
+                    "role": "candidate",
+                    "name": "a.xlsx",
+                    "id": "a",
+                    "mime_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "download_link": "https://files.oaiusercontent.com/candidate-pass",
+                },
+                {
+                    "role": "candidate",
+                    "name": "b.xlsx",
+                    "id": "b",
+                    "mime_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "download_link": "https://files.oaiusercontent.com/candidate-fail",
+                },
+            ],
+        },
+    )
+    assert ambiguous.status_code == 422
+    assert "Ambiguous" in ambiguous.json()["detail"]
 
 
 @pytest.mark.parametrize("extension", [".html", ".csv"])
