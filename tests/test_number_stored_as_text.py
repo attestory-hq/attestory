@@ -16,7 +16,8 @@ import yaml
 from typer.testing import CliRunner
 
 from attestory.cli import app, generate_report
-from attestory.engine import _looks_numeric, commit_file, init_workspace
+from attestory.core.values import looks_numeric
+from attestory.engine import commit_file, init_workspace
 
 runner = CliRunner()
 
@@ -153,8 +154,8 @@ def test_receipt_and_cli_diff_show_the_retyped_cell(tmp_path: Path, monkeypatch)
         ("$", False),
     ],
 )
-def test_looks_numeric(text: str, numeric: bool):
-    assert _looks_numeric(text) is numeric
+def testlooks_numeric(text: str, numeric: bool):
+    assert looks_numeric(text) is numeric
 
 
 @pytest.mark.parametrize("location", ["Revenue!B2", "'Revenue'!$B$2", "revenue!b2"])

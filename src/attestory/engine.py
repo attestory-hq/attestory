@@ -1,7 +1,6 @@
 import hashlib
 import json
 import os
-import re
 import stat
 import tempfile
 import uuid
@@ -15,21 +14,22 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import yaml
 
-from attestory.parsers.csv_extract import (
-    diff_csv_snapshots,
-    extract_csv_to_parquet,
-)
-from attestory.parsers.excel import (
-    added_constants,
-    extract_xlsx_to_parquet,
-    recalculate_xlsx_with_metadata,
-)
-from attestory.parsers.excel_align import (
+from attestory.core.align import (
     align_snapshots,
     ranges_not_extended,
     remap_old_rows,
     split_cell_id,
     structural_changes,
+)
+from attestory.core.formulas import added_constants
+from attestory.core.values import looks_numeric
+from attestory.parsers.csv_extract import (
+    diff_csv_snapshots,
+    extract_csv_to_parquet,
+)
+from attestory.parsers.excel import (
+    extract_xlsx_to_parquet,
+    recalculate_xlsx_with_metadata,
 )
 from attestory.parsers.html import diff_html_snapshots, extract_html_to_parquet
 from attestory.parsers.pptx import diff_pptx_snapshots, extract_pptx_to_parquet
@@ -268,18 +268,6 @@ def _init_workspace_locked(root: Path) -> Path:
     return meta_dir
 
 
-# Text that reads as a number: optional sign or parentheses, currency symbol,
-# thousands separators, decimals, exponent and percent.
-_NUMERIC_TEXT = re.compile(
-    r"^\s*[-+\u2212(]?\s*[$\u20ac\u00a3\u00a5]?\s*"
-    r"(\d{1,3}(,\d{3})+|\d+)?(\.\d+)?([eE][-+]?\d+)?\s*%?\s*\)?\s*$"
-)
-
-
-def _looks_numeric(text: str | None) -> bool:
-    return bool(text and re.search(r"\d", text) and _NUMERIC_TEXT.match(text))
-
-
 def _has_value_types(*snapshots: Path) -> bool:
     return all("val_type" in pq.read_schema(path).names for path in snapshots)
 
@@ -445,7 +433,7 @@ def _diff_cell_snapshots(prev_pq: Path, curr_pq: Path) -> dict:
                 and not is_f
                 and old_type == "number"
                 and new_type == "text"
-                and _looks_numeric(new_v)
+                and looks_numeric(new_v)
             ):
                 numbers_stored_as_text.append(
                     {"location": loc, "old_val": old_v, "new_val": new_v}
