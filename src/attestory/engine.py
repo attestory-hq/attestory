@@ -33,10 +33,17 @@ from attestory.parsers.excel_align import (
 )
 from attestory.parsers.html import diff_html_snapshots, extract_html_to_parquet
 from attestory.parsers.pptx import diff_pptx_snapshots, extract_pptx_to_parquet
-from attestory.rules import _resolve_excel_location, evaluate_rules
+from attestory.rules import _resolve_excel_location, evaluate_rules, rule_entries
 from attestory.signing import ensure_signing_keypair, sign_manifest
 
 ATTESTORY_DIR = ".attestory"
+
+
+class CommitPublishedError(RuntimeError):
+    """The snapshot and history were written, but a later step failed.
+
+    Retrying the commit is wrong: the audit is already recorded.
+    """
 AUDIT_MANIFEST_SCHEMA_VERSION = 1
 
 
@@ -47,7 +54,9 @@ def engine_version() -> str:
 
         return version("attestory")
     except PackageNotFoundError:
-        return "0.3.2"
+        from attestory import __version__
+
+        return __version__
 
 
 def _sha256_bytes(content: bytes) -> str:
@@ -237,10 +246,6 @@ def _init_workspace_locked(root: Path) -> Path:
             yaml.safe_dump(
                 {
                     "version": 1,
-                    "guardrails": {
-                        "flag_hardcoded_formula_overrides": True,
-                        "flag_excel_errors": True,
-                    },
                     "must_be_formula": [],
                     "assertions": [],
                     "cross_file_checks": [],
@@ -742,6 +747,37 @@ def _commit_file_locked(
             "required": True,
             "reason": recalculation["error"],
         })
+    evaluated_rules = rule_entries(root)
+    # Compared with the baseline, not the previous audit: an audit with a
+    # removed rule doesn't become the baseline, so re-committing can't clear
+    # the finding. A person accepts the new rules with `attestory approve`.
+    previous_rules = baseline_commit.get("evaluated_rules") if baseline_commit else None
+    if previous_rules is not None:
+        removed = sorted(set(previous_rules) - set(evaluated_rules))
+        if removed:
+            listed = "; ".join(removed[:5]) + (
+                f"; and {len(removed) - 5} more" if len(removed) > 5 else ""
+            )
+            reason = (
+                f"{len(removed)} rule(s) checked for the baseline audit "
+                f"(v{baseline_commit['version']}) were removed or changed in "
+                f".attestory/rules.yaml: {listed}. Run `attestory approve` to "
+                "accept the new rules."
+            )
+            incomplete_findings.append(
+                {
+                    "rule": "ruleset_change",
+                    "location": ".attestory/rules.yaml",
+                    "reason": reason,
+                }
+            )
+            required_checks.append({
+                "check": "ruleset_change",
+                "location": ".attestory/rules.yaml",
+                "status": "skipped",
+                "required": True,
+                "reason": reason,
+            })
     if extension == ".xlsx" and baseline_commit is None:
         if file_commits:
             reason = (
@@ -941,6 +977,7 @@ def _commit_file_locked(
         "baseline_audit_id": (
             baseline_commit.get("audit_id") if baseline_commit else None
         ),
+        "evaluated_rules": evaluated_rules,
         "submitted_workbook_sha256": submitted_sha256,
         "recalculated_workbook_sha256": (
             recalculation["recalculated_sha256"] if recalculation else None
@@ -1091,7 +1128,7 @@ def _commit_file_locked(
         changelog = changelog_path.read_text(encoding="utf-8")
         _atomic_write_text(changelog_path, changelog + "\n".join(lines))
     except OSError as error:
-        raise RuntimeError(
+        raise CommitPublishedError(
             f"Snapshot {target_key} v{next_ver} was committed, but its changelog "
             f"could not be updated: {error}"
         ) from error
