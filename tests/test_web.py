@@ -39,7 +39,11 @@ def test_page_is_complete_and_loads_only_pyodide(page: str):
         "fonts.gstatic.com",
         "github.com",
     }
-    assert f"pyodide/v{build_web.PYODIDE_VERSION}/full/pyodide.mjs" in page
+    assert "cdn.jsdelivr.net/pyodide/v${version}/full/pyodide.mjs" in page
+    assert (
+        f'["{build_web.PYODIDE_VERSION}", "{build_web.PYODIDE_FALLBACK_VERSION}"]'
+        in page
+    )
 
 
 def test_bundle_holds_the_core_its_dependencies_and_licences(page: str):
