@@ -1,3 +1,4 @@
+import base64
 import csv
 import hashlib
 import io
@@ -294,6 +295,20 @@ def test_chatgpt_excel_action_returns_exact_candidate_and_receipt(tmp_path: Path
         finding["location"] == "Revenue!B4"
         for finding in result["cell_findings"]
     )
+    assert result["audit_outcome"] == "FAIL"
+    assert result["actionable_findings"]
+    assert len(result["openaiFileResponse"]) == 2
+    workbook_attachment, receipt_attachment = result["openaiFileResponse"]
+    assert workbook_attachment["name"] == "edited.xlsx"
+    assert workbook_attachment["mime_type"] == (
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+    assert base64.b64decode(workbook_attachment["content"]) == candidate_bytes
+    assert receipt_attachment["name"] == "audit-receipt.html"
+    assert receipt_attachment["mime_type"] == "text/html"
+    receipt_bytes = base64.b64decode(receipt_attachment["content"])
+    assert result["candidate_sha256"].encode("ascii") in receipt_bytes
+    assert hashlib.sha256(receipt_bytes).hexdigest() == result["receipt_sha256"]
 
     candidate_download = client.get(result["candidate_download_url"])
     assert candidate_download.content == candidate_bytes
@@ -303,6 +318,42 @@ def test_chatgpt_excel_action_returns_exact_candidate_and_receipt(tmp_path: Path
     receipt_download = client.get(result["receipt_download_url"])
     assert receipt_download.status_code == 200
     assert "FAIL" in receipt_download.text
+
+
+def test_chatgpt_attachment_limit_preserves_audit_outcome(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    workbook = openpyxl.Workbook()
+    workbook.active["B4"] = 412
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    candidate_bytes = buffer.getvalue()
+
+    monkeypatch.setattr(server_module, "MAX_OPENAI_FILE_RESPONSE_BYTES", 1)
+    client = TestClient(create_app(tmp_path))
+    response = client.post(
+        "/v1/excel/edit-verify",
+        files={
+            "candidate_file": ("oversize.xlsx", candidate_bytes),
+        },
+        data={"confirm_backend_processing": "true"},
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["audit_outcome"] == "INCOMPLETE"
+    assert result["openaiFileResponse"] == []
+    assert result["attachment_delivery"]["status"] == "failed"
+    assert "10 MiB" in result["attachment_delivery"]["recovery"]
+    assert result["candidate_sha256"] == hashlib.sha256(candidate_bytes).hexdigest()
+
+    monkeypatch.setattr(
+        server_module.time,
+        "monotonic",
+        lambda: 100000,
+    )
+    expired = client.get(result["candidate_download_url"])
+    assert expired.status_code == 410
 
 
 def test_chatgpt_excel_action_requires_processing_consent_and_reports_incomplete(

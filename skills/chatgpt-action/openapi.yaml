@@ -123,7 +123,9 @@ paths:
                     every referenced workbook in the configured Attestory backend.
       responses:
         "200":
-          description: Audit outcome and short-lived exact-candidate/receipt links
+          description: >
+            Audit outcome and exact workbook/receipt attachments in
+            openaiFileResponse, plus short-lived recovery download links.
           content:
             application/json:
               schema:
@@ -150,8 +152,8 @@ paths:
               schema:
                 type: string
                 format: binary
-        "404":
-          description: Download link has expired
+        "410":
+          description: Download link has expired; re-upload and rerun the audit
   /v1/excel/edit-verify/{audit_id}/receipt:
     get:
       operationId: downloadExcelReceipt
@@ -169,8 +171,8 @@ paths:
             text/html:
               schema:
                 type: string
-        "404":
-          description: Download link has expired
+        "410":
+          description: Download link has expired; re-upload and rerun the audit
   /v1/commit:
     post:
       operationId: commitFile
@@ -287,14 +289,19 @@ components:
         - audit_id
         - filename
         - status
+        - audit_outcome
         - verified
         - original_sha256
         - candidate_sha256
         - baseline_sha256
+        - receipt_sha256
         - findings
         - cell_findings
+        - actionable_findings
         - incomplete_findings
         - required_checks
+        - openaiFileResponse
+        - attachment_delivery
         - candidate_download_url
         - receipt_download_url
         - downloads_expire_in_seconds
@@ -306,21 +313,34 @@ components:
         status:
           type: string
           enum: [PASS, FAIL, INCOMPLETE]
+        audit_outcome:
+          type: string
+          enum: [PASS, FAIL, INCOMPLETE]
         verified:
           type: boolean
           description: True only when the complete audit passed.
+        outcome:
+          type: object
+          additionalProperties: true
         original_sha256:
           type: [string, "null"]
         candidate_sha256:
           type: string
         baseline_sha256:
           type: [string, "null"]
+        receipt_sha256:
+          type: string
         findings:
           type: array
           items:
             type: object
             additionalProperties: true
         cell_findings:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        actionable_findings:
           type: array
           items:
             type: object
@@ -335,6 +355,34 @@ components:
           items:
             type: object
             additionalProperties: true
+        openaiFileResponse:
+          type: array
+          maxItems: 10
+          items:
+            type: object
+            required: [name, mime_type, content]
+            properties:
+              name:
+                type: string
+              mime_type:
+                type: string
+              content:
+                type: string
+                format: byte
+        attachment_delivery:
+          type: object
+          required: [status, undelivered]
+          properties:
+            status:
+              type: string
+              enum: [delivered, partial, failed]
+            undelivered:
+              type: array
+              items:
+                type: object
+                additionalProperties: true
+            recovery:
+              type: [string, "null"]
         candidate_download_url:
           type: string
           format: uri
