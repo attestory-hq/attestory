@@ -778,6 +778,10 @@ def diff(
             console.print(
                 f"  [red]FORMULA CELL REMOVED[/red] {item['location']}: {item['formula']}"
             )
+        for item in res.get("numbers_stored_as_text", []):
+            console.print(
+                f"  [red]NUMBER AS TEXT[/red] {item['location']}: {item['old_val']} -> {item['new_val']!r}"
+            )
         for item in res["value_changes"][:20]:
             console.print(
                 f"  [cyan]VALUE[/cyan]    {item['location']}: {item['old_val']} -> {item['new_val']}"
@@ -951,6 +955,7 @@ def generate_report(
             ("Formula edit", diff["formula_changes"]),
             ("Formula cleared", diff.get("formula_to_blanks", [])),
             ("Formula cell removed", diff.get("missing_formula_cells", [])),
+            ("Number stored as text", diff.get("numbers_stored_as_text", [])),
             ("Value update", diff["value_changes"]),
         ):
             for change in entries:
