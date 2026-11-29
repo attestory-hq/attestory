@@ -266,6 +266,25 @@ def normalize_formula(formula: str | None) -> str | None:
     return "".join(normalized)
 
 
+def _describe_defined_name(defined_name) -> dict:
+    """Resolve a defined name to one cell, several cells, or unsupported."""
+    try:
+        cells = []
+        for sheet_name, ref in defined_name.destinations:
+            min_col, min_row, max_col, max_row = openpyxl.utils.range_boundaries(ref)
+            for row in range(min_row, max_row + 1):
+                for col in range(min_col, max_col + 1):
+                    cell_id = openpyxl.utils.get_column_letter(col) + str(row)
+                    cells.append(f"{sheet_name}!{cell_id}")
+    except (AttributeError, TypeError, ValueError):
+        return {"status": "unsupported"}
+    if len(cells) == 1:
+        return {"status": "single", "location": cells[0]}
+    if len(cells) > 1:
+        return {"status": "ambiguous", "locations": sorted(set(cells))}
+    return {"status": "unsupported"}
+
+
 def extract_xlsx_to_parquet(xlsx_path: Path, parquet_out: Path) -> dict:
     """Parse an .xlsx workbook in read-only mode and write a Zstandard-compressed Parquet fingerprint."""
     wb_formulas = openpyxl.load_workbook(xlsx_path, data_only=False, read_only=True)
@@ -285,31 +304,17 @@ def extract_xlsx_to_parquet(xlsx_path: Path, parquet_out: Path) -> dict:
             if name.startswith("xl/externalLinks/")
         ]
 
+    # Workbook-scoped names are keyed by name; names scoped to one worksheet
+    # are keyed "Sheet!Name", the way Excel qualifies them.
     named_ranges: dict[str, dict] = {}
     for name, defined_name in wb_formulas.defined_names.items():
-        try:
-            destinations = list(defined_name.destinations)
-            cells = []
-            for sheet_name, ref in destinations:
-                min_col, min_row, max_col, max_row = openpyxl.utils.range_boundaries(
-                    ref
-                )
-                for row in range(min_row, max_row + 1):
-                    for col in range(min_col, max_col + 1):
-                        cell_id = openpyxl.utils.get_column_letter(col) + str(row)
-                        cells.append(f"{sheet_name}!{cell_id}")
-        except (AttributeError, TypeError, ValueError):
-            named_ranges[name] = {"status": "unsupported"}
-            continue
-        if len(cells) == 1:
-            named_ranges[name] = {"status": "single", "location": cells[0]}
-        elif len(cells) > 1:
-            named_ranges[name] = {
-                "status": "ambiguous",
-                "locations": sorted(set(cells)),
-            }
-        else:
-            named_ranges[name] = {"status": "unsupported"}
+        named_ranges[name] = _describe_defined_name(defined_name)
+    for sheet_name in sheet_names:
+        sheet_names_scope = getattr(wb_formulas[sheet_name], "defined_names", {}) or {}
+        for name, defined_name in sheet_names_scope.items():
+            named_ranges[f"{sheet_name}!{name}"] = _describe_defined_name(
+                defined_name
+            )
 
     named_ranges_json = json.dumps(named_ranges, sort_keys=True)
 
