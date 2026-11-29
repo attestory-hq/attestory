@@ -41,6 +41,10 @@ INFO = "info"
 _NO_CELL = Cell(None, None, None, None, "empty")
 
 
+def _count(number: int, singular: str, plural: str) -> str:
+    return f"{number} {singular if number == 1 else plural}"
+
+
 @dataclass
 class Finding:
     kind: str
@@ -463,7 +467,7 @@ def audit(
                 "formulas_kept",
                 "No formulas replaced or deleted",
                 "failed" if broken else "passed",
-                detail=f"{len(broken)} formula(s) replaced or deleted."
+                detail=f"{_count(len(broken), 'formula was', 'formulas were')} replaced or deleted."
                 if broken
                 else "",
             )
@@ -489,9 +493,15 @@ def audit(
     new_errors = [f for f in errors if f.kind == "new_error"]
     uncalculated = [key for key, cell in candidate.cells.items() if cell.uncalculated]
     if new_errors:
-        status, detail = "failed", f"{len(new_errors)} new error(s)."
+        status, detail = (
+            "failed",
+            f"{_count(len(new_errors), 'new error', 'new errors')}.",
+        )
     elif uncalculated:
-        status, detail = "incomplete", f"{len(uncalculated)} formula(s) have no result."
+        status, detail = (
+            "incomplete",
+            f"{_count(len(uncalculated), 'formula has', 'formulas have')} no result.",
+        )
     else:
         status, detail = "passed", ""
     checks.append(Check("no_new_errors", "No new Excel errors", status, detail=detail))
@@ -520,9 +530,10 @@ def audit(
 
     not_inspected = list(candidate.uninspected)
     if candidate.external_references:
+        count = len(candidate.external_references)
         not_inspected.append(
-            f"values that come from other workbooks ({len(candidate.external_references)} "
-            "formula(s) or name(s))"
+            "values that come from other workbooks "
+            f"({_count(count, 'reference', 'references')})"
         )
     not_inspected.append(
         "whether formulas are financially correct; only the checks listed ran"
