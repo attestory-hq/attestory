@@ -83,3 +83,24 @@ If the GPT cannot pass its generated candidate directly to an Action:
 This two-file route is the supported prototype while automatic candidate
 handoff is being validated. Do not substitute a re-saved or further edited
 candidate after the audit; its hash would no longer match the receipt.
+
+## File references
+
+Supply the same conversation file IDs in `openaiFileIdRefs` and in the
+separate workbook arguments. For example, the Action arguments can be:
+
+```json
+{
+  "confirm_backend_processing": true,
+  "candidate_file_id": "file-edited",
+  "original_file_id": "file-original",
+  "openaiFileIdRefs": ["file-edited", "file-original"]
+}
+```
+
+ChatGPT expands the array entries into objects with `id`, `name`,
+`mime_type`, and `download_link` before sending the HTTP request. The backend
+matches each workbook argument to the corresponding object's `id`, so both
+files can have the same name and arrive in either order. For a candidate-only
+audit, omit `original_file_id` and supply only the candidate reference.
+See [OpenAI's GPT Action file documentation](https://developers.openai.com/api/docs/actions/sending-files).
