@@ -192,31 +192,56 @@ def create_app(root: Path | None = None) -> FastAPI:
                     detail="openaiFileIdRefs must be an array.",
                 )
 
-            by_role: dict[str, dict[str, Any]] = {}
+            candidate_id = body.get("candidate_file_id")
+            if not isinstance(candidate_id, str) or not candidate_id.strip():
+                raise HTTPException(
+                    status_code=422, detail="candidate_file_id must be a non-empty string."
+                )
+            original_id = body.get("original_file_id")
+            role_ids = {"candidate": candidate_id}
+            if "original_file_id" in body:
+                if not isinstance(original_id, str) or not original_id.strip():
+                    raise HTTPException(
+                        status_code=422, detail="original_file_id must be a non-empty string."
+                    )
+                if original_id == candidate_id:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="original_file_id and candidate_file_id must be distinct.",
+                    )
+                role_ids["original"] = original_id
+
+            by_id: dict[str, dict[str, Any]] = {}
             for ref in refs:
                 if not isinstance(ref, dict):
                     raise HTTPException(
                         status_code=422,
                         detail="Each workbook file reference must be an object.",
                     )
-                role = ref.get("role")
-                if role not in {"original", "candidate"}:
+                file_id = ref.get("id")
+                if not isinstance(file_id, str) or not file_id.strip():
                     raise HTTPException(
                         status_code=422,
-                        detail="Each workbook reference must explicitly specify role as original or candidate.",
+                        detail="Each workbook file reference must have a non-empty id.",
                     )
-                if role in by_role:
+                if file_id in by_id:
                     raise HTTPException(
-                        status_code=422,
-                        detail=f"Ambiguous workbook roles: multiple {role} references.",
+                        status_code=422, detail="Duplicate workbook file reference id."
                     )
-                by_role[role] = ref
+                by_id[file_id] = ref
 
-            candidate_ref = by_role.get("candidate")
-            if candidate_ref is None:
+            by_role = {}
+            for role, file_id in role_ids.items():
+                if file_id not in by_id:
+                    raise HTTPException(
+                        status_code=422,
+                        detail=f"Unknown {role}_file_id in openaiFileIdRefs.",
+                    )
+                by_role[role] = by_id[file_id]
+            if len(by_id) != len(by_role):
                 raise HTTPException(
                     status_code=422,
-                    detail="Missing candidate role: provide exactly one candidate workbook.",
+                    detail="Every workbook reference must match a workbook file ID argument.",
                 )
 
             download_results: dict[str, bytes] = {}
@@ -256,7 +281,7 @@ def create_app(root: Path | None = None) -> FastAPI:
 
             original_bytes = download_results.get("original")
             candidate_bytes = download_results["candidate"]
-            candidate_name = str(candidate_ref.get("name") or "candidate.xlsx")
+            candidate_name = str(by_role["candidate"].get("name") or "candidate.xlsx")
             candidate_name = Path(candidate_name).name
             if len(candidate_bytes) > MAX_EXCEL_ACTION_UPLOAD_BYTES:
                 raise HTTPException(
