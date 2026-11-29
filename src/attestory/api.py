@@ -7,7 +7,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from attestory.engine import commit_file, init_workspace
+from attestory.engine import (
+    approve_baseline,
+    commit_file,
+    init_workspace,
+    is_baseline_eligible,
+)
 
 
 @dataclass(frozen=True)
@@ -447,6 +452,16 @@ def verify_excel_edit(
                 workbook,
                 message="Assistant integration original baseline",
             )
+            if not is_baseline_eligible(original_record["record"]):
+                # The caller supplied this original as the reference, so it is
+                # the baseline even if it already has findings (e.g. #REF!).
+                original_record["record"] = approve_baseline(
+                    root,
+                    workbook,
+                    audit_id=original_record["record"]["audit_id"],
+                    force=True,
+                    note="Original workbook supplied to edit-and-verify.",
+                )
             workbook.write_bytes(candidate_capture)
             result = commit_file(
                 root,
