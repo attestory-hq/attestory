@@ -76,6 +76,10 @@ def _kinds(report) -> list[str]:
     return [finding.kind for finding in report.findings]
 
 
+def _check(report, check_id: str):
+    return next(check for check in report.checks if check.id == check_id)
+
+
 def test_core_imports_without_the_cli_and_data_stack():
     code = (
         "import sys\n"
@@ -167,14 +171,24 @@ def test_missing_original_is_incomplete_but_errors_still_fail():
     assert report.outcome == "FAIL"
 
 
-def test_number_to_text_is_a_change_and_fails_numeric_rules():
+def test_number_to_text_fails_and_fails_numeric_rules():
     rules = {"assertions": [{"location": "Revenue!B2", "min_value": 0}]}
     report = audit_files(_forecast(), _forecast(b2="200000"), rules)
     assert report.outcome == "FAIL"
-    change = next(f for f in report.findings if f.kind == "value_changed")
-    assert "from a number to a text" in change.explanation
+    retyped = next(f for f in report.findings if f.kind == "number_stored_as_text")
+    assert retyped.location == "Revenue!B2"
+    assert "SUM and most formulas skip text" in retyped.explanation
+    assert _check(report, "numbers_kept").status == "failed"
     rule = next(f for f in report.findings if f.kind == "rule_failed")
     assert "not a number" in rule.explanation
+
+
+def test_non_numeric_text_over_a_number_is_a_value_change():
+    report = audit_files(_forecast(), _forecast(b2="n/a"))
+    assert "number_stored_as_text" not in _kinds(report)
+    change = next(f for f in report.findings if f.kind == "value_changed")
+    assert "from a number to a text" in change.explanation
+    assert _check(report, "numbers_kept").status == "passed"
 
 
 def test_array_formula_replaced_by_value_fails():

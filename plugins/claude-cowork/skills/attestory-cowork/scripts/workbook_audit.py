@@ -15,6 +15,8 @@ import zipfile
 from pathlib import Path
 from xml.etree import ElementTree
 
+CANDIDATE_MARKER = ".attestory-candidate-"
+
 
 class WorkbookAuditError(Exception):
     """Raised when an XLSX workbook cannot be inspected safely."""
@@ -224,6 +226,11 @@ def stage(workbook_path: Path) -> dict:
     original = workbook_path.expanduser().resolve(strict=True)
     if not original.is_file() or original.suffix.lower() != ".xlsx":
         raise WorkbookAuditError("The source must be an existing .xlsx file.")
+    if CANDIDATE_MARKER in original.name:
+        raise WorkbookAuditError(
+            "A staged candidate cannot be staged again; its baseline is the "
+            "original captured when it was created."
+        )
 
     workspace = original.parent
     resolved_audit_dir = _local_directory(
@@ -234,7 +241,7 @@ def stage(workbook_path: Path) -> dict:
     audit_id = uuid.uuid4().hex
     baseline = baseline_dir / f"{audit_id}.xlsx"
     candidate = workspace / (
-        f"{original.stem}.attestory-candidate-{audit_id[:12]}{original.suffix}"
+        f"{original.stem}{CANDIDATE_MARKER}{audit_id[:12]}{original.suffix}"
     )
     _atomic_copy(original, baseline)
     try:
@@ -369,8 +376,16 @@ def audit(baseline_path: Path, candidate_path: Path) -> dict:
     candidate_safe = (
         not requested_candidate.is_symlink()
         and requested_candidate.parent.resolve() == workspace
-        and ".attestory-candidate-" in requested_candidate.name
+        and CANDIDATE_MARKER in requested_candidate.name
         and requested_candidate.suffix.lower() == ".xlsx"
+    )
+    candidate_token = (
+        requested_candidate.stem.rsplit(CANDIDATE_MARKER, 1)[-1]
+        if CANDIDATE_MARKER in requested_candidate.name
+        else ""
+    )
+    baseline_matches_candidate = bool(candidate_token) and (
+        requested_baseline.stem.startswith(candidate_token)
     )
     if not candidate_safe:
         result["incomplete_findings"].append(
@@ -393,8 +408,20 @@ def audit(baseline_path: Path, candidate_path: Path) -> dict:
                 "reason": "The baseline is outside this workbook's Attestory staging folder.",
             }
         )
+    if candidate_safe and not baseline_matches_candidate:
+        result["incomplete_findings"].append(
+            {
+                "kind": "incomplete",
+                "location": "workbook",
+                "reason": (
+                    "The baseline was not captured for this candidate; audit the "
+                    "candidate against the baseline returned when it was staged."
+                ),
+            }
+        )
     baseline_safe = (
-        not requested_baseline.is_symlink()
+        baseline_matches_candidate
+        and not requested_baseline.is_symlink()
         and ".xlsx" == requested_baseline.suffix.lower()
         and resolved_baseline_dir.is_relative_to(workspace)
         and requested_baseline.resolve().is_relative_to(resolved_baseline_dir)
