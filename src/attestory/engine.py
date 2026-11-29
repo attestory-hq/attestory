@@ -203,7 +203,7 @@ def _init_workspace_locked(root: Path) -> Path:
 def diff_snapshots(prev_pq: Path, curr_pq: Path) -> dict:
     """Use DuckDB FULL OUTER JOIN over Parquet snapshots to detect hardcode overrides, formula edits, and value changes."""
     con = duckdb.connect(":memory:")
-    query = f"""
+    query = """
         SELECT
             COALESCE(p.sheet_name, c.sheet_name) AS sheet_name,
             COALESCE(p.cell_id, c.cell_id) AS cell_id,
@@ -213,9 +213,11 @@ def diff_snapshots(prev_pq: Path, curr_pq: Path) -> dict:
             p.formula AS old_formula,
             c.formula AS new_formula,
             p.val_str AS old_val,
-            c.val_str AS new_val
-        FROM read_parquet('{prev_pq.as_posix()}') p
-        FULL OUTER JOIN read_parquet('{curr_pq.as_posix()}') c
+            c.val_str AS new_val,
+            p.norm_formula AS old_norm,
+            c.norm_formula AS new_norm
+        FROM read_parquet(?) p
+        FULL OUTER JOIN read_parquet(?) c
             ON p.sheet_name = c.sheet_name AND p.cell_id = c.cell_id
         WHERE (
             p.norm_formula IS DISTINCT FROM c.norm_formula
@@ -229,7 +231,7 @@ def diff_snapshots(prev_pq: Path, curr_pq: Path) -> dict:
           )
         ORDER BY sheet_name, cell_id
     """
-    changes = con.execute(query).fetchall()
+    changes = con.execute(query, [prev_pq.as_posix(), curr_pq.as_posix()]).fetchall()
     con.close()
 
     hardcode_overrides = []
@@ -238,7 +240,19 @@ def diff_snapshots(prev_pq: Path, curr_pq: Path) -> dict:
     missing_formula_cells = []
     value_changes = []
 
-    for sheet, cell, was_f, is_f, is_present, old_f, new_f, old_v, new_v in changes:
+    for (
+        sheet,
+        cell,
+        was_f,
+        is_f,
+        is_present,
+        old_f,
+        new_f,
+        old_v,
+        new_v,
+        old_norm,
+        new_norm,
+    ) in changes:
         loc = f"{sheet}!{cell}"
         if was_f and not is_present:
             missing_formula_cells.append(
@@ -257,7 +271,7 @@ def diff_snapshots(prev_pq: Path, curr_pq: Path) -> dict:
                     "new_hardcoded_val": new_v,
                 }
             )
-        elif old_f != new_f:
+        elif (old_norm or "") != (new_norm or ""):
             formula_changes.append(
                 {
                     "location": loc,
@@ -433,7 +447,9 @@ def _commit_file_locked(
     incomplete_findings = rule_results["incomplete_findings"]
     required_checks = list(rule_results.get("check_statuses", []))
     if recalculation and recalculation["status"] == "failed":
-        required_rules = {"must_be_formula", "numeric_assertion", "cross_file_check"}
+        # Only checks that read calculated values depend on recalculation.
+        # must_be_formula inspects formula structure, so its failures stand.
+        required_rules = {"numeric_assertion", "cross_file_check"}
         retained_violations = []
         for violation in rule_violations:
             if violation.get("rule") in required_rules:
