@@ -34,6 +34,29 @@ EXCEL_ERRORS = {
     "#BUSY!",
 }
 
+# LibreOffice keeps the cached results stored in an Excel file by default and
+# recalculates only cells without one, so stale caches survive conversion.
+# Setting the load-time recalculation mode to 0 ("always") in the temporary
+# profile forces a full recalculation.
+_ALWAYS_RECALCULATE_PROFILE = """<?xml version="1.0" encoding="UTF-8"?>
+<oor:items xmlns:oor="http://openoffice.org/2001/registry" \
+xmlns:xs="http://www.w3.org/2001/XMLSchema" \
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<item oor:path="/org.openoffice.Office.Calc/Formula/Load">\
+<prop oor:name="OOXMLRecalcMode" oor:op="fuse"><value>0</value></prop></item>
+<item oor:path="/org.openoffice.Office.Calc/Formula/Load">\
+<prop oor:name="ODFRecalcMode" oor:op="fuse"><value>0</value></prop></item>
+</oor:items>
+"""
+
+
+def _write_recalculation_profile(profile_dir: Path) -> None:
+    user_dir = profile_dir / "user"
+    user_dir.mkdir(parents=True, exist_ok=True)
+    (user_dir / "registrymodifications.xcu").write_text(
+        _ALWAYS_RECALCULATE_PROFILE, encoding="utf-8"
+    )
+
 
 def _formula_cache_values(xlsx_path: Path) -> dict[str, tuple[str, object]]:
     wb_formulas = openpyxl.load_workbook(xlsx_path, data_only=False, read_only=True)
@@ -132,6 +155,7 @@ def recalculate_xlsx_with_metadata(xlsx_path: Path) -> dict:
         profile_dir = Path(temp_dir) / "profile"
         output_dir.mkdir()
         profile_dir.mkdir()
+        _write_recalculation_profile(profile_dir)
         try:
             result = subprocess.run(
                 [
@@ -157,6 +181,7 @@ def recalculate_xlsx_with_metadata(xlsx_path: Path) -> dict:
                 "calculation_engine": "LibreOffice",
                 "calculation_engine_version": engine_version,
                 "changed_cached_values": [],
+                "unsupported_formulas": [],
                 "audit_artifact": "submitted_workbook",
                 "audit_artifact_sha256": submitted_sha256,
                 "error": "LibreOffice recalculation timed out after 120 seconds.",
@@ -175,6 +200,7 @@ def recalculate_xlsx_with_metadata(xlsx_path: Path) -> dict:
                 "calculation_engine": "LibreOffice",
                 "calculation_engine_version": engine_version,
                 "changed_cached_values": [],
+                "unsupported_formulas": [],
                 "audit_artifact": "submitted_workbook",
                 "audit_artifact_sha256": submitted_sha256,
                 "error": message,
@@ -182,12 +208,30 @@ def recalculate_xlsx_with_metadata(xlsx_path: Path) -> dict:
 
         after = _formula_cache_values(recalculated)
         warnings = []
+        unsupported = []
         for location, (formula, previous_value) in before.items():
             current = after.get(location)
             if current is None or formula != current[0]:
                 continue
             recalculated_value = current[1]
             if previous_value == recalculated_value:
+                continue
+            if recalculated_value == "#NAME?":
+                # LibreOffice does not know a function that the workbook
+                # uses (for example XLOOKUP before LibreOffice 24.8). That
+                # is a limit of the engine, not an error in the workbook.
+                unsupported.append(
+                    {
+                        "location": location,
+                        "formula": formula,
+                        "previous_value": previous_value,
+                        "reason": (
+                            "LibreOffice could not evaluate this formula (#NAME?); "
+                            "it may use a function this LibreOffice version "
+                            "does not support."
+                        ),
+                    }
+                )
                 continue
             warnings.append(
                 {
@@ -212,6 +256,7 @@ def recalculate_xlsx_with_metadata(xlsx_path: Path) -> dict:
             "calculation_engine": "LibreOffice",
             "calculation_engine_version": engine_version,
             "changed_cached_values": warnings,
+            "unsupported_formulas": unsupported,
             "audit_artifact": "recalculated_working_copy",
             "audit_artifact_sha256": recalculated_sha256,
             "audit_path": persisted_copy,

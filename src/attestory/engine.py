@@ -21,7 +21,7 @@ from attestory.parsers.excel import (
 )
 from attestory.parsers.html import diff_html_snapshots, extract_html_to_parquet
 from attestory.parsers.pptx import diff_pptx_snapshots, extract_pptx_to_parquet
-from attestory.rules import evaluate_rules
+from attestory.rules import _resolve_excel_location, evaluate_rules
 from attestory.signing import ensure_signing_keypair, sign_manifest
 
 ATTESTORY_DIR = ".attestory"
@@ -411,6 +411,25 @@ def _commit_file_locked(
         if recalculation and recalculation.get("audit_path"):
             Path(recalculation["audit_path"]).unlink(missing_ok=True)
 
+    # Values are unavailable only when the audited file (the recalculated copy
+    # after a successful recalculation) has no result for a formula.
+    unavailable_values = [
+        warning
+        for warning in stats.get("formula_cache_warnings", [])
+        if warning["warning"] == "uncached"
+    ]
+    engine_unsupported = (
+        recalculation.get("unsupported_formulas", []) if recalculation else []
+    )
+    unsupported_locations = {item["location"] for item in engine_unsupported}
+    if unsupported_locations:
+        stats["errors"] = [
+            error
+            for error in stats.get("errors", [])
+            if error["location"] not in unsupported_locations
+        ]
+        stats["unsupported_formulas"] = engine_unsupported
+
     if recalculation_warnings:
         warnings_by_location = {
             warning["location"]: warning
@@ -432,6 +451,29 @@ def _commit_file_locked(
     rule_violations = rule_results["violations"]
     incomplete_findings = rule_results["incomplete_findings"]
     required_checks = list(rule_results.get("check_statuses", []))
+    if unsupported_locations:
+        retained = []
+        for violation in rule_violations:
+            resolved = violation.get("location")
+            if violation.get("rule") == "numeric_assertion":
+                resolved, _ = _resolve_excel_location(curr_pq, resolved)
+            if (
+                violation.get("rule") == "numeric_assertion"
+                and resolved in unsupported_locations
+            ):
+                incomplete_findings.append(
+                    {
+                        "rule": "numeric_assertion",
+                        "location": violation["location"],
+                        "reason": (
+                            "LibreOffice could not evaluate the formula this "
+                            "assertion depends on."
+                        ),
+                    }
+                )
+            else:
+                retained.append(violation)
+        rule_violations = retained
     if recalculation and recalculation["status"] == "failed":
         required_rules = {"must_be_formula", "numeric_assertion", "cross_file_check"}
         retained_violations = []
@@ -486,22 +528,36 @@ def _commit_file_locked(
             "required": True,
             "reason": "No prior snapshot exists for this workbook.",
         })
-    for warning in stats.get("formula_cache_warnings", []):
-        if warning["warning"] == "uncached":
-            incomplete_findings.append(
-                {
-                    "rule": "formula_cache",
-                    "location": warning["location"],
-                    "reason": "The formula has no cached result, so checks that depend on its value cannot run.",
-                }
-            )
-            required_checks.append({
-                "check": "formula_cache",
+    for warning in unavailable_values:
+        incomplete_findings.append(
+            {
+                "rule": "formula_cache",
                 "location": warning["location"],
-                "status": "skipped",
-                "required": True,
-                "reason": "Formula cache is unavailable.",
-            })
+                "reason": "The formula has no cached result, so checks that depend on its value cannot run.",
+            }
+        )
+        required_checks.append({
+            "check": "formula_cache",
+            "location": warning["location"],
+            "status": "skipped",
+            "required": True,
+            "reason": "Formula cache is unavailable.",
+        })
+    for item in engine_unsupported:
+        incomplete_findings.append(
+            {
+                "rule": "recalculation",
+                "location": item["location"],
+                "reason": item["reason"],
+            }
+        )
+        required_checks.append({
+            "check": "recalculation",
+            "location": item["location"],
+            "status": "unsupported",
+            "required": True,
+            "reason": item["reason"],
+        })
     for external in stats.get("unresolved_external_references", []):
         incomplete_findings.append({
             "rule": "external_reference",
@@ -545,6 +601,7 @@ def _commit_file_locked(
                 "calculation_engine_version"
             ],
             "changed_cached_values": recalculation["changed_cached_values"],
+            "unsupported_formulas": recalculation.get("unsupported_formulas", []),
             "audit_artifact": recalculation["audit_artifact"],
             "audit_artifact_sha256": recalculation["audit_artifact_sha256"],
             "error": recalculation["error"],
