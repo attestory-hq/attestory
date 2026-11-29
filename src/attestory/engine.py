@@ -13,6 +13,7 @@ import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 import yaml
+from openpyxl.utils import column_index_from_string
 
 from attestory.core.align import (
     align_snapshots,
@@ -21,6 +22,7 @@ from attestory.core.align import (
     split_cell_id,
     structural_changes,
 )
+from attestory.core.audit import compare as core_compare
 from attestory.core.formulas import added_constants
 from attestory.core.values import looks_numeric
 from attestory.parsers.csv_extract import (
@@ -28,6 +30,7 @@ from attestory.parsers.csv_extract import (
     extract_csv_to_parquet,
 )
 from attestory.parsers.excel import (
+    core_snapshot,
     extract_xlsx_to_parquet,
     recalculate_xlsx_with_metadata,
 )
@@ -304,12 +307,143 @@ def _align_previous_snapshot(prev_pq: Path, curr_pq: Path, workdir: Path) -> tup
     }
 
 
+def _span_count(location: str) -> int:
+    """'Revenue!4:5' -> 2, 'S!B:D' -> 3."""
+    start, _, end = location.rpartition("!")[2].partition(":")
+    end = end or start
+    if start.isdigit():
+        return int(end) - int(start) + 1
+    return column_index_from_string(end) - column_index_from_string(start) + 1
+
+
+def _core_value(state: dict | None) -> str:
+    """A core cell state's value as the engine's string form."""
+    if not state or state.get("value") is None:
+        return ""
+    return str(state["value"])
+
+
+def _diff_with_core(baseline, candidate, stored_cells: set[str]) -> dict:
+    """The engine's Excel diff categories, computed by attestory.core.
+
+    ``stored_cells`` lists the candidate's stored cells, empty ones included,
+    which tells a cleared formula cell from one removed entirely.
+    """
+    report = {
+        "total_changes": 0,
+        "hardcode_overrides": [],
+        "formula_changes": [],
+        "formula_to_blanks": [],
+        "missing_formula_cells": [],
+        "value_changes": [],
+        "numbers_stored_as_text": [],
+        "formula_constants_added": [],
+        "structural_changes": [],
+        "ranges_not_extended": [],
+    }
+    for finding in core_compare(baseline, candidate):
+        before, after = finding.before or {}, finding.after or {}
+        location = finding.location
+        moved = {"old_location": finding.moved_from} if finding.moved_from else {}
+        old_val, new_val = _core_value(before), _core_value(after)
+        kind = finding.kind
+        if kind.startswith(("rows_", "columns_")):
+            report["structural_changes"].append(
+                {
+                    "location": location,
+                    "change": kind,
+                    "count": _span_count(location),
+                    "old_val": "",
+                    "new_val": finding.title,
+                }
+            )
+            continue
+        if kind == "range_not_extended":
+            report["ranges_not_extended"].append(
+                {
+                    "location": location,
+                    "formula": after.get("formula", ""),
+                    "range": finding.range,
+                    "inserted": finding.inserted,
+                    "old_val": "",
+                    "new_val": finding.title,
+                    "reason": finding.explanation,
+                }
+            )
+            continue
+        report["total_changes"] += 1
+        if kind == "formula_replaced":
+            report["hardcode_overrides"].append(
+                {
+                    "location": location,
+                    "old_formula": before.get("formula", ""),
+                    "old_val": old_val,
+                    "new_hardcoded_val": new_val,
+                    **moved,
+                }
+            )
+        elif kind == "formula_removed":
+            report[
+                "formula_to_blanks" if location in stored_cells else "missing_formula_cells"
+            ].append(
+                {
+                    "location": location,
+                    "formula": before.get("formula", ""),
+                    "old_val": old_val,
+                    **moved,
+                }
+            )
+        elif kind in {"formula_changed", "formula_added", "constant_added"}:
+            change = {
+                "location": location,
+                "old_formula": before.get("formula", ""),
+                "new_formula": after.get("formula", ""),
+                "old_val": old_val,
+                "new_val": new_val,
+                **moved,
+            }
+            report["formula_changes"].append(change)
+            if kind == "constant_added":
+                constants = list(finding.constants or [])
+                change["added_constants"] = constants
+                report["formula_constants_added"].append(
+                    {
+                        "location": location,
+                        "old_formula": change["old_formula"],
+                        "new_formula": change["new_formula"],
+                        "constants": constants,
+                        "old_val": change["old_formula"],
+                        "new_val": change["new_formula"],
+                        "reason": finding.explanation,
+                        **moved,
+                    }
+                )
+        elif kind in {"value_changed", "number_stored_as_text"}:
+            change = {"location": location, "old_val": old_val, "new_val": new_val, **moved}
+            old_type, new_type = before.get("value_type"), after.get("value_type")
+            if old_type != new_type and old_type != "empty" and new_type != "empty":
+                change["old_type"], change["new_type"] = old_type, new_type
+            report["value_changes"].append(change)
+            if kind == "number_stored_as_text":
+                report["numbers_stored_as_text"].append(
+                    {"location": location, "old_val": old_val, "new_val": new_val}
+                )
+    return report
+
+
 def diff_snapshots(prev_pq: Path, curr_pq: Path) -> dict:
     """Use DuckDB FULL OUTER JOIN over Parquet snapshots to detect hardcode overrides, formula edits, and value changes.
 
     Cells are matched by address after accounting for inserted and deleted
     rows and columns, so a cell that moved is compared with where it went.
+    Snapshots that carry attestory.core's snapshot are compared by the core;
+    older ones use the DuckDB comparison below.
     """
+    baseline, candidate = core_snapshot(prev_pq), core_snapshot(curr_pq)
+    if baseline is not None and candidate is not None:
+        cells = pq.read_table(curr_pq, columns=["sheet_name", "cell_id"]).to_pylist()
+        stored = {f"{row['sheet_name']}!{row['cell_id']}" for row in cells}
+        return _diff_with_core(baseline, candidate, stored)
     with tempfile.TemporaryDirectory(prefix="attestory-align-") as workdir:
         compare_pq, layout = _align_previous_snapshot(prev_pq, curr_pq, Path(workdir))
         result = _diff_cell_snapshots(compare_pq, curr_pq)
