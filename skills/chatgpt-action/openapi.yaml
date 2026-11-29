@@ -88,34 +88,30 @@ paths:
               type: object
               required:
                 - openaiFileIdRefs
+                - candidate_file_id
                 - confirm_backend_processing
               properties:
                 openaiFileIdRefs:
                   type: array
                   minItems: 1
-                  maxItems: 10
+                  maxItems: 2
                   description: >
-                    ChatGPT workbook file references. Every reference must
-                    explicitly declare its role so references can be matched
-                    even when names match or arrive in any order.
+                    Include the exact edited XLSX and, when available, the
+                    unchanged original XLSX from this conversation using their
+                    file IDs. Include each ID once.
                   items:
-                    type: object
-                    required: [role, name, id, mime_type, download_link]
-                    properties:
-                      role:
-                        type: string
-                        enum: [original, candidate]
-                      name:
-                        type: string
-                      id:
-                        type: string
-                      mime_type:
-                        type: string
-                        enum:
-                          - application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
-                      download_link:
-                        type: string
-                        format: uri
+                    type: string
+                candidate_file_id:
+                  type: string
+                  minLength: 1
+                  description: ID of the exact edited XLSX in openaiFileIdRefs.
+                original_file_id:
+                  type: string
+                  minLength: 1
+                  description: >
+                    ID of the unchanged original XLSX in openaiFileIdRefs.
+                    Omit this argument if no baseline is available. The
+                    candidate-only audit returns INCOMPLETE.
                 confirm_backend_processing:
                   type: boolean
                   description: >
@@ -134,6 +130,8 @@ paths:
           description: Missing consent or unsupported file extension
         "413":
           description: Either workbook exceeds the 25 MiB upload limit
+        "422":
+          description: Invalid file references or workbook ID assignments
   /v1/excel/edit-verify/{audit_id}/candidate:
     get:
       operationId: downloadExcelCandidate
