@@ -923,6 +923,14 @@ def test_labeled_excel_verification_corpus(tmp_path: Path, monkeypatch):
         elif "unresolved_external_reference" == case["id"]:
             assert record["outcome"] == "INCOMPLETE"
             assert "external_reference" in finding_rules
+        elif "row_insertion_named_range" == case["id"]:
+            # The inserted row moves the total; it isn't a hardcode. openpyxl
+            # writes no cached values, which is the only thing left open.
+            assert "hardcode_override" not in finding_kinds
+            assert "formula_change" in finding_kinds
+            assert "structural_change" in finding_kinds
+            assert record["outcome"] == "INCOMPLETE"
+            assert finding_rules == {"formula_cache"}
         else:
             assert record["outcome"] in {"PASS", "FAIL"}
 
