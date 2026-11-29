@@ -1,7 +1,9 @@
 import hashlib
 import json
 import os
+import re
 import stat
+import tempfile
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -9,6 +11,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import duckdb
+import pyarrow as pa
+import pyarrow.parquet as pq
 import yaml
 
 from attestory.parsers.csv_extract import (
@@ -19,6 +23,13 @@ from attestory.parsers.excel import (
     added_constants,
     extract_xlsx_to_parquet,
     recalculate_xlsx_with_metadata,
+)
+from attestory.parsers.excel_align import (
+    align_snapshots,
+    ranges_not_extended,
+    remap_old_rows,
+    split_cell_id,
+    structural_changes,
 )
 from attestory.parsers.html import diff_html_snapshots, extract_html_to_parquet
 from attestory.parsers.pptx import diff_pptx_snapshots, extract_pptx_to_parquet
@@ -252,10 +263,90 @@ def _init_workspace_locked(root: Path) -> Path:
     return meta_dir
 
 
+# Text that reads as a number: optional sign or parentheses, currency symbol,
+# thousands separators, decimals, exponent and percent.
+_NUMERIC_TEXT = re.compile(
+    r"^\s*[-+\u2212(]?\s*[$\u20ac\u00a3\u00a5]?\s*"
+    r"(\d{1,3}(,\d{3})+|\d+)?(\.\d+)?([eE][-+]?\d+)?\s*%?\s*\)?\s*$"
+)
+
+
+def _looks_numeric(text: str | None) -> bool:
+    return bool(text and re.search(r"\d", text) and _NUMERIC_TEXT.match(text))
+
+
+def _has_value_types(*snapshots: Path) -> bool:
+    return all("val_type" in pq.read_schema(path).names for path in snapshots)
+
+
+def _align_previous_snapshot(prev_pq: Path, curr_pq: Path, workdir: Path) -> tuple[Path, dict]:
+    """Move baseline cells past inserted/deleted rows and columns.
+
+    Returns the snapshot to compare against (the baseline itself when nothing
+    moved) and the structural findings.
+    """
+    old_rows = pq.read_table(prev_pq).to_pylist()
+    new_rows = pq.read_table(curr_pq).to_pylist()
+    alignments = align_snapshots(old_rows, new_rows)
+    if not alignments:
+        return prev_pq, {}
+    remapped, moved = remap_old_rows(old_rows, alignments)
+    aligned_pq = workdir / "baseline-aligned.parquet"
+    pq.write_table(
+        pa.Table.from_pylist(remapped, schema=pq.read_schema(prev_pq)),
+        aligned_pq,
+    )
+    sheet_names = {}
+    new_values = {}
+    for row in new_rows:
+        sheet = row.get("sheet_name") or ""
+        sheet_names[sheet.upper()] = sheet
+        position = split_cell_id(row.get("cell_id") or "")
+        if position and row.get("val_str"):
+            new_values[(sheet.upper(), *position)] = row["val_str"]
+    return aligned_pq, {
+        "moved": moved,
+        "structural_changes": structural_changes(alignments, sheet_names),
+        "ranges_not_extended": ranges_not_extended(new_rows, alignments, new_values),
+    }
+
+
 def diff_snapshots(prev_pq: Path, curr_pq: Path) -> dict:
-    """Use DuckDB FULL OUTER JOIN over Parquet snapshots to detect hardcode overrides, formula edits, and value changes."""
+    """Use DuckDB FULL OUTER JOIN over Parquet snapshots to detect hardcode overrides, formula edits, and value changes.
+
+    Cells are matched by address after accounting for inserted and deleted
+    rows and columns, so a cell that moved is compared with where it went.
+    """
+    with tempfile.TemporaryDirectory(prefix="attestory-align-") as workdir:
+        compare_pq, layout = _align_previous_snapshot(prev_pq, curr_pq, Path(workdir))
+        result = _diff_cell_snapshots(compare_pq, curr_pq)
+    moved = layout.get("moved", {})
+    for key in (
+        "hardcode_overrides",
+        "formula_changes",
+        "formula_to_blanks",
+        "missing_formula_cells",
+        "value_changes",
+    ):
+        for entry in result[key]:
+            old_location = moved.get(entry["location"])
+            if old_location:
+                entry["old_location"] = old_location
+    result["structural_changes"] = layout.get("structural_changes", [])
+    result["ranges_not_extended"] = layout.get("ranges_not_extended", [])
+    return result
+
+
+def _diff_cell_snapshots(prev_pq: Path, curr_pq: Path) -> dict:
+    typed = _has_value_types(prev_pq, curr_pq)
+    type_columns = (
+        "p.val_type AS old_type, c.val_type AS new_type"
+        if typed
+        else "NULL AS old_type, NULL AS new_type"
+    )
+    type_changed = "OR p.val_type IS DISTINCT FROM c.val_type" if typed else ""
     con = duckdb.connect(":memory:")
-    query = """
+    query = f"""
         SELECT
             COALESCE(p.sheet_name, c.sheet_name) AS sheet_name,
             COALESCE(p.cell_id, c.cell_id) AS cell_id,
@@ -267,13 +358,15 @@ def diff_snapshots(prev_pq: Path, curr_pq: Path) -> dict:
             p.val_str AS old_val,
             c.val_str AS new_val,
             p.norm_formula AS old_norm,
-            c.norm_formula AS new_norm
+            c.norm_formula AS new_norm,
+            {type_columns}
         FROM read_parquet(?) p
         FULL OUTER JOIN read_parquet(?) c
             ON p.sheet_name = c.sheet_name AND p.cell_id = c.cell_id
         WHERE (
             p.norm_formula IS DISTINCT FROM c.norm_formula
             OR p.val_str IS DISTINCT FROM c.val_str
+            {type_changed}
         )
           AND (
               COALESCE(p.norm_formula, '') != ''
@@ -291,6 +384,7 @@ def diff_snapshots(prev_pq: Path, curr_pq: Path) -> dict:
     formula_to_blanks = []
     missing_formula_cells = []
     value_changes = []
+    numbers_stored_as_text = []
 
     for (
         sheet,
@@ -304,6 +398,8 @@ def diff_snapshots(prev_pq: Path, curr_pq: Path) -> dict:
         new_v,
         old_norm,
         new_norm,
+        old_type,
+        new_type,
     ) in changes:
         loc = f"{sheet}!{cell}"
         if was_f and not is_present:
@@ -334,7 +430,21 @@ def diff_snapshots(prev_pq: Path, curr_pq: Path) -> dict:
                 }
             )
         else:
-            value_changes.append({"location": loc, "old_val": old_v, "new_val": new_v})
+            change = {"location": loc, "old_val": old_v, "new_val": new_v}
+            if old_type and new_type and old_type != new_type:
+                change["old_type"] = old_type
+                change["new_type"] = new_type
+            value_changes.append(change)
+            if (
+                not was_f
+                and not is_f
+                and old_type == "number"
+                and new_type == "text"
+                and _looks_numeric(new_v)
+            ):
+                numbers_stored_as_text.append(
+                    {"location": loc, "old_val": old_v, "new_val": new_v}
+                )
 
     # A typed number added to an otherwise unchanged calculation is a common
     # way to force a total. It isn't a failure, but it's worth a look.
@@ -367,6 +477,7 @@ def diff_snapshots(prev_pq: Path, curr_pq: Path) -> dict:
         "formula_to_blanks": formula_to_blanks,
         "missing_formula_cells": missing_formula_cells,
         "value_changes": value_changes,
+        "numbers_stored_as_text": numbers_stored_as_text,
         "formula_constants_added": formula_constants_added,
     }
 
@@ -524,6 +635,30 @@ def _commit_file_locked(
     rule_violations = rule_results["violations"]
     incomplete_findings = rule_results["incomplete_findings"]
     required_checks = list(rule_results.get("check_statuses", []))
+    # A number retyped as text drops out of SUM and other arithmetic without
+    # an error, so the workbook's totals silently change. It's a built-in
+    # check, reported like a rule so every interface treats it as a failure.
+    for change in (diff_report or {}).get("numbers_stored_as_text", []):
+        rule_violations.append(
+            {
+                "rule": "number_stored_as_text",
+                "location": change["location"],
+                "expected": f"a number (was {change['old_val']})",
+                "actual": f"text {change['new_val']!r}",
+                "description": (
+                    "This cell held a number and now holds text that looks like a "
+                    "number. Excel's SUM and most formulas skip text, so totals that "
+                    "depend on it change. Enter it as a number."
+                ),
+            }
+        )
+        required_checks.append({
+            "check": "number_stored_as_text",
+            "location": change["location"],
+            "status": "failed",
+            "required": True,
+            "reason": "A number was replaced by text.",
+        })
     if recalculation and recalculation["status"] == "failed":
         # Only checks that read calculated values depend on recalculation.
         # must_be_formula inspects formula structure, so its failures stand.
@@ -683,6 +818,8 @@ def _commit_file_locked(
             ("formula_to_blank", diff_report.get("formula_to_blanks", [])),
             ("missing_formula_cell", diff_report.get("missing_formula_cells", [])),
             ("value_change", diff_report.get("value_changes", [])),
+            ("structural_change", diff_report.get("structural_changes", [])),
+            ("range_not_extended", diff_report.get("ranges_not_extended", [])),
             ("formula_constant_added", diff_report.get("formula_constants_added", [])),
         ):
             for finding in entries:
@@ -865,6 +1002,12 @@ def _commit_file_locked(
             for ov in diff_report["hardcode_overrides"][:10]:
                 lines.append(
                     f"  - ⚠️ **HARDCODE OVERRIDE** at `{ov['location']}`: `{ov['old_formula']}` -> `{ov['new_hardcoded_val']}`"
+                )
+            for change in diff_report.get("structural_changes", []):
+                lines.append(f"  - **Layout:** {change['new_val']} at `{change['location']}`")
+            for finding in diff_report.get("ranges_not_extended", []):
+                lines.append(
+                    f"  - **Range not extended** at `{finding['location']}`: {finding['reason']}"
                 )
         elif extension == ".pptx":
             lines.append(

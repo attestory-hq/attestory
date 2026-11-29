@@ -1,3 +1,4 @@
+import datetime
 import hashlib
 import json
 import os
@@ -332,6 +333,21 @@ def normalize_formula(formula: str | None) -> str | None:
     return "".join(normalized)
 
 
+def value_type(value: object) -> str:
+    """Excel-level type of a cell value as openpyxl returns it."""
+    if value is None:
+        return "empty"
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, (int, float)):
+        return "number"
+    if isinstance(value, (datetime.datetime, datetime.date, datetime.time, datetime.timedelta)):
+        return "date"
+    if isinstance(value, str) and value in EXCEL_ERRORS:
+        return "error"
+    return "text"
+
+
 def extract_xlsx_to_parquet(xlsx_path: Path, parquet_out: Path) -> dict:
     """Parse an .xlsx workbook in read-only mode and write a Zstandard-compressed Parquet fingerprint."""
     wb_formulas = openpyxl.load_workbook(xlsx_path, data_only=False, read_only=True)
@@ -448,6 +464,7 @@ def extract_xlsx_to_parquet(xlsx_path: Path, parquet_out: Path) -> dict:
                         "formula": formula_str,
                         "norm_formula": norm_formula,
                         "val_str": val_str,
+                        "val_type": value_type(raw_v),
                         "named_ranges": named_ranges_json,
                     }
                 )
@@ -461,6 +478,7 @@ def extract_xlsx_to_parquet(xlsx_path: Path, parquet_out: Path) -> dict:
                 "formula": "",
                 "norm_formula": "",
                 "val_str": "",
+                "val_type": "empty",
                 "named_ranges": named_ranges_json,
             }
         )
@@ -476,6 +494,7 @@ def extract_xlsx_to_parquet(xlsx_path: Path, parquet_out: Path) -> dict:
             ("formula", pa.string()),
             ("norm_formula", pa.string()),
             ("val_str", pa.string()),
+            ("val_type", pa.string()),
             ("named_ranges", pa.string()),
         ]
     )

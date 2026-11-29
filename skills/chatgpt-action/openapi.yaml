@@ -3,17 +3,23 @@ info:
   title: Attestory Local Audit API
   version: 0.3.2
   description: >
-    Local-first audit bridge for .xlsx, .pptx, .html, and .csv files. Keep the
-    bridge on localhost or place it behind an independently secured HTTPS
-    adapter before connecting a remote Action.
+    Excel edit-and-verify Action for the Attestory bridge. Serve it over HTTPS
+    and start the bridge with ATTESTORY_SERVER_TOKEN set; configure the Action's
+    authentication as API Key, Auth Type Bearer, with the same token. This
+    schema exposes only the edit-and-verify routes: the bridge's workspace
+    routes (commit, context, diff, report) are for local integrations and are
+    not part of the Action.
 servers:
   - url: http://127.0.0.1:8765
-    description: Default local Attestory bridge.
+    description: Default local Attestory bridge. Replace with the HTTPS URL.
+security:
+  - bearerAuth: []
 paths:
   /health:
     get:
       operationId: getHealth
       summary: Check bridge availability and Attestory version
+      security: []
       responses:
         "200":
           description: Bridge is ready
@@ -29,25 +35,6 @@ paths:
                   version:
                     type: string
                     const: 0.3.2
-  /v1/context:
-    get:
-      operationId: getContext
-      summary: Read workspace rules and recent audit history
-      responses:
-        "200":
-          description: Current governance context
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [rules_yaml, recent_changelog]
-                properties:
-                  rules_yaml:
-                    type: string
-                  recent_changelog:
-                    type: string
-        "404":
-          description: No initialized Attestory workspace
   /v1/excel/edit-verify:
     post:
       operationId: editAndVerifyExcel
@@ -128,6 +115,8 @@ paths:
                 $ref: "#/components/schemas/ExcelEditVerification"
         "400":
           description: Missing consent or unsupported file extension
+        "401":
+          description: Missing or wrong bearer token
         "413":
           description: Either workbook exceeds the 25 MiB upload limit
         "422":
@@ -135,6 +124,7 @@ paths:
   /v1/excel/edit-verify/{audit_id}/candidate:
     get:
       operationId: downloadExcelCandidate
+      security: []
       summary: Download the exact candidate bytes that were audited
       parameters:
         - in: path
@@ -155,6 +145,7 @@ paths:
   /v1/excel/edit-verify/{audit_id}/receipt:
     get:
       operationId: downloadExcelReceipt
+      security: []
       summary: Download the HTML receipt for the edit-and-verify audit
       parameters:
         - in: path
@@ -171,115 +162,12 @@ paths:
                 type: string
         "410":
           description: Download link has expired; re-upload and rerun the audit
-  /v1/commit:
-    post:
-      operationId: commitFile
-      summary: Audit and snapshot a supported local file or upload
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [file_path]
-              properties:
-                file_path:
-                  type: string
-                  description: Path inside the configured workspace.
-                message:
-                  type: string
-                  description: Optional audit commit note.
-          multipart/form-data:
-            schema:
-              type: object
-              properties:
-                file_path:
-                  type: string
-                  description: Existing workspace path, alternatively provide a file.
-                file:
-                  type: string
-                  format: binary
-                message:
-                  type: string
-      responses:
-        "200":
-          description: Structured commit receipt
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Receipt"
-        "400":
-          description: Unsupported file or invalid request
-        "404":
-          description: Workspace file or history not found
-  /v1/diff/{filename}:
-    get:
-      operationId: diffFile
-      summary: Compare the two latest snapshots of a tracked file
-      parameters:
-        - in: path
-          name: filename
-          required: true
-          schema:
-            type: string
-          description: Tracked filename including its extension.
-      responses:
-        "200":
-          description: Latest semantic snapshot diff
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [file, from_version, to_version, total_changes]
-                properties:
-                  file:
-                    type: string
-                  from_version:
-                    type: integer
-                  to_version:
-                    type: integer
-                  total_changes:
-                    type: integer
-                  changes:
-                    type: array
-                    items:
-                      type: object
-                      additionalProperties: true
-                additionalProperties: true
-        "404":
-          description: File has fewer than two commits
-  /v1/report/{filename}:
-    post:
-      operationId: createReport
-      summary: Generate the standalone HTML audit receipt for the latest snapshot
-      parameters:
-        - in: path
-          name: filename
-          required: true
-          schema:
-            type: string
-          description: Tracked filename including its extension.
-      responses:
-        "200":
-          description: Receipt HTML generated locally
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [path, status, summary]
-                properties:
-                  path:
-                    type: string
-                    description: Workspace-relative path to the generated HTML report.
-                  status:
-                    type: string
-                    enum: [VERIFIED, NEEDS REVIEW]
-                  summary:
-                    type: object
-                    additionalProperties: true
-        "404":
-          description: File has no committed snapshot
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: The value of ATTESTORY_SERVER_TOKEN on the bridge.
   schemas:
     ExcelEditVerification:
       type: object
@@ -389,32 +277,3 @@ components:
           format: uri
         downloads_expire_in_seconds:
           type: integer
-    Receipt:
-      type: object
-      required:
-        - file
-        - version
-        - sha256
-        - diff_summary
-        - hardcode_overrides
-        - rule_violations
-      properties:
-        file:
-          type: string
-        version:
-          type: integer
-        sha256:
-          type: string
-        diff_summary:
-          type: object
-          additionalProperties: true
-        hardcode_overrides:
-          type: array
-          items:
-            type: object
-            additionalProperties: true
-        rule_violations:
-          type: array
-          items:
-            type: object
-            additionalProperties: true
