@@ -242,6 +242,30 @@ def _validate_metric(filename: str, selector: dict, check: dict) -> None:
     raise ValueError(f"Unsupported cross-file metric format: {filename}")
 
 
+RULE_SECTIONS = (
+    "must_be_formula",
+    "assertions",
+    "numeric_assertions",
+    "cross_file_checks",
+)
+
+
+def rule_entries(root: Path) -> list[str]:
+    """Canonical text of every configured check, for comparing rule sets."""
+    rules_path = root / ".attestory" / "rules.yaml"
+    if not rules_path.exists():
+        return []
+    config = yaml.safe_load(rules_path.read_text(encoding="utf-8")) or {}
+    if not isinstance(config, dict):
+        return []
+    entries = []
+    for section in RULE_SECTIONS:
+        items = config.get(section) or []
+        for item in items if isinstance(items, list) else [items]:
+            entries.append(json.dumps({section: item}, sort_keys=True, default=str))
+    return sorted(entries)
+
+
 def evaluate_rules(
     root: Path,
     target_file: Path,
@@ -259,6 +283,19 @@ def evaluate_rules(
     incomplete_findings = []
     check_statuses = []
     target_is_excel = target_file.suffix.lower() == ".xlsx"
+    if isinstance(config.get("guardrails"), dict):
+        # Hardcoded formula overrides and Excel errors always fail an audit;
+        # these switches were never read, so say so instead of ignoring them.
+        check_statuses.append({
+            "check": "guardrails",
+            "location": ".attestory/rules.yaml",
+            "status": "unsupported",
+            "required": False,
+            "reason": (
+                "The guardrails settings are not supported and have no effect; "
+                "hardcoded formula overrides and Excel errors always fail."
+            ),
+        })
     target_key = artifact_key or target_file.relative_to(root).as_posix()
 
     def incomplete(rule: str, location: str, reason: str) -> None:

@@ -1,7 +1,4 @@
 version: 1
-guardrails:
-  flag_hardcoded_formula_overrides: true
-  flag_excel_errors: true
 must_be_formula:
   - Revenue!B4
 assertions:
