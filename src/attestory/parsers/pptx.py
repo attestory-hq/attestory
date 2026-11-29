@@ -136,10 +136,8 @@ def extract_pptx_to_parquet(pptx_path: Path, parquet_out: Path) -> dict:
 def diff_pptx_snapshots(prev_pq: Path, curr_pq: Path) -> dict:
     """Compare two presentation snapshots by their stable slide element identifiers."""
     con = duckdb.connect(":memory:")
-    prev_path = prev_pq.as_posix().replace("'", "''")
-    curr_path = curr_pq.as_posix().replace("'", "''")
     rows = con.execute(
-        f"""
+        """
         SELECT
             COALESCE(p.slide_num, c.slide_num) AS slide_num,
             COALESCE(p.element_type, c.element_type) AS element_type,
@@ -149,15 +147,16 @@ def diff_pptx_snapshots(prev_pq: Path, curr_pq: Path) -> dict:
             c.val_str AS new_val,
             p.numeric_val AS old_numeric,
             c.numeric_val AS new_numeric
-        FROM read_parquet('{prev_path}') p
-        FULL OUTER JOIN read_parquet('{curr_path}') c
+        FROM read_parquet(?) p
+        FULL OUTER JOIN read_parquet(?) c
             ON p.slide_num = c.slide_num
            AND p.element_type = c.element_type
            AND p.element_id = c.element_id
         WHERE p.val_str IS DISTINCT FROM c.val_str
            OR p.label IS DISTINCT FROM c.label
         ORDER BY slide_num, element_type, element_id
-        """
+        """,
+        [prev_pq.as_posix(), curr_pq.as_posix()],
     ).fetchall()
     con.close()
 
