@@ -5,10 +5,15 @@ import json
 import shutil
 import time
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.parse import parse_qs, urlparse
+from urllib.request import HTTPRedirectHandler, build_opener
+from urllib.request import Request as URLRequest
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import Response
 
 from attestory import ExcelEditResult, __version__, verify_excel_edit
@@ -24,6 +29,67 @@ from attestory.engine import (
 SUPPORTED_EXTENSIONS = {".xlsx", ".pptx", ".html", ".csv"}
 MAX_EXCEL_ACTION_UPLOAD_BYTES = 25 * 1024 * 1024
 EXCEL_ACTION_RESULT_TTL_SECONDS = 15 * 60
+TRUSTED_OPENAI_FILE_HOSTS = {
+    "files.oaiusercontent.com",
+    "api.openai.com",
+}
+
+
+class _NoRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _download_openai_file_reference(download_link: str) -> tuple[bytes, str]:
+    """Download one trusted OpenAI file reference with strict limits."""
+    parsed = urlparse(download_link)
+    if (
+        parsed.scheme != "https"
+        or parsed.hostname not in TRUSTED_OPENAI_FILE_HOSTS
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.port not in (None, 443)
+    ):
+        raise ValueError("The file reference is from an untrusted source.")
+
+    expires = parse_qs(parsed.query).get("se")
+    if expires:
+        try:
+            expiration = datetime.fromisoformat(expires[0])
+            if expiration.tzinfo is None:
+                expiration = expiration.replace(tzinfo=UTC)
+            if expiration <= datetime.now(UTC):
+                raise TimeoutError("The file reference has expired.")
+        except (TypeError, ValueError):
+            pass
+
+    opener = build_opener(_NoRedirectHandler())
+    request = URLRequest(download_link, method="GET")
+    try:
+        with opener.open(request, timeout=10) as response:
+            content_length = response.headers.get("Content-Length")
+            if content_length and int(content_length) > MAX_EXCEL_ACTION_UPLOAD_BYTES:
+                raise ValueError("The workbook is larger than 25 MiB.")
+            chunks: list[bytes] = []
+            downloaded = 0
+            while True:
+                chunk = response.read(1024 * 1024)
+                if not chunk:
+                    break
+                downloaded += len(chunk)
+                if downloaded > MAX_EXCEL_ACTION_UPLOAD_BYTES:
+                    raise ValueError("The workbook is larger than 25 MiB.")
+                chunks.append(chunk)
+            content_type = response.headers.get("Content-Type", "")
+            return b"".join(chunks), content_type
+    except TimeoutError as error:
+        raise TimeoutError("The file reference expired or timed out.") from error
+    except HTTPError as error:
+        if error.code in (400, 403, 404, 410):
+            raise TimeoutError("The file reference is expired or unavailable.") from error
+        raise RuntimeError("The file reference could not be downloaded.") from error
+    except URLError as error:
+        raise TimeoutError("The file reference expired or timed out.") from error
 
 
 def create_app(root: Path | None = None) -> FastAPI:
@@ -101,46 +167,147 @@ def create_app(root: Path | None = None) -> FastAPI:
     @app.post("/v1/excel/edit-verify")
     async def edit_verify_excel(
         request: Request,
-        original_file: UploadFile | None = File(None),
-        candidate_file: UploadFile = File(...),
-        confirm_backend_processing: bool = Form(...),
     ) -> dict[str, Any]:
-        if not confirm_backend_processing:
-            raise HTTPException(
-                status_code=400,
-                detail="Confirm backend processing before uploading workbooks.",
-            )
+        content_type = request.headers.get("content-type", "")
+        if content_type.startswith("application/json"):
+            body = await request.json()
+            if not body.get("confirm_backend_processing"):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Confirm backend processing before using workbook references.",
+                )
 
-        candidate_name = Path(candidate_file.filename or "").name
-        if (
-            (
-                original_file is not None
-                and Path(original_file.filename or "").suffix.lower() != ".xlsx"
-            )
-            or Path(candidate_name).suffix.lower() != ".xlsx"
-        ):
-            raise HTTPException(
-                status_code=400,
-                detail="Provided files must be XLSX files.",
-            )
+            refs = body.get("openaiFileIdRefs")
+            if not isinstance(refs, list):
+                raise HTTPException(
+                    status_code=422,
+                    detail="openaiFileIdRefs must be an array.",
+                )
 
-        original_bytes = (
-            await original_file.read(MAX_EXCEL_ACTION_UPLOAD_BYTES + 1)
-            if original_file is not None
-            else None
-        )
-        candidate_bytes = await candidate_file.read(MAX_EXCEL_ACTION_UPLOAD_BYTES + 1)
-        if (
-            (
-                original_bytes is not None
-                and len(original_bytes) > MAX_EXCEL_ACTION_UPLOAD_BYTES
+            by_role: dict[str, dict[str, Any]] = {}
+            for ref in refs:
+                if not isinstance(ref, dict):
+                    raise HTTPException(
+                        status_code=422,
+                        detail="Each workbook file reference must be an object.",
+                    )
+                role = ref.get("role")
+                if role not in {"original", "candidate"}:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="Each workbook reference must explicitly specify role as original or candidate.",
+                    )
+                if role in by_role:
+                    raise HTTPException(
+                        status_code=422,
+                        detail=f"Ambiguous workbook roles: multiple {role} references.",
+                    )
+                by_role[role] = ref
+
+            candidate_ref = by_role.get("candidate")
+            if candidate_ref is None:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Missing candidate role: provide exactly one candidate workbook.",
+                )
+
+            download_results: dict[str, bytes] = {}
+            for role, ref in by_role.items():
+                download_link = ref.get("download_link")
+                name = str(ref.get("name") or f"{role}.xlsx")
+                if not isinstance(download_link, str):
+                    raise HTTPException(
+                        status_code=422,
+                        detail=f"The {role} workbook reference has no download_link.",
+                    )
+                if Path(name).suffix.lower() != ".xlsx":
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"The {role} workbook reference must be an XLSX file.",
+                    )
+                try:
+                    downloaded, _ = await asyncio.to_thread(
+                        _download_openai_file_reference, download_link
+                    )
+                except TimeoutError as error:
+                    raise HTTPException(
+                        status_code=410,
+                        detail=f"The {role} workbook reference is expired or unavailable.",
+                    ) from error
+                except ValueError as error:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"The {role} workbook reference is invalid: {error}",
+                    ) from error
+                except RuntimeError as error:
+                    raise HTTPException(
+                        status_code=502,
+                        detail=f"The {role} workbook reference could not be downloaded.",
+                    ) from error
+                download_results[role] = downloaded
+
+            original_bytes = download_results.get("original")
+            candidate_bytes = download_results["candidate"]
+            candidate_name = str(candidate_ref.get("name") or "candidate.xlsx")
+            candidate_name = Path(candidate_name).name
+            if len(candidate_bytes) > MAX_EXCEL_ACTION_UPLOAD_BYTES:
+                raise HTTPException(
+                    status_code=413,
+                    detail="Each XLSX download must be 25 MiB or smaller.",
+                )
+        else:
+            form = await request.form()
+            original_file = form.get("original_file")
+            candidate_upload = form.get("candidate_file")
+            confirm_backend_processing = str(
+                form.get("confirm_backend_processing", "")
+            ).lower() in {"true", "1", "yes"}
+            if not confirm_backend_processing:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Confirm backend processing before uploading workbooks.",
+                )
+
+            if candidate_upload is None or not hasattr(candidate_upload, "read"):
+                raise HTTPException(
+                    status_code=422,
+                    detail="candidate_file is required.",
+                )
+            candidate_name = Path(
+                str(getattr(candidate_upload, "filename", "") or "")
+            ).name
+            if (
+                (
+                    original_file is not None
+                    and Path(str(getattr(original_file, "filename", "") or "")).suffix.lower()
+                    != ".xlsx"
+                )
+                or Path(candidate_name).suffix.lower() != ".xlsx"
+            ):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Provided files must be XLSX files.",
+                )
+
+            original_bytes = (
+                await original_file.read(MAX_EXCEL_ACTION_UPLOAD_BYTES + 1)
+                if original_file is not None
+                else None
             )
-            or len(candidate_bytes) > MAX_EXCEL_ACTION_UPLOAD_BYTES
-        ):
-            raise HTTPException(
-                status_code=413,
-                detail="Each XLSX upload must be 25 MiB or smaller.",
+            candidate_bytes = await candidate_upload.read(
+                MAX_EXCEL_ACTION_UPLOAD_BYTES + 1
             )
+            if (
+                (
+                    original_bytes is not None
+                    and len(original_bytes) > MAX_EXCEL_ACTION_UPLOAD_BYTES
+                )
+                or len(candidate_bytes) > MAX_EXCEL_ACTION_UPLOAD_BYTES
+            ):
+                raise HTTPException(
+                    status_code=413,
+                    detail="Each XLSX upload must be 25 MiB or smaller.",
+                )
 
         try:
             result = verify_excel_edit(

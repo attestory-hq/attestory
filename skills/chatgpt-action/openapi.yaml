@@ -83,6 +83,44 @@ paths:
                   description: >
                     Set true only after the user has explicitly consented to
                     sending the provided workbook files to this backend.
+          application/json:
+            schema:
+              type: object
+              required:
+                - openaiFileIdRefs
+                - confirm_backend_processing
+              properties:
+                openaiFileIdRefs:
+                  type: array
+                  minItems: 1
+                  maxItems: 10
+                  description: >
+                    ChatGPT workbook file references. Every reference must
+                    explicitly declare its role so references can be matched
+                    even when names match or arrive in any order.
+                  items:
+                    type: object
+                    required: [role, name, id, mime_type, download_link]
+                    properties:
+                      role:
+                        type: string
+                        enum: [original, candidate]
+                      name:
+                        type: string
+                      id:
+                        type: string
+                      mime_type:
+                        type: string
+                        enum:
+                          - application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+                      download_link:
+                        type: string
+                        format: uri
+                confirm_backend_processing:
+                  type: boolean
+                  description: >
+                    Set true only after explicit consent to download and audit
+                    every referenced workbook in the configured Attestory backend.
       responses:
         "200":
           description: Audit outcome and short-lived exact-candidate/receipt links
