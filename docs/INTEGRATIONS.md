@@ -87,6 +87,16 @@ Supported rule groups include:
 - `cross_file_checks`
 - Presentation, HTML, and CSV selectors
 
+Cell locations accept Excel-style references (`'Q4 Plan'!$B$4`, `revenue!b4`)
+and defined names. A name scoped to one sheet can be written `'Q4 Plan'!Total`,
+or just `Total` when only one sheet defines it.
+
+Add `file:` to a `must_be_formula` entry or an assertion to apply it to one
+workbook (a workspace-relative path, or a bare file name). A rule without
+`file:` is skipped for a workbook only when the referenced sheet or name
+belongs to another tracked workbook and this workbook has never had it, so a
+deleted sheet or a typo in a rule is still reported.
+
 Missing baselines and unsupported required checks are `INCOMPLETE`. A mismatch
 or failed assertion is `FAIL`.
 
