@@ -19,6 +19,19 @@ from openpyxl.formula.tokenizer import TokenizerError
 from openpyxl.worksheet.formula import ArrayFormula, DataTableFormula
 
 from attestory.core.formulas import added_constants  # noqa: F401  (re-exported)
+from attestory.core.workbook import WorkbookReadError, WorkbookSnapshot, read_workbook
+
+# Parquet metadata key holding attestory.core's snapshot of the workbook.
+CORE_SNAPSHOT_KEY = b"attestory.core.snapshot"
+
+
+def core_snapshot(parquet_path: Path) -> WorkbookSnapshot | None:
+    """The core snapshot stored in an Excel snapshot, or None for older ones."""
+    metadata = pq.read_schema(parquet_path).metadata or {}
+    raw = metadata.get(CORE_SNAPSHOT_KEY)
+    if raw is None:
+        return None
+    return WorkbookSnapshot.from_dict(json.loads(raw))
 
 EXCEL_ERRORS = {
     "#NULL!",
@@ -557,6 +570,16 @@ def extract_xlsx_to_parquet(xlsx_path: Path, parquet_out: Path) -> dict:
             ("named_ranges", pa.string()),
         ]
     )
+    # The core's snapshot travels inside the Parquet file, so it's covered by
+    # the snapshot hash that audits record and sign.
+    try:
+        core_data = read_workbook(xlsx_path).to_dict()
+    except WorkbookReadError:
+        core_data = None
+    if core_data is not None:
+        schema = schema.with_metadata(
+            {CORE_SNAPSHOT_KEY: json.dumps(core_data, sort_keys=True).encode("utf-8")}
+        )
     table = pa.Table.from_pylist(rows, schema=schema)
     pq.write_table(table, parquet_out, compression="zstd")
 
