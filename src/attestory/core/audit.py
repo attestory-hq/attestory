@@ -8,7 +8,11 @@ Outcomes:
 Checks that run with no configuration:
 - the original is available for comparison;
 - formulas weren't replaced by typed values or deleted;
+- numbers weren't replaced by text that looks like a number;
 - the edit didn't introduce Excel errors (#REF!, #DIV/0!, ...).
+
+Cells are compared with where they moved to when rows or columns were
+inserted or deleted (see attestory.core.align).
 
 Rules (``must_be_formula`` and ``assertions``) add more checks.
 """
@@ -18,8 +22,17 @@ from __future__ import annotations
 import math
 from dataclasses import asdict, dataclass, field
 
+from attestory.core.align import (
+    align_snapshots,
+    ranges_not_extended,
+    remap_old_rows,
+    split_cell_id,
+    structural_changes,
+)
+from attestory.core.formulas import added_constants
 from attestory.core.locations import resolve
 from attestory.core.messages import describe
+from attestory.core.values import looks_numeric
 from attestory.core.workbook import Cell, WorkbookSnapshot
 
 BLOCKING = "blocking"
@@ -39,6 +52,14 @@ class Finding:
     before: dict | None = None
     after: dict | None = None
     locations: list[str] | None = None
+    # Where the cell was in the original, when inserted or deleted rows or
+    # columns moved it.
+    moved_from: str | None = None
+    # constant_added: the typed numbers added to the formula.
+    constants: list[str] | None = None
+    # range_not_extended: the range, and the inserted rows or columns it skips.
+    range: str | None = None
+    inserted: str | None = None
 
 
 @dataclass
@@ -99,6 +120,10 @@ def _finding(kind: str, location: str, severity: str, **data) -> Finding:
         before=data.get("before"),
         after=data.get("after"),
         locations=data.get("locations"),
+        moved_from=data.get("moved_from"),
+        constants=data.get("constants"),
+        range=data.get("range"),
+        inserted=data.get("inserted"),
     )
 
 
@@ -106,67 +131,135 @@ def _same_value(first: Cell, second: Cell) -> bool:
     return (first.value_type, first.value) == (second.value_type, second.value)
 
 
-def _compare(baseline: WorkbookSnapshot, candidate: WorkbookSnapshot) -> list[Finding]:
-    findings = []
-    locations = list(baseline.cells) + [
-        key for key in candidate.cells if key not in baseline.cells
+@dataclass
+class _Layout:
+    """The original's cells at the addresses they have in the edited workbook."""
+
+    cells: dict[str, Cell]
+    moved: dict[str, str] = field(default_factory=dict)  # new location -> old
+    findings: list[Finding] = field(default_factory=list)
+
+
+def _rows(snapshot: WorkbookSnapshot) -> list[dict]:
+    rows = []
+    for location, cell in snapshot.cells.items():
+        sheet, _, ref = location.rpartition("!")
+        rows.append(
+            {
+                "sheet_name": sheet,
+                "cell_id": ref,
+                "is_formula": cell.is_formula,
+                "formula": cell.formula or "",
+                "norm_formula": cell.normalized_formula or "",
+                "val_str": "" if cell.value is None else str(cell.value),
+            }
+        )
+    return rows
+
+
+def _layout(baseline: WorkbookSnapshot, candidate: WorkbookSnapshot) -> _Layout:
+    """Account for inserted and deleted rows and columns.
+
+    Without this, inserting a row above a total moves the total down and its
+    old address appears to hold a typed number.
+    """
+    old_rows, new_rows = _rows(baseline), _rows(candidate)
+    alignments = align_snapshots(old_rows, new_rows)
+    if not alignments:
+        return _Layout(cells=dict(baseline.cells))
+
+    remapped, moved = remap_old_rows(old_rows, alignments)
+    cells = {}
+    for (location, cell), row in zip(baseline.cells.items(), remapped, strict=True):
+        sheet = location.rpartition("!")[0]
+        cells[f"{sheet}!{row['cell_id']}"] = Cell(
+            formula=cell.formula,
+            formula_kind=cell.formula_kind,
+            normalized_formula=row["norm_formula"] or cell.normalized_formula,
+            value=cell.value,
+            value_type=cell.value_type,
+        )
+
+    sheet_names = {name.upper(): name for name in candidate.sheets}
+    findings = [
+        _finding(
+            change["change"],
+            change["location"],
+            INFO,
+            count=change["count"],
+        )
+        for change in structural_changes(alignments, sheet_names)
+    ]
+    values = {}
+    for row in new_rows:
+        position = split_cell_id(row["cell_id"])
+        if position and row["val_str"]:
+            values[(row["sheet_name"].upper(), *position)] = row["val_str"]
+    for item in ranges_not_extended(new_rows, alignments, values):
+        findings.append(
+            _finding(
+                "range_not_extended",
+                item["location"],
+                REVIEW,
+                range=item["range"],
+                inserted=item["inserted"],
+                after={"formula": item["formula"]},
+            )
+        )
+    return _Layout(cells=cells, moved=moved, findings=findings)
+
+
+def _compare(layout: _Layout, candidate: WorkbookSnapshot) -> list[Finding]:
+    findings = list(layout.findings)
+    locations = list(layout.cells) + [
+        key for key in candidate.cells if key not in layout.cells
     ]
     for location in locations:
-        old = baseline.cells.get(location, _NO_CELL)
+        old = layout.cells.get(location, _NO_CELL)
         new = candidate.cells.get(location, _NO_CELL)
         before, after = _state(old), _state(new)
+        where = {"before": before, "after": after, "moved_from": layout.moved.get(location)}
         if old.is_formula:
             if not new.is_formula:
-                if new.value_type == "empty":
-                    findings.append(
-                        _finding(
-                            "formula_removed",
-                            location,
-                            BLOCKING,
-                            before=before,
-                            after=after,
-                        )
-                    )
-                else:
-                    findings.append(
-                        _finding(
-                            "formula_replaced",
-                            location,
-                            BLOCKING,
-                            before=before,
-                            after=after,
-                        )
-                    )
+                kind = "formula_removed" if new.value_type == "empty" else "formula_replaced"
+                findings.append(_finding(kind, location, BLOCKING, **where))
                 continue
             if (old.normalized_formula or old.formula) != (
                 new.normalized_formula or new.formula
             ):
-                findings.append(
-                    _finding(
-                        "formula_changed", location, REVIEW, before=before, after=after
+                constants = added_constants(old.normalized_formula, new.normalized_formula)
+                if constants:
+                    findings.append(
+                        _finding(
+                            "constant_added", location, REVIEW, constants=constants, **where
+                        )
                     )
-                )
+                else:
+                    findings.append(_finding("formula_changed", location, REVIEW, **where))
                 continue
         elif new.is_formula:
-            findings.append(
-                _finding("formula_added", location, INFO, before=before, after=after)
-            )
+            findings.append(_finding("formula_added", location, INFO, **where))
+            continue
+        if (
+            not old.is_formula
+            and not new.is_formula
+            and old.value_type == "number"
+            and new.value_type == "text"
+            and looks_numeric(new.value)
+        ):
+            findings.append(_finding("number_stored_as_text", location, BLOCKING, **where))
             continue
         if not _same_value(old, new) and not new.uncalculated:
-            findings.append(
-                _finding("value_changed", location, INFO, before=before, after=after)
-            )
+            findings.append(_finding("value_changed", location, INFO, **where))
     return findings
 
 
-def _errors(
-    baseline: WorkbookSnapshot | None, candidate: WorkbookSnapshot
-) -> list[Finding]:
+def _errors(layout: _Layout | None, candidate: WorkbookSnapshot) -> list[Finding]:
     findings = []
     for location, cell in candidate.cells.items():
         if cell.value_type != "error":
             continue
-        old = baseline.cells.get(location) if baseline else None
+        old = layout.cells.get(location) if layout else None
         existing = (
             old is not None and old.value_type == "error" and old.value == cell.value
         )
@@ -347,10 +440,14 @@ def audit(
             )
         )
         findings.append(_finding("no_baseline", "workbook", BLOCKING))
+        layout = None
     else:
         checks.append(Check("baseline", "Original available for comparison", "passed"))
-        comparison = _compare(baseline, candidate)
-        broken = [f for f in comparison if f.severity == BLOCKING]
+        layout = _layout(baseline, candidate)
+        comparison = _compare(layout, candidate)
+        broken = [
+            f for f in comparison if f.kind in {"formula_replaced", "formula_removed"}
+        ]
         checks.append(
             Check(
                 "formulas_kept",
@@ -361,9 +458,23 @@ def audit(
                 else "",
             )
         )
+        retyped = [f for f in comparison if f.kind == "number_stored_as_text"]
+        checks.append(
+            Check(
+                "numbers_kept",
+                "No numbers turned into text",
+                "failed" if retyped else "passed",
+                detail=(
+                    f"{len(retyped)} {'number was' if len(retyped) == 1 else 'numbers were'}"
+                    " replaced by text."
+                    if retyped
+                    else ""
+                ),
+            )
+        )
         findings.extend(comparison)
 
-    errors = _errors(baseline, candidate)
+    errors = _errors(layout, candidate)
     findings.extend(errors)
     new_errors = [f for f in errors if f.kind == "new_error"]
     uncalculated = [key for key, cell in candidate.cells.items() if cell.uncalculated]
