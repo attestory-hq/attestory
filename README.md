@@ -52,6 +52,14 @@ A formula cache can be unavailable when openpyxl or LibreOffice has not supplied
 a calculated value. Use `attestory commit <file.xlsx> --recalculate` when
 LibreOffice is installed. Required incomplete checks block PASS.
 
+## Check a workbook in your browser
+
+No installation: open the [browser checker](https://attestory-hq.github.io/attestory/),
+drop the workbook as it was before the edit and the edited copy, and read the
+result in plain words. The check runs inside the page itself, so nothing is
+downloaded and the files aren't uploaded. It covers the default checks (formulas replaced or deleted, new
+Excel errors) and lists what it didn't check.
+
 ## Try the Excel audit
 
 Python 3.11 or newer:

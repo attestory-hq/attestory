@@ -224,3 +224,4 @@ __marimo__/
 
 # Attestory local snapshots and audit metadata
 .attestory/
+site/

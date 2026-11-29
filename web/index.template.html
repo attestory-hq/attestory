@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Attestory Workbook Check</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a reviewer's tool, calm and exact
+   IDEA an audit slip stamped by the checker, laid on a desk beside the two files
+   PICTURE the receipt itself: a large outcome stamp, then each finding in plain words
+   COLOUR white desk, black ink, concrete #d8d8d4 trays, safety yellow for "not fully checked"
+   TYPE Hanken Grotesk throughout
+   LAYOUT laptop: two file trays across the top, the slip below; phone: trays stack, slip follows */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#1a1a19);--ink:light-dark(#111111,#f1f1ee);--muted:light-dark(#5b5b57,#b3b3ad);--tray:light-dark(#d8d8d4,#2c2c2a);--line:light-dark(#c4c4bf,#3c3c39);--paper:light-dark(#ffffff,#222220);--fail:light-dark(#c4241a,#ff6b5e);--pass:light-dark(#0b6b38,#4fd08a);--warn:#ffe600;--warnink:#1a1a19}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 "Hanken Grotesk",system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+.band{padding-block:clamp(24px,4vw,56px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(32px,4.4vw,48px);line-height:1.05;letter-spacing:-.02em;margin:0 0 10px;font-weight:700;text-wrap:balance}
+h2{font-size:22px;line-height:1.2;margin:0 0 12px;font-weight:700}
+p{margin:0 0 10px}
+.lede{max-width:62ch;color:var(--muted)}
+.trays{display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) auto;gap:16px;align-items:stretch;margin-top:24px}
+.tray{position:relative;background:var(--tray);border-radius:6px;padding:18px;min-height:148px;display:flex;flex-direction:column;gap:6px;cursor:pointer;outline:2px solid transparent;transition:outline-color .15s}
+.tray:hover,.tray.over{outline-color:var(--ink)}
+.tray:focus-within{outline-color:var(--ink)}
+.tray input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.tray .k{font-weight:700;font-size:17px}
+.tray .v{color:var(--muted);overflow-wrap:anywhere}
+.tray.filled .v{color:var(--ink);font-weight:600}
+.tray button{position:relative;z-index:1;align-self:flex-start;margin-top:auto}
+.actions{display:flex;flex-direction:column;gap:10px;justify-content:center;min-width:180px}
+button{font:inherit;font-weight:600;min-height:44px;padding:0 18px;border-radius:6px;border:1.5px solid var(--ink);background:transparent;color:var(--ink);cursor:pointer}
+button.primary{background:var(--ink);color:var(--bg)}
+button:disabled{opacity:.45;cursor:not-allowed}
+button:focus-visible{outline:3px solid var(--warn);outline-offset:2px}
+.link{border:0;min-height:auto;padding:0;text-decoration:underline;font-weight:500}
+.status{margin-top:14px;color:var(--muted);font-size:15px;min-height:1.5em}
+.slip{background:var(--paper);border:1px solid var(--line);border-radius:6px;padding:clamp(18px,3vw,36px);box-shadow:0 1px 0 var(--line)}
+.sliphead{display:grid;grid-template-columns:auto minmax(0,1fr);gap:24px;align-items:center;border-bottom:2px solid var(--ink);padding-bottom:20px;margin-bottom:20px}
+.stamp{font-size:clamp(34px,6vw,64px);font-weight:700;letter-spacing:-.02em;line-height:1;padding:14px 20px;border:4px solid currentColor;border-radius:6px;transform:rotate(-3deg);white-space:nowrap}
+.stamp.FAIL{color:var(--fail)}.stamp.PASS{color:var(--pass)}
+.stamp.INCOMPLETE{color:var(--warnink);background:var(--warn);border-color:var(--warnink)}
+.headline{font-size:clamp(20px,2.4vw,26px);font-weight:600;line-height:1.25;margin:0}
+.example{display:inline-block;font-size:14px;background:var(--tray);padding:2px 10px;border-radius:4px;margin-bottom:8px}
+.cols{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:32px}
+.finding{border-left:4px solid var(--line);padding:4px 0 4px 14px;margin:0 0 18px}
+.finding.blocking{border-color:var(--fail)}
+.finding.review{border-color:var(--ink)}
+.finding .t{font-weight:700;font-size:17px}
+.finding .w,.w{color:var(--muted);font-size:14px}
+.d{display:block}
+.finding .n{font-size:15px;margin-top:4px}
+.finding .n b{font-weight:600}
+details{margin:6px 0 18px}
+summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}
+ul.checks{list-style:none;margin:0 0 20px;padding:0}
+ul.checks li{display:grid;grid-template-columns:7.5em minmax(0,1fr);gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}
+.st{font-weight:700;font-size:14px;white-space:nowrap}
+.st.passed{color:var(--pass)}.st.failed{color:var(--fail)}.st.incomplete{color:var(--ink);background:var(--warn);color:var(--warnink);padding:0 6px;border-radius:3px;justify-self:start}
+.st.not_applicable{color:var(--muted)}
+ul.plain{margin:0 0 20px;padding-left:1.1em}
+.meta{font-size:14px;color:var(--muted);border-top:1px solid var(--line);padding-top:14px;margin-top:8px}
+.meta code{font-size:13px;overflow-wrap:anywhere}
+.slipactions{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+.error{border:2px solid var(--fail);padding:14px 16px;border-radius:6px;margin-top:16px;display:none}
+footer{color:var(--muted);font-size:14px}
+@media(max-width:860px){.trays{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.actions{grid-column:1/-1;flex-direction:row;flex-wrap:wrap}.cols{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.trays{grid-template-columns:minmax(0,1fr)}.tray{min-height:104px}.sliphead{grid-template-columns:minmax(0,1fr)}.stamp{justify-self:start}}
+@media(prefers-reduced-motion:reduce){.stamp{transform:none}.tray{transition:none}}
+</style>
+</head>
+<body>
+<header class="band">
+  <div class="wrap">
+    <h1>Check an edited workbook</h1>
+    <p class="lede">Drop the workbook as it was before the edit and the edited copy. Attestory compares them and tells you, in plain words, whether formulas were replaced, deleted or broken. Your files never leave this device: the check runs inside your browser.</p>
+    <div class="trays">
+      <label class="tray" id="tray-original">
+        <span class="k">Before the edit</span>
+        <span class="v" id="name-original">Drop the original .xlsx here, or tap to choose</span>
+        <input type="file" id="file-original" accept=".xlsx,.xlsm" aria-label="Original workbook">
+      </label>
+      <label class="tray" id="tray-edited">
+        <span class="k">After the edit</span>
+        <span class="v" id="name-edited">Drop the edited .xlsx here, or tap to choose</span>
+        <input type="file" id="file-edited" accept=".xlsx,.xlsm" aria-label="Edited workbook">
+      </label>
+      <div class="actions">
+        <button class="primary" id="check" disabled>Check the edit</button>
+        <button id="try">Try example files</button>
+        <button class="link" id="clear" hidden>Start over</button>
+      </div>
+    </div>
+    <div class="status" id="status" role="status" aria-live="polite">Ready. Your files stay on this device.</div>
+    <div class="error" id="error" role="alert"></div>
+  </div>
+</header>
+
+<main class="band" style="padding-top:0">
+  <div class="wrap">
+    <article class="slip" id="slip" aria-live="polite"></article>
+  </div>
+</main>
+
+<footer class="band" style="padding-top:0">
+  <div class="wrap">
+    <p>Attestory __ATTESTORY_VERSION__. The checker runs entirely in this page: nothing is downloaded and your workbooks aren't uploaded. A check covers only the items listed on the receipt; it doesn't tell you whether the numbers are right. The receipt isn't signed. <a href="https://github.com/attestory-hq/attestory">Source and licences</a>.</p>
+  </div>
+</footer>
+
+<script type="application/json" id="sample">__ATTESTORY_SAMPLE__</script>
+<script type="module">
+// The audit engine (web/attestory-core.mjs), inlined by scripts/build_web.py.
+/*__ATTESTORY_CORE__*/
+
+{
+const $ = (id) => document.getElementById(id);
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const files = {original: null, edited: null};
+const LABEL = {passed: "Passed", failed: "Failed", incomplete: "Not checked", not_applicable: "Not needed"};
+const STAMP = {PASS: "Pass", FAIL: "Fail", INCOMPLETE: "Not fully checked"};
+let current = null;
+
+const sample = JSON.parse($("sample").textContent);
+
+function status(text) { $("status").textContent = text; }
+function showError(text, details) {
+  const e = $("error");
+  e.textContent = text;
+  if (details) {
+    const d = document.createElement("details");
+    const s = document.createElement("summary");
+    s.textContent = "Technical details";
+    const pre = document.createElement("pre");
+    pre.style.whiteSpace = "pre-wrap";
+    pre.textContent = details;
+    d.append(s, pre);
+    e.append(d);
+  }
+  e.style.display = text ? "block" : "none";
+}
+function findingHtml(f) {
+  return `<div class="finding ${esc(f.severity)}"><div class="t">${esc(f.title)}</div>` +
+    `<div class="w">${esc(f.location)}</div><p>${esc(f.explanation)}</p>` +
+    (f.next_step ? `<div class="n"><b>What to do:</b> ${esc(f.next_step)}</div>` : "") + `</div>`;
+}
+
+function group(title, items, open) {
+  if (!items.length) return "";
+  const shown = items.slice(0, 60).map(findingHtml).join("");
+  const more = items.length > 60 ? `<p class="w">And ${items.length - 60} more.</p>` : "";
+  if (open) return `<h2>${esc(title)}</h2>${shown}${more}`;
+  return `<details><summary>${esc(title)} (${items.length})</summary>${shown}${more}</details>`;
+}
+
+function render(report, meta) {
+  current = {report, meta};
+  const f = report.findings;
+  const stamp = `<div class="stamp ${esc(report.outcome)}">${esc(STAMP[report.outcome] || report.outcome)}</div>`;
+  const checks = report.checks.map((c) =>
+    `<li><span class="st ${esc(c.status)}">${esc(LABEL[c.status] || c.status)}</span><span>${esc(c.label)}${c.detail ? `<span class="w d">${esc(c.detail)}</span>` : ""}</span></li>`).join("");
+  $("slip").innerHTML =
+    (meta.example ? `<span class="example">Example result from the sample files</span>` : "") +
+    `<div class="sliphead">${stamp}<p class="headline">${esc(report.headline)}</p></div>` +
+    `<div class="cols"><section>` +
+      group("Needs attention", f.filter((x) => x.severity === "blocking"), true) +
+      group("Worth a look", f.filter((x) => x.severity === "review"), true) +
+      group("Other changes", f.filter((x) => x.severity === "info"), false) +
+      (f.length ? "" : `<p>No changes were found between the two files.</p>`) +
+    `</section><aside><h2>What was checked</h2><ul class="checks">${checks}</ul>` +
+      `<h2>Not checked</h2><ul class="plain">${report.not_inspected.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></aside></div>` +
+    `<div class="meta">Before: ${esc(meta.original || "not provided")}${report.baseline_sha256 ? ` · SHA-256 <code>${esc(report.baseline_sha256)}</code>` : ""}<br>` +
+      `After: ${esc(meta.edited)} · SHA-256 <code>${esc(report.candidate_sha256)}</code>` +
+      (meta.when ? `<br>Checked ${esc(meta.when)}` : "") + `</div>` +
+    `<div class="slipactions"><button class="primary" id="save">Save receipt</button><button id="copy">Copy summary</button></div>`;
+  $("save").addEventListener("click", saveReceipt);
+  $("copy").addEventListener("click", copySummary);
+}
+
+function summaryText() {
+  const {report, meta} = current;
+  const lines = [`Attestory check: ${STAMP[report.outcome]} — ${report.headline}`, `Before: ${meta.original || "not provided"}`, `After: ${meta.edited} (SHA-256 ${report.candidate_sha256})`];
+  for (const x of report.findings.filter((y) => y.severity !== "info")) lines.push(`- ${x.title} (${x.location}): ${x.explanation}`);
+  return lines.join("\n");
+}
+
+function receiptHtml() {
+  const head = document.querySelector("style").outerHTML;
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Attestory receipt</title>${head}</head>` +
+    `<body><main class="band"><div class="wrap"><h1>Attestory receipt</h1><article class="slip">${$("slip").innerHTML.replace(/<div class="slipactions">[\s\S]*$/, "")}</article>` +
+    `<p class="meta">Created in the browser by Attestory __ATTESTORY_VERSION__. This receipt isn't signed: keep it with the exact edited file, whose SHA-256 is shown above.</p></div></main></body></html>`;
+}
+
+async function saveReceipt() {
+  const name = (current.meta.edited || "workbook").replace(/\.[^.]+$/, "") + " - Attestory receipt.html";
+  const data = new Blob([receiptHtml()], {type: "text/html"});
+  try {
+    const downloads = window.claude?.use ? await window.claude.use("downloads") : null;
+    if (downloads) { await downloads.save({filename: name, data}); status("Receipt saved."); return; }
+  } catch (e) { status("The receipt wasn't saved."); return; }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(data); a.download = name; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+async function copySummary() {
+  try { await navigator.clipboard.writeText(summaryText()); status("Summary copied."); }
+  catch { status("Copying isn't allowed here; select the text on the receipt instead."); }
+}
+
+function setFile(role, file) {
+  showError("");
+  if (file && !/\.(xlsx|xlsm)$/i.test(file.name)) {
+    showError(`${file.name} isn't an .xlsx workbook. Save it from Excel as "Excel Workbook (.xlsx)" and try again.`);
+    file = null;
+  }
+  files[role] = file;
+  $(`tray-${role}`).classList.toggle("filled", !!file);
+  $(`name-${role}`).textContent = file ? `${file.name} · ${(file.size / 1024).toFixed(0)} KB` :
+    (role === "original" ? "Drop the original .xlsx here, or tap to choose" : "Drop the edited .xlsx here, or tap to choose");
+  $("check").disabled = !files.edited;
+  $("clear").hidden = !files.original && !files.edited;
+}
+
+for (const role of ["original", "edited"]) {
+  const tray = $(`tray-${role}`);
+  $(`file-${role}`).addEventListener("change", (e) => setFile(role, e.target.files[0] || null));
+  tray.addEventListener("dragover", (e) => { e.preventDefault(); tray.classList.add("over"); });
+  tray.addEventListener("dragleave", () => tray.classList.remove("over"));
+  tray.addEventListener("drop", (e) => { e.preventDefault(); tray.classList.remove("over"); setFile(role, e.dataTransfer.files[0] || null); });
+}
+
+async function check(originalBytes, editedBytes, meta) {
+  status("Checking…");
+  showError("");
+  try {
+    const report = await auditFiles(originalBytes, editedBytes, null, {artifact: meta.edited});
+    render(report, meta);
+    status(meta.original ? "Done." : "Done. Without the original, changes couldn't be compared.");
+  } catch (error) {
+    status("");
+    if (error instanceof WorkbookReadError) {
+      showError("One of the files couldn't be read as an Excel workbook (.xlsx). Open it in Excel, save it as \"Excel Workbook (.xlsx)\", and try again.");
+    } else {
+      showError("The check couldn't finish.", `${navigator.userAgent}\n${error && (error.stack || error.message || error)}`);
+    }
+  }
+}
+
+$("check").addEventListener("click", async () => {
+  const original = files.original ? new Uint8Array(await files.original.arrayBuffer()) : new Uint8Array();
+  const edited = new Uint8Array(await files.edited.arrayBuffer());
+  await check(original, edited, {original: files.original?.name, edited: files.edited.name, when: new Date().toLocaleString()});
+});
+
+$("try").addEventListener("click", async () => {
+  await check(sampleBytes(sample.files.original), sampleBytes(sample.files.edited), {...sample.meta, when: new Date().toLocaleString()});
+});
+
+$("clear").addEventListener("click", () => { for (const r of ["original", "edited"]) { $(`file-${r}`).value = ""; setFile(r, null); } });
+
+const sampleBytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+auditFiles(sampleBytes(sample.files.original), sampleBytes(sample.files.edited), null, {artifact: sample.meta.edited})
+  .then((report) => { if (!current) render(report, {...sample.meta, example: true}); })
+  .catch((error) => showError("The checker couldn't start in this browser.", `${navigator.userAgent}\n${error && (error.stack || error.message || error)}`));
+}
+</script>
+</body>
+</html>
