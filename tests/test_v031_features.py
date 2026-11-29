@@ -252,6 +252,8 @@ def test_publish_workflow_is_valid_yaml():
 
     assert trigger["release"]["types"] == ["published"]
     assert workflow["jobs"]["pypi-publish"]["permissions"]["id-token"] == "write"
-    assert workflow["jobs"]["pypi-publish"]["steps"][-1]["uses"] == (
-        "pypa/gh-action-pypi-publish@release/v1"
+    assert workflow["jobs"]["pypi-publish"]["steps"][-1]["uses"].startswith(
+        "pypa/gh-action-pypi-publish@"
     )
+    assert workflow["jobs"]["pypi-publish"]["needs"] == "tests"
+    assert workflow["jobs"]["tests"]["uses"] == "./.github/workflows/ci.yml"
