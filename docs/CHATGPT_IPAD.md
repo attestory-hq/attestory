@@ -12,13 +12,13 @@ uses the iPad app and ChatGPT's upload and download controls.
 
 ## Deploy the synthetic pilot on Render
 
-[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https%3A%2F%2Fgithub.com%2Fattestory-hq%2Fattestory%2Ftree%2Fdocs%2Fissue-41-chatgpt-ipad)
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https%3A%2F%2Fgithub.com%2Fattestory-hq%2Fattestory)
 
 1. Sign in to your Render workspace and use the button above. The
    [Blueprint](../render.yaml) sets project **attestory-pilot**, environment
    **pilot**, and the **Free** web service **attestory-ipad-pilot**.
    If using **New → Blueprint** instead, connect this repository, select
-   branch `docs/issue-41-chatgpt-ipad`, and select `render.yaml`.
+   branch `main`, and select `render.yaml`.
 2. Generate a dedicated random secret with at least 32 printable characters
    and no spaces. Enter it as `ATTESTORY_PILOT_TOKEN` in Render when prompted.
    Keep it in your password manager for GPT Builder.
@@ -39,7 +39,7 @@ An unauthenticated request to the audit route should return HTTP 401:
 curl -i -X POST https://YOUR-SERVICE.onrender.com/v1/excel/edit-verify
 ```
 
-For the authenticated check, run the owner smoke script from this branch,
+For the authenticated check, run the owner smoke script from this repository,
 substitute your actual origin, and enter the secret at the hidden prompt:
 
 ```sh
@@ -78,6 +78,11 @@ port private. Keep the key in the gateway's secret configuration and in the
 GPT editor. If a managed workspace restricts Action domains, the workspace
 admin must allow the gateway hostname. The workflow uses the Action's
 returned attachments for delivery.
+
+Releases after 0.3.2 include this authentication in the bridge itself: set
+`ATTESTORY_SERVER_TOKEN` and the bridge requires the bearer token on the audit
+route, so only TLS termination is needed in front of it. See the
+[operator setup](CHATGPT_ACTION.md#operator-setup).
 
 On the backend host, check the running bridge version:
 
@@ -120,9 +125,9 @@ If the GPT already works, the owner can give the analyst that link directly.
 
 ## Live iPad test record
 
-**Pending.** Main, open PR #54, and the related issue comments did not provide
-a configured GPT link or authenticated HTTPS backend origin. The live iPad
-results below require access to the configured GPT.
+**Pending.** No configured GPT link or authenticated HTTPS backend origin has
+been provided yet. The live iPad results below require access to the
+configured GPT.
 
 Use a fresh conversation for each row and attach one workbook. Use the same
 forecast fixture for the first two rows. For the third row, attach the
