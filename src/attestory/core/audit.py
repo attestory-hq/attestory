@@ -258,6 +258,16 @@ def _compare(layout: _Layout, candidate: WorkbookSnapshot) -> list[Finding]:
     return findings
 
 
+def compare(baseline: WorkbookSnapshot, candidate: WorkbookSnapshot) -> list[Finding]:
+    """Cell-by-cell changes from ``baseline`` to ``candidate``.
+
+    Accounts for inserted and deleted rows and columns. This is the part of
+    :func:`audit` that the history-keeping engine uses; it applies its own
+    error, rule and outcome logic around it.
+    """
+    return _compare(_layout(baseline, candidate), candidate)
+
+
 def _errors(layout: _Layout | None, candidate: WorkbookSnapshot) -> list[Finding]:
     findings = []
     for location, cell in candidate.cells.items():
