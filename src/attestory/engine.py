@@ -16,6 +16,7 @@ from attestory.parsers.csv_extract import (
     extract_csv_to_parquet,
 )
 from attestory.parsers.excel import (
+    added_constants,
     extract_xlsx_to_parquet,
     recalculate_xlsx_with_metadata,
 )
@@ -335,6 +336,30 @@ def diff_snapshots(prev_pq: Path, curr_pq: Path) -> dict:
         else:
             value_changes.append({"location": loc, "old_val": old_v, "new_val": new_v})
 
+    # A typed number added to an otherwise unchanged calculation is a common
+    # way to force a total. It isn't a failure, but it's worth a look.
+    formula_constants_added = []
+    for change in formula_changes:
+        constants = added_constants(change["old_formula"], change["new_formula"])
+        if constants:
+            change["added_constants"] = constants
+            listed = ", ".join(constants)
+            formula_constants_added.append(
+                {
+                    "location": change["location"],
+                    "old_formula": change["old_formula"],
+                    "new_formula": change["new_formula"],
+                    "constants": constants,
+                    "old_val": change["old_formula"],
+                    "new_val": change["new_formula"],
+                    "reason": (
+                        f"The formula still uses the same cells but now also adds "
+                        f"the typed number {listed}. Check that it isn't a manual "
+                        "adjustment to force the result."
+                    ),
+                }
+            )
+
     return {
         "total_changes": len(changes),
         "hardcode_overrides": hardcode_overrides,
@@ -342,6 +367,7 @@ def diff_snapshots(prev_pq: Path, curr_pq: Path) -> dict:
         "formula_to_blanks": formula_to_blanks,
         "missing_formula_cells": missing_formula_cells,
         "value_changes": value_changes,
+        "formula_constants_added": formula_constants_added,
     }
 
 
@@ -657,6 +683,7 @@ def _commit_file_locked(
             ("formula_to_blank", diff_report.get("formula_to_blanks", [])),
             ("missing_formula_cell", diff_report.get("missing_formula_cells", [])),
             ("value_change", diff_report.get("value_changes", [])),
+            ("formula_constant_added", diff_report.get("formula_constants_added", [])),
         ):
             for finding in entries:
                 findings.append({"kind": kind, **finding})
