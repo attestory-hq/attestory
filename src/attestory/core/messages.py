@@ -33,11 +33,93 @@ def show(value: object, value_type: str | None = None) -> str:
     return str(value)
 
 
+def _span(location: str) -> tuple[str | None, str, str, int]:
+    """'Revenue!4:5' -> ('Revenue', 'rows 4 to 5', 'row', 2)."""
+    sheet, ref = split_sheet(location)
+    start, _, end = ref.partition(":")
+    end = end or start
+    axis = "row" if start.isdigit() else "column"
+    if start.isdigit():
+        count = int(end) - int(start) + 1
+    else:
+        count = _column_count(start, end)
+    noun = axis if count == 1 else f"{axis}s"
+    span = start if start == end else f"{start} to {end}"
+    return sheet, f"{noun} {span}", axis, count
+
+
+def _column_count(start: str, end: str) -> int:
+    def index(letters: str) -> int:
+        value = 0
+        for letter in letters:
+            value = value * 26 + ord(letter.upper()) - 64
+        return value
+
+    return index(end) - index(start) + 1
+
+
 def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
     """Return (title, explanation, next step) for a finding."""
     where = place(location)
+    if data.get("moved_from"):
+        where += f" (previously {split_sheet(data['moved_from'])[1]})"
     before = data.get("before") or {}
     after = data.get("after") or {}
+    if kind in {"rows_inserted", "rows_deleted", "columns_inserted", "columns_deleted"}:
+        sheet, lines, axis, count = _span(location)
+        inserted = kind.endswith("inserted")
+        title = f"{count} {axis}{'s' if count != 1 else ''} {'inserted' if inserted else 'deleted'}"
+        if inserted:
+            explanation = (
+                f"{_upper_first(lines)} {'was' if count == 1 else 'were'} inserted on the "
+                f"{sheet} sheet. The cells after {'it' if count == 1 else 'them'} moved, "
+                "and each was compared with where it moved to."
+            )
+            next_step = "Check the inserted cells, listed below as new values."
+        else:
+            explanation = (
+                f"{_upper_first(lines)} {'was' if count == 1 else 'were'} deleted from the "
+                f"{sheet} sheet. The cells after {'it' if count == 1 else 'them'} moved, "
+                "and each was compared with where it moved to. Values and formulas that "
+                "were on the deleted cells are listed separately."
+            )
+            next_step = "Check that the deleted cells held nothing still needed."
+        return title, explanation, next_step
+    if kind == "range_not_extended":
+        return (
+            "Range may leave out inserted cells",
+            (
+                f"{_upper_first(where)} uses {data.get('range')}, which ends next to the "
+                f"cells inserted at {data.get('inserted')}. Those cells hold values the "
+                "range doesn't include, so a total or lookup may be missing them."
+            ),
+            "Extend the range if the inserted cells should be included.",
+        )
+    if kind == "number_stored_as_text":
+        return (
+            "Number replaced by text",
+            (
+                f"{_upper_first(where)} held the number "
+                f"{show(before.get('value'), before.get('value_type'))}. It now holds "
+                f"{show(after.get('value'), after.get('value_type'))}, which looks like a "
+                "number but is text. SUM and most formulas skip text, so totals that "
+                "depend on this cell change without showing an error."
+            ),
+            "Enter it as a number, without quotes or text formatting.",
+        )
+    if kind == "constant_added":
+        constants = data.get("constants") or []
+        listed = ", ".join(str(value) for value in constants)
+        return (
+            "Typed number added to a formula",
+            (
+                f"{_upper_first(where)} changed from {before.get('formula')} to "
+                f"{after.get('formula')}. It still uses the same cells, but now also "
+                f"adds the typed number{'s' if len(constants) != 1 else ''} {listed}. A "
+                "fixed adjustment like this is a common way to force a result."
+            ),
+            "Check that the adjustment is intended; remove it if it isn't.",
+        )
     if kind == "formula_replaced":
         return (
             "Formula replaced by a typed value",
