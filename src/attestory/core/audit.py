@@ -61,6 +61,9 @@ class Finding:
     moved_from: str | None = None
     # constant_added: the typed numbers added to the formula.
     constants: list[str] | None = None
+    # range_not_extended: the range, and the inserted rows or columns it skips.
+    range: str | None = None
+    inserted: str | None = None
 
 
 @dataclass
@@ -123,6 +126,8 @@ def _finding(kind: str, location: str, severity: str, **data) -> Finding:
         locations=data.get("locations"),
         moved_from=data.get("moved_from"),
         constants=data.get("constants"),
+        range=data.get("range"),
+        inserted=data.get("inserted"),
     )
 
 
