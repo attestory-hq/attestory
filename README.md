@@ -1,0 +1,1 @@
+Built output of the Attestory browser checker (web/index.template.html on feat/browser-checker, built with scripts/build_web.py). Do not edit by hand; once the Pages workflow is merged, it replaces this branch.
