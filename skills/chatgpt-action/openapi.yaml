@@ -28,7 +28,6 @@ paths:
                     const: ok
                   version:
                     type: string
-                    const: 0.3.2
   /v1/context:
     get:
       operationId: getContext
