@@ -1,7 +1,9 @@
+import datetime
 import hashlib
 import json
 import os
 import posixpath
+import re
 import shutil
 import subprocess
 import tempfile
@@ -14,6 +16,9 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 from openpyxl.formula import Tokenizer
 from openpyxl.formula.tokenizer import TokenizerError
+from openpyxl.worksheet.formula import ArrayFormula, DataTableFormula
+
+from attestory.core.formulas import added_constants  # noqa: F401  (re-exported)
 
 EXCEL_ERRORS = {
     "#NULL!",
@@ -34,14 +39,100 @@ EXCEL_ERRORS = {
     "#BUSY!",
 }
 
+# An external reference names another workbook in brackets before a sheet or
+# defined name and a "!": [1]Sheet1!A1, '[Book.xlsx]Q4 Plan'!B4, [1]!Rate.
+# Sheet names cannot contain brackets, so structured references such as
+# Table1[Amount] or Table1[[#This Row],[Amount]] never match.
+_EXTERNAL_REFERENCE = re.compile(r"\[[^\[\]]+\][^!\[\]]*!")
+
+
+def formula_text(raw: object) -> str | None:
+    """Return the formula text of an openpyxl cell value, or None.
+
+    openpyxl returns ordinary formulas as strings, array (CSE) formulas as
+    ArrayFormula objects and what-if data tables as DataTableFormula objects.
+    """
+    if isinstance(raw, str):
+        return raw if raw.startswith("=") else None
+    if isinstance(raw, ArrayFormula):
+        text = raw.text or ""
+        return text if text.startswith("=") else f"={text}"
+    if isinstance(raw, DataTableFormula):
+        inputs = ",".join(value for value in (raw.r1, raw.r2) if value)
+        return f"=TABLE({inputs})"
+    return None
+
+
+def _formula_kind(raw: object) -> str:
+    if isinstance(raw, ArrayFormula):
+        return "array"
+    if isinstance(raw, DataTableFormula):
+        return "data_table"
+    return "normal"
+
+
+def has_external_reference(formula: str) -> bool:
+    """Return whether a formula refers to another workbook."""
+    try:
+        operands = [
+            token.value
+            for token in Tokenizer(formula).items
+            if token.type == "OPERAND" and token.subtype == "RANGE"
+        ]
+    except TokenizerError:
+        operands = [formula]
+    return any(_EXTERNAL_REFERENCE.search(operand) for operand in operands)
+
+
+def _worksheets(workbook) -> list[tuple[str, object]]:
+    """Return (name, worksheet) pairs, skipping chartsheets.
+
+    Read-only worksheets trust the <dimension> tag written by the producing
+    application, which can be wrong (for example "A1" on a populated sheet).
+    Resetting it makes openpyxl read every stored row and column.
+    """
+    sheets = []
+    for sheet_name in workbook.sheetnames:
+        worksheet = workbook[sheet_name]
+        if not hasattr(worksheet, "iter_rows"):
+            continue
+        if hasattr(worksheet, "reset_dimensions"):
+            worksheet.reset_dimensions()
+        sheets.append((sheet_name, worksheet))
+    return sheets
+
+
+# LibreOffice keeps the cached results stored in an Excel file by default and
+# recalculates only cells without one, so stale caches survive conversion.
+# Setting the load-time recalculation mode to 0 ("always") in the temporary
+# profile forces a full recalculation.
+_ALWAYS_RECALCULATE_PROFILE = """<?xml version="1.0" encoding="UTF-8"?>
+<oor:items xmlns:oor="http://openoffice.org/2001/registry" \
+xmlns:xs="http://www.w3.org/2001/XMLSchema" \
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<item oor:path="/org.openoffice.Office.Calc/Formula/Load">\
+<prop oor:name="OOXMLRecalcMode" oor:op="fuse"><value>0</value></prop></item>
+<item oor:path="/org.openoffice.Office.Calc/Formula/Load">\
+<prop oor:name="ODFRecalcMode" oor:op="fuse"><value>0</value></prop></item>
+</oor:items>
+"""
+
+
+def _write_recalculation_profile(profile_dir: Path) -> None:
+    user_dir = profile_dir / "user"
+    user_dir.mkdir(parents=True, exist_ok=True)
+    (user_dir / "registrymodifications.xcu").write_text(
+        _ALWAYS_RECALCULATE_PROFILE, encoding="utf-8"
+    )
+
 
 def _formula_cache_values(xlsx_path: Path) -> dict[str, tuple[str, object]]:
     wb_formulas = openpyxl.load_workbook(xlsx_path, data_only=False, read_only=True)
     wb_values = openpyxl.load_workbook(xlsx_path, data_only=True, read_only=True)
+    value_sheets = dict(_worksheets(wb_values))
     formulas = {}
-    for sheet_name in wb_formulas.sheetnames:
-        ws_formulas = wb_formulas[sheet_name]
-        ws_values = wb_values[sheet_name]
+    for sheet_name, ws_formulas in _worksheets(wb_formulas):
+        ws_values = value_sheets[sheet_name]
         for row_idx, (formula_row, value_row) in enumerate(
             zip(
                 ws_formulas.iter_rows(values_only=True),
@@ -52,9 +143,10 @@ def _formula_cache_values(xlsx_path: Path) -> dict[str, tuple[str, object]]:
             for col_idx, (formula, value) in enumerate(
                 zip(formula_row, value_row), start=1
             ):
-                if isinstance(formula, str) and formula.startswith("="):
+                text = formula_text(formula)
+                if text is not None:
                     cell = openpyxl.utils.get_column_letter(col_idx) + str(row_idx)
-                    formulas[f"{sheet_name}!{cell}"] = (formula, value)
+                    formulas[f"{sheet_name}!{cell}"] = (text, value)
     wb_formulas.close()
     wb_values.close()
     return formulas
@@ -132,6 +224,7 @@ def recalculate_xlsx_with_metadata(xlsx_path: Path) -> dict:
         profile_dir = Path(temp_dir) / "profile"
         output_dir.mkdir()
         profile_dir.mkdir()
+        _write_recalculation_profile(profile_dir)
         try:
             result = subprocess.run(
                 [
@@ -157,6 +250,7 @@ def recalculate_xlsx_with_metadata(xlsx_path: Path) -> dict:
                 "calculation_engine": "LibreOffice",
                 "calculation_engine_version": engine_version,
                 "changed_cached_values": [],
+                "unsupported_formulas": [],
                 "audit_artifact": "submitted_workbook",
                 "audit_artifact_sha256": submitted_sha256,
                 "error": "LibreOffice recalculation timed out after 120 seconds.",
@@ -175,6 +269,7 @@ def recalculate_xlsx_with_metadata(xlsx_path: Path) -> dict:
                 "calculation_engine": "LibreOffice",
                 "calculation_engine_version": engine_version,
                 "changed_cached_values": [],
+                "unsupported_formulas": [],
                 "audit_artifact": "submitted_workbook",
                 "audit_artifact_sha256": submitted_sha256,
                 "error": message,
@@ -182,12 +277,30 @@ def recalculate_xlsx_with_metadata(xlsx_path: Path) -> dict:
 
         after = _formula_cache_values(recalculated)
         warnings = []
+        unsupported = []
         for location, (formula, previous_value) in before.items():
             current = after.get(location)
             if current is None or formula != current[0]:
                 continue
             recalculated_value = current[1]
             if previous_value == recalculated_value:
+                continue
+            if recalculated_value == "#NAME?":
+                # LibreOffice does not know a function that the workbook
+                # uses (for example XLOOKUP before LibreOffice 24.8). That
+                # is a limit of the engine, not an error in the workbook.
+                unsupported.append(
+                    {
+                        "location": location,
+                        "formula": formula,
+                        "previous_value": previous_value,
+                        "reason": (
+                            "LibreOffice could not evaluate this formula (#NAME?); "
+                            "it may use a function this LibreOffice version "
+                            "does not support."
+                        ),
+                    }
+                )
                 continue
             warnings.append(
                 {
@@ -212,6 +325,7 @@ def recalculate_xlsx_with_metadata(xlsx_path: Path) -> dict:
             "calculation_engine": "LibreOffice",
             "calculation_engine_version": engine_version,
             "changed_cached_values": warnings,
+            "unsupported_formulas": unsupported,
             "audit_artifact": "recalculated_working_copy",
             "audit_artifact_sha256": recalculated_sha256,
             "audit_path": persisted_copy,
@@ -266,6 +380,55 @@ def normalize_formula(formula: str | None) -> str | None:
     return "".join(normalized)
 
 
+def value_type(value: object) -> str:
+    """Excel-level type of a cell value as openpyxl returns it."""
+    if value is None:
+        return "empty"
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, (int, float)):
+        return "number"
+    if isinstance(value, (datetime.datetime, datetime.date, datetime.time, datetime.timedelta)):
+        return "date"
+    if isinstance(value, str) and value in EXCEL_ERRORS:
+        return "error"
+    return "text"
+
+
+def _describe_defined_name(defined_name) -> dict:
+    """Resolve a defined name to one cell, several cells, or unsupported."""
+    try:
+        cells = []
+        for sheet_name, ref in defined_name.destinations:
+            min_col, min_row, max_col, max_row = openpyxl.utils.range_boundaries(ref)
+            for row in range(min_row, max_row + 1):
+                for col in range(min_col, max_col + 1):
+                    cell_id = openpyxl.utils.get_column_letter(col) + str(row)
+                    cells.append(f"{sheet_name}!{cell_id}")
+    except (AttributeError, TypeError, ValueError):
+        return {"status": "unsupported"}
+    if len(cells) == 1:
+        return {"status": "single", "location": cells[0]}
+    if len(cells) > 1:
+        return {"status": "ambiguous", "locations": sorted(set(cells))}
+    return {"status": "unsupported"}
+
+
+def _describe_name(label: str, defined_name, external_references: list[dict]) -> dict:
+    """Describe a defined name, recording it when it points to another workbook."""
+    attr_text = getattr(defined_name, "attr_text", "") or ""
+    if _EXTERNAL_REFERENCE.search(attr_text):
+        external_references.append(
+            {
+                "location": f"name:{label}",
+                "formula": attr_text,
+                "reason": "Defined name refers to an external workbook.",
+            }
+        )
+        return {"status": "unsupported"}
+    return _describe_defined_name(defined_name)
+
+
 def extract_xlsx_to_parquet(xlsx_path: Path, parquet_out: Path) -> dict:
     """Parse an .xlsx workbook in read-only mode and write a Zstandard-compressed Parquet fingerprint."""
     wb_formulas = openpyxl.load_workbook(xlsx_path, data_only=False, read_only=True)
@@ -275,47 +438,30 @@ def extract_xlsx_to_parquet(xlsx_path: Path, parquet_out: Path) -> dict:
     errors = []
     formula_cache_warnings = []
     unresolved_external_references = []
-    sheet_names = list(wb_formulas.sheetnames)
+    worksheets = _worksheets(wb_formulas)
+    value_sheets = dict(_worksheets(wb_values))
+    sheet_names = [sheet_name for sheet_name, _ in worksheets]
     stored_cells = _stored_cell_ids(xlsx_path)
-    external_link_parts = []
-    with ZipFile(xlsx_path) as workbook:
-        external_link_parts = [
-            name
-            for name in workbook.namelist()
-            if name.startswith("xl/externalLinks/")
-        ]
 
+    # Workbook-scoped names are keyed by name; names scoped to one worksheet
+    # are keyed "Sheet!Name", the way Excel qualifies them.
     named_ranges: dict[str, dict] = {}
     for name, defined_name in wb_formulas.defined_names.items():
-        try:
-            destinations = list(defined_name.destinations)
-            cells = []
-            for sheet_name, ref in destinations:
-                min_col, min_row, max_col, max_row = openpyxl.utils.range_boundaries(
-                    ref
-                )
-                for row in range(min_row, max_row + 1):
-                    for col in range(min_col, max_col + 1):
-                        cell_id = openpyxl.utils.get_column_letter(col) + str(row)
-                        cells.append(f"{sheet_name}!{cell_id}")
-        except (AttributeError, TypeError, ValueError):
-            named_ranges[name] = {"status": "unsupported"}
-            continue
-        if len(cells) == 1:
-            named_ranges[name] = {"status": "single", "location": cells[0]}
-        elif len(cells) > 1:
-            named_ranges[name] = {
-                "status": "ambiguous",
-                "locations": sorted(set(cells)),
-            }
-        else:
-            named_ranges[name] = {"status": "unsupported"}
+        named_ranges[name] = _describe_name(
+            name, defined_name, unresolved_external_references
+        )
+    for sheet_name in sheet_names:
+        sheet_names_scope = getattr(wb_formulas[sheet_name], "defined_names", {}) or {}
+        for name, defined_name in sheet_names_scope.items():
+            qualified = f"{sheet_name}!{name}"
+            named_ranges[qualified] = _describe_name(
+                qualified, defined_name, unresolved_external_references
+            )
 
     named_ranges_json = json.dumps(named_ranges, sort_keys=True)
 
-    for sheet_name in sheet_names:
-        ws_f = wb_formulas[sheet_name]
-        ws_v = wb_values[sheet_name]
+    for sheet_name, ws_f in worksheets:
+        ws_v = value_sheets[sheet_name]
 
         for r_idx, (row_f, row_v) in enumerate(
             zip(ws_f.iter_rows(values_only=True), ws_v.iter_rows(values_only=True)),
@@ -331,21 +477,23 @@ def extract_xlsx_to_parquet(xlsx_path: Path, parquet_out: Path) -> dict:
                 ):
                     continue
 
-                is_formula = isinstance(raw_f, str) and raw_f.startswith("=")
-                formula_str = raw_f if is_formula else ""
-                norm_formula = normalize_formula(raw_f) or ""
+                text = formula_text(raw_f)
+                is_formula = text is not None
+                formula_str = text or ""
+                norm_formula = normalize_formula(text) or ""
+                kind = _formula_kind(raw_f)
+                if norm_formula and kind != "normal":
+                    # Keep array and data-table formulas distinct from an
+                    # ordinary formula with the same text.
+                    norm_formula = f"{{{norm_formula}}}"
                 val_str = "" if raw_v is None else str(raw_v)
 
-                if is_formula and ("[" in formula_str or external_link_parts):
+                if is_formula and has_external_reference(formula_str):
                     unresolved_external_references.append(
                         {
                             "location": f"{sheet_name}!{cell_id}",
                             "formula": formula_str,
-                            "reason": (
-                                "Formula contains an external workbook reference."
-                                if "[" in formula_str
-                                else "Workbook contains external link parts."
-                            ),
+                            "reason": "Formula contains an external workbook reference.",
                         }
                     )
 
@@ -375,6 +523,7 @@ def extract_xlsx_to_parquet(xlsx_path: Path, parquet_out: Path) -> dict:
                         "formula": formula_str,
                         "norm_formula": norm_formula,
                         "val_str": val_str,
+                        "val_type": value_type(raw_v),
                         "named_ranges": named_ranges_json,
                     }
                 )
@@ -388,6 +537,7 @@ def extract_xlsx_to_parquet(xlsx_path: Path, parquet_out: Path) -> dict:
                 "formula": "",
                 "norm_formula": "",
                 "val_str": "",
+                "val_type": "empty",
                 "named_ranges": named_ranges_json,
             }
         )
@@ -403,6 +553,7 @@ def extract_xlsx_to_parquet(xlsx_path: Path, parquet_out: Path) -> dict:
             ("formula", pa.string()),
             ("norm_formula", pa.string()),
             ("val_str", pa.string()),
+            ("val_type", pa.string()),
             ("named_ranges", pa.string()),
         ]
     )
@@ -417,3 +568,4 @@ def extract_xlsx_to_parquet(xlsx_path: Path, parquet_out: Path) -> dict:
         "external_references": len(unresolved_external_references),
         "unresolved_external_references": unresolved_external_references,
     }
+

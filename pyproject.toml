@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "attestory"
-version = "0.3.2"
-description = "Local version control, deterministic math auditing, and semantic diffs for AI-generated spreadsheets and reports."
+dynamic = ["version"]
+description = "Local audit history, deterministic formula checks, and semantic diffs for AI-edited spreadsheets and reports."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "Apache-2.0" }
@@ -47,6 +47,9 @@ dev = [
 
 [project.scripts]
 attestory = "attestory.cli:app"
+
+[tool.hatch.version]
+path = "src/attestory/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/attestory"]
