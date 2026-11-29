@@ -32,9 +32,9 @@ jobs:
       - name: Build the page
         run: |
           python -m pip install --upgrade pip
-          # The page ships these exact versions to users' browsers.
-          pip install "openpyxl==3.1.5" "et-xmlfile==2.0.0" pytest
-          python -m pytest -q tests/test_core.py tests/test_web.py
+          pip install openpyxl pytest
+          # The JavaScript engine must match the Python one before it ships.
+          python -m pytest -q tests/test_core.py tests/test_js_parity.py tests/test_web.py
           python scripts/build_web.py --out site/index.html
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5

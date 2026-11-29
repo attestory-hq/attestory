@@ -41,8 +41,8 @@ LibreOffice is installed. Required incomplete checks block PASS.
 
 No installation: open the [browser checker](https://attestory-hq.github.io/attestory/),
 drop the workbook as it was before the edit and the edited copy, and read the
-result in plain words. The check runs inside your browser; the files aren't
-uploaded. It covers the default checks (formulas replaced or deleted, new
+result in plain words. The check runs inside the page itself, so nothing is
+downloaded and the files aren't uploaded. It covers the default checks (formulas replaced or deleted, new
 Excel errors) and lists what it didn't check.
 
 ## Try the Excel audit

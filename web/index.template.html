@@ -97,7 +97,7 @@ footer{color:var(--muted);font-size:14px}
         <button class="link" id="clear" hidden>Start over</button>
       </div>
     </div>
-    <div class="status" id="status" role="status" aria-live="polite">Getting the checker ready…</div>
+    <div class="status" id="status" role="status" aria-live="polite">Ready. Your files stay on this device.</div>
     <div class="error" id="error" role="alert"></div>
   </div>
 </header>
@@ -110,42 +110,22 @@ footer{color:var(--muted);font-size:14px}
 
 <footer class="band" style="padding-top:0">
   <div class="wrap">
-    <p>Attestory __ATTESTORY_VERSION__ · checker built with openpyxl __OPENPYXL_VERSION__ and Pyodide __PYODIDE_VERSION__, both loaded into your browser. A check covers only the items listed on the receipt; it doesn't tell you whether the numbers are right. The receipt isn't signed. <a href="https://github.com/attestory-hq/attestory">Source and licences</a>.</p>
+    <p>Attestory __ATTESTORY_VERSION__. The checker runs entirely in this page: nothing is downloaded and your workbooks aren't uploaded. A check covers only the items listed on the receipt; it doesn't tell you whether the numbers are right. The receipt isn't signed. <a href="https://github.com/attestory-hq/attestory">Source and licences</a>.</p>
   </div>
 </footer>
 
-<script type="application/octet-stream" id="bundle">__ATTESTORY_BUNDLE__</script>
 <script type="application/json" id="sample">__ATTESTORY_SAMPLE__</script>
-<script type="text/x-python" id="glue">
-import json, sys
-sys.path.insert(0, "/home/pyodide/bundle")
-from attestory.core import WorkbookReadError, audit_files
-
-
-def run(original, edited, artifact):
-    raw = bytes(original.to_py())
-    try:
-        report = audit_files(raw or None, bytes(edited.to_py()), artifact=artifact)
-    except WorkbookReadError:
-        return json.dumps({"error": "This file couldn't be read as an Excel workbook (.xlsx)."})
-    except Exception as error:  # shown to the person instead of a blank page
-        return json.dumps({"error": f"The check couldn't finish: {error}"})
-    return json.dumps(report.to_dict())
-</script>
 <script type="module">
+// The audit engine (web/attestory-core.mjs), inlined by scripts/build_web.py.
+/*__ATTESTORY_CORE__*/
+
 {
-// Tried in order: the current release, then an older one in case a browser
-// can't start the newer runtime.
-const PYODIDE = ["__PYODIDE_VERSION__", "__PYODIDE_FALLBACK_VERSION__"];
 const $ = (id) => document.getElementById(id);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const files = {original: null, edited: null};
 const LABEL = {passed: "Passed", failed: "Failed", incomplete: "Not checked", not_applicable: "Not needed"};
 const STAMP = {PASS: "Pass", FAIL: "Fail", INCOMPLETE: "Not fully checked"};
-let runCheck = null;
 let current = null;
-let pending = null;
-const log = [];
 
 const sample = JSON.parse($("sample").textContent);
 
@@ -165,21 +145,6 @@ function showError(text, details) {
   }
   e.style.display = text ? "block" : "none";
 }
-let stepText = "";
-function step(text) {
-  stepText = text;
-  log.push(`${new Date().toISOString().slice(11, 19)} ${text}`);
-  status(pending ? `${text} Your check will start as soon as it's ready.` : text);
-}
-class Stalled extends Error {}
-function within(seconds, promise, what) {
-  let timer;
-  const limit = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Stalled(`${what} didn't finish within ${seconds} seconds`)), seconds * 1000);
-  });
-  return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
-}
-
 function findingHtml(f) {
   return `<div class="finding ${esc(f.severity)}"><div class="t">${esc(f.title)}</div>` +
     `<div class="w">${esc(f.location)}</div><p>${esc(f.explanation)}</p>` +
@@ -272,18 +237,20 @@ for (const role of ["original", "edited"]) {
 }
 
 async function check(originalBytes, editedBytes, meta) {
-  if (!runCheck) {
-    pending = () => check(originalBytes, editedBytes, meta);
-    status(`${stepText} Your check will start as soon as it's ready.`);
-    return;
-  }
   status("Checking…");
   showError("");
-  await new Promise((r) => setTimeout(r, 30));
-  const result = JSON.parse(runCheck(originalBytes, editedBytes, meta.edited));
-  if (result.error) { showError(result.error); status(""); return; }
-  render(result, meta);
-  status(meta.original ? "Done." : "Done. Without the original, changes couldn't be compared.");
+  try {
+    const report = await auditFiles(originalBytes, editedBytes, null, {artifact: meta.edited});
+    render(report, meta);
+    status(meta.original ? "Done." : "Done. Without the original, changes couldn't be compared.");
+  } catch (error) {
+    status("");
+    if (error instanceof WorkbookReadError) {
+      showError("One of the files couldn't be read as an Excel workbook (.xlsx). Open it in Excel, save it as \"Excel Workbook (.xlsx)\", and try again.");
+    } else {
+      showError("The check couldn't finish.", `${navigator.userAgent}\n${error && (error.stack || error.message || error)}`);
+    }
+  }
 }
 
 $("check").addEventListener("click", async () => {
@@ -293,57 +260,15 @@ $("check").addEventListener("click", async () => {
 });
 
 $("try").addEventListener("click", async () => {
-  const bytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-  await check(bytes(sample.files.original), bytes(sample.files.edited), {...sample.meta, when: new Date().toLocaleString()});
+  await check(sampleBytes(sample.files.original), sampleBytes(sample.files.edited), {...sample.meta, when: new Date().toLocaleString()});
 });
 
 $("clear").addEventListener("click", () => { for (const r of ["original", "edited"]) { $(`file-${r}`).value = ""; setFile(r, null); } });
 
-render(sample.report, {...sample.meta, example: true});
-
-async function start(version) {
-  step(`Downloading Python for the browser (step 1 of 3, Pyodide ${version})…`);
-  const {loadPyodide} = await within(
-    60, import(`https://cdn.jsdelivr.net/pyodide/v${version}/full/pyodide.mjs`), "Downloading the Python loader");
-  step("Starting Python (step 2 of 3; this downloads about 10 MB the first time)…");
-  log.push(`WebAssembly: ${typeof WebAssembly}, crossOriginIsolated: ${self.crossOriginIsolated}, inFrame: ${window.top !== window.self}`);
-  const py = await within(
-    180, loadPyodide({stdout: (t) => log.push(t), stderr: (t) => log.push(t)}), "Starting Python");
-  step("Loading the Attestory checker (step 3 of 3)…");
-  const zip = Uint8Array.from(atob($("bundle").textContent.trim()), (c) => c.charCodeAt(0));
-  py.unpackArchive(zip, "zip", {extractDir: "/home/pyodide/bundle"});
-  py.runPython($("glue").textContent);
-  const run = py.globals.get("run");
-  return (o, e, name) => run(o, e, name);
-}
-
-(async () => {
-  if (typeof WebAssembly !== "object") {
-    status("");
-    showError("This browser has WebAssembly turned off, which the checker needs. On iPhone or iPad this happens in Lockdown Mode; you can exclude this site from it in Settings.");
-    return;
-  }
-  for (const version of PYODIDE) {
-    try {
-      runCheck = await start(version);
-      break;
-    } catch (error) {
-      log.push(`Pyodide ${version} failed: ${error && (error.stack || error.message || error)}`);
-      // A stalled start usually means the browser or page blocks it; trying an
-      // older release would stall the same way and use more memory.
-      if (error instanceof Stalled) break;
-    }
-  }
-  if (!runCheck) {
-    status("");
-    pending = null;
-    showError("The checker couldn't start in this browser. Reload the page to try again; if it still fails, send the technical details below to the Attestory maintainers.",
-      `${navigator.userAgent}\n${log.join("\n")}`);
-    return;
-  }
-  step("Ready. Your files stay on this device.");
-  if (pending) { const next = pending; pending = null; await next(); }
-})();
+const sampleBytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+auditFiles(sampleBytes(sample.files.original), sampleBytes(sample.files.edited), null, {artifact: sample.meta.edited})
+  .then((report) => { if (!current) render(report, {...sample.meta, example: true}); })
+  .catch((error) => showError("The checker couldn't start in this browser.", `${navigator.userAgent}\n${error && (error.stack || error.message || error)}`));
 }
 </script>
 </body>
