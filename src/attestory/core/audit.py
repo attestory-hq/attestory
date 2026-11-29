@@ -233,7 +233,9 @@ def _compare(layout: _Layout, candidate: WorkbookSnapshot) -> list[Finding]:
             findings.append(_finding("formula_added", location, INFO, **where))
             continue
         if (
-            old.value_type == "number"
+            not old.is_formula
+            and not new.is_formula
+            and old.value_type == "number"
             and new.value_type == "text"
             and looks_numeric(new.value)
         ):
@@ -454,7 +456,12 @@ def audit(
                 "numbers_kept",
                 "No numbers turned into text",
                 "failed" if retyped else "passed",
-                detail=f"{len(retyped)} number(s) replaced by text." if retyped else "",
+                detail=(
+                    f"{len(retyped)} {'number was' if len(retyped) == 1 else 'numbers were'}"
+                    " replaced by text."
+                    if retyped
+                    else ""
+                ),
             )
         )
         findings.extend(comparison)

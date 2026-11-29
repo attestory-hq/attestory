@@ -37,10 +37,13 @@ def _set_cache(data: bytes, sheet_index: int, ref: str, value: object) -> bytes:
         for item in source.infolist():
             contents = source.read(item.filename)
             if item.filename == f"xl/worksheets/sheet{sheet_index}.xml":
-                error = ' t="e"' if isinstance(value, str) and value.startswith("#") else ""
+                if isinstance(value, tuple):  # ("str", "10"): a text result
+                    error, value = f' t="{value[0]}"', value[1]
+                else:
+                    error = ' t="e"' if isinstance(value, str) and value.startswith("#") else ""
                 text, count = re.subn(
                     rf'<c r="{ref}"([^>]*)>(<f[^>]*>.*?</f>)(<v>.*?</v>)?</c>',
-                    lambda m, e=error: f'<c r="{ref}"{m.group(1)}{e}>{m.group(2)}<v>{value}</v></c>',
+                    lambda m, e=error, v=value: f'<c r="{ref}"{m.group(1)}{e}>{m.group(2)}<v>{v}</v></c>',
                     contents.decode("utf-8"),
                 )
                 assert count == 1, ref
@@ -218,3 +221,13 @@ def test_report_json_includes_moved_from():
     assert change["moved_from"] == "Revenue!B4"
     unmoved = next(f for f in report["findings"] if f["kind"] == "rows_inserted")
     assert "moved_from" not in unmoved
+
+
+def test_formula_result_turning_into_text_is_not_a_retyped_number():
+    # Only typed values count: a formula whose result is now numeric-looking
+    # text (for example after wrapping it in TEXT) isn't someone typing over
+    # a number.
+    before = {"S": {"A1": 5, "B1": "=A1*2"}}
+    after = {"S": {"A1": 5, "B1": "=A1*2"}}
+    report = audit_files(_book(before, {"S": {"B1": 10}}), _book(after, {"S": {"B1": ("str", "10")}}))
+    assert not _by_kind(report, "number_stored_as_text")
