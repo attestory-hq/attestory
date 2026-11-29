@@ -780,6 +780,12 @@ def diff(
             console.print(
                 f"  [red]FORMULA CELL REMOVED[/red] {item['location']}: {item['formula']}"
             )
+        for item in res.get("structural_changes", []):
+            console.print(f"  [blue]LAYOUT[/blue]   {item['location']}: {item['new_val']}")
+        for item in res.get("ranges_not_extended", []):
+            console.print(
+                f"  [yellow]RANGE[/yellow]    {item['location']}: {item['reason']}"
+            )
         for item in res["value_changes"][:20]:
             console.print(
                 f"  [cyan]VALUE[/cyan]    {item['location']}: {item['old_val']} -> {item['new_val']}"
@@ -954,11 +960,16 @@ def generate_report(
             ("Formula cleared", diff.get("formula_to_blanks", [])),
             ("Formula cell removed", diff.get("missing_formula_cells", [])),
             ("Value update", diff["value_changes"]),
+            ("Rows/columns moved", diff.get("structural_changes", [])),
+            ("Range not extended", diff.get("ranges_not_extended", [])),
         ):
             for change in entries:
+                location = change["location"]
+                if change.get("old_location"):
+                    location += f" (was {change['old_location'].split('!', 1)[-1]})"
                 rows.append(
                     (
-                        change["location"],
+                        location,
                         (
                             change.get("old_formula", "")
                             if category == "Hardcode override"
