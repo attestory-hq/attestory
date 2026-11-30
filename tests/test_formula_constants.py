@@ -32,10 +32,14 @@ def _audit(tmp_path: Path, before: str, after: str) -> dict:
     return record
 
 
-def test_fudge_factor_is_flagged_without_failing(tmp_path: Path):
+def test_fudge_factor_fails(tmp_path: Path):
     record = _audit(tmp_path, "=SUM(B2:B3)", "=SUM(B2:B3)+5000")
 
-    assert record["audit_status"] != "FAIL"
+    assert record["audit_status"] == "FAIL"
+    assert any(
+        v["rule"] == "formula_constant_added" and v["location"] == "Revenue!B4"
+        for v in record["rule_violations"]
+    )
     [finding] = [f for f in record["findings"] if f["kind"] == "formula_constant_added"]
     assert finding["location"] == "Revenue!B4"
     assert finding["constants"] == ["5000"]

@@ -88,7 +88,11 @@ def test_values_only_save_without_cached_results_fails_as_removed_formulas(tmp_p
     assert removed == {"Revenue!B4", "Summary!B1"}
 
 
-def test_renaming_a_sheet_fails_on_its_formulas(tmp_path: Path):
+def test_renaming_a_sheet_with_openpyxl_fails_on_formulas_left_on_the_old_name(
+    tmp_path: Path,
+):
+    # openpyxl renames the sheet but leaves =Revenue!B4 on the Summary sheet.
+    # The rename itself is one finding, not every cell removed and re-added.
     init_workspace(tmp_path)
     workbook = tmp_path / "Model.xlsx"
     _forecast(workbook)
@@ -100,4 +104,8 @@ def test_renaming_a_sheet_fails_on_its_formulas(tmp_path: Path):
     record = commit_file(tmp_path, workbook)["record"]
 
     assert record["audit_status"] == "FAIL"
-    assert "Revenue!B4" in _kinds(record)["missing_formula_cell"]
+    kinds = _kinds(record)
+    assert kinds["references_not_updated"] == {"Summary!B1"}
+    assert kinds["structural_change"] == {"Revenue_v2"}
+    assert "missing_formula_cell" not in kinds
+    assert "formula_to_blank" not in kinds

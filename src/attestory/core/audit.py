@@ -9,10 +9,13 @@ Checks that run with no configuration:
 - the original is available for comparison;
 - formulas weren't replaced by typed values or deleted;
 - numbers weren't replaced by text that looks like a number;
+- formulas still use the cells and numbers they did: none was left pointing
+  at cells that moved, had a range narrowed, or gained a typed number;
 - the edit didn't introduce Excel errors (#REF!, #DIV/0!, ...).
 
 Cells are compared with where they moved to when rows or columns were
-inserted or deleted (see attestory.core.align).
+inserted or deleted (see attestory.core.align), and with their sheet's new
+name when a sheet was renamed.
 
 Rules (``must_be_formula`` and ``assertions``) add more checks.
 """
@@ -20,16 +23,19 @@ Rules (``must_be_formula`` and ``assertions``) add more checks.
 from __future__ import annotations
 
 import math
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 
 from attestory.core.align import (
     align_snapshots,
+    narrowed_ranges,
     ranges_not_extended,
     remap_old_rows,
+    rename_sheets,
     split_cell_id,
     structural_changes,
+    translate_formula,
 )
-from attestory.core.formulas import added_constants
+from attestory.core.formulas import added_constants, normalize_formula
 from attestory.core.locations import resolve
 from attestory.core.messages import describe
 from attestory.core.values import looks_numeric
@@ -62,8 +68,12 @@ class Finding:
     # constant_added: the typed numbers added to the formula.
     constants: list[str] | None = None
     # range_not_extended: the range, and the inserted rows or columns it skips.
+    # range_narrowed: the range the formula used, and what it uses now.
     range: str | None = None
     inserted: str | None = None
+    narrowed_to: str | None = None
+    # references_not_updated: the formula as Excel would have adjusted it.
+    expected: str | None = None
 
 
 @dataclass
@@ -128,6 +138,8 @@ def _finding(kind: str, location: str, severity: str, **data) -> Finding:
         constants=data.get("constants"),
         range=data.get("range"),
         inserted=data.get("inserted"),
+        narrowed_to=data.get("narrowed_to"),
+        expected=data.get("expected"),
     )
 
 
@@ -142,6 +154,10 @@ class _Layout:
     cells: dict[str, Cell]
     moved: dict[str, str] = field(default_factory=dict)  # new location -> old
     findings: list[Finding] = field(default_factory=list)
+    # The original's normalized formula, where adjusting it for moved cells
+    # or renamed sheets changed it, and the adjusted formula as written.
+    original: dict[str, str] = field(default_factory=dict)
+    adjusted: dict[str, str] = field(default_factory=dict)
 
 
 def _rows(snapshot: WorkbookSnapshot) -> list[dict]:
@@ -161,31 +177,116 @@ def _rows(snapshot: WorkbookSnapshot) -> list[dict]:
     return rows
 
 
+def _sheet_contents(snapshot: WorkbookSnapshot) -> dict[str, dict[str, tuple]]:
+    contents: dict[str, dict[str, tuple]] = {}
+    for location, cell in snapshot.cells.items():
+        sheet, _, ref = location.rpartition("!")
+        contents.setdefault(sheet, {})[ref] = (
+            ("formula",) if cell.is_formula else (cell.value_type, cell.value)
+        )
+    return contents
+
+
+def _renamed_sheets(baseline: WorkbookSnapshot, candidate: WorkbookSnapshot) -> dict[str, str]:
+    """Old name -> new name for sheets that were renamed.
+
+    A sheet that disappeared is matched with a new sheet when most of their
+    cells hold the same values (or are formulas) at the same addresses.
+    """
+    new_names = {name.upper() for name in candidate.sheets}
+    old_names = {name.upper() for name in baseline.sheets}
+    gone = [name for name in baseline.sheets if name.upper() not in new_names]
+    added = [name for name in candidate.sheets if name.upper() not in old_names]
+    if not gone or not added:
+        return {}
+    old_contents, new_contents = _sheet_contents(baseline), _sheet_contents(candidate)
+    pairs = []
+    for old_index, old in enumerate(gone):
+        before = old_contents.get(old, {})
+        for new_index, new in enumerate(added):
+            after = new_contents.get(new, {})
+            size = max(len(before), len(after))
+            if not size:
+                continue
+            same = sum(after.get(ref) == value for ref, value in before.items())
+            if same * 2 > size:
+                pairs.append((-same / size, old_index, new_index, old, new))
+    renames: dict[str, str] = {}
+    for *_, old, new in sorted(pairs):
+        if old not in renames and new not in renames.values():
+            renames[old] = new
+    return {old: renames[old] for old in gone if old in renames}
+
+
+def _rename(snapshot: WorkbookSnapshot, renames: dict[str, str]) -> WorkbookSnapshot:
+    upper = {old.upper(): new for old, new in renames.items()}
+    cells = {}
+    for location, cell in snapshot.cells.items():
+        sheet, _, ref = location.rpartition("!")
+        cells[f"{renames.get(sheet, sheet)}!{ref}"] = replace(
+            cell, normalized_formula=rename_sheets(cell.normalized_formula, upper)
+        )
+    return replace(
+        snapshot,
+        sheets=[renames.get(name, name) for name in snapshot.sheets],
+        cells=cells,
+    )
+
+
+def _adjusted(cell: Cell, sheet: str, renames: dict[str, str], alignments) -> str:
+    """The original formula as Excel would have adjusted it, in its own case."""
+    body = cell.formula.removeprefix("=")
+    if renames:
+        body = rename_sheets(body, {old.upper(): new for old, new in renames.items()}, upper=False)
+    if alignments:
+        body = translate_formula(body, sheet, alignments)
+    if normalize_formula(f"={body}") == cell.normalized_formula:
+        return f"={body}"
+    return f"={cell.normalized_formula}"
+
+
 def _layout(baseline: WorkbookSnapshot, candidate: WorkbookSnapshot) -> _Layout:
-    """Account for inserted and deleted rows and columns.
+    """Account for renamed sheets and inserted and deleted rows and columns.
 
     Without this, inserting a row above a total moves the total down and its
     old address appears to hold a typed number.
     """
+    originals = [cell.normalized_formula for cell in baseline.cells.values()]
+    renames = _renamed_sheets(baseline, candidate)
+    findings = [
+        _finding("sheet_renamed", new, INFO, moved_from=old) for old, new in renames.items()
+    ]
+    if renames:
+        baseline = _rename(baseline, renames)
     old_rows, new_rows = _rows(baseline), _rows(candidate)
     alignments = align_snapshots(old_rows, new_rows)
     if not alignments:
-        return _Layout(cells=dict(baseline.cells))
+        cells = dict(baseline.cells)
+        original, adjusted = {}, {}
+        for (location, cell), first in zip(cells.items(), originals, strict=True):
+            if first and first != cell.normalized_formula:
+                original[location] = first
+                adjusted[location] = _adjusted(
+                    cell, location.rpartition("!")[0], renames, alignments
+                )
+        return _Layout(cells=cells, findings=findings, original=original, adjusted=adjusted)
 
     remapped, moved = remap_old_rows(old_rows, alignments)
     cells = {}
-    for (location, cell), row in zip(baseline.cells.items(), remapped, strict=True):
+    original, adjusted = {}, {}
+    for (location, cell), row, first in zip(
+        baseline.cells.items(), remapped, originals, strict=True
+    ):
         sheet = location.rpartition("!")[0]
-        cells[f"{sheet}!{row['cell_id']}"] = Cell(
-            formula=cell.formula,
-            formula_kind=cell.formula_kind,
-            normalized_formula=row["norm_formula"] or cell.normalized_formula,
-            value=cell.value,
-            value_type=cell.value_type,
-        )
+        key = f"{sheet}!{row['cell_id']}"
+        normalized = row["norm_formula"] or cell.normalized_formula
+        cells[key] = replace(cell, normalized_formula=normalized)
+        if first and first != normalized:
+            original[key] = first
+            adjusted[key] = _adjusted(cells[key], sheet, renames, alignments)
 
     sheet_names = {name.upper(): name for name in candidate.sheets}
-    findings = [
+    findings.extend(
         _finding(
             change["change"],
             change["location"],
@@ -193,7 +294,7 @@ def _layout(baseline: WorkbookSnapshot, candidate: WorkbookSnapshot) -> _Layout:
             count=change["count"],
         )
         for change in structural_changes(alignments, sheet_names)
-    ]
+    )
     values = {}
     for row in new_rows:
         position = split_cell_id(row["cell_id"])
@@ -210,7 +311,9 @@ def _layout(baseline: WorkbookSnapshot, candidate: WorkbookSnapshot) -> _Layout:
                 after={"formula": item["formula"]},
             )
         )
-    return _Layout(cells=cells, moved=moved, findings=findings)
+    return _Layout(
+        cells=cells, moved=moved, findings=findings, original=original, adjusted=adjusted
+    )
 
 
 def _compare(layout: _Layout, candidate: WorkbookSnapshot) -> list[Finding]:
@@ -228,18 +331,10 @@ def _compare(layout: _Layout, candidate: WorkbookSnapshot) -> list[Finding]:
                 kind = "formula_removed" if new.value_type == "empty" else "formula_replaced"
                 findings.append(_finding(kind, location, BLOCKING, **where))
                 continue
-            if (old.normalized_formula or old.formula) != (
-                new.normalized_formula or new.formula
-            ):
-                constants = added_constants(old.normalized_formula, new.normalized_formula)
-                if constants:
-                    findings.append(
-                        _finding(
-                            "constant_added", location, REVIEW, constants=constants, **where
-                        )
-                    )
-                else:
-                    findings.append(_finding("formula_changed", location, REVIEW, **where))
+            expected = old.normalized_formula or old.formula
+            actual = new.normalized_formula or new.formula
+            if expected != actual:
+                findings.append(_formula_change(layout, location, expected, actual, where))
                 continue
         elif new.is_formula:
             findings.append(_finding("formula_added", location, INFO, **where))
@@ -256,6 +351,40 @@ def _compare(layout: _Layout, candidate: WorkbookSnapshot) -> list[Finding]:
         if not _same_value(old, new) and not new.uncalculated:
             findings.append(_finding("value_changed", location, INFO, **where))
     return findings
+
+
+def _formula_change(
+    layout: _Layout, location: str, expected: str, actual: str, where: dict
+) -> Finding:
+    if actual == layout.original.get(location):
+        # The formula text is exactly what it was, but the cells it referred
+        # to moved: whatever edited the file moved cells without adjusting
+        # formulas, so it now calculates from different cells.
+        return _finding(
+            "references_not_updated",
+            location,
+            BLOCKING,
+            expected=layout.adjusted[location],
+            **where,
+        )
+    constants = added_constants(expected, actual)
+    if constants:
+        return _finding("constant_added", location, BLOCKING, constants=constants, **where)
+    narrowed = narrowed_ranges(expected, actual)
+    if narrowed:
+        (old_range, new_range), *_ = narrowed
+        return _finding(
+            "range_narrowed",
+            location,
+            BLOCKING,
+            range=old_range,
+            narrowed_to=new_range,
+            **where,
+        )
+    return _finding("formula_changed", location, REVIEW, **where)
+
+
+_FORMULA_INPUT_KINDS = {"references_not_updated", "constant_added", "range_narrowed"}
 
 
 def compare(baseline: WorkbookSnapshot, candidate: WorkbookSnapshot) -> list[Finding]:
@@ -486,6 +615,20 @@ def audit(
                 ),
             )
         )
+        altered = [f for f in comparison if f.kind in _FORMULA_INPUT_KINDS]
+        checks.append(
+            Check(
+                "formula_inputs_kept",
+                "Formulas still use the cells they did",
+                "failed" if altered else "passed",
+                detail=(
+                    f"{_count(len(altered), 'formula now calculates', 'formulas now calculate')}"
+                    " from different cells or a typed number."
+                    if altered
+                    else ""
+                ),
+            )
+        )
         findings.extend(comparison)
 
     errors = _errors(layout, candidate)
@@ -587,6 +730,10 @@ def _headline(outcome: str, checks: list[Check], findings: list[Finding]) -> str
         return "Not fully checked: " + "; ".join(reasons) + "."
     reviews = sum(f.severity == REVIEW for f in findings)
     if reviews:
-        noun = "change" if reviews == 1 else "changes"
-        return f"No problems found. {reviews} formula {noun} to look over."
+        if reviews == 1:
+            return "Checks passed, but 1 formula change needs a look before you share this workbook."
+        return (
+            f"Checks passed, but {reviews} formula changes need a look before you "
+            "share this workbook."
+        )
     return "No problems found in the checks that ran."

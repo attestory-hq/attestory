@@ -1,14 +1,16 @@
 cases:
   - id: row_insertion_named_range
-    description: Inserting a row changes the named range target without changing the formula.
+    description: >-
+      openpyxl inserts a row and moves the total, but leaves its formula
+      =SUM(B2:B3) instead of adjusting it to =SUM(B2:B4).
     baseline: formula
     candidate: row_inserted
     rules:
       must_be_formula:
         - ForecastTotal
-    expected_outcome: PASS
+    expected_outcome: FAIL
     expected_findings:
-      - formula_change
+      - references_not_updated
 
   - id: formula_deletion
     description: Replacing a required formula with a hardcoded value.

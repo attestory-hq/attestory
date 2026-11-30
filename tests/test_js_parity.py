@@ -311,6 +311,12 @@ def _layout_cases() -> list[tuple]:
             {"Revenue": {"B4": value}, "Summary": {"B1": value * 2}},
         )
 
+    def renamed(name, summary):
+        return _sheets(
+            {name: revenue, "Summary": {"A1": "x2", "B1": summary}},
+            {name: {"B4": 412000}, "Summary": {"B1": 824000}},
+        )
+
     def b2(value):
         return _sheets(
             {"Revenue": {**revenue, "B2": value}, "Summary": base_cells["Summary"]},
@@ -332,6 +338,17 @@ def _layout_cases() -> list[tuple]:
         ("number_as_text", base, b2("200000"), {"assertions": [{"location": "Revenue!B2", "min_value": 0}]}),
         ("currency_text", base, b2("$200,000"), None),
         ("non_numeric_text", base, b2("n/a"), None),
+        ("range_narrowed", base, formula("=SUM(B2:B2)", 200000), None),
+        ("range_narrowed_to_one_cell", base, formula("=SUM(B2)", 200000), None),
+        ("range_widened", base, formula("=SUM(B1:B3)", 412000), None),
+        # openpyxl's insert_rows: cells move, formulas keep their old text.
+        ("insert_rows_without_adjusting", base,
+         with_east("=SUM(B2:B3)", summary="=Revenue!B4*2", value=250000), None),
+        ("sheet_renamed", base, renamed("Sales", "=Sales!B4*2"), None),
+        ("sheet_renamed_quoted", base, renamed("Q4 Sales", "='Q4 Sales'!B4*2"), None),
+        ("sheet_renamed_reference_left", base, renamed("Sales", "=Revenue!B4*2"), None),
+        ("sheet_replaced", base, _sheets(
+            {"Other": {"A1": "Notes", "B1": "none"}, "Summary": {"A1": "x2", "B1": 0}}), None),
     ]
 
 
@@ -519,6 +536,7 @@ def test_corpus_covers_the_interesting_outcomes(results):
     assert {
         "rows_inserted", "rows_deleted", "columns_inserted", "range_not_extended",
         "constant_added", "number_stored_as_text", "existing_error",
+        "references_not_updated", "range_narrowed", "sheet_renamed",
     } <= kinds
     assert any("moved_from" in f for _, p, _ in results for f in p["report"]["findings"])
 

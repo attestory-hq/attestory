@@ -923,6 +923,18 @@ function describe(kind, location, data) {
       return [title, `${upperFirst(lines)} ${verb} deleted from the ${pyStr(sheet)} sheet. The cells after ${them} moved, and each was compared with where it moved to. Values and formulas that were on the deleted cells are listed separately.`,
         "Check that the deleted cells held nothing still needed."];
     }
+    case "sheet_renamed":
+      return ["Sheet renamed",
+        `The ${pyStr(data.moved_from)} sheet was renamed to ${location}. Its cells were compared with the renamed sheet.`,
+        "No action needed if the new name is intended."];
+    case "references_not_updated":
+      return ["Formula not updated after cells moved",
+        `${upperFirst(where)} still has the formula ${get(after, "formula")}, but the cells it referred to have moved. Excel would have changed it to ${pyStr(data.expected)}. As written, it now calculates from different cells, so its result is wrong. This happens when a file is edited by a script that moves cells without adjusting formulas.`,
+        `Change the formula to ${pyStr(data.expected)}, or make the edit again in Excel, which adjusts formulas when cells move.`];
+    case "range_narrowed":
+      return ["Range narrowed",
+        `${upperFirst(where)} changed from ${get(before, "formula")} to ${get(after, "formula")}. It now uses ${pyStr(data.narrowed_to)} instead of ${pyStr(data.range)}, so it leaves out cells it used to include. A total that quietly drops cells is a common way to change a result.`,
+        "Restore the full range, or confirm the cells left out should be excluded."];
     case "range_not_extended":
       return ["Range may leave out inserted cells",
         `${upperFirst(where)} uses ${pyStr(data.range)}, which ends next to the cells inserted at ${pyStr(data.inserted)}. Those cells hold values the range doesn't include, so a total or lookup may be missing them.`,
@@ -935,7 +947,7 @@ function describe(kind, location, data) {
       const constants = data.constants || [];
       return ["Typed number added to a formula",
         `${upperFirst(where)} changed from ${get(before, "formula")} to ${get(after, "formula")}. It still uses the same cells, but now also adds the typed number${constants.length !== 1 ? "s" : ""} ${constants.map(pyStr).join(", ")}. A fixed adjustment like this is a common way to force a result.`,
-        "Check that the adjustment is intended; remove it if it isn't."];
+        "Remove the typed number, or confirm the adjustment is intended."];
     }
     case "formula_replaced":
       return ["Formula replaced by a typed value",
@@ -1185,6 +1197,73 @@ function rewriteFormula(normFormula, rewriteOperand) {
   });
   const rebuilt = pieces.join("");
   return wrapped ? `{${rebuilt}}` : rebuilt;
+}
+
+// Port of attestory.core.align.sheet_prefix / rename_sheets / narrowed_ranges.
+const PLAIN_SHEET = /^[A-Za-z_][A-Za-z0-9_.]*$/;
+
+function sheetPrefix(name) {
+  if (PLAIN_SHEET.test(name) && !CELL_PART.test(name.toUpperCase())) return name;
+  return `'${name.replaceAll("'", "''")}'`;
+}
+
+function formulaTokens(normFormula) {
+  let body = normFormula;
+  const wrapped = body.startsWith("{") && body.endsWith("}");
+  if (wrapped) body = body.slice(1, -1);
+  try { return [tokenize(`=${body}`), wrapped]; } catch (error) {
+    if (error instanceof TokenizerError) return [null, wrapped];
+    throw error;
+  }
+}
+
+function renameSheets(normFormula, renames, upper = true) {
+  if (!normFormula || !renames.size) return normFormula;
+  const [tokens, wrapped] = formulaTokens(normFormula);
+  if (tokens === null) return normFormula;
+  const rebuilt = tokens.map((t) => {
+    if (t.type === T.OPERAND && t.subtype === T.RANGE) {
+      const split = splitOperand(t.value);
+      if (split !== null && split[0] !== null && renames.has(split[0])) {
+        const value = `${sheetPrefix(renames.get(split[0]))}!${split[1]}`;
+        return upper ? value.toUpperCase() : value;
+      }
+    }
+    return t.value;
+  }).join("");
+  return wrapped ? `{${rebuilt}}` : rebuilt;
+}
+
+function box(parsed) {
+  if (parsed === null || parsed.length !== 2 || parsed[0][0] !== "cell") return null;
+  const cols = parsed.map(([, m]) => columnIndex(m[2]));
+  const rows = parsed.map(([, m]) => Number(m[4]));
+  return [Math.min(...cols), Math.min(...rows), Math.max(...cols), Math.max(...rows)];
+}
+
+function narrowedRanges(oldFormula, newFormula) {
+  if (!oldFormula || !newFormula) return [];
+  const [oldTokens] = formulaTokens(oldFormula);
+  const [newTokens] = formulaTokens(newFormula);
+  if (oldTokens === null || newTokens === null || oldTokens.length !== newTokens.length) return [];
+  const narrowed = [];
+  for (let i = 0; i < oldTokens.length; i++) {
+    const a = oldTokens[i];
+    const b = newTokens[i];
+    if (a.type === b.type && a.subtype === b.subtype && a.value === b.value) continue;
+    if (!(a.type === T.OPERAND && b.type === T.OPERAND && a.subtype === T.RANGE && b.subtype === T.RANGE)) return [];
+    const oldSplit = splitOperand(a.value);
+    const newSplit = splitOperand(b.value);
+    if (oldSplit === null || newSplit === null || oldSplit[0] !== newSplit[0]) return [];
+    const outer = box(parseReference(oldSplit[1]));
+    let inner = parseReference(newSplit[1]);
+    if (inner !== null && inner.length === 1 && inner[0][0] === "cell") inner = [inner[0], inner[0]];
+    inner = box(inner);
+    if (outer === null || inner === null) return [];
+    if (!(outer[0] <= inner[0] && outer[1] <= inner[1] && inner[2] <= outer[2] && inner[3] <= outer[3])) return [];
+    narrowed.push([a.value, b.value]);
+  }
+  return narrowed;
 }
 
 function relativeForm(normFormula, col, row) {
@@ -1527,6 +1606,8 @@ function finding(kind, location, severity, data = {}) {
   if (data.constants) f.constants = data.constants;
   if (data.range) f.range = data.range;
   if (data.inserted) f.inserted = data.inserted;
+  if (data.narrowed_to) f.narrowed_to = data.narrowed_to;
+  if (data.expected) f.expected = data.expected;
   return f;
 }
 
@@ -1542,21 +1623,105 @@ function snapshotRows(snapshot) {
   });
 }
 
+function sheetContents(snapshot) {
+  const contents = new Map();
+  for (const [location, cell] of Object.entries(snapshot.cells)) {
+    const at = location.lastIndexOf("!");
+    const sheet = location.slice(0, at);
+    if (!contents.has(sheet)) contents.set(sheet, new Map());
+    contents.get(sheet).set(location.slice(at + 1),
+      isFormula(cell) ? "formula" : `${cell.value_type}\u0000${JSON.stringify(cell.value)}`);
+  }
+  return contents;
+}
+
+function renamedSheets(baseline, candidate) {
+  const newNames = new Set(candidate.sheets.map((n) => n.toUpperCase()));
+  const oldNames = new Set(baseline.sheets.map((n) => n.toUpperCase()));
+  const gone = baseline.sheets.filter((n) => !newNames.has(n.toUpperCase()));
+  const added = candidate.sheets.filter((n) => !oldNames.has(n.toUpperCase()));
+  const renames = new Map();
+  if (!gone.length || !added.length) return renames;
+  const oldContents = sheetContents(baseline);
+  const newContents = sheetContents(candidate);
+  const pairs = [];
+  gone.forEach((old, oldIndex) => {
+    const before = oldContents.get(old) || new Map();
+    added.forEach((now, newIndex) => {
+      const after = newContents.get(now) || new Map();
+      const size = Math.max(before.size, after.size);
+      if (!size) return;
+      let same = 0;
+      for (const [ref, value] of before) if (after.get(ref) === value) same++;
+      if (same * 2 > size) pairs.push([-same / size, oldIndex, newIndex, old, now]);
+    });
+  });
+  pairs.sort((x, y) => x[0] - y[0] || x[1] - y[1] || x[2] - y[2]);
+  const taken = new Set();
+  const found = new Map();
+  for (const [, , , old, now] of pairs) {
+    if (!found.has(old) && !taken.has(now)) { found.set(old, now); taken.add(now); }
+  }
+  for (const old of gone) if (found.has(old)) renames.set(old, found.get(old));
+  return renames;
+}
+
+function renameSnapshot(snapshot, renames) {
+  const upper = new Map([...renames].map(([old, now]) => [old.toUpperCase(), now]));
+  const cells = {};
+  for (const [location, cell] of Object.entries(snapshot.cells)) {
+    const at = location.lastIndexOf("!");
+    const sheet = location.slice(0, at);
+    cells[`${renames.get(sheet) ?? sheet}!${location.slice(at + 1)}`] =
+      {...cell, normalized_formula: renameSheets(cell.normalized_formula, upper)};
+  }
+  return {...snapshot, sheets: snapshot.sheets.map((n) => renames.get(n) ?? n), cells};
+}
+
+function adjustedFormula(cell, sheet, renames, alignments) {
+  let body = cell.formula.startsWith("=") ? cell.formula.slice(1) : cell.formula;
+  if (renames.size) body = renameSheets(body, new Map([...renames].map(([o, n]) => [o.toUpperCase(), n])), false);
+  if (alignments.size) body = translateMoved(body, sheet, alignments);
+  return normalizeFormula(`=${body}`) === cell.normalized_formula ? `=${body}` : `=${cell.normalized_formula}`;
+}
+
 function layoutOf(baseline, candidate) {
+  const originals = Object.values(baseline.cells).map((cell) => cell.normalized_formula);
+  const renames = renamedSheets(baseline, candidate);
+  const findings = [...renames].map(([old, now]) => finding("sheet_renamed", now, INFO, {moved_from: old}));
+  if (renames.size) baseline = renameSnapshot(baseline, renames);
   const oldRows = snapshotRows(baseline);
   const newRows = snapshotRows(candidate);
   const alignments = alignSnapshots(oldRows, newRows);
-  if (!alignments.size) return {cells: {...baseline.cells}, moved: new Map(), findings: []};
+  const original = new Map();
+  const adjusted = new Map();
+  if (!alignments.size) {
+    Object.entries(baseline.cells).forEach(([location, cell], index) => {
+      const first = originals[index];
+      if (first && first !== cell.normalized_formula) {
+        original.set(location, first);
+        adjusted.set(location, adjustedFormula(cell, location.slice(0, location.lastIndexOf("!")), renames, alignments));
+      }
+    });
+    return {cells: {...baseline.cells}, moved: new Map(), findings, original, adjusted};
+  }
   const [remapped, moved] = remapOldRows(oldRows, alignments);
   const cells = {};
   Object.entries(baseline.cells).forEach(([location, cell], index) => {
     const row = remapped[index];
     const sheet = location.slice(0, location.lastIndexOf("!"));
-    cells[`${sheet}!${row.cell_id}`] = {...cell, normalized_formula: row.norm_formula || cell.normalized_formula};
+    const key = `${sheet}!${row.cell_id}`;
+    const normalized = row.norm_formula || cell.normalized_formula;
+    cells[key] = {...cell, normalized_formula: normalized};
+    const first = originals[index];
+    if (first && first !== normalized) {
+      original.set(key, first);
+      adjusted.set(key, adjustedFormula(cells[key], sheet, renames, alignments));
+    }
   });
   const sheetNames = new Map(candidate.sheets.map((name) => [name.toUpperCase(), name]));
-  const findings = structuralChanges(alignments, sheetNames)
-    .map((change) => finding(change.change, change.location, INFO, {count: change.count}));
+  findings.push(...structuralChanges(alignments, sheetNames)
+    .map((change) => finding(change.change, change.location, INFO, {count: change.count})));
   const values = new Map();
   for (const row of newRows) {
     const position = splitCellId(row.cell_id);
@@ -1566,7 +1731,22 @@ function layoutOf(baseline, candidate) {
     findings.push(finding("range_not_extended", item.location, REVIEW,
       {range: item.range, inserted: item.inserted, after: {formula: item.formula}}));
   }
-  return {cells, moved, findings};
+  return {cells, moved, findings, original, adjusted};
+}
+
+const FORMULA_INPUT_KINDS = new Set(["references_not_updated", "constant_added", "range_narrowed"]);
+
+function formulaChange(layout, location, expected, actual, where) {
+  if (actual === layout.original.get(location)) {
+    return finding("references_not_updated", location, BLOCKING, {...where, expected: layout.adjusted.get(location)});
+  }
+  const constants = addedConstants(expected, actual);
+  if (constants.length) return finding("constant_added", location, BLOCKING, {...where, constants});
+  const narrowed = narrowedRanges(expected, actual);
+  if (narrowed.length) {
+    return finding("range_narrowed", location, BLOCKING, {...where, range: narrowed[0][0], narrowed_to: narrowed[0][1]});
+  }
+  return finding("formula_changed", location, REVIEW, where);
 }
 
 function compare(layout, candidate) {
@@ -1581,10 +1761,10 @@ function compare(layout, candidate) {
         findings.push(finding(now.value_type === "empty" ? "formula_removed" : "formula_replaced", location, BLOCKING, where));
         continue;
       }
-      if ((old.normalized_formula || old.formula) !== (now.normalized_formula || now.formula)) {
-        const constants = addedConstants(old.normalized_formula, now.normalized_formula);
-        if (constants.length) findings.push(finding("constant_added", location, REVIEW, {...where, constants}));
-        else findings.push(finding("formula_changed", location, REVIEW, where));
+      const expected = old.normalized_formula || old.formula;
+      const actual = now.normalized_formula || now.formula;
+      if (expected !== actual) {
+        findings.push(formulaChange(layout, location, expected, actual, where));
         continue;
       }
     } else if (isFormula(now)) {
@@ -1720,7 +1900,8 @@ function headline(outcome, checks, findings) {
     return `Not fully checked: ${reasons.join("; ")}.`;
   }
   const reviews = findings.filter((f) => f.severity === REVIEW).length;
-  if (reviews) return `No problems found. ${reviews} formula ${reviews === 1 ? "change" : "changes"} to look over.`;
+  if (reviews === 1) return "Checks passed, but 1 formula change needs a look before you share this workbook.";
+  if (reviews) return `Checks passed, but ${reviews} formula changes need a look before you share this workbook.`;
   return "No problems found in the checks that ran.";
 }
 
@@ -1745,6 +1926,10 @@ export function audit(baseline, candidate, rules = null, {artifact = null} = {})
     const retyped = comparison.filter((f) => f.kind === "number_stored_as_text");
     checks.push({id: "numbers_kept", label: "No numbers turned into text", status: retyped.length ? "failed" : "passed",
       required: true, detail: retyped.length ? `${count(retyped.length, "number was", "numbers were")} replaced by text.` : ""});
+    const altered = comparison.filter((f) => FORMULA_INPUT_KINDS.has(f.kind));
+    checks.push({id: "formula_inputs_kept", label: "Formulas still use the cells they did", status: altered.length ? "failed" : "passed",
+      required: true, detail: altered.length
+        ? `${count(altered.length, "formula now calculates", "formulas now calculate")} from different cells or a typed number.` : ""});
     findings.push(...comparison);
   }
   const errorFindings = errors(layout, candidate);
