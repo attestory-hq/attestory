@@ -170,21 +170,22 @@ def test_moved_error_that_already_existed_is_not_new():
     assert report.outcome == "PASS"
 
 
-def test_constant_added_to_a_formula_is_flagged_for_review():
+def test_constant_added_to_a_formula_fails():
     after = {**BASE, "Revenue": {**BASE["Revenue"], "B4": "=SUM(B2:B3)+5000"}}
     report = audit_files(
         _book(BASE, BASE_CACHE),
         _book(after, {"Revenue": {"B4": 417000}, "Summary": {"B1": 834000}}),
     )
 
-    assert report.outcome == "PASS"
+    assert report.outcome == "FAIL"
     [finding] = _by_kind(report, "constant_added")
     assert finding.location == "Revenue!B4"
-    assert finding.severity == "review"
+    assert finding.severity == "blocking"
     assert "5000" in finding.explanation
     assert finding.constants == ["5000"]
     assert not _by_kind(report, "formula_changed")
-    assert "1 formula change to look over" in report.headline
+    check = next(c for c in report.checks if c.id == "formula_inputs_kept")
+    assert check.status == "failed"
 
 
 @pytest.mark.parametrize("new_formula", ["=AVERAGE(B2:B3)", "=ROUND(SUM(B2:B3),0)"])
