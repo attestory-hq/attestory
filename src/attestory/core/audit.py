@@ -10,7 +10,10 @@ Checks that run with no configuration:
 - formulas weren't replaced by typed values or deleted;
 - numbers weren't replaced by text that looks like a number;
 - formulas still use the cells and numbers they did: none was left pointing
-  at cells that moved, had a range narrowed, or gained a typed number;
+  at cells that moved, had a range narrowed, or gained a typed number, and no
+  name they use was pointed at different cells;
+- saved results match the saved values they're calculated from (simple
+  formulas only; see attestory.core.evaluate);
 - the edit didn't introduce Excel errors (#REF!, #DIV/0!, ...).
 
 Cells are compared with where they moved to when rows or columns were
@@ -25,7 +28,11 @@ from __future__ import annotations
 import math
 from dataclasses import asdict, dataclass, field, replace
 
+from openpyxl.utils import get_column_letter
+
 from attestory.core.align import (
+    _split_operand,
+    _tokens,
     align_snapshots,
     narrowed_ranges,
     ranges_not_extended,
@@ -35,9 +42,10 @@ from attestory.core.align import (
     structural_changes,
     translate_formula,
 )
+from attestory.core.evaluate import stale_results
 from attestory.core.formulas import added_constants, normalize_formula
 from attestory.core.locations import resolve
-from attestory.core.messages import describe
+from attestory.core.messages import describe, place
 from attestory.core.values import looks_numeric
 from attestory.core.workbook import Cell, WorkbookSnapshot
 
@@ -74,6 +82,8 @@ class Finding:
     narrowed_to: str | None = None
     # references_not_updated: the formula as Excel would have adjusted it.
     expected: str | None = None
+    # result_out_of_date: the result recomputed from the saved values.
+    calculated: float | None = None
 
 
 @dataclass
@@ -140,6 +150,7 @@ def _finding(kind: str, location: str, severity: str, **data) -> Finding:
         inserted=data.get("inserted"),
         narrowed_to=data.get("narrowed_to"),
         expected=data.get("expected"),
+        calculated=data.get("calculated"),
     )
 
 
@@ -158,6 +169,11 @@ class _Layout:
     # or renamed sheets changed it, and the adjusted formula as written.
     original: dict[str, str] = field(default_factory=dict)
     adjusted: dict[str, str] = field(default_factory=dict)
+    # For defined names: the original's names, renamed sheets (old -> new)
+    # and row/column alignments (upper-case sheet -> SheetAlignment).
+    names: dict[str, dict] = field(default_factory=dict)
+    renames: dict[str, str] = field(default_factory=dict)
+    alignments: dict = field(default_factory=dict)
 
 
 def _rows(snapshot: WorkbookSnapshot) -> list[dict]:
@@ -252,6 +268,7 @@ def _layout(baseline: WorkbookSnapshot, candidate: WorkbookSnapshot) -> _Layout:
     old address appears to hold a typed number.
     """
     originals = [cell.normalized_formula for cell in baseline.cells.values()]
+    names = dict(baseline.defined_names)
     renames = _renamed_sheets(baseline, candidate)
     findings = [
         _finding("sheet_renamed", new, INFO, moved_from=old) for old, new in renames.items()
@@ -269,7 +286,14 @@ def _layout(baseline: WorkbookSnapshot, candidate: WorkbookSnapshot) -> _Layout:
                 adjusted[location] = _adjusted(
                     cell, location.rpartition("!")[0], renames, alignments
                 )
-        return _Layout(cells=cells, findings=findings, original=original, adjusted=adjusted)
+        return _Layout(
+            cells=cells,
+            findings=findings,
+            original=original,
+            adjusted=adjusted,
+            names=names,
+            renames=renames,
+        )
 
     remapped, moved = remap_old_rows(old_rows, alignments)
     cells = {}
@@ -312,7 +336,14 @@ def _layout(baseline: WorkbookSnapshot, candidate: WorkbookSnapshot) -> _Layout:
             )
         )
     return _Layout(
-        cells=cells, moved=moved, findings=findings, original=original, adjusted=adjusted
+        cells=cells,
+        moved=moved,
+        findings=findings,
+        original=original,
+        adjusted=adjusted,
+        names=names,
+        renames=renames,
+        alignments=alignments,
     )
 
 
@@ -350,6 +381,111 @@ def _compare(layout: _Layout, candidate: WorkbookSnapshot) -> list[Finding]:
             continue
         if not _same_value(old, new) and not new.uncalculated:
             findings.append(_finding("value_changed", location, INFO, **where))
+    findings.extend(_name_changes(layout, candidate))
+    return findings
+
+
+def _name_target(info: dict) -> tuple:
+    if info.get("status") == "single":
+        return ("cells", (info["location"],))
+    if info.get("status") == "range":
+        return ("cells", tuple(sorted(info["locations"])))
+    return (info.get("status"), info.get("refers_to"))
+
+
+def _moved_location(location: str, layout: _Layout) -> str | None:
+    """Where a cell of the original is in the edited workbook; None if deleted."""
+    sheet, _, ref = location.rpartition("!")
+    sheet = layout.renames.get(sheet, sheet)
+    alignment = layout.alignments.get(sheet.upper())
+    position = split_cell_id(ref)
+    if alignment is None or position is None:
+        return f"{sheet}!{ref}"
+    mapped = alignment.map_cell(*position)
+    if mapped is None:
+        return None
+    column, row = mapped
+    return f"{sheet}!{get_column_letter(column)}{row}"
+
+
+def _name_text(info: dict) -> str:
+    if info.get("status") == "single":
+        return place(info["location"])
+    if info.get("status") == "range":
+        positions = [
+            (location.rpartition("!")[0], split_cell_id(location.rpartition("!")[2]))
+            for location in info["locations"]
+        ]
+        sheets = {sheet for sheet, _ in positions}
+        if len(sheets) == 1 and all(position for _, position in positions):
+            cols = [position[0] for _, position in positions]
+            rows = [position[1] for _, position in positions]
+            first = f"{get_column_letter(min(cols))}{min(rows)}"
+            last = f"{get_column_letter(max(cols))}{max(rows)}"
+            return f"cells {first}:{last} on the {sheets.pop()} sheet"
+        return ", ".join(sorted(info["locations"]))
+    return str(info.get("refers_to", ""))
+
+
+def _name_uses(name: str, candidate: WorkbookSnapshot) -> int:
+    """Formulas whose text refers to the name (workbook or sheet scope)."""
+    target = name.rpartition("!")[2].upper()
+    uses = 0
+    for cell in candidate.cells.values():
+        if not cell.normalized_formula:
+            continue
+        tokens, _ = _tokens(cell.normalized_formula)
+        for token in tokens or []:
+            if token.type == "OPERAND" and token.subtype == "RANGE":
+                split = _split_operand(token.value)
+                if split is not None and split[1].upper() == target:
+                    uses += 1
+                    break
+    return uses
+
+
+def _name_changes(layout: _Layout, candidate: WorkbookSnapshot) -> list[Finding]:
+    """Defined names that now refer to different cells.
+
+    Formulas that use a name keep their text when the name is pointed
+    elsewhere, so nothing else in the comparison shows the change. Names
+    are compared after accounting for moved cells and renamed sheets, as
+    Excel adjusts them.
+    """
+    current = {key.upper(): key for key in candidate.defined_names}
+    findings = []
+    for key, old in layout.names.items():
+        sheet, bang, name = key.rpartition("!")
+        new_key = current.get(
+            (f"{layout.renames.get(sheet, sheet)}!{name}" if bang else key).upper()
+        )
+        if new_key is None:
+            continue
+        new = candidate.defined_names[new_key]
+        expected = old
+        if old.get("status") in {"single", "range"}:
+            targets = old["locations"] if old["status"] == "range" else [old["location"]]
+            moved = [_moved_location(target, layout) for target in targets]
+            if None in moved:
+                continue  # Deleted cells: formulas using it show #REF!.
+            expected = (
+                {"status": "single", "location": moved[0]}
+                if old["status"] == "single"
+                else {"status": "range", "locations": sorted(set(moved))}
+            )
+        if _name_target(expected) == _name_target(new):
+            continue
+        uses = _name_uses(new_key, candidate)
+        findings.append(
+            _finding(
+                "name_changed",
+                new_key,
+                BLOCKING if uses else REVIEW,
+                before={"refers_to": _name_text(expected)},
+                after={"refers_to": _name_text(new)},
+                count=uses,
+            )
+        )
     return findings
 
 
@@ -385,6 +521,12 @@ def _formula_change(
 
 
 _FORMULA_INPUT_KINDS = {"references_not_updated", "constant_added", "range_narrowed"}
+
+
+def _alters_inputs(finding: Finding) -> bool:
+    return finding.kind in _FORMULA_INPUT_KINDS or (
+        finding.kind == "name_changed" and finding.severity == BLOCKING
+    )
 
 
 def compare(baseline: WorkbookSnapshot, candidate: WorkbookSnapshot) -> list[Finding]:
@@ -615,15 +757,15 @@ def audit(
                 ),
             )
         )
-        altered = [f for f in comparison if f.kind in _FORMULA_INPUT_KINDS]
+        altered = [f for f in comparison if _alters_inputs(f)]
         checks.append(
             Check(
                 "formula_inputs_kept",
                 "Formulas still use the cells they did",
                 "failed" if altered else "passed",
                 detail=(
-                    f"{_count(len(altered), 'formula now calculates', 'formulas now calculate')}"
-                    " from different cells or a typed number."
+                    f"{_count(len(altered), 'change makes', 'changes make')} formulas "
+                    "calculate from different cells or a typed number."
                     if altered
                     else ""
                 ),
@@ -648,6 +790,30 @@ def audit(
     else:
         status, detail = "passed", ""
     checks.append(Check("no_new_errors", "No new Excel errors", status, detail=detail))
+    stale = stale_results(candidate)
+    checks.append(
+        Check(
+            "results_current",
+            "Saved results match their inputs",
+            "failed" if stale else "passed",
+            detail=(
+                f"{_count(len(stale), 'formula has', 'formulas have')} an out-of-date "
+                "saved result."
+                if stale
+                else ""
+            ),
+        )
+    )
+    for item in stale:
+        findings.append(
+            _finding(
+                "result_out_of_date",
+                item["location"],
+                BLOCKING,
+                after={"formula": item["formula"], "value": item["saved"], "value_type": "number"},
+                calculated=item["calculated"],
+            )
+        )
     if uncalculated:
         findings.append(
             _finding(

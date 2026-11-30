@@ -139,6 +139,22 @@ def _write_recalculation_profile(profile_dir: Path) -> None:
     )
 
 
+def _formula_rows(worksheet):
+    """Formula-view rows, with plain text replaced by None.
+
+    openpyxl returns a formula and text that starts with "=" (such as
+    "=D13/D2-1" typed as text) as the same string; only the cell's data type
+    tells them apart. Text values come from the value view instead.
+    """
+    for row in worksheet.iter_rows():
+        yield tuple(
+            None
+            if isinstance(cell.value, str) and getattr(cell, "data_type", None) != "f"
+            else cell.value
+            for cell in row
+        )
+
+
 def _formula_cache_values(xlsx_path: Path) -> dict[str, tuple[str, object]]:
     wb_formulas = openpyxl.load_workbook(xlsx_path, data_only=False, read_only=True)
     wb_values = openpyxl.load_workbook(xlsx_path, data_only=True, read_only=True)
@@ -148,7 +164,7 @@ def _formula_cache_values(xlsx_path: Path) -> dict[str, tuple[str, object]]:
         ws_values = value_sheets[sheet_name]
         for row_idx, (formula_row, value_row) in enumerate(
             zip(
-                ws_formulas.iter_rows(values_only=True),
+                _formula_rows(ws_formulas),
                 ws_values.iter_rows(values_only=True),
             ),
             start=1,
@@ -477,7 +493,7 @@ def extract_xlsx_to_parquet(xlsx_path: Path, parquet_out: Path) -> dict:
         ws_v = value_sheets[sheet_name]
 
         for r_idx, (row_f, row_v) in enumerate(
-            zip(ws_f.iter_rows(values_only=True), ws_v.iter_rows(values_only=True)),
+            zip(_formula_rows(ws_f), ws_v.iter_rows(values_only=True)),
             start=1,
         ):
             for c_idx, (raw_f, raw_v) in enumerate(zip(row_f, row_v), start=1):

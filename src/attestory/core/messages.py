@@ -85,6 +85,44 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
             )
             next_step = "Check that the deleted cells held nothing still needed."
         return title, explanation, next_step
+    if kind == "name_changed":
+        count = data.get("count", 0)
+        if count:
+            uses = (
+                f"{count} formula{'s use' if count != 1 else ' uses'} {location}, so "
+                f"{'they' if count != 1 else 'it'} now calculate{'' if count != 1 else 's'} "
+                f"from different cells without {'their' if count != 1 else 'its'} text "
+                "changing."
+            )
+        else:
+            uses = (
+                "No formula uses it, but other parts of the workbook, such as charts "
+                "or data validation, might."
+            )
+        return (
+            "Name points to different cells",
+            (
+                f"The name {location} referred to {before.get('refers_to')}. It now "
+                f"refers to {after.get('refers_to')}. {uses}"
+            ),
+            (
+                f"Point {location} back to {before.get('refers_to')}, or confirm the "
+                "change is intended."
+            ),
+        )
+    if kind == "result_out_of_date":
+        return (
+            "Saved result out of date",
+            (
+                f"{_upper_first(where)} has the formula {after.get('formula')}. "
+                "Calculated from the values saved in the file, it gives "
+                f"{show(data.get('calculated'))}, but the file's saved result is "
+                f"{show(after.get('value'), 'number')}. Its inputs were changed without "
+                "recalculating, so this result, and anything that uses it, is out of "
+                "date wherever the saved results are shown."
+            ),
+            "Open the workbook in Excel or LibreOffice, save it, and check again.",
+        )
     if kind == "sheet_renamed":
         return (
             "Sheet renamed",
@@ -154,6 +192,24 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
                 "fixed adjustment like this is a common way to force a result."
             ),
             "Remove the typed number, or confirm the adjustment is intended.",
+        )
+    if (
+        kind == "formula_replaced"
+        and after.get("value_type") == "text"
+        and str(after.get("value")).startswith("=")
+    ):
+        return (
+            "Formula turned into text",
+            (
+                f"{_upper_first(where)} had the formula {before.get('formula')}. It now "
+                f"holds {show(after.get('value'), 'text')}, which reads like a formula "
+                "but is plain text: Excel shows it instead of calculating it, and "
+                "formulas that use this cell get text instead of a number."
+            ),
+            (
+                "Enter it again as a formula: set the cell's format to General, then "
+                "confirm the formula."
+            ),
         )
     if kind == "formula_replaced":
         return (

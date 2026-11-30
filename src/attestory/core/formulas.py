@@ -21,6 +21,8 @@ def formula_text(raw: object) -> str | None:
 
     openpyxl returns ordinary formulas as strings, array (CSE) formulas as
     ArrayFormula objects and what-if data tables as DataTableFormula objects.
+    A string is a formula only if its cell's ``data_type`` is "f"; callers
+    check that, because text such as "=D13/D2-1" reads the same.
     """
     if isinstance(raw, str):
         return raw if raw.startswith("=") else None
