@@ -936,7 +936,15 @@ def diff(
             )
         for item in res.get("formula_constants_added", []):
             console.print(
-                f"  [yellow]CONSTANT[/yellow] {item['location']}: {item['reason']}"
+                f"  [red]CONSTANT[/red] {item['location']}: {item['reason']}"
+            )
+        for item in res.get("references_not_updated", []):
+            console.print(
+                f"  [red]NOT UPDATED[/red] {item['location']}: {item['reason']}"
+            )
+        for item in res.get("ranges_narrowed", []):
+            console.print(
+                f"  [red]RANGE NARROWED[/red] {item['location']}: {item['reason']}"
             )
         for item in res.get("formula_to_blanks", []):
             console.print(
@@ -1122,8 +1130,10 @@ def generate_report(
             ("Formula cell removed", diff.get("missing_formula_cells", [])),
             ("Number stored as text", diff.get("numbers_stored_as_text", [])),
             ("Constant added to formula", diff.get("formula_constants_added", [])),
+            ("Formula not updated after cells moved", diff.get("references_not_updated", [])),
+            ("Range narrowed", diff.get("ranges_narrowed", [])),
             ("Value update", diff["value_changes"]),
-            ("Rows/columns moved", diff.get("structural_changes", [])),
+            ("Layout change", diff.get("structural_changes", [])),
             ("Range not extended", diff.get("ranges_not_extended", [])),
         ):
             for change in entries:

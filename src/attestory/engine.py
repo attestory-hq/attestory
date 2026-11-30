@@ -338,6 +338,8 @@ def _diff_with_core(baseline, candidate, stored_cells: set[str]) -> dict:
         "value_changes": [],
         "numbers_stored_as_text": [],
         "formula_constants_added": [],
+        "references_not_updated": [],
+        "ranges_narrowed": [],
         "structural_changes": [],
         "ranges_not_extended": [],
     }
@@ -347,14 +349,18 @@ def _diff_with_core(baseline, candidate, stored_cells: set[str]) -> dict:
         moved = {"old_location": finding.moved_from} if finding.moved_from else {}
         old_val, new_val = _core_value(before), _core_value(after)
         kind = finding.kind
-        if kind.startswith(("rows_", "columns_")):
+        if kind.startswith(("rows_", "columns_")) or kind == "sheet_renamed":
             report["structural_changes"].append(
                 {
                     "location": location,
                     "change": kind,
-                    "count": _span_count(location),
+                    "count": 1 if kind == "sheet_renamed" else _span_count(location),
                     "old_val": "",
-                    "new_val": finding.title,
+                    "new_val": (
+                        f"Sheet renamed from {finding.moved_from}"
+                        if kind == "sheet_renamed"
+                        else finding.title
+                    ),
                 }
             )
             continue
@@ -393,7 +399,13 @@ def _diff_with_core(baseline, candidate, stored_cells: set[str]) -> dict:
                     **moved,
                 }
             )
-        elif kind in {"formula_changed", "formula_added", "constant_added"}:
+        elif kind in {
+            "formula_changed",
+            "formula_added",
+            "constant_added",
+            "references_not_updated",
+            "range_narrowed",
+        }:
             change = {
                 "location": location,
                 "old_formula": before.get("formula", ""),
@@ -402,7 +414,10 @@ def _diff_with_core(baseline, candidate, stored_cells: set[str]) -> dict:
                 "new_val": new_val,
                 **moved,
             }
-            report["formula_changes"].append(change)
+            # A formula left pointing at moved cells has the same text; listing
+            # it as a formula edit would show "=B14-B15 -> =B14-B15".
+            if kind != "references_not_updated":
+                report["formula_changes"].append(change)
             if kind == "constant_added":
                 constants = list(finding.constants or [])
                 change["added_constants"] = constants
@@ -412,6 +427,32 @@ def _diff_with_core(baseline, candidate, stored_cells: set[str]) -> dict:
                         "old_formula": change["old_formula"],
                         "new_formula": change["new_formula"],
                         "constants": constants,
+                        "old_val": change["old_formula"],
+                        "new_val": change["new_formula"],
+                        "reason": finding.explanation,
+                        **moved,
+                    }
+                )
+            elif kind == "references_not_updated":
+                report["references_not_updated"].append(
+                    {
+                        "location": location,
+                        "formula": change["new_formula"],
+                        "expected_formula": finding.expected,
+                        "old_val": change["old_formula"],
+                        "new_val": change["new_formula"],
+                        "reason": finding.explanation,
+                        **moved,
+                    }
+                )
+            elif kind == "range_narrowed":
+                report["ranges_narrowed"].append(
+                    {
+                        "location": location,
+                        "old_formula": change["old_formula"],
+                        "new_formula": change["new_formula"],
+                        "range": finding.range,
+                        "narrowed_to": finding.narrowed_to,
                         "old_val": change["old_formula"],
                         "new_val": change["new_formula"],
                         "reason": finding.explanation,
@@ -805,6 +846,43 @@ def _commit_file_locked(
             "required": True,
             "reason": "A number was replaced by text.",
         })
+    # Formulas that now calculate from different cells or a typed number,
+    # with nothing visibly wrong: a script that moved cells without adjusting
+    # formulas, a total whose range lost cells, a "+5000" plug. Built-in
+    # failures; `attestory approve` accepts an intended one.
+    for rule, key, actual, reason in (
+        (
+            "references_not_updated",
+            "references_not_updated",
+            "formula",
+            "A formula still points at cells that moved.",
+        ),
+        ("range_narrowed", "ranges_narrowed", "new_formula", "A formula's range lost cells."),
+        (
+            "formula_constant_added",
+            "formula_constants_added",
+            "new_formula",
+            "A typed number was added to a formula.",
+        ),
+    ):
+        for change in (diff_report or {}).get(key, []):
+            expected = change.get("expected_formula") or change.get("old_formula", "")
+            rule_violations.append(
+                {
+                    "rule": rule,
+                    "location": change["location"],
+                    "expected": expected,
+                    "actual": change.get(actual, ""),
+                    "description": change.get("reason", reason),
+                }
+            )
+            required_checks.append({
+                "check": rule,
+                "location": change["location"],
+                "status": "failed",
+                "required": True,
+                "reason": reason,
+            })
     if unsupported_locations:
         retained = []
         for violation in rule_violations:
@@ -1036,6 +1114,8 @@ def _commit_file_locked(
             ("structural_change", diff_report.get("structural_changes", [])),
             ("range_not_extended", diff_report.get("ranges_not_extended", [])),
             ("formula_constant_added", diff_report.get("formula_constants_added", [])),
+            ("references_not_updated", diff_report.get("references_not_updated", [])),
+            ("range_narrowed", diff_report.get("ranges_narrowed", [])),
         ):
             for finding in entries:
                 findings.append({"kind": kind, **finding})

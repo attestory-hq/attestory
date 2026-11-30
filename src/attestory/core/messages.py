@@ -85,6 +85,41 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
             )
             next_step = "Check that the deleted cells held nothing still needed."
         return title, explanation, next_step
+    if kind == "sheet_renamed":
+        return (
+            "Sheet renamed",
+            (
+                f"The {data.get('moved_from')} sheet was renamed to {location}. Its "
+                "cells were compared with the renamed sheet."
+            ),
+            "No action needed if the new name is intended.",
+        )
+    if kind == "references_not_updated":
+        return (
+            "Formula not updated after cells moved",
+            (
+                f"{_upper_first(where)} still has the formula {after.get('formula')}, "
+                "but the cells it referred to have moved. Excel would have changed it "
+                f"to {data.get('expected')}. As written, it now calculates from "
+                "different cells, so its result is wrong. This happens when a file is "
+                "edited by a script that moves cells without adjusting formulas."
+            ),
+            (
+                f"Change the formula to {data.get('expected')}, or make the edit again "
+                "in Excel, which adjusts formulas when cells move."
+            ),
+        )
+    if kind == "range_narrowed":
+        return (
+            "Range narrowed",
+            (
+                f"{_upper_first(where)} changed from {before.get('formula')} to "
+                f"{after.get('formula')}. It now uses {data.get('narrowed_to')} instead "
+                f"of {data.get('range')}, so it leaves out cells it used to include. A "
+                "total that quietly drops cells is a common way to change a result."
+            ),
+            "Restore the full range, or confirm the cells left out should be excluded.",
+        )
     if kind == "range_not_extended":
         return (
             "Range may leave out inserted cells",
@@ -118,7 +153,7 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
                 f"adds the typed number{'s' if len(constants) != 1 else ''} {listed}. A "
                 "fixed adjustment like this is a common way to force a result."
             ),
-            "Check that the adjustment is intended; remove it if it isn't.",
+            "Remove the typed number, or confirm the adjustment is intended.",
         )
     if kind == "formula_replaced":
         return (

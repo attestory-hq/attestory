@@ -139,7 +139,7 @@ def test_clean_edit_passes_and_reports_changes():
 def test_formula_change_passes_but_is_flagged_for_review():
     report = audit_files(_forecast(), _forecast("=B2+B3"))
     assert report.outcome == "PASS"
-    assert "1 formula change to look over" in report.headline
+    assert report.headline.startswith("Checks passed, but 1 formula change needs a look")
     assert report.findings[0].kind == "formula_changed"
 
 

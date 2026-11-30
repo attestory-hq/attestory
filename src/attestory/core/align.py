@@ -189,6 +189,91 @@ def _rewrite(norm_formula: str, rewrite_operand) -> str:
     return f"{{{rebuilt}}}" if wrapped else rebuilt
 
 
+_PLAIN_SHEET = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*$")
+
+
+def sheet_prefix(name: str) -> str:
+    """A sheet name as a formula writes it before "!", quoted when needed."""
+    if _PLAIN_SHEET.match(name) and not _CELL_PART.match(name.upper()):
+        return name
+    return "'" + name.replace("'", "''") + "'"
+
+
+def rename_sheets(norm_formula: str, renames: dict[str, str], *, upper: bool = True) -> str:
+    """Point references to renamed sheets at their new names, as Excel does.
+
+    ``renames`` maps upper-case old names to new names. ``upper`` matches the
+    upper-case operands of a normalized formula; pass False for formula text.
+    """
+    if not norm_formula or not renames:
+        return norm_formula
+    tokens, wrapped = _tokens(norm_formula)
+    if tokens is None:
+        return norm_formula
+    pieces = []
+    for token in tokens:
+        value = token.value
+        if token.type == "OPERAND" and token.subtype == "RANGE":
+            split = _split_operand(value)
+            if split is not None and split[0] is not None and split[0] in renames:
+                value = f"{sheet_prefix(renames[split[0]])}!{split[1]}"
+                if upper:
+                    value = value.upper()
+        pieces.append(value)
+    rebuilt = "".join(pieces)
+    return f"{{{rebuilt}}}" if wrapped else rebuilt
+
+
+def _box(parsed) -> tuple[int, int, int, int] | None:
+    if parsed is None or len(parsed) != 2 or parsed[0][0] != "cell":
+        return None
+    cols = [column_index_from_string(match.group(2)) for _, match in parsed]
+    rows = [int(match.group(4)) for _, match in parsed]
+    return min(cols), min(rows), max(cols), max(rows)
+
+
+def narrowed_ranges(old_formula: str | None, new_formula: str | None) -> list[tuple[str, str]]:
+    """Ranges a formula now covers less of, when nothing else about it changed.
+
+    ``=SUM(B2:B13)`` -> ``=SUM(B2:B12)`` returns ``[("B2:B13", "B2:B12")]``:
+    the total quietly drops a row. Any other change to the formula returns
+    nothing, so ordinary rewrites stay ordinary formula changes.
+    """
+    if not old_formula or not new_formula:
+        return []
+    old_tokens, _ = _tokens(old_formula)
+    new_tokens, _ = _tokens(new_formula)
+    if old_tokens is None or new_tokens is None or len(old_tokens) != len(new_tokens):
+        return []
+    narrowed = []
+    for old, new in zip(old_tokens, new_tokens, strict=True):
+        if (old.type, old.subtype, old.value) == (new.type, new.subtype, new.value):
+            continue
+        if not (
+            old.type == new.type == "OPERAND" and old.subtype == new.subtype == "RANGE"
+        ):
+            return []
+        old_split, new_split = _split_operand(old.value), _split_operand(new.value)
+        if old_split is None or new_split is None or old_split[0] != new_split[0]:
+            return []
+        outer = _box(_parse_reference(old_split[1]))
+        inner = _parse_reference(new_split[1])
+        if inner is not None and len(inner) == 1 and inner[0][0] == "cell":
+            inner = [inner[0], inner[0]]
+        inner = _box(inner)
+        if outer is None or inner is None:
+            return []
+        if not (
+            outer[0] <= inner[0]
+            and outer[1] <= inner[1]
+            and inner[2] <= outer[2]
+            and inner[3] <= outer[3]
+        ):
+            return []
+        narrowed.append((old.value, new.value))
+    return narrowed
+
+
 def relative_form(norm_formula: str, col: int, row: int) -> str:
     """Position-independent form of a formula, used only to match rows."""
 
