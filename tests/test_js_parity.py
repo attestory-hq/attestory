@@ -254,6 +254,55 @@ def _sheets(cells: dict, cached: dict | None = None) -> bytes:
     return data
 
 
+def _input_cases() -> list[tuple]:
+    """Formulas turned into text, names pointed elsewhere, stale saved results."""
+    from openpyxl.workbook.defined_name import DefinedName
+
+    def book(cells, cache=None, names=None, text=(), title="S"):
+        workbook = openpyxl.Workbook()
+        sheet = workbook.active
+        sheet.title = title
+        for ref, value in cells.items():
+            sheet[ref] = value
+            if ref in text:
+                sheet[ref].data_type = "s"
+        for name, target in (names or {}).items():
+            workbook.defined_names[name] = DefinedName(name, attr_text=target)
+        data = _save(workbook)
+        return _cache(data, cache) if cache else data
+
+    growth = {"D2": 100, "D13": 120, "E1": "=D13/D2-1"}
+    tax = {"A1": "Tax", "B1": 0.3, "B2": 0, "A4": "Profit", "B4": 1000, "B5": "=B4*(1-TaxRate)"}
+    # A row inserted at the top, in Excel: everything moves down, the name with it.
+    inserted_tax = {"A1": "Note", "A2": "Tax", "B2": 0.3, "B3": 0, "A5": "Profit", "B5": 1000,
+                    "B6": "=B5*(1-TaxRate)"}
+    inputs = {
+        "B2": 100, "B3": 200, "B4": "=SUM(B2:B3)", "B5": "=B4*2", "B6": "=-2^2+B2%",
+        "B7": "=AVERAGE(B2:B3,10)", "B8": "=MAX(B2:B3)-MIN(B2,B3)", "B9": "=IF(B2>1,1,0)",
+        "B10": "=B2/3", "B11": "=SUM(Data)*Rate", "C1": 0.5,
+    }
+    consistent = {"B4": 300, "B5": 600, "B6": 5, "B7": 103.33333333333333, "B8": 100, "B9": 1,
+                  "B10": 33.333333333333336, "B11": 150}
+    data_names = {"Data": "S!$B$2:$B$3", "Rate": "S!$C$1"}
+    return [
+        ("formula_to_text", book(growth, {"E1": 0.2}), book(growth, text={"E1"}), None),
+        ("text_like_formula_unchanged", book(growth, text={"E1"}), book(growth, text={"E1"}), None),
+        ("name_retargeted", book(tax, {"B5": 700}, {"TaxRate": "S!$B$1"}),
+         book(tax, {"B5": 1000}, {"TaxRate": "S!$B$2"}), None),
+        ("name_retargeted_unused", book({"B1": 1, "B2": 2}, None, {"Spare": "S!$B$1"}),
+         book({"B1": 1, "B2": 2}, None, {"Spare": "S!$B$2"}), None),
+        ("name_range_narrowed", book(inputs, consistent, data_names),
+         book(inputs, {**consistent, "B11": 50}, {**data_names, "Data": "S!$B$2:$B$2"}), None),
+        ("name_follows_inserted_row", book(tax, {"B5": 700}, {"TaxRate": "S!$B$1"}),
+         book(inserted_tax, {"B6": 700}, {"TaxRate": "S!$B$2"}), None),
+        ("results_consistent", book(inputs, consistent, data_names),
+         book(inputs, consistent, data_names), None),
+        ("results_stale", book(inputs, consistent, data_names),
+         book({**inputs, "B2": 500}, consistent, data_names), None),
+        ("results_stale_no_baseline", None, book({**inputs, "B3": 0.1}, consistent, data_names), None),
+    ]
+
+
 def _layout_cases() -> list[tuple]:
     """Moved rows and columns, constants and numbers retyped as text (#104)."""
     revenue = {
@@ -443,6 +492,7 @@ def _cases(tmp_path: Path) -> list[dict]:
         ),
     ]
     cases.extend(_layout_cases())
+    cases.extend(_input_cases())
     saved = _libreoffice_saved(tmp_path)
     if saved is not None:
         book = openpyxl.load_workbook(io.BytesIO(saved))
@@ -537,6 +587,7 @@ def test_corpus_covers_the_interesting_outcomes(results):
         "rows_inserted", "rows_deleted", "columns_inserted", "range_not_extended",
         "constant_added", "number_stored_as_text", "existing_error",
         "references_not_updated", "range_narrowed", "sheet_renamed",
+        "name_changed", "result_out_of_date",
     } <= kinds
     assert any("moved_from" in f for _, p, _ in results for f in p["report"]["findings"])
 

@@ -488,8 +488,12 @@ def test_failed_recalculation_preserves_workbook_and_marks_checks_incomplete(
     result = commit_file(tmp_path, workbook, recalculate=True)
 
     assert workbook.read_bytes() == submitted_bytes
-    assert result["record"]["audit_status"] == "INCOMPLETE"
-    assert result["record"]["rule_violations"] == []
+    # The numeric rule isn't judged on the stale saved total. But that total
+    # (410,000) doesn't match its saved inputs (412,000), which fails by itself.
+    assert result["record"]["audit_status"] == "FAIL"
+    assert [
+        (v["rule"], v["location"]) for v in result["record"]["rule_violations"]
+    ] == [("result_out_of_date", "Revenue!B4")]
     assert any(
         finding["rule"] == "recalculation"
         for finding in result["record"]["incomplete_findings"]
