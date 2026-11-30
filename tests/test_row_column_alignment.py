@@ -110,8 +110,9 @@ def test_total_that_skips_the_inserted_row_is_flagged(tmp_path: Path):
 def test_stale_reference_to_a_moved_total_is_reported(tmp_path: Path):
     record = _audit(tmp_path, BASE, _with_east_row(summary="=Revenue!B4*2"))
 
-    changed = {f["location"] for f in _findings(record, "formula_change")}
-    assert "Summary!B1" in changed
+    assert record["audit_status"] == "FAIL"
+    [stale] = _findings(record, "references_not_updated")
+    assert (stale["location"], stale["expected_formula"]) == ("Summary!B1", "=Revenue!B5*2")
 
 
 def test_deleted_row_shrinks_ranges_like_excel(tmp_path: Path):

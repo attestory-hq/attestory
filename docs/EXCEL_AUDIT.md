@@ -12,6 +12,12 @@ formula errors against a saved baseline.
 | Formula remains a formula | `FAIL` for a hardcoded replacement or missing formula |
 | Formula changed | Included as a formula-edit finding |
 | Formula cleared or removed | `FAIL` |
+| Formula not updated after cells moved | `FAIL` when a formula keeps its exact text although the rows, columns or sheet it refers to moved (for example after openpyxl's `insert_rows`, which doesn't adjust formulas) |
+| Range narrowed | `FAIL` when a formula's only change is a range that now covers fewer cells, such as `=SUM(B2:B13)` to `=SUM(B2:B12)` |
+| Typed number added to a formula | `FAIL` when a formula keeps its references but adds a constant, such as `=SUM(B2:B13)+5000` |
+| Number replaced by text | `FAIL` when a typed number becomes text that looks like a number |
+| Inserted or deleted rows and columns | Cells are compared with where they moved; a range that stops next to inserted cells is a review finding |
+| Renamed sheet | One finding; its cells are compared with the renamed sheet |
 | Numeric assertion | `PASS` when executed and satisfied; `FAIL` on mismatch; `INCOMPLETE` when the value or cache is unavailable |
 | Named range | Supported for a workbook- or sheet-scoped name that refers to a single cell |
 | Formula cache | Missing/stale cached values are reported |
@@ -31,7 +37,8 @@ Each audit records the baseline it was compared against (`baseline_version`,
 - An `INCOMPLETE` audit becomes the baseline only when no baseline exists yet
   (for example the first capture of a workbook).
 - `attestory approve <file> [--version N | --audit-id ID] [-m note]` marks a
-  reviewed audit as the baseline. Approving a `FAIL` requires `--force`. The
+  reviewed audit as the baseline, for example an intended `+5000` adjustment
+  or a range that was meant to shrink. Approving a `FAIL` requires `--force`. The
   approval is recorded in `history.json` and `changelog.md`; it is not part of
   the signed manifest.
 
