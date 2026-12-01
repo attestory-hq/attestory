@@ -970,6 +970,29 @@ function describe(kind, location, data) {
         `${upperFirst(where)} changed from ${get(before, "formula")} to ${get(after, "formula")}. It still uses the same cells, but now also adds the typed number${constants.length !== 1 ? "s" : ""} ${constants.map(pyStr).join(", ")}. A fixed adjustment like this is a common way to force a result.`,
         "Remove the typed number, or confirm the adjustment is intended."];
     }
+    case "same_change": {
+      const n = data.count || 0;
+      const [sheet, cells] = splitSheet(location);
+      const example = splitSheet(data.example || "")[1];
+      if (data.kind === "formula_added") {
+        return [`The same formula added in ${n} cells`,
+          `${n} formulas were added in ${cells} on the ${sheet} sheet, all following the same pattern. For example, ${example} has ${get(after, "formula")}. Each is still listed in the full results.`,
+          "Check one of them, and that the new formulas are intended."];
+      }
+      const change = data.change ? ` (${data.change})` : "";
+      return [`The same change in ${n} cells`,
+        `${n} formulas in ${cells} on the ${sheet} sheet changed the same way${change}. For example, ${example} changed from ${get(before, "formula")} to ${get(after, "formula")}. Each is still listed in the full results.`,
+        "Check one of them, and confirm the change is right for all of them."];
+    }
+    case "partially_applied": {
+      const [sheet, cells] = splitSheet(location);
+      const n = data.count || 0;
+      const unchanged = data.unchanged || 0;
+      const example = splitSheet(data.example || "")[1];
+      return ["Change applied to only part of a block",
+        `${n} formulas in ${pyStr(data.range)} on the ${sheet} sheet changed the same way: for example, ${example} changed from ${get(before, "formula")} to ${get(after, "formula")}. ${unchanged} formula${unchanged !== 1 ? "s" : ""} next to them in ${cells}, which followed the same pattern, didn't change. A change applied to only part of a block usually means some rows or columns were missed.`,
+        `Apply the same change to ${cells}, or confirm they should stay as they are.`];
+    }
     case "inconsistent_with_neighbours": {
       const references = data.references || [];
       const constants = data.constants || [];
@@ -2249,7 +2272,208 @@ function compare(layout, candidate) {
   }
   findings.push(...neighbourFindings(layout, candidate, findings));
   findings.push(...nameChanges(layout, candidate));
+  assignGroups(findings);
+  findings.push(...partiallyApplied(layout, candidate, findings));
   return findings;
+}
+
+// Port of attestory.core.audit._GROUPED_KINDS / _position / _form / _signature /
+// _components / _ranges_text / _assign_groups / _range_change / groups_of /
+// _follows / _partially_applied.
+const GROUPED_KINDS = new Set(["formula_changed", "formula_added"]);
+const STEPS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+const byRowCol = (a, b) => a[1] - b[1] || a[0] - b[0];
+
+function positionOf(location) {
+  const bang = location.lastIndexOf("!");
+  return [location.slice(0, bang), splitCellId(location.slice(bang + 1))];
+}
+
+function formOf(state, location) {
+  const normalized = normalizeFormula((state || {}).formula);
+  const [, position] = positionOf(location);
+  if (!normalized || position === null) return null;
+  return relativeForm(normalized, ...position, true);
+}
+
+function signatureOf(f) {
+  if (!GROUPED_KINDS.has(f.kind) || f.severity === BLOCKING) return null;
+  const [sheet, position] = positionOf(f.location);
+  const after = formOf(f.after, f.location);
+  if (position === null || after === null) return null;
+  const before = formOf(f.before, f.moved_from || f.location);
+  return [f.kind, sheet, before, after];
+}
+
+function components(cells, bridges) {
+  const seen = new Set();
+  const out = [];
+  const starts = [...cells.values()].sort(byRowCol);
+  for (const start of starts) {
+    if (seen.has(at(...start))) continue;
+    seen.add(at(...start));
+    const stack = [start];
+    const members = [];
+    while (stack.length) {
+      const [col, row] = stack.pop();
+      if (cells.has(at(col, row))) members.push([col, row]);
+      for (const [dc, dr] of STEPS) {
+        const near = [col + dc, row + dr];
+        const key = at(...near);
+        if (!seen.has(key) && (cells.has(key) || bridges.has(key))) {
+          seen.add(key);
+          stack.push(near);
+        }
+      }
+    }
+    out.push(members);
+  }
+  return out;
+}
+
+function rangesText(positions) {
+  const runs = new Map();
+  for (const col of [...new Set(positions.map(([c]) => c))].sort((a, b) => a - b)) {
+    const rows = positions.filter(([c]) => c === col).map(([, r]) => r).sort((a, b) => a - b);
+    let start = rows[0];
+    let previous = rows[0];
+    for (const row of [...rows.slice(1), null]) {
+      if (row !== null && row === previous + 1) { previous = row; continue; }
+      if (!runs.has(col)) runs.set(col, []);
+      runs.get(col).push([start, previous]);
+      if (row !== null) { start = row; previous = row; }
+    }
+  }
+  const rectangles = [];
+  for (const col of [...runs.keys()].sort((a, b) => a - b)) {
+    for (const [top, bottom] of runs.get(col)) {
+      const match = rectangles.find((r) => r[1] === col - 1 && r[2] === top && r[3] === bottom);
+      if (match) match[1] = col;
+      else rectangles.push([col, col, top, bottom]);
+    }
+  }
+  return rectangles.map((r, i) => [r, i]).sort((a, b) => a[0][2] - b[0][2] || a[0][0] - b[0][0] || a[1] - b[1])
+    .map(([[first, last, top, bottom]]) => {
+      const start = `${columnLetter(first)}${top}`;
+      const end = `${columnLetter(last)}${bottom}`;
+      return start === end ? start : `${start}:${end}`;
+    }).join(", ");
+}
+
+function assignGroups(findings) {
+  const bySignature = new Map();
+  const blocking = new Map();
+  findings.forEach((f, index) => {
+    const [sheet, position] = positionOf(f.location);
+    if (position === null) return;
+    if (f.severity === BLOCKING) {
+      if (!blocking.has(sheet)) blocking.set(sheet, new Set());
+      blocking.get(sheet).add(at(...position));
+      return;
+    }
+    const signature = signatureOf(f);
+    if (signature === null) return;
+    const key = JSON.stringify(signature);
+    if (!bySignature.has(key)) bySignature.set(key, {sheet: signature[1], cells: new Map()});
+    bySignature.get(key).cells.set(at(...position), {position, f, index});
+  });
+  const groups = [];
+  for (const {sheet, cells} of bySignature.values()) {
+    const positions = new Map([...cells].map(([key, item]) => [key, item.position]));
+    for (const members of components(positions, blocking.get(sheet) || new Set())) {
+      if (members.length > 1) {
+        const group = members.map((pos) => cells.get(at(...pos))).sort((a, b) => a.index - b.index);
+        groups.push([group[0].index, group.map((item) => item.f)]);
+      }
+    }
+  }
+  groups.sort((a, b) => a[0] - b[0]);
+  groups.forEach(([, group], number) => { for (const f of group) f.group = `g${number + 1}`; });
+}
+
+function rangeChange(oldFormula, newFormula) {
+  if (!oldFormula || !newFormula) return null;
+  const [oldTokens] = formulaTokens(oldFormula);
+  const [newTokens] = formulaTokens(newFormula);
+  if (oldTokens === null || newTokens === null || oldTokens.length !== newTokens.length) return null;
+  const changed = oldTokens.map((a, i) => [a, newTokens[i]])
+    .filter(([a, b]) => !(a.type === b.type && a.subtype === b.subtype && a.value === b.value));
+  if (changed.length !== 1 || changed[0][0].subtype !== T.RANGE || changed[0][1].subtype !== T.RANGE) return null;
+  const [a, b] = changed[0].map((t) => splitOperand(t.value));
+  if (a === null || b === null || a[0] !== b[0]) return null;
+  const first = box(parseReference(a[1]));
+  const second = box(parseReference(b[1]));
+  if (first === null || second === null || first[0] !== second[0] || first[1] !== second[1]) return null;
+  if (first[3] === second[3] && second[2] > first[2]) return `range extended ${columnLetter(first[2])} to ${columnLetter(second[2])}`;
+  if (first[2] === second[2] && second[3] > first[3]) return `range extended ${first[3]} to ${second[3]}`;
+  return null;
+}
+
+function groupMembers(findings, kinds = GROUPED_KINDS) {
+  const members = new Map();
+  for (const f of findings) {
+    if (!f.group || !kinds.has(f.kind)) continue;
+    if (!members.has(f.group)) members.set(f.group, []);
+    members.get(f.group).push(f);
+  }
+  for (const group of members.values()) group.sort((a, b) => byRowCol(positionOf(a.location)[1], positionOf(b.location)[1]));
+  return members;
+}
+
+function groupsOf(findings) {
+  const members = groupMembers(findings);
+  const groups = [];
+  for (const [id, group] of members) {
+    const first = group[0];
+    const [sheet] = positionOf(first.location);
+    const location = `${sheet}!${rangesText(group.map((f) => positionOf(f.location)[1]))}`;
+    const change = first.kind === "formula_changed"
+      ? rangeChange(normalizeFormula((first.before || {}).formula), normalizeFormula((first.after || {}).formula)) : null;
+    const [title, explanation, nextStep] = describe("same_change", location,
+      {kind: first.kind, count: group.length, change, example: first.location, before: first.before, after: first.after});
+    groups.push({id, kind: first.kind, severity: first.severity, location, count: group.length,
+      locations: group.map((f) => f.location), change, title, explanation, next_step: nextStep});
+  }
+  return groups;
+}
+
+function follows(cells, pos, pattern) {
+  const cell = cells.get(at(...pos));
+  return cell !== undefined && relativeForm(cell.normalized_formula, ...pos, true) === pattern;
+}
+
+function partiallyApplied(layout, candidate, findings) {
+  const original = formulaGrid(layout.cells);
+  const current = formulaGrid(candidate.cells);
+  const added = [];
+  for (const group of groupMembers(findings, new Set(["formula_changed"])).values()) {
+    const first = group[0];
+    const [sheet] = positionOf(first.location);
+    const pattern = formOf(first.before, first.moved_from || first.location);
+    const changed = group.map((f) => positionOf(f.location)[1]);
+    const grid = original.get(sheet) || new Map();
+    const now = current.get(sheet) || new Map();
+    const block = new Map(changed.map((pos) => [at(...pos), pos]));
+    const stack = [...changed];
+    while (stack.length) {
+      const [col, row] = stack.pop();
+      for (const [dc, dr] of STEPS) {
+        const near = [col + dc, row + dr];
+        if (!block.has(at(...near)) && follows(grid, near, pattern)) {
+          block.set(at(...near), near);
+          stack.push(near);
+        }
+      }
+    }
+    const changedKeys = new Set(changed.map((pos) => at(...pos)));
+    const unchanged = [...block].filter(([key, pos]) => !changedKeys.has(key) && follows(now, pos, pattern))
+      .map(([, pos]) => pos).sort(byRowCol);
+    if (!unchanged.length) continue;
+    added.push(finding("partially_applied", `${sheet}!${rangesText(unchanged)}`, REVIEW,
+      {before: first.before, after: first.after, range: rangesText(changed), count: changed.length,
+        unchanged: unchanged.length, example: first.location}));
+  }
+  return added;
 }
 
 // Port of attestory.core.audit._AXES / _formula_grid / _covers /
@@ -2484,9 +2708,13 @@ function headline(outcome, checks, findings) {
     }
     return `Not fully checked: ${reasons.join("; ")}.`;
   }
-  const reviews = findings.filter((f) => f.severity === REVIEW).length;
-  if (reviews === 1) return "Checks passed, but 1 formula change needs a look before you share this workbook.";
-  if (reviews) return `Checks passed, but ${reviews} formula changes need a look before you share this workbook.`;
+  const reviews = findings.filter((f) => f.severity === REVIEW);
+  const items = new Set(reviews.map((f, i) => f.group || `#${i}`)).size;
+  if (items) {
+    const cells = reviews.length !== items ? ` in ${reviews.length} cells` : "";
+    if (items === 1) return `Checks passed, but 1 formula change${cells} needs a look before you share this workbook.`;
+    return `Checks passed, but ${items} formula changes${cells} need a look before you share this workbook.`;
+  }
   return "No problems found in the checks that ran.";
 }
 
@@ -2495,6 +2723,7 @@ export function audit(baseline, candidate, rules = null, {artifact = null} = {})
   const findings = [];
   const checks = [];
   let layout = null;
+  let groups = [];
   if (!baseline) {
     checks.push({id: "baseline", label: "Original available for comparison", status: "incomplete", required: true,
       detail: "No original workbook was provided."});
@@ -2516,6 +2745,7 @@ export function audit(baseline, candidate, rules = null, {artifact = null} = {})
       required: true, detail: altered.length
         ? `${count(altered.length, "change makes", "changes make")} formulas calculate from different cells or a typed number.` : ""});
     findings.push(...comparison);
+    groups = groupsOf(comparison);
   }
   const errorFindings = errors(layout, candidate);
   findings.push(...errorFindings);
@@ -2557,6 +2787,7 @@ export function audit(baseline, candidate, rules = null, {artifact = null} = {})
     findings: findings.map((f, i) => [f, i]).sort((a, b) => rank[a[0].severity] - rank[b[0].severity] || a[1] - b[1]).map(([f]) => f),
     checks,
     not_inspected: notInspected,
+    groups,
   };
 }
 

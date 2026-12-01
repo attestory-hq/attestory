@@ -98,6 +98,29 @@ class Finding:
     expected: str | None = None
     # result_out_of_date: the result recomputed from the saved values.
     calculated: float | None = None
+    # The group of identical changes the finding belongs to (FindingGroup.id).
+    group: str | None = None
+
+
+@dataclass
+class FindingGroup:
+    """Findings of one kind whose formulas changed the same way, side by side.
+
+    Reports list a group once instead of each of its findings, which keep
+    their place in ``findings`` with ``group`` set. Blocking findings are
+    never grouped.
+    """
+
+    id: str
+    kind: str
+    severity: str
+    location: str
+    count: int
+    locations: list[str]
+    change: str | None
+    title: str
+    explanation: str
+    next_step: str
 
 
 @dataclass
@@ -118,6 +141,7 @@ class AuditReport:
     findings: list[Finding] = field(default_factory=list)
     checks: list[Check] = field(default_factory=list)
     not_inspected: list[str] = field(default_factory=list)
+    groups: list[FindingGroup] = field(default_factory=list)
 
     @property
     def passed(self) -> bool:
@@ -136,6 +160,7 @@ class AuditReport:
             ],
             "checks": [asdict(item) for item in self.checks],
             "not_inspected": self.not_inspected,
+            "groups": [asdict(item) for item in self.groups],
         }
 
 
@@ -398,7 +423,249 @@ def _compare(layout: _Layout, candidate: WorkbookSnapshot) -> list[Finding]:
             findings.append(_finding("value_changed", location, INFO, **where))
     findings.extend(_neighbour_findings(layout, candidate, findings))
     findings.extend(_name_changes(layout, candidate))
+    _assign_groups(findings)
+    findings.extend(_partially_applied(layout, candidate, findings))
     return findings
+
+
+_GROUPED_KINDS = {"formula_changed", "formula_added"}
+
+
+def _position(location: str) -> tuple[str, tuple[int, int] | None]:
+    sheet, _, ref = location.rpartition("!")
+    return sheet, split_cell_id(ref)
+
+
+def _form(state: dict | None, location: str) -> str | None:
+    """A cell state's formula in position-independent form, at ``location``."""
+    normalized = normalize_formula((state or {}).get("formula"))
+    _, position = _position(location)
+    if not normalized or position is None:
+        return None
+    return relative_form(normalized, *position, absolute=True)
+
+
+def _signature(finding: Finding) -> tuple | None:
+    if finding.kind not in _GROUPED_KINDS or finding.severity == BLOCKING:
+        return None
+    sheet, position = _position(finding.location)
+    after = _form(finding.after, finding.location)
+    if position is None or after is None:
+        return None
+    before = _form(finding.before, finding.moved_from or finding.location)
+    return (finding.kind, sheet, before, after)
+
+
+def _components(cells: set, bridges: set) -> list[set]:
+    """Side-by-side runs of ``cells``; ``bridges`` join runs without joining them."""
+    seen: set = set()
+    components = []
+    for start in sorted(cells, key=lambda at: (at[1], at[0])):
+        if start in seen:
+            continue
+        seen.add(start)
+        stack, members = [start], set()
+        while stack:
+            col, row = stack.pop()
+            if (col, row) in cells:
+                members.add((col, row))
+            for step in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                near = (col + step[0], row + step[1])
+                if near not in seen and (near in cells or near in bridges):
+                    seen.add(near)
+                    stack.append(near)
+        components.append(members)
+    return components
+
+
+def _ranges_text(positions) -> str:
+    """'C2:D21', or several rectangles: 'C2:C6, C8:C21'."""
+    runs: dict[int, list[tuple[int, int]]] = {}
+    for col in sorted({col for col, _ in positions}):
+        rows = sorted(row for c, row in positions if c == col)
+        start = previous = rows[0]
+        for row in rows[1:] + [None]:
+            if row is not None and row == previous + 1:
+                previous = row
+                continue
+            runs.setdefault(col, []).append((start, previous))
+            if row is not None:
+                start = previous = row
+    rectangles = []  # [first col, last col, first row, last row]
+    for col in sorted(runs):
+        for span in runs[col]:
+            match = next(
+                (r for r in rectangles if r[1] == col - 1 and (r[2], r[3]) == span), None
+            )
+            if match:
+                match[1] = col
+            else:
+                rectangles.append([col, col, *span])
+    parts = []
+    for first, last, top, bottom in sorted(rectangles, key=lambda r: (r[2], r[0])):
+        start, end = f"{get_column_letter(first)}{top}", f"{get_column_letter(last)}{bottom}"
+        parts.append(start if start == end else f"{start}:{end}")
+    return ", ".join(parts)
+
+
+def _assign_groups(findings: list[Finding]) -> None:
+    """Set ``group`` on findings that changed the same way, side by side."""
+    by_signature: dict[tuple, dict[tuple[int, int], Finding]] = {}
+    blocking: dict[str, set] = {}
+    for finding in findings:
+        sheet, position = _position(finding.location)
+        if position is None:
+            continue
+        if finding.severity == BLOCKING:
+            blocking.setdefault(sheet, set()).add(position)
+            continue
+        signature = _signature(finding)
+        if signature is not None:
+            by_signature.setdefault(signature, {})[position] = finding
+    order = {id(finding): index for index, finding in enumerate(findings)}
+    groups = []
+    for signature, cells in by_signature.items():
+        for members in _components(set(cells), blocking.get(signature[1], set())):
+            if len(members) > 1:
+                group = sorted((cells[at] for at in members), key=lambda f: order[id(f)])
+                groups.append((order[id(group[0])], group))
+    for number, (_, group) in enumerate(sorted(groups, key=lambda item: item[0]), start=1):
+        for finding in group:
+            finding.group = f"g{number}"
+
+
+def _range_change(old: str | None, new: str | None) -> str | None:
+    """'range extended L to M' when a formula's only change moves a range's end."""
+    if not old or not new:
+        return None
+    old_tokens, _ = _tokens(old)
+    new_tokens, _ = _tokens(new)
+    if old_tokens is None or new_tokens is None or len(old_tokens) != len(new_tokens):
+        return None
+    changed = [
+        (a, b)
+        for a, b in zip(old_tokens, new_tokens, strict=True)
+        if (a.type, a.subtype, a.value) != (b.type, b.subtype, b.value)
+    ]
+    if len(changed) != 1 or changed[0][0].subtype != "RANGE" or changed[0][1].subtype != "RANGE":
+        return None
+    a, b = (_split_operand(token.value) for token in changed[0])
+    if a is None or b is None or a[0] != b[0]:
+        return None
+    first, second = _box(_parse_reference(a[1])), _box(_parse_reference(b[1]))
+    if first is None or second is None or first[:2] != second[:2]:
+        return None
+    if first[3] == second[3] and second[2] > first[2]:
+        return f"range extended {get_column_letter(first[2])} to {get_column_letter(second[2])}"
+    if first[2] == second[2] and second[3] > first[3]:
+        return f"range extended {first[3]} to {second[3]}"
+    return None
+
+
+def _group_members(findings: list[Finding], kinds=_GROUPED_KINDS) -> dict[str, list[Finding]]:
+    """Each group's findings, top-left first (row, then column)."""
+    members: dict[str, list[Finding]] = {}
+    for finding in findings:
+        if finding.group and finding.kind in kinds:
+            members.setdefault(finding.group, []).append(finding)
+    for group in members.values():
+        group.sort(key=lambda f: (_position(f.location)[1][1], _position(f.location)[1][0]))
+    return members
+
+
+def groups_of(findings: list[Finding]) -> list[FindingGroup]:
+    """The groups that ``findings`` were assigned to, in order."""
+    members = _group_members(findings)
+    groups = []
+    for group_id, group in members.items():
+        first = group[0]
+        sheet, _ = _position(first.location)
+        positions = [_position(f.location)[1] for f in group]
+        location = f"{sheet}!{_ranges_text(positions)}"
+        before = normalize_formula((first.before or {}).get("formula"))
+        after = normalize_formula((first.after or {}).get("formula"))
+        change = _range_change(before, after) if first.kind == "formula_changed" else None
+        title, explanation, next_step = describe(
+            "same_change",
+            location,
+            {
+                "kind": first.kind,
+                "count": len(group),
+                "change": change,
+                "example": first.location,
+                "before": first.before,
+                "after": first.after,
+            },
+        )
+        groups.append(
+            FindingGroup(
+                id=group_id,
+                kind=first.kind,
+                severity=first.severity,
+                location=location,
+                count=len(group),
+                locations=[f.location for f in group],
+                change=change,
+                title=title,
+                explanation=explanation,
+                next_step=next_step,
+            )
+        )
+    return groups
+
+
+def _follows(cells: dict, at: tuple[int, int], pattern: str | None) -> bool:
+    cell = cells.get(at)
+    return cell is not None and relative_form(cell.normalized_formula, *at, absolute=True) == pattern
+
+
+def _partially_applied(
+    layout: _Layout, candidate: WorkbookSnapshot, findings: list[Finding]
+) -> list[Finding]:
+    """Blocks of formulas where only some cells got a change the rest share.
+
+    A roll-forward applied to rows 2 to 11 of a block that ran to row 21
+    leaves rows 12 to 21 on last month's formula, with nothing else to show
+    it. The block is the original's cells next to the changed ones that had
+    the same formula pattern; those still on it didn't get the change.
+    """
+    original = _formula_grid(layout.cells)
+    current = _formula_grid(candidate.cells)
+    added = []
+    for group in _group_members(findings, {"formula_changed"}).values():
+        first = group[0]
+        sheet, _ = _position(first.location)
+        pattern = _form(first.before, first.moved_from or first.location)
+        changed = {_position(f.location)[1] for f in group}
+        grid, now = original.get(sheet, {}), current.get(sheet, {})
+        block, stack = set(changed), list(changed)
+        while stack:
+            col, row = stack.pop()
+            for step in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                near = (col + step[0], row + step[1])
+                if near not in block and _follows(grid, near, pattern):
+                    block.add(near)
+                    stack.append(near)
+        unchanged = sorted(
+            (at for at in block - changed if _follows(now, at, pattern)),
+            key=lambda at: (at[1], at[0]),
+        )
+        if not unchanged:
+            continue
+        added.append(
+            _finding(
+                "partially_applied",
+                f"{sheet}!{_ranges_text(unchanged)}",
+                REVIEW,
+                before=first.before,
+                after=first.after,
+                range=_ranges_text(changed),
+                count=len(changed),
+                unchanged=len(unchanged),
+                example=first.location,
+            )
+        )
+    return added
 
 
 # Each axis is (step back, step ahead) as (column, row) offsets: along the
@@ -992,6 +1259,9 @@ def audit(
             )
         )
         findings.extend(comparison)
+        groups = groups_of(comparison)
+    if baseline is None:
+        groups = []
 
     errors = _errors(layout, candidate)
     findings.extend(errors)
@@ -1078,6 +1348,7 @@ def audit(
         ),
         checks=checks,
         not_inspected=not_inspected,
+        groups=groups,
     )
 
 
@@ -1114,12 +1385,18 @@ def _headline(outcome: str, checks: list[Check], findings: list[Finding]) -> str
             ):
                 reasons.append(reason)
         return "Not fully checked: " + "; ".join(reasons) + "."
-    reviews = sum(f.severity == REVIEW for f in findings)
-    if reviews:
-        if reviews == 1:
-            return "Checks passed, but 1 formula change needs a look before you share this workbook."
+    reviews = [f for f in findings if f.severity == REVIEW]
+    # A group of identical changes counts once.
+    items = len({f.group or id(f) for f in reviews})
+    if items:
+        cells = f" in {len(reviews)} cells" if len(reviews) != items else ""
+        if items == 1:
+            return (
+                f"Checks passed, but 1 formula change{cells} needs a look before you "
+                "share this workbook."
+            )
         return (
-            f"Checks passed, but {reviews} formula changes need a look before you "
+            f"Checks passed, but {items} formula changes{cells} need a look before you "
             "share this workbook."
         )
     return "No problems found in the checks that ran."

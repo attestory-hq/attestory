@@ -151,6 +151,19 @@ function findingHtml(f) {
     (f.next_step ? `<div class="n"><b>What to do:</b> ${esc(f.next_step)}</div>` : "") + `</div>`;
 }
 
+// A group of identical changes is shown once; blocking findings never are grouped.
+function collapse(items, groups) {
+  const byId = new Map((groups || []).map((g) => [g.id, g]));
+  const seen = new Set();
+  const out = [];
+  for (const x of items) {
+    const g = x.group && x.severity !== "blocking" ? byId.get(x.group) : undefined;
+    if (g === undefined) out.push(x);
+    else if (!seen.has(g.id)) { seen.add(g.id); out.push(g); }
+  }
+  return out;
+}
+
 function group(title, items, open) {
   if (!items.length) return "";
   const shown = items.slice(0, 60).map(findingHtml).join("");
@@ -170,8 +183,8 @@ function render(report, meta) {
     `<div class="sliphead">${stamp}<p class="headline">${esc(report.headline)}</p></div>` +
     `<div class="cols"><section>` +
       group("Needs attention", f.filter((x) => x.severity === "blocking"), true) +
-      group("Worth a look", f.filter((x) => x.severity === "review"), true) +
-      group("Other changes", f.filter((x) => x.severity === "info"), false) +
+      group("Worth a look", collapse(f.filter((x) => x.severity === "review"), report.groups), true) +
+      group("Other changes", collapse(f.filter((x) => x.severity === "info"), report.groups), false) +
       (f.length ? "" : `<p>No changes were found between the two files.</p>`) +
     `</section><aside><h2>What was checked</h2><ul class="checks">${checks}</ul>` +
       `<h2>Not checked</h2><ul class="plain">${report.not_inspected.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></aside></div>` +
@@ -186,7 +199,7 @@ function render(report, meta) {
 function summaryText() {
   const {report, meta} = current;
   const lines = [`Attestory check: ${STAMP[report.outcome]} — ${report.headline}`, `Before: ${meta.original || "not provided"}`, `After: ${meta.edited} (SHA-256 ${report.candidate_sha256})`];
-  for (const x of report.findings.filter((y) => y.severity !== "info")) lines.push(`- ${x.title} (${x.location}): ${x.explanation}`);
+  for (const x of collapse(report.findings.filter((y) => y.severity !== "info"), report.groups)) lines.push(`- ${x.title} (${x.location}): ${x.explanation}`);
   return lines.join("\n");
 }
 

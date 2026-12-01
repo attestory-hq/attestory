@@ -173,7 +173,7 @@ def test_corpus_is_labelled_consistently():
         assert case.get("description"), case["id"]
         assert set(case) <= {
             "id", "label", "description", "baseline", "candidate",
-            "expected_outcome", "expected_blocking", "known_issue",
+            "expected_outcome", "expected_blocking", "expected_review", "known_issue",
         }, case["id"]
     labels = {case["label"] for case in CASES}
     assert labels == {"must-fail", "must-pass"}
@@ -198,6 +198,9 @@ def test_corpus_case(case, reports):
     if case["label"] == "must-pass" or "expected_blocking" in case:
         blocking = sorted(f["kind"] for f in report["findings"] if f["severity"] == "blocking")
         assert blocking == sorted(case.get("expected_blocking") or []), found
+    if "expected_review" in case:
+        review = {f["kind"] for f in report["findings"] if f["severity"] == "review"}
+        assert review == set(case["expected_review"]), found
 
     if javascript is None:
         pytest.skip("node is not installed; the JavaScript core wasn't run")

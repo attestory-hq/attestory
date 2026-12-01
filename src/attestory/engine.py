@@ -6,6 +6,7 @@ import tempfile
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -23,6 +24,7 @@ from attestory.core.align import (
     structural_changes,
 )
 from attestory.core.audit import compare as core_compare
+from attestory.core.audit import groups_of
 from attestory.core.evaluate import stale_results
 from attestory.core.formulas import added_constants
 from attestory.core.messages import show
@@ -345,11 +347,17 @@ def _diff_with_core(baseline, candidate, stored_cells: set[str]) -> dict:
         "references_replaced": [],
         "limits_added": [],
         "formulas_inconsistent": [],
+        "partially_applied": [],
         "names_changed": [],
         "structural_changes": [],
         "ranges_not_extended": [],
+        "groups": [],
     }
-    for finding in core_compare(baseline, candidate):
+    findings = core_compare(baseline, candidate)
+    # Identical changes side by side are shown once; each entry keeps its
+    # group id. Blocking findings are never grouped.
+    report["groups"] = [asdict(group) for group in groups_of(findings)]
+    for finding in findings:
         before, after = finding.before or {}, finding.after or {}
         location = finding.location
         moved = {"old_location": finding.moved_from} if finding.moved_from else {}
@@ -384,6 +392,19 @@ def _diff_with_core(baseline, candidate, stored_cells: set[str]) -> dict:
             )
             continue
         report["total_changes"] += 1
+        if kind == "partially_applied":
+            report["partially_applied"].append(
+                {
+                    "location": location,
+                    "changed": finding.range,
+                    "old_formula": before.get("formula", ""),
+                    "new_formula": after.get("formula", ""),
+                    "old_val": before.get("formula", ""),
+                    "new_val": after.get("formula", ""),
+                    "reason": finding.explanation,
+                }
+            )
+            continue
         if kind == "inconsistent_with_neighbours":
             report["formulas_inconsistent"].append(
                 {
@@ -449,6 +470,8 @@ def _diff_with_core(baseline, candidate, stored_cells: set[str]) -> dict:
                 "new_val": new_val,
                 **moved,
             }
+            if finding.group:
+                change["group"] = finding.group
             # A formula left pointing at moved cells has the same text; listing
             # it as a formula edit would show "=B14-B15 -> =B14-B15".
             if kind != "references_not_updated":
@@ -1259,6 +1282,7 @@ def _commit_file_locked(
             ("reference_replaced", diff_report.get("references_replaced", [])),
             ("limit_added", diff_report.get("limits_added", [])),
             ("inconsistent_with_neighbours", diff_report.get("formulas_inconsistent", [])),
+            ("partially_applied", diff_report.get("partially_applied", [])),
             ("name_changed", diff_report.get("names_changed", [])),
         ):
             for finding in entries:
