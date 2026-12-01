@@ -212,13 +212,7 @@ def read_workbook(source: str | Path | bytes | BinaryIO) -> WorkbookSnapshot:
                     raw = getattr(cell, "value", None)
                     if raw is None:
                         continue
-                    # Text that starts with "=" is stored as text, not as a
-                    # formula: only a cell of type "f" holds a formula.
-                    text = (
-                        formula_text(raw)
-                        if not isinstance(raw, str) or getattr(cell, "data_type", None) == "f"
-                        else None
-                    )
+                    text = formula_text(raw, getattr(cell, "data_type", None))
                     value_cell = cached.get(cell.coordinate)
                     if text is not None:
                         value, value_type = (

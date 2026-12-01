@@ -16,16 +16,17 @@ from openpyxl.worksheet.formula import ArrayFormula, DataTableFormula
 EXTERNAL_REFERENCE = re.compile(r"\[[^\[\]]+\][^!\[\]]*!")
 
 
-def formula_text(raw: object) -> str | None:
+def formula_text(raw: object, data_type: str | None) -> str | None:
     """Return the formula text of an openpyxl cell value, or None.
 
     openpyxl returns ordinary formulas as strings, array (CSE) formulas as
     ArrayFormula objects and what-if data tables as DataTableFormula objects.
-    A string is a formula only if its cell's ``data_type`` is "f"; callers
-    check that, because text such as "=D13/D2-1" reads the same.
+    A string is a formula only when its cell's ``data_type`` is "f": text such
+    as "=D13/D2-1" typed into a cell reads the same, but Excel shows it
+    instead of calculating it.
     """
     if isinstance(raw, str):
-        return raw if raw.startswith("=") else None
+        return raw if data_type == "f" and raw.startswith("=") else None
     if isinstance(raw, ArrayFormula):
         text = raw.text or ""
         return text if text.startswith("=") else f"={text}"
