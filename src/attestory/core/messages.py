@@ -223,6 +223,29 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
             ),
             "Remove the typed number, or confirm the adjustment is intended.",
         )
+    if kind == "inconsistent_with_neighbours":
+        references = data.get("references") or []
+        constants = data.get("constants") or []
+        typed = ""
+        if references:
+            typed = (
+                f" It has the typed number{'s' if len(constants) != 1 else ''} "
+                f"{', '.join(str(value) for value in constants)} where they use "
+                f"{', '.join(references)}, so it won't follow that input."
+            )
+        return (
+            "Formula differs from its neighbours",
+            (
+                f"{_upper_first(where)} has the formula {after.get('formula')}, but its "
+                f"neighbours {data.get('range')} follow a pattern that would read "
+                f"{data.get('expected')} here.{typed} A cell that breaks the pattern of "
+                "its row or column is a common slip when a model is extended."
+            ),
+            (
+                f"Change it to {data.get('expected')}, or confirm it should differ from "
+                "its neighbours."
+            ),
+        )
     if kind == "limit_added":
         limits = data.get("limits") or []
         clauses = " and ".join(
