@@ -930,9 +930,27 @@ def diff(
             console.print(
                 f"  [red]HARDCODE[/red] {item['location']}: {item['old_formula']} -> {item['new_hardcoded_val']}"
             )
+        groups = {group["id"]: group for group in res.get("groups", [])}
+        by_location = {item["location"]: item for item in res["formula_changes"]}
+        shown = set()
         for item in res["formula_changes"]:
+            group = groups.get(item.get("group"))
+            if group is None:
+                console.print(
+                    f"  [yellow]FORMULA[/yellow]  {item['location']}: {item['old_formula']} -> {item['new_formula']}"
+                )
+            elif group["id"] not in shown:
+                # Identical changes side by side are listed once.
+                shown.add(group["id"])
+                change = f" ({group['change']})" if group.get("change") else ""
+                item = by_location.get(group["locations"][0], item)
+                console.print(
+                    f"  [yellow]FORMULA[/yellow]  {group['location']}: the same change in "
+                    f"{group['count']} cells{change}, e.g. {item['old_formula']} -> {item['new_formula']}"
+                )
+        for item in res.get("partially_applied", []):
             console.print(
-                f"  [yellow]FORMULA[/yellow]  {item['location']}: {item['old_formula']} -> {item['new_formula']}"
+                f"  [yellow]PARTLY APPLIED[/yellow] {item['location']}: {item['reason']}"
             )
         for item in res.get("formula_constants_added", []):
             console.print(
@@ -953,6 +971,11 @@ def diff(
         for item in res.get("limits_added", []):
             console.print(
                 f"  [red]LIMIT ADDED[/red] {item['location']}: {item['reason']}"
+            )
+        for item in res.get("formulas_inconsistent", []):
+            colour = "red" if item.get("blocking") else "yellow"
+            console.print(
+                f"  [{colour}]INCONSISTENT[/{colour}] {item['location']}: {item['reason']}"
             )
         for item in res.get("names_changed", []):
             colour = "red" if item.get("blocking") else "yellow"
@@ -1001,6 +1024,28 @@ def diff(
             console.print(
                 f"  [cyan]{description}[/cyan]: {item['old_val']} -> {item['new_val']}"
             )
+
+
+def _grouped(changes: list[dict], groups: list[dict]) -> list[dict]:
+    """Formula changes with each group of identical changes as one row."""
+    by_id = {group["id"]: group for group in groups}
+    by_location = {change["location"]: change for change in changes}
+    rows, shown = [], set()
+    for change in changes:
+        group = by_id.get(change.get("group"))
+        if group is None:
+            rows.append(change)
+        elif group["id"] not in shown:
+            shown.add(group["id"])
+            label = f" ({group['change']})" if group.get("change") else ""
+            rows.append(
+                {
+                    **by_location.get(group["locations"][0], change),
+                    "location": f"{group['location']} · same change in {group['count']} cells{label}",
+                    "old_location": None,
+                }
+            )
+    return rows
 
 
 def generate_report(
@@ -1138,7 +1183,7 @@ def generate_report(
         rows = []
         for category, entries in (
             ("Hardcode override", diff["hardcode_overrides"]),
-            ("Formula edit", diff["formula_changes"]),
+            ("Formula edit", _grouped(diff["formula_changes"], diff.get("groups", []))),
             ("Formula cleared", diff.get("formula_to_blanks", [])),
             ("Formula cell removed", diff.get("missing_formula_cells", [])),
             ("Number stored as text", diff.get("numbers_stored_as_text", [])),
@@ -1147,6 +1192,8 @@ def generate_report(
             ("Range narrowed", diff.get("ranges_narrowed", [])),
             ("Cell reference replaced by a typed number", diff.get("references_replaced", [])),
             ("Limit added to a formula", diff.get("limits_added", [])),
+            ("Formula differs from its neighbours", diff.get("formulas_inconsistent", [])),
+            ("Change applied to only part of a block", diff.get("partially_applied", [])),
             ("Name redirected, deleted or added", diff.get("names_changed", [])),
             ("Value update", diff["value_changes"]),
             ("Layout change", diff.get("structural_changes", [])),
