@@ -20,6 +20,7 @@
 #   expected_outcome:  FAIL or PASS.
 #   expected_blocking: the kinds of every blocking finding (must-fail only;
 #                      optional for a known_issue case).
+#   expected_review:   the kinds of review findings, when they matter (optional).
 #   known_issue:       the core doesn't give the labelled result yet, and why;
 #                      the test expects it to fail until that is fixed.
 
@@ -202,6 +203,27 @@ workbooks:
         G4: =G3*Inputs!$B$4
     cache:
       Model: {C3: 1080.0, C4: 648.0, D3: 1166.4, D4: 699.84, E3: 1259.7120000000002, E4: 755.8272000000001, F3: 1360.4889600000004, F4: 816.2933760000002, G3: 1469.3280768000004, G4: 881.5968460800002}
+
+  bva:
+    sheets:
+      Actuals: {C2: 1, D2: 1, E2: 1, F2: 1, G2: 1, H2: 1, I2: 1, J2: 1, K2: 1, L2: 1, M2: 1, C3: 1, D3: 1, E3: 1, F3: 1, G3: 1, H3: 1, I3: 1, J3: 1, K3: 1, L3: 1, M3: 1, C4: 1, D4: 1, E4: 1, F4: 1, G4: 1, H4: 1, I4: 1, J4: 1, K4: 1, L4: 1, M4: 1, C5: 1, D5: 1, E5: 1, F5: 1, G5: 1, H5: 1, I5: 1, J5: 1, K5: 1, L5: 1, M5: 1, C6: 1, D6: 1, E6: 1, F6: 1, G6: 1, H6: 1, I6: 1, J6: 1, K6: 1, L6: 1, M6: 1, C7: 1, D7: 1, E7: 1, F7: 1, G7: 1, H7: 1, I7: 1, J7: 1, K7: 1, L7: 1, M7: 1}
+      BvA:
+        A1: Line
+        C1: YTD actual
+        A2: Line 2
+        C2: =SUM(Actuals!C2:L2)
+        A3: Line 3
+        C3: =SUM(Actuals!C3:L3)
+        A4: Line 4
+        C4: =SUM(Actuals!C4:L4)
+        A5: Line 5
+        C5: =SUM(Actuals!C5:L5)
+        A6: Line 6
+        C6: =SUM(Actuals!C6:L6)
+        A7: Line 7
+        C7: =SUM(Actuals!C7:L7)
+    cache:
+      BvA: {C2: 10, C3: 10, C4: 10, C5: 10, C6: 10, C7: 10}
 
 cases:
   # ---------------------------------------------------------------- must fail
@@ -419,7 +441,54 @@ cases:
     expected_outcome: FAIL
     expected_blocking: [inconsistent_with_neighbours]
 
+  - id: roll_forward_with_plug
+    label: must-fail
+    description: >-
+      Every line is rolled from October to November, but one line also gets a
+      typed 500 in place of its new range.
+    baseline: bva
+    candidate:
+      from: bva
+      sheets:
+        BvA: {C2: "=SUM(Actuals!C2:M2)", C3: "=SUM(Actuals!C3:M3)", C5: "=SUM(Actuals!C5:M5)", C6: "=SUM(Actuals!C6:M6)", C7: "=SUM(Actuals!C7:M7)", C4: "=SUM(Actuals!C4:M4)+500"}
+      cache:
+        BvA: {C2: 11, C3: 11, C5: 11, C6: 11, C7: 11, C4: 511}
+    expected_outcome: FAIL
+    expected_blocking: [reference_replaced]
+    expected_review: [formula_changed]
+
   # ---------------------------------------------------------------- must pass
+
+  - id: roll_forward
+    label: must-pass
+    description: >-
+      Every line is rolled from October to November, =SUM(Actuals!C2:L2) to
+      =SUM(Actuals!C2:M2); listed once, as one group, for a look.
+    baseline: bva
+    candidate:
+      from: bva
+      sheets:
+        BvA: {C2: "=SUM(Actuals!C2:M2)", C3: "=SUM(Actuals!C3:M3)", C4: "=SUM(Actuals!C4:M4)", C5: "=SUM(Actuals!C5:M5)", C6: "=SUM(Actuals!C6:M6)", C7: "=SUM(Actuals!C7:M7)"}
+      cache:
+        BvA: {C2: 11, C3: 11, C4: 11, C5: 11, C6: 11, C7: 11}
+    expected_outcome: PASS
+    expected_review: [formula_changed]
+
+  - id: roll_forward_half_applied
+    label: must-pass
+    description: >-
+      The roll-forward reaches only lines 2 to 4 of 2 to 7. Nothing fails, but
+      the review lists the block as only partly changed, naming both parts.
+    baseline: bva
+    candidate:
+      from: bva
+      sheets:
+        BvA: {C2: "=SUM(Actuals!C2:M2)", C3: "=SUM(Actuals!C3:M3)", C4: "=SUM(Actuals!C4:M4)"}
+      cache:
+        BvA: {C2: 11, C3: 11, C4: 11}
+    expected_outcome: PASS
+    expected_review: [formula_changed, partially_applied]
+
 
   - id: new_column_consistent
     label: must-pass
