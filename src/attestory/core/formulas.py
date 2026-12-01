@@ -16,14 +16,17 @@ from openpyxl.worksheet.formula import ArrayFormula, DataTableFormula
 EXTERNAL_REFERENCE = re.compile(r"\[[^\[\]]+\][^!\[\]]*!")
 
 
-def formula_text(raw: object) -> str | None:
+def formula_text(raw: object, data_type: str | None) -> str | None:
     """Return the formula text of an openpyxl cell value, or None.
 
     openpyxl returns ordinary formulas as strings, array (CSE) formulas as
     ArrayFormula objects and what-if data tables as DataTableFormula objects.
+    A string is a formula only when its cell's ``data_type`` is "f": text such
+    as "=D13/D2-1" typed into a cell reads the same, but Excel shows it
+    instead of calculating it.
     """
     if isinstance(raw, str):
-        return raw if raw.startswith("=") else None
+        return raw if data_type == "f" and raw.startswith("=") else None
     if isinstance(raw, ArrayFormula):
         text = raw.text or ""
         return text if text.startswith("=") else f"={text}"
@@ -103,12 +106,13 @@ def has_external_reference(formula: str) -> bool:
 _ARITHMETIC_OPERATORS = {"+", "-", "*", "/"}
 
 
-def _formula_terms(formula: str | None) -> tuple[Counter, Counter] | None:
-    """References and arithmetic constants of a formula, as multisets.
+def _formula_terms(formula: str | None) -> tuple[Counter, Counter, Counter] | None:
+    """References, arithmetic constants and all numbers of a formula, as multisets.
 
     A constant is a number that is a direct operand of + - * / (with its sign),
     as in ``SUM(B2:B10)+5000`` or ``B4*1.1``. Numbers that are function
-    arguments or comparisons, as in ``ROUND(B4,2)`` or ``IF(A1>5,...)``, are not.
+    arguments or comparisons, as in ``ROUND(B4,2)`` or ``IF(A1>5,...)``, are not
+    constants, but they are among the numbers.
     """
     if not formula:
         return None
@@ -129,6 +133,7 @@ def _formula_terms(formula: str | None) -> tuple[Counter, Counter] | None:
 
     references: Counter = Counter()
     constants: Counter = Counter()
+    numbers: Counter = Counter()
     for index, token in enumerate(tokens):
         if token.type != "OPERAND":
             continue
@@ -147,10 +152,12 @@ def _formula_terms(formula: str | None) -> tuple[Counter, Counter] | None:
             end = index + 1
         before = tokens[start - 1] if start else None
         after = tokens[end + 1] if end + 1 < len(tokens) else None
+        suffix = tokens[end].value if end != index else ""
+        number = f"{sign}{token.value}{suffix}"
+        numbers[number] += 1
         if is_arithmetic(before) or is_arithmetic(after):
-            suffix = tokens[end].value if end != index else ""
-            constants[f"{sign}{token.value}{suffix}"] += 1
-    return references, constants
+            constants[number] += 1
+    return references, constants, numbers
 
 
 def added_constants(old_formula: str | None, new_formula: str | None) -> list[str]:
@@ -164,8 +171,105 @@ def added_constants(old_formula: str | None, new_formula: str | None) -> list[st
     new_terms = _formula_terms(new_formula)
     if old_terms is None or new_terms is None:
         return []
-    old_references, old_constants = old_terms
-    new_references, new_constants = new_terms
+    old_references, old_constants, _ = old_terms
+    new_references, new_constants, _ = new_terms
     if not old_references or old_references - new_references:
         return []
     return list((new_constants - old_constants).elements())
+
+
+_LIMIT_FUNCTIONS = {"MAX", "MIN"}
+
+
+def _lone_number(tokens: list) -> str | None:
+    """A function argument that is only a number, as ``-20000`` or ``5%``."""
+    sign = suffix = ""
+    if tokens and tokens[0].type == "OPERATOR-PREFIX":
+        sign = "-" if tokens[0].value == "-" else ""
+        tokens = tokens[1:]
+    if len(tokens) == 2 and tokens[1].type == "OPERATOR-POSTFIX":
+        suffix = tokens[1].value
+        tokens = tokens[:1]
+    if len(tokens) == 1 and tokens[0].type == "OPERAND" and tokens[0].subtype == "NUMBER":
+        return f"{sign}{tokens[0].value}{suffix}"
+    return None
+
+
+def _limits(formula: str) -> Counter | None:
+    """(MAX or MIN, number) for each number passed directly to MAX or MIN."""
+    body = formula.removeprefix("=")
+    if body.startswith("{") and body.endswith("}"):
+        body = body[1:-1]
+    try:
+        tokens = [t for t in Tokenizer("=" + body).items if t.type != "WHITE-SPACE"]
+    except TokenizerError:
+        return None
+    limits: Counter = Counter()
+    # One frame per open function or parenthesis: its name (None unless a
+    # function) and its arguments' tokens at that depth.
+    stack: list[tuple[str | None, list[list]]] = []
+    for token in tokens:
+        if token.subtype == "OPEN":
+            if stack:
+                stack[-1][1][-1].append(token)
+            name = token.value[:-1].upper() if token.type == "FUNC" else None
+            stack.append((name, [[]]))
+        elif token.subtype == "CLOSE" and stack:
+            name, arguments = stack.pop()
+            if name in _LIMIT_FUNCTIONS:
+                for argument in arguments:
+                    number = _lone_number(argument)
+                    if number is not None:
+                        limits[(name, number)] += 1
+        elif token.type == "SEP" and token.subtype == "ARG" and stack:
+            stack[-1][1].append([])
+        elif stack:
+            stack[-1][1][-1].append(token)
+    return limits
+
+
+def added_limits(old_formula: str | None, new_formula: str | None) -> list[tuple[str, str]]:
+    """Typed limits a formula gained through MAX or MIN, keeping its references.
+
+    ``=SUM(D2:D13)`` -> ``=MAX(SUM(D2:D13),20000)`` returns
+    ``[("MAX", "20000")]``: the total can no longer fall below 20000, however
+    its inputs change. Only numbers passed directly to MAX or MIN count, so
+    ``ROUND(x,2)`` and ``ROUNDUP``/``ROUNDDOWN`` digits never do. A rewrite
+    that drops a reference returns nothing.
+    """
+    old_terms = _formula_terms(old_formula)
+    new_terms = _formula_terms(new_formula)
+    if old_terms is None or new_terms is None:
+        return []
+    old_references, new_references = old_terms[0], new_terms[0]
+    if not old_references or old_references - new_references:
+        return []
+    old_limits, new_limits = _limits(old_formula), _limits(new_formula)
+    if old_limits is None or new_limits is None:
+        return []
+    return list((new_limits - old_limits).elements())
+
+
+def replaced_references(
+    old_formula: str | None, new_formula: str | None
+) -> tuple[list[str], list[str]]:
+    """References a formula dropped and the typed numbers it gained instead.
+
+    ``=D3*(1+Inputs!$B$3)`` -> ``=D3*(1+0.15)`` returns
+    ``(["INPUTS!$B$3"], ["0.15"])``: the formula no longer follows its input.
+    Any new number counts, whether it is calculated with, compared with
+    (``IF(F2>1000,...)``) or passed to a function. Returns two empty lists
+    unless the formula both dropped a reference and gained a number, so a
+    rewritten or narrowed range on its own is not reported here.
+    """
+    old_terms = _formula_terms(old_formula)
+    new_terms = _formula_terms(new_formula)
+    if old_terms is None or new_terms is None:
+        return [], []
+    old_references, _, old_numbers = old_terms
+    new_references, _, new_numbers = new_terms
+    dropped = list((old_references - new_references).elements())
+    added = list((new_numbers - old_numbers).elements())
+    if not dropped or not added:
+        return [], []
+    return dropped, added

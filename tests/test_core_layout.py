@@ -209,12 +209,19 @@ def test_constant_after_an_inserted_row_is_detected_on_the_moved_formula():
     assert "100" in finding.explanation
 
 
-def test_constant_with_changed_references_is_an_ordinary_change():
+def test_constant_with_changed_references_fails_as_a_replaced_reference():
+    # The range no longer reads B2:B3 and a typed 100 appeared: a formula
+    # that drops a reference and gains a number fails (reference_replaced).
     cells, cache = _with_east(total="=SUM(B2:B4)+100", total_value=462100)
     report = audit_files(_book(BASE, BASE_CACHE), _book(cells, cache))
     assert not _by_kind(report, "constant_added")
-    [change] = _by_kind(report, "formula_changed")
-    assert change.location == "Revenue!B5"
+    [change] = _by_kind(report, "reference_replaced")
+    assert (change.location, change.references, change.constants) == (
+        "Revenue!B5",
+        ["B2:B3"],
+        ["100"],
+    )
+    assert report.outcome == "FAIL"
 
 
 def test_report_json_includes_moved_from():

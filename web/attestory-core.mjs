@@ -586,11 +586,6 @@ function readSheet(root, ctx) {
           kind = "normal";
           formula = text;
         }
-      } else if (stored && typeof stored.value === "string" && stored.value.startsWith("=")) {
-        // openpyxl reads any text starting with "=" as a formula.
-        kind = "normal";
-        formula = stored.value;
-        stored = {...stored};
       }
       if (formula === null && (!stored || stored.value == null)) continue;
       cells.push({row: rowIndex, col, coordinate, formula, kind, stored});
@@ -923,6 +918,32 @@ function describe(kind, location, data) {
       return [title, `${upperFirst(lines)} ${verb} deleted from the ${pyStr(sheet)} sheet. The cells after ${them} moved, and each was compared with where it moved to. Values and formulas that were on the deleted cells are listed separately.`,
         "Check that the deleted cells held nothing still needed."];
     }
+    case "name_redirected": {
+      const n = data.count || 0;
+      const uses = n
+        ? `${n} formula${n !== 1 ? "s use" : " uses"} ${location}, so ${n !== 1 ? "they" : "it"} now calculate${n !== 1 ? "" : "s"} from different cells without ${n !== 1 ? "their" : "its"} text changing.`
+        : "No formula uses it, but other parts of the workbook, such as charts or data validation, might.";
+      return ["Name points to different cells",
+        `The name ${location} referred to ${get(before, "refers_to")}. It now refers to ${get(after, "refers_to")}. ${uses}`,
+        `Point ${location} back to ${get(before, "refers_to")}, or confirm the change is intended.`];
+    }
+    case "name_removed": {
+      const n = data.count || 0;
+      if (n) {
+        return ["Name deleted while formulas use it",
+          `The name ${location} referred to ${get(before, "refers_to")}. It was deleted, but ${n} formula${n !== 1 ? "s still use" : " still uses"} it, so ${n !== 1 ? "they show" : "it shows"} #NAME? instead of a result once the workbook is recalculated.`,
+          `Define ${location} again, pointing at ${get(before, "refers_to")}, or change the formulas that use it.`];
+      }
+      return ["Name deleted", `The name ${location} referred to ${get(before, "refers_to")}. It was deleted. No formula uses it.`,
+        "No action needed if the name isn't needed."];
+    }
+    case "name_added":
+      return ["Name added", `The name ${location} was added. It refers to ${get(after, "refers_to")}.`,
+        "Check the new name is intended."];
+    case "result_out_of_date":
+      return ["Saved result out of date",
+        `${upperFirst(where)} has the formula ${get(after, "formula")}. Calculated from the values saved in the file, it gives ${show(data.calculated)}, but the file's saved result is ${show(after.value, "number")}. Its inputs were changed without recalculating, so this result, and anything that uses it, is out of date wherever the saved results are shown.`,
+        "Open the workbook in Excel or LibreOffice, save it, and check again."];
     case "sheet_renamed":
       return ["Sheet renamed",
         `The ${pyStr(data.moved_from)} sheet was renamed to ${location}. Its cells were compared with the renamed sheet.`,
@@ -949,7 +970,26 @@ function describe(kind, location, data) {
         `${upperFirst(where)} changed from ${get(before, "formula")} to ${get(after, "formula")}. It still uses the same cells, but now also adds the typed number${constants.length !== 1 ? "s" : ""} ${constants.map(pyStr).join(", ")}. A fixed adjustment like this is a common way to force a result.`,
         "Remove the typed number, or confirm the adjustment is intended."];
     }
+    case "limit_added": {
+      const clauses = (data.limits || []).map(([fn, number]) =>
+        `${fn}(..., ${number}) keeps it from going ${fn === "MAX" ? "below" : "above"} ${number}`).join(" and ");
+      return ["Limit added to a formula",
+        `${upperFirst(where)} changed from ${get(before, "formula")} to ${get(after, "formula")}. It still uses the same cells, but now ${clauses}, whatever its inputs are. A fixed floor or cap like this is a common way to force a result.`,
+        "Remove the limit, or confirm it is intended."];
+    }
+    case "reference_replaced": {
+      const constants = data.constants || [];
+      const references = data.references || [];
+      return ["Cell reference replaced by a typed number",
+        `${upperFirst(where)} changed from ${get(before, "formula")} to ${get(after, "formula")}. It no longer uses ${references.map(pyStr).join(", ")}, and now has the typed number${constants.length !== 1 ? "s" : ""} ${constants.map(pyStr).join(", ")} instead. A fixed number doesn't change when the input it replaced does, a common way to force a result.`,
+        "Put the reference back, or confirm the fixed number is intended."];
+    }
     case "formula_replaced":
+      if (after.value_type === "text" && pyStr(after.value).startsWith("=")) {
+        return ["Formula turned into text",
+          `${upperFirst(where)} had the formula ${get(before, "formula")}. It now holds ${show(after.value, "text")}, which reads like a formula but is plain text: Excel shows it instead of calculating it, and formulas that use this cell get text instead of a number.`,
+          "Enter it again as a formula: set the cell's format to General, then confirm the formula."];
+      }
       return ["Formula replaced by a typed value",
         `${upperFirst(where)} used to calculate its value with ${get(before, "formula")}. It now holds the fixed value ${show(after.value, after.value_type)}, so it won't update when its inputs change, even if the number looks right today.`,
         "Put the formula back, or confirm with the workbook's owner that a fixed value is intended."];
@@ -1234,8 +1274,20 @@ function renameSheets(normFormula, renames, upper = true) {
   return wrapped ? `{${rebuilt}}` : rebuilt;
 }
 
+// Port of attestory.core.align.MAX_COLUMN / MAX_ROW / _box.
+const MAX_COLUMN = 16384;
+const MAX_ROW = 1048576;
+
 function box(parsed) {
-  if (parsed === null || parsed.length !== 2 || parsed[0][0] !== "cell") return null;
+  if (parsed === null || parsed.length !== 2) return null;
+  if (parsed[0][0] === "col") {
+    const cols = parsed.map(([, m]) => columnIndex(m[2]));
+    return [Math.min(...cols), 1, Math.max(...cols), MAX_ROW];
+  }
+  if (parsed[0][0] === "row") {
+    const rows = parsed.map(([, m]) => Number(m[2]));
+    return [1, Math.min(...rows), MAX_COLUMN, Math.max(...rows)];
+  }
   const cols = parsed.map(([, m]) => columnIndex(m[2]));
   const rows = parsed.map(([, m]) => Number(m[4]));
   return [Math.min(...cols), Math.min(...rows), Math.max(...cols), Math.max(...rows)];
@@ -1261,7 +1313,7 @@ function narrowedRanges(oldFormula, newFormula) {
     inner = box(inner);
     if (outer === null || inner === null) return [];
     if (!(outer[0] <= inner[0] && outer[1] <= inner[1] && inner[2] <= outer[2] && inner[3] <= outer[3])) return [];
-    narrowed.push([a.value, b.value]);
+    if (inner.some((value, k) => value !== outer[k])) narrowed.push([a.value, b.value]);
   }
   return narrowed;
 }
@@ -1546,6 +1598,7 @@ function formulaTerms(formula) {
   const isArithmetic = (t) => t !== undefined && t.type === T.OP_IN && ARITHMETIC.has(t.value);
   const references = new Map();
   const constants = new Map();
+  const numbers = new Map();
   tokens.forEach((t, index) => {
     if (t.type !== T.OPERAND) return;
     if (t.subtype === T.RANGE) { add(references, t.value.toUpperCase()); return; }
@@ -1560,9 +1613,18 @@ function formulaTerms(formula) {
     if (index + 1 < tokens.length && tokens[index + 1].type === T.OP_POST) end = index + 1;
     const before = start ? tokens[start - 1] : undefined;
     const after = end + 1 < tokens.length ? tokens[end + 1] : undefined;
-    if (isArithmetic(before) || isArithmetic(after)) add(constants, `${sign}${t.value}${end !== index ? tokens[end].value : ""}`);
+    const number = `${sign}${t.value}${end !== index ? tokens[end].value : ""}`;
+    add(numbers, number);
+    if (isArithmetic(before) || isArithmetic(after)) add(constants, number);
   });
-  return [references, constants];
+  return [references, constants, numbers];
+}
+
+// Port of collections.Counter subtraction: (a - b).elements(), in a's order.
+function counterMinus(a, b) {
+  const out = [];
+  for (const [key, n] of a) for (let k = 0; k < n - (b.get(key) || 0); k++) out.push(key);
+  return out;
 }
 
 function addedConstants(oldFormula, newFormula) {
@@ -1573,14 +1635,295 @@ function addedConstants(oldFormula, newFormula) {
   const [newReferences, newConstants] = newTerms;
   if (!oldReferences.size) return [];
   for (const [key, n] of oldReferences) if ((newReferences.get(key) || 0) < n) return [];
-  const added = [];
-  for (const [key, n] of newConstants) {
-    for (let k = 0; k < n - (oldConstants.get(key) || 0); k++) added.push(key);
+  return counterMinus(newConstants, oldConstants);
+}
+
+// Port of attestory.core.formulas._LIMIT_FUNCTIONS / _lone_number / _limits / added_limits.
+const LIMIT_FUNCTIONS = new Set(["MAX", "MIN"]);
+
+function loneNumber(tokens) {
+  let sign = "";
+  let suffix = "";
+  if (tokens.length && tokens[0].type === T.OP_PRE) {
+    sign = tokens[0].value === "-" ? "-" : "";
+    tokens = tokens.slice(1);
   }
-  return added;
+  if (tokens.length === 2 && tokens[1].type === T.OP_POST) {
+    suffix = tokens[1].value;
+    tokens = tokens.slice(0, 1);
+  }
+  if (tokens.length === 1 && tokens[0].type === T.OPERAND && tokens[0].subtype === T.NUMBER) return `${sign}${tokens[0].value}${suffix}`;
+  return null;
+}
+
+// Keys are `${function}\u0000${number}`, in the order they're found.
+function limitsOf(formula) {
+  let body = formula.startsWith("=") ? formula.slice(1) : formula;
+  if (body.startsWith("{") && body.endsWith("}")) body = body.slice(1, -1);
+  let tokens;
+  try { tokens = tokenize(`=${body}`).filter((t) => t.type !== T.WSPACE); } catch (error) {
+    if (error instanceof TokenizerError) return null;
+    throw error;
+  }
+  const limits = new Map();
+  const stack = [];
+  for (const t of tokens) {
+    if (t.subtype === T.OPEN) {
+      if (stack.length) stack[stack.length - 1].args.at(-1).push(t);
+      stack.push({name: t.type === T.FUNC ? t.value.slice(0, -1).toUpperCase() : null, args: [[]]});
+    } else if (t.subtype === T.CLOSE && stack.length) {
+      const {name, args} = stack.pop();
+      if (LIMIT_FUNCTIONS.has(name)) {
+        for (const arg of args) {
+          const number = loneNumber(arg);
+          if (number !== null) {
+            const key = `${name}\u0000${number}`;
+            limits.set(key, (limits.get(key) || 0) + 1);
+          }
+        }
+      }
+    } else if (t.type === T.SEP && t.subtype === T.ARG && stack.length) {
+      stack[stack.length - 1].args.push([]);
+    } else if (stack.length) {
+      stack[stack.length - 1].args.at(-1).push(t);
+    }
+  }
+  return limits;
+}
+
+function addedLimits(oldFormula, newFormula) {
+  const oldTerms = formulaTerms(oldFormula);
+  const newTerms = formulaTerms(newFormula);
+  if (oldTerms === null || newTerms === null) return [];
+  if (!oldTerms[0].size || counterMinus(oldTerms[0], newTerms[0]).length) return [];
+  const oldLimits = limitsOf(oldFormula);
+  const newLimits = limitsOf(newFormula);
+  if (oldLimits === null || newLimits === null) return [];
+  return counterMinus(newLimits, oldLimits).map((key) => key.split("\u0000"));
+}
+
+// Port of attestory.core.formulas.replaced_references.
+function replacedReferences(oldFormula, newFormula) {
+  const oldTerms = formulaTerms(oldFormula);
+  const newTerms = formulaTerms(newFormula);
+  if (oldTerms === null || newTerms === null) return [[], []];
+  const dropped = counterMinus(oldTerms[0], newTerms[0]);
+  const added = counterMinus(newTerms[2], oldTerms[2]);
+  if (!dropped.length || !added.length) return [[], []];
+  return [dropped, added];
 }
 
 // ---------------------------------------------------------------- audit
+
+// Port of attestory.core.evaluate: recompute simple formulas from saved values.
+const MAX_RANGE_CELLS = 10000;
+const EVAL_FUNCTIONS = new Set(["SUM(", "MIN(", "MAX(", "AVERAGE("]);
+class Skip extends Error {}
+const closeEnough = (a, b) => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
+const isUncalculated = (cell) => cell.formula !== null && cell.formula !== undefined && cell.value_type === "empty";
+
+class Evaluator {
+  constructor(snapshot) {
+    this.cells = new Map();
+    for (const [location, cell] of Object.entries(snapshot.cells)) {
+      const at = location.lastIndexOf("!");
+      this.cells.set(`${location.slice(0, at).toUpperCase()}!${location.slice(at + 1)}`, cell);
+    }
+    this.names = new Map(Object.entries(snapshot.defined_names || {}).map(([k, v]) => [k.toUpperCase(), v]));
+    this.sheets = new Set(snapshot.sheets.map((name) => name.toUpperCase()));
+  }
+
+  run(sheet, ref, formula) {
+    let tokens;
+    try { tokens = tokenize(formula); } catch (error) {
+      if (error instanceof TokenizerError) throw new Skip();
+      throw error;
+    }
+    if (tokens.some((t) => t.type === T.WSPACE)) throw new Skip();
+    this.tokens = tokens;
+    this.index = 0;
+    this.own = `${sheet.toUpperCase()}!${ref}`;
+    this.ownSheet = sheet.toUpperCase();
+    const value = this.expression();
+    if (this.index !== tokens.length || !Number.isFinite(value)) throw new Skip();
+    return value;
+  }
+
+  peek() { return this.index < this.tokens.length ? this.tokens[this.index] : null; }
+  take() {
+    const t = this.peek();
+    if (t === null) throw new Skip();
+    this.index++;
+    return t;
+  }
+  at(type, value = null) {
+    const t = this.peek();
+    return t !== null && t.type === type && (value === null || t.value === value);
+  }
+
+  expression() {
+    let value = this.term();
+    while (this.at(T.OP_IN, "+") || this.at(T.OP_IN, "-")) {
+      const op = this.take().value;
+      const other = this.term();
+      value = op === "+" ? value + other : value - other;
+    }
+    return value;
+  }
+
+  term() {
+    let value = this.power();
+    while (this.at(T.OP_IN, "*") || this.at(T.OP_IN, "/")) {
+      const op = this.take().value;
+      const other = this.power();
+      if (op === "*") value *= other;
+      else if (other === 0) throw new Skip();
+      else value /= other;
+    }
+    return value;
+  }
+
+  power() {
+    let value = this.percent();
+    while (this.at(T.OP_IN, "^")) {
+      this.take();
+      const other = this.percent();
+      value = value ** other;
+      if (!Number.isFinite(value)) throw new Skip();
+    }
+    return value;
+  }
+
+  percent() {
+    let value = this.unary();
+    while (this.at(T.OP_POST, "%")) { this.take(); value /= 100; }
+    return value;
+  }
+
+  unary() {
+    if (this.at(T.OP_PRE)) {
+      const sign = this.take().value;
+      const value = this.unary();
+      return sign === "-" ? -value : value;
+    }
+    return this.operand();
+  }
+
+  operand() {
+    const t = this.take();
+    if (t.type === T.OPERAND && t.subtype === T.NUMBER) return Number(t.value);
+    if (t.type === T.OPERAND && t.subtype === T.RANGE) {
+      const locations = this.resolve(t.value);
+      if (locations.length !== 1) throw new Skip();
+      return this.number(locations[0]);
+    }
+    if (t.type === T.PAREN && t.subtype === T.OPEN) {
+      const value = this.expression();
+      if (!this.at(T.PAREN)) throw new Skip();
+      this.take();
+      return value;
+    }
+    if (t.type === T.FUNC && t.subtype === T.OPEN) return this.func(t.value.toUpperCase());
+    throw new Skip();
+  }
+
+  func(name) {
+    if (!EVAL_FUNCTIONS.has(name)) throw new Skip();
+    const numbers = [];
+    for (;;) {
+      const t = this.peek();
+      const following = this.index + 1 < this.tokens.length ? this.tokens[this.index + 1] : null;
+      if (t === null) throw new Skip();
+      if (t.type === T.OPERAND && t.subtype === T.RANGE && following !== null
+        && (following.type === T.SEP || following.type === T.FUNC)) {
+        this.take();
+        for (const location of this.resolve(t.value)) numbers.push(...this.rangeNumber(location));
+      } else {
+        numbers.push(this.expression());
+      }
+      if (this.at(T.SEP)) { this.take(); continue; }
+      if (this.at(T.FUNC)) { this.take(); break; }
+      throw new Skip();
+    }
+    if (name === "SUM(" || name === "AVERAGE(") {
+      if (name === "AVERAGE(" && !numbers.length) throw new Skip();
+      let total = 0;
+      for (const n of numbers) total += n;
+      return name === "SUM(" ? total : total / numbers.length;
+    }
+    if (!numbers.length) return 0;
+    return name === "MIN(" ? Math.min(...numbers) : Math.max(...numbers);
+  }
+
+  resolve(operand) {
+    const split = splitOperand(operand);
+    if (split === null) throw new Skip();
+    const sheet = split[0] || this.ownSheet;
+    if (!this.sheets.has(sheet)) throw new Skip();
+    const reference = split[1];
+    const parsed = parseReference(reference);
+    if (parsed === null) return this.name(sheet, reference, split[0] !== null);
+    if (parsed[0][0] !== "cell") throw new Skip();
+    const cols = parsed.map(([, m]) => columnIndex(m[2]));
+    const rows = parsed.map(([, m]) => Number(m[4]));
+    const [c0, c1, r0, r1] = [Math.min(...cols), Math.max(...cols), Math.min(...rows), Math.max(...rows)];
+    if ((c1 - c0 + 1) * (r1 - r0 + 1) > MAX_RANGE_CELLS) throw new Skip();
+    const locations = [];
+    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) locations.push(`${sheet}!${columnLetter(c)}${r}`);
+    if (locations.includes(this.own)) throw new Skip();
+    return locations;
+  }
+
+  name(sheet, name, explicit) {
+    let info = this.names.get(`${sheet}!${name}`.toUpperCase());
+    if (info === undefined && !explicit) info = this.names.get(name.toUpperCase());
+    if (info === undefined || !["single", "range"].includes(info.status)) throw new Skip();
+    const targets = info.status === "single" ? [info.location] : info.locations;
+    const locations = targets.map((target) => {
+      const at = target.lastIndexOf("!");
+      if (!this.sheets.has(target.slice(0, at).toUpperCase())) throw new Skip();
+      return `${target.slice(0, at).toUpperCase()}!${target.slice(at + 1)}`;
+    });
+    if (locations.includes(this.own)) throw new Skip();
+    return locations;
+  }
+
+  cell(location) {
+    const cell = this.cells.get(location);
+    if (cell !== undefined && (isUncalculated(cell) || cell.value_type === "error")) throw new Skip();
+    return cell;
+  }
+
+  number(location) {
+    const cell = this.cell(location);
+    if (cell === undefined || cell.value_type === "empty") return 0;
+    if (cell.value_type !== "number") throw new Skip();
+    return Number(cell.value);
+  }
+
+  rangeNumber(location) {
+    const cell = this.cell(location);
+    return cell !== undefined && cell.value_type === "number" ? [Number(cell.value)] : [];
+  }
+}
+
+function staleResults(snapshot) {
+  const evaluator = new Evaluator(snapshot);
+  const stale = [];
+  for (const [location, cell] of Object.entries(snapshot.cells)) {
+    if (cell.formula === null || cell.formula === undefined || cell.formula_kind !== "normal" || cell.value_type !== "number") continue;
+    const at = location.lastIndexOf("!");
+    let calculated;
+    try { calculated = evaluator.run(location.slice(0, at), location.slice(at + 1), cell.formula); } catch (error) {
+      if (error instanceof Skip) continue;
+      throw error;
+    }
+    if (!closeEnough(calculated, Number(cell.value))) {
+      stale.push({location, formula: cell.formula, saved: cell.value, calculated: Number(calculated.toPrecision(15))});
+    }
+  }
+  return stale;
+}
 
 const BLOCKING = "blocking";
 const REVIEW = "review";
@@ -1604,10 +1947,12 @@ function finding(kind, location, severity, data = {}) {
   if (data.locations) f.locations = data.locations;
   if (data.moved_from) f.moved_from = data.moved_from;
   if (data.constants) f.constants = data.constants;
+  if (data.references) f.references = data.references;
   if (data.range) f.range = data.range;
   if (data.inserted) f.inserted = data.inserted;
   if (data.narrowed_to) f.narrowed_to = data.narrowed_to;
   if (data.expected) f.expected = data.expected;
+  if (data.calculated !== undefined && data.calculated !== null) f.calculated = data.calculated;
   return f;
 }
 
@@ -1687,6 +2032,7 @@ function adjustedFormula(cell, sheet, renames, alignments) {
 
 function layoutOf(baseline, candidate) {
   const originals = Object.values(baseline.cells).map((cell) => cell.normalized_formula);
+  const names = {...(baseline.defined_names || {})};
   const renames = renamedSheets(baseline, candidate);
   const findings = [...renames].map(([old, now]) => finding("sheet_renamed", now, INFO, {moved_from: old}));
   if (renames.size) baseline = renameSnapshot(baseline, renames);
@@ -1703,7 +2049,7 @@ function layoutOf(baseline, candidate) {
         adjusted.set(location, adjustedFormula(cell, location.slice(0, location.lastIndexOf("!")), renames, alignments));
       }
     });
-    return {cells: {...baseline.cells}, moved: new Map(), findings, original, adjusted};
+    return {cells: {...baseline.cells}, moved: new Map(), findings, original, adjusted, names, renames, alignments};
   }
   const [remapped, moved] = remapOldRows(oldRows, alignments);
   const cells = {};
@@ -1731,10 +2077,111 @@ function layoutOf(baseline, candidate) {
     findings.push(finding("range_not_extended", item.location, REVIEW,
       {range: item.range, inserted: item.inserted, after: {formula: item.formula}}));
   }
-  return {cells, moved, findings, original, adjusted};
+  return {cells, moved, findings, original, adjusted, names, renames, alignments};
 }
 
-const FORMULA_INPUT_KINDS = new Set(["references_not_updated", "constant_added", "range_narrowed"]);
+function nameTarget(info) {
+  if (info.status === "single") return JSON.stringify(["cells", [info.location]]);
+  if (info.status === "range") return JSON.stringify(["cells", [...info.locations].sort(compareCodePoints)]);
+  return JSON.stringify([info.status ?? null, info.refers_to ?? null]);
+}
+
+function movedLocation(location, layout) {
+  const at = location.lastIndexOf("!");
+  let sheet = location.slice(0, at);
+  const ref = location.slice(at + 1);
+  sheet = layout.renames.get(sheet) ?? sheet;
+  const alignment = layout.alignments.get(sheet.toUpperCase());
+  const position = splitCellId(ref);
+  if (alignment === undefined || position === null) return `${sheet}!${ref}`;
+  const mapped = mapCell(alignment, ...position);
+  if (mapped === null) return null;
+  return `${sheet}!${columnLetter(mapped[0])}${mapped[1]}`;
+}
+
+function nameText(info) {
+  if (info.status === "single") return place(info.location);
+  if (info.status === "range") {
+    const positions = info.locations.map((location) => {
+      const at = location.lastIndexOf("!");
+      return [location.slice(0, at), splitCellId(location.slice(at + 1))];
+    });
+    const sheets = new Set(positions.map(([sheet]) => sheet));
+    if (sheets.size === 1 && positions.every(([, p]) => p)) {
+      const cols = positions.map(([, p]) => p[0]);
+      const rows = positions.map(([, p]) => p[1]);
+      const first = `${columnLetter(Math.min(...cols))}${Math.min(...rows)}`;
+      const last = `${columnLetter(Math.max(...cols))}${Math.max(...rows)}`;
+      return `cells ${first}:${last} on the ${[...sheets][0]} sheet`;
+    }
+    return [...info.locations].sort(compareCodePoints).join(", ");
+  }
+  return pyStr(info.refers_to ?? "");
+}
+
+function nameUses(name, candidate) {
+  const target = name.slice(name.lastIndexOf("!") + 1).toUpperCase();
+  let uses = 0;
+  for (const cell of Object.values(candidate.cells)) {
+    if (!cell.normalized_formula) continue;
+    const [tokens] = formulaTokens(cell.normalized_formula);
+    for (const t of tokens || []) {
+      if (t.type === T.OPERAND && t.subtype === T.RANGE) {
+        const split = splitOperand(t.value);
+        if (split !== null && split[1].toUpperCase() === target) { uses++; break; }
+      }
+    }
+  }
+  return uses;
+}
+
+function nameChanges(layout, candidate) {
+  const names = candidate.defined_names || {};
+  const current = new Map(Object.keys(names).map((key) => [key.toUpperCase(), key]));
+  const matched = new Set();
+  const findings = [];
+  for (const [key, old] of Object.entries(layout.names)) {
+    const at = key.lastIndexOf("!");
+    const renamed = at >= 0 ? `${layout.renames.get(key.slice(0, at)) ?? key.slice(0, at)}!${key.slice(at + 1)}` : key;
+    const newKey = current.get(renamed.toUpperCase());
+    if (newKey === undefined) {
+      const uses = nameUses(renamed, candidate);
+      findings.push(finding("name_removed", renamed, uses ? BLOCKING : INFO,
+        {before: {refers_to: nameText(old)}, count: uses}));
+      continue;
+    }
+    matched.add(newKey);
+    const now = names[newKey];
+    let expected = old;
+    if (old.status === "single" || old.status === "range") {
+      const targets = old.status === "range" ? old.locations : [old.location];
+      const moved = targets.map((target) => movedLocation(target, layout));
+      if (moved.includes(null)) continue;
+      expected = old.status === "single" ? {status: "single", location: moved[0]}
+        : {status: "range", locations: [...new Set(moved)].sort(compareCodePoints)};
+    }
+    if (nameTarget(expected) === nameTarget(now)) continue;
+    findings.push(finding("name_redirected", newKey, BLOCKING,
+      {before: {refers_to: nameText(expected)}, after: {refers_to: nameText(now)}, count: nameUses(newKey, candidate)}));
+  }
+  for (const [key, now] of Object.entries(names)) {
+    if (!matched.has(key)) findings.push(finding("name_added", key, INFO, {after: {refers_to: nameText(now)}}));
+  }
+  return findings;
+}
+
+const alters = (f) => FORMULA_INPUT_KINDS.has(f.kind)
+  || ((f.kind === "name_redirected" || f.kind === "name_removed") && f.severity === BLOCKING);
+
+const FORMULA_INPUT_KINDS = new Set(["references_not_updated", "constant_added", "limit_added", "reference_replaced", "range_narrowed"]);
+
+// Port of attestory.core.audit._as_written.
+function asWritten(references, formula) {
+  const [tokens] = formula ? formulaTokens(formula.startsWith("=") ? formula.slice(1) : formula) : [null];
+  const written = new Map();
+  for (const t of tokens || []) if (t.type === T.OPERAND && t.subtype === T.RANGE) written.set(t.value.toUpperCase(), t.value);
+  return references.map((reference) => written.get(reference) ?? reference);
+}
 
 function formulaChange(layout, location, expected, actual, where) {
   if (actual === layout.original.get(location)) {
@@ -1742,6 +2189,15 @@ function formulaChange(layout, location, expected, actual, where) {
   }
   const constants = addedConstants(expected, actual);
   if (constants.length) return finding("constant_added", location, BLOCKING, {...where, constants});
+  const limits = addedLimits(expected, actual);
+  if (limits.length) {
+    return finding("limit_added", location, BLOCKING, {...where, constants: limits.map(([, number]) => number), limits});
+  }
+  const [dropped, numbers] = replacedReferences(expected, actual);
+  if (dropped.length) {
+    return finding("reference_replaced", location, BLOCKING,
+      {...where, references: asWritten(dropped, where.before.formula), constants: numbers});
+  }
   const narrowed = narrowedRanges(expected, actual);
   if (narrowed.length) {
     return finding("range_narrowed", location, BLOCKING, {...where, range: narrowed[0][0], narrowed_to: narrowed[0][1]});
@@ -1779,6 +2235,7 @@ function compare(layout, candidate) {
       findings.push(finding("value_changed", location, INFO, where));
     }
   }
+  findings.push(...nameChanges(layout, candidate));
   return findings;
 }
 
@@ -1926,10 +2383,10 @@ export function audit(baseline, candidate, rules = null, {artifact = null} = {})
     const retyped = comparison.filter((f) => f.kind === "number_stored_as_text");
     checks.push({id: "numbers_kept", label: "No numbers turned into text", status: retyped.length ? "failed" : "passed",
       required: true, detail: retyped.length ? `${count(retyped.length, "number was", "numbers were")} replaced by text.` : ""});
-    const altered = comparison.filter((f) => FORMULA_INPUT_KINDS.has(f.kind));
+    const altered = comparison.filter(alters);
     checks.push({id: "formula_inputs_kept", label: "Formulas still use the cells they did", status: altered.length ? "failed" : "passed",
       required: true, detail: altered.length
-        ? `${count(altered.length, "formula now calculates", "formulas now calculate")} from different cells or a typed number.` : ""});
+        ? `${count(altered.length, "change makes", "changes make")} formulas calculate from different cells or a typed number.` : ""});
     findings.push(...comparison);
   }
   const errorFindings = errors(layout, candidate);
@@ -1941,6 +2398,13 @@ export function audit(baseline, candidate, rules = null, {artifact = null} = {})
   if (newErrors.length) { status = "failed"; detail = `${count(newErrors.length, "new error", "new errors")}.`; }
   else if (missing.length) { status = "incomplete"; detail = `${count(missing.length, "formula has", "formulas have")} no result.`; }
   checks.push({id: "no_new_errors", label: "No new Excel errors", status, required: true, detail});
+  const stale = staleResults(candidate);
+  checks.push({id: "results_current", label: "Saved results match their inputs", status: stale.length ? "failed" : "passed",
+    required: true, detail: stale.length ? `${count(stale.length, "formula has", "formulas have")} an out-of-date saved result.` : ""});
+  for (const item of stale) {
+    findings.push(finding("result_out_of_date", item.location, BLOCKING,
+      {after: {formula: item.formula, value: item.saved, value_type: "number"}, calculated: item.calculated}));
+  }
   if (missing.length) findings.push(finding("not_calculated", missing[0], BLOCKING, {count: missing.length, locations: missing}));
 
   const [ruleChecks, ruleFindings] = evaluateRules(rules || {}, candidate, artifact);

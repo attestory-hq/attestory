@@ -68,7 +68,8 @@ def _forecast(total: object = "=SUM(B2:B3)", *, cached: bool = True, b2=200000) 
     sheet["B4"] = total
     data = _save(book)
     if cached and isinstance(total, str) and total.startswith("="):
-        data = _cache(data, {"B4": 412000})
+        # SUM skips text, so a B2 retyped as text drops out of the total.
+        data = _cache(data, {"B4": (b2 if isinstance(b2, int | float) else 0) + 212000})
     return data
 
 

@@ -85,6 +85,74 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
             )
             next_step = "Check that the deleted cells held nothing still needed."
         return title, explanation, next_step
+    if kind == "name_redirected":
+        count = data.get("count", 0)
+        if count:
+            uses = (
+                f"{count} formula{'s use' if count != 1 else ' uses'} {location}, so "
+                f"{'they' if count != 1 else 'it'} now calculate{'' if count != 1 else 's'} "
+                f"from different cells without {'their' if count != 1 else 'its'} text "
+                "changing."
+            )
+        else:
+            uses = (
+                "No formula uses it, but other parts of the workbook, such as charts "
+                "or data validation, might."
+            )
+        return (
+            "Name points to different cells",
+            (
+                f"The name {location} referred to {before.get('refers_to')}. It now "
+                f"refers to {after.get('refers_to')}. {uses}"
+            ),
+            (
+                f"Point {location} back to {before.get('refers_to')}, or confirm the "
+                "change is intended."
+            ),
+        )
+    if kind == "name_removed":
+        count = data.get("count", 0)
+        if count:
+            return (
+                "Name deleted while formulas use it",
+                (
+                    f"The name {location} referred to {before.get('refers_to')}. It was "
+                    f"deleted, but {count} formula{'s still use' if count != 1 else ' still uses'} "
+                    f"it, so {'they show' if count != 1 else 'it shows'} #NAME? instead of "
+                    "a result once the workbook is recalculated."
+                ),
+                (
+                    f"Define {location} again, pointing at {before.get('refers_to')}, or "
+                    "change the formulas that use it."
+                ),
+            )
+        return (
+            "Name deleted",
+            (
+                f"The name {location} referred to {before.get('refers_to')}. It was "
+                "deleted. No formula uses it."
+            ),
+            "No action needed if the name isn't needed.",
+        )
+    if kind == "name_added":
+        return (
+            "Name added",
+            f"The name {location} was added. It refers to {after.get('refers_to')}.",
+            "Check the new name is intended.",
+        )
+    if kind == "result_out_of_date":
+        return (
+            "Saved result out of date",
+            (
+                f"{_upper_first(where)} has the formula {after.get('formula')}. "
+                "Calculated from the values saved in the file, it gives "
+                f"{show(data.get('calculated'))}, but the file's saved result is "
+                f"{show(after.get('value'), 'number')}. Its inputs were changed without "
+                "recalculating, so this result, and anything that uses it, is out of "
+                "date wherever the saved results are shown."
+            ),
+            "Open the workbook in Excel or LibreOffice, save it, and check again.",
+        )
     if kind == "sheet_renamed":
         return (
             "Sheet renamed",
@@ -154,6 +222,56 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
                 "fixed adjustment like this is a common way to force a result."
             ),
             "Remove the typed number, or confirm the adjustment is intended.",
+        )
+    if kind == "limit_added":
+        limits = data.get("limits") or []
+        clauses = " and ".join(
+            f"{function}(..., {number}) keeps it from going "
+            f"{'below' if function == 'MAX' else 'above'} {number}"
+            for function, number in limits
+        )
+        return (
+            "Limit added to a formula",
+            (
+                f"{_upper_first(where)} changed from {before.get('formula')} to "
+                f"{after.get('formula')}. It still uses the same cells, but now "
+                f"{clauses}, whatever its inputs are. A fixed floor or cap like this "
+                "is a common way to force a result."
+            ),
+            "Remove the limit, or confirm it is intended.",
+        )
+    if kind == "reference_replaced":
+        constants = data.get("constants") or []
+        references = data.get("references") or []
+        listed = ", ".join(str(value) for value in constants)
+        return (
+            "Cell reference replaced by a typed number",
+            (
+                f"{_upper_first(where)} changed from {before.get('formula')} to "
+                f"{after.get('formula')}. It no longer uses {', '.join(references)}, and "
+                f"now has the typed number{'s' if len(constants) != 1 else ''} {listed} "
+                "instead. A fixed number doesn't change when the input it replaced "
+                "does, a common way to force a result."
+            ),
+            "Put the reference back, or confirm the fixed number is intended.",
+        )
+    if (
+        kind == "formula_replaced"
+        and after.get("value_type") == "text"
+        and str(after.get("value")).startswith("=")
+    ):
+        return (
+            "Formula turned into text",
+            (
+                f"{_upper_first(where)} had the formula {before.get('formula')}. It now "
+                f"holds {show(after.get('value'), 'text')}, which reads like a formula "
+                "but is plain text: Excel shows it instead of calculating it, and "
+                "formulas that use this cell get text instead of a number."
+            ),
+            (
+                "Enter it again as a formula: set the cell's format to General, then "
+                "confirm the formula."
+            ),
         )
     if kind == "formula_replaced":
         return (

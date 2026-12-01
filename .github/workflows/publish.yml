@@ -8,8 +8,29 @@ permissions:
   contents: read
 
 jobs:
+  version-check:
+    # Never publish a release whose tag names a different version than the
+    # package: the files on PyPI would carry the package's version, not the tag's.
+    name: Check the tag matches attestory.__version__
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Compare the release tag with attestory.__version__
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version=$(PYTHONPATH=src python3 -c "import attestory; print(attestory.__version__)")
+          tag="${TAG#v}"
+          if [ "$tag" != "$version" ]; then
+            echo "::error::Release tag '$TAG' doesn't match attestory.__version__ '$version'."
+            exit 1
+          fi
+          echo "Release tag '$TAG' matches attestory.__version__ '$version'."
+
   tests:
     # Never publish a release whose code hasn't passed lint and tests.
+    needs: version-check
     uses: ./.github/workflows/ci.yml
 
   pypi-publish:
