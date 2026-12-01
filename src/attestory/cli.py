@@ -950,6 +950,10 @@ def diff(
             console.print(
                 f"  [red]REFERENCE REPLACED[/red] {item['location']}: {item['reason']}"
             )
+        for item in res.get("limits_added", []):
+            console.print(
+                f"  [red]LIMIT ADDED[/red] {item['location']}: {item['reason']}"
+            )
         for item in res.get("names_changed", []):
             colour = "red" if item.get("blocking") else "yellow"
             console.print(
@@ -1142,6 +1146,7 @@ def generate_report(
             ("Formula not updated after cells moved", diff.get("references_not_updated", [])),
             ("Range narrowed", diff.get("ranges_narrowed", [])),
             ("Cell reference replaced by a typed number", diff.get("references_replaced", [])),
+            ("Limit added to a formula", diff.get("limits_added", [])),
             ("Name redirected, deleted or added", diff.get("names_changed", [])),
             ("Value update", diff["value_changes"]),
             ("Layout change", diff.get("structural_changes", [])),

@@ -970,6 +970,13 @@ function describe(kind, location, data) {
         `${upperFirst(where)} changed from ${get(before, "formula")} to ${get(after, "formula")}. It still uses the same cells, but now also adds the typed number${constants.length !== 1 ? "s" : ""} ${constants.map(pyStr).join(", ")}. A fixed adjustment like this is a common way to force a result.`,
         "Remove the typed number, or confirm the adjustment is intended."];
     }
+    case "limit_added": {
+      const clauses = (data.limits || []).map(([fn, number]) =>
+        `${fn}(..., ${number}) keeps it from going ${fn === "MAX" ? "below" : "above"} ${number}`).join(" and ");
+      return ["Limit added to a formula",
+        `${upperFirst(where)} changed from ${get(before, "formula")} to ${get(after, "formula")}. It still uses the same cells, but now ${clauses}, whatever its inputs are. A fixed floor or cap like this is a common way to force a result.`,
+        "Remove the limit, or confirm it is intended."];
+    }
     case "reference_replaced": {
       const constants = data.constants || [];
       const references = data.references || [];
@@ -1631,6 +1638,70 @@ function addedConstants(oldFormula, newFormula) {
   return counterMinus(newConstants, oldConstants);
 }
 
+// Port of attestory.core.formulas._LIMIT_FUNCTIONS / _lone_number / _limits / added_limits.
+const LIMIT_FUNCTIONS = new Set(["MAX", "MIN"]);
+
+function loneNumber(tokens) {
+  let sign = "";
+  let suffix = "";
+  if (tokens.length && tokens[0].type === T.OP_PRE) {
+    sign = tokens[0].value === "-" ? "-" : "";
+    tokens = tokens.slice(1);
+  }
+  if (tokens.length === 2 && tokens[1].type === T.OP_POST) {
+    suffix = tokens[1].value;
+    tokens = tokens.slice(0, 1);
+  }
+  if (tokens.length === 1 && tokens[0].type === T.OPERAND && tokens[0].subtype === T.NUMBER) return `${sign}${tokens[0].value}${suffix}`;
+  return null;
+}
+
+// Keys are `${function}\u0000${number}`, in the order they're found.
+function limitsOf(formula) {
+  let body = formula.startsWith("=") ? formula.slice(1) : formula;
+  if (body.startsWith("{") && body.endsWith("}")) body = body.slice(1, -1);
+  let tokens;
+  try { tokens = tokenize(`=${body}`).filter((t) => t.type !== T.WSPACE); } catch (error) {
+    if (error instanceof TokenizerError) return null;
+    throw error;
+  }
+  const limits = new Map();
+  const stack = [];
+  for (const t of tokens) {
+    if (t.subtype === T.OPEN) {
+      if (stack.length) stack[stack.length - 1].args.at(-1).push(t);
+      stack.push({name: t.type === T.FUNC ? t.value.slice(0, -1).toUpperCase() : null, args: [[]]});
+    } else if (t.subtype === T.CLOSE && stack.length) {
+      const {name, args} = stack.pop();
+      if (LIMIT_FUNCTIONS.has(name)) {
+        for (const arg of args) {
+          const number = loneNumber(arg);
+          if (number !== null) {
+            const key = `${name}\u0000${number}`;
+            limits.set(key, (limits.get(key) || 0) + 1);
+          }
+        }
+      }
+    } else if (t.type === T.SEP && t.subtype === T.ARG && stack.length) {
+      stack[stack.length - 1].args.push([]);
+    } else if (stack.length) {
+      stack[stack.length - 1].args.at(-1).push(t);
+    }
+  }
+  return limits;
+}
+
+function addedLimits(oldFormula, newFormula) {
+  const oldTerms = formulaTerms(oldFormula);
+  const newTerms = formulaTerms(newFormula);
+  if (oldTerms === null || newTerms === null) return [];
+  if (!oldTerms[0].size || counterMinus(oldTerms[0], newTerms[0]).length) return [];
+  const oldLimits = limitsOf(oldFormula);
+  const newLimits = limitsOf(newFormula);
+  if (oldLimits === null || newLimits === null) return [];
+  return counterMinus(newLimits, oldLimits).map((key) => key.split("\u0000"));
+}
+
 // Port of attestory.core.formulas.replaced_references.
 function replacedReferences(oldFormula, newFormula) {
   const oldTerms = formulaTerms(oldFormula);
@@ -2102,7 +2173,7 @@ function nameChanges(layout, candidate) {
 const alters = (f) => FORMULA_INPUT_KINDS.has(f.kind)
   || ((f.kind === "name_redirected" || f.kind === "name_removed") && f.severity === BLOCKING);
 
-const FORMULA_INPUT_KINDS = new Set(["references_not_updated", "constant_added", "reference_replaced", "range_narrowed"]);
+const FORMULA_INPUT_KINDS = new Set(["references_not_updated", "constant_added", "limit_added", "reference_replaced", "range_narrowed"]);
 
 // Port of attestory.core.audit._as_written.
 function asWritten(references, formula) {
@@ -2118,6 +2189,10 @@ function formulaChange(layout, location, expected, actual, where) {
   }
   const constants = addedConstants(expected, actual);
   if (constants.length) return finding("constant_added", location, BLOCKING, {...where, constants});
+  const limits = addedLimits(expected, actual);
+  if (limits.length) {
+    return finding("limit_added", location, BLOCKING, {...where, constants: limits.map(([, number]) => number), limits});
+  }
   const [dropped, numbers] = replacedReferences(expected, actual);
   if (dropped.length) {
     return finding("reference_replaced", location, BLOCKING,

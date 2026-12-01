@@ -45,6 +45,7 @@ from attestory.core.align import (
 from attestory.core.evaluate import stale_results
 from attestory.core.formulas import (
     added_constants,
+    added_limits,
     normalize_formula,
     replaced_references,
 )
@@ -77,7 +78,8 @@ class Finding:
     # Where the cell was in the original, when inserted or deleted rows or
     # columns moved it.
     moved_from: str | None = None
-    # constant_added, reference_replaced: the typed numbers added to the formula.
+    # constant_added, limit_added, reference_replaced: the typed numbers added
+    # to the formula.
     constants: list[str] | None = None
     # reference_replaced: the references the formula no longer uses.
     references: list[str] | None = None
@@ -539,6 +541,16 @@ def _formula_change(
     constants = added_constants(expected, actual)
     if constants:
         return _finding("constant_added", location, BLOCKING, constants=constants, **where)
+    limits = added_limits(expected, actual)
+    if limits:
+        return _finding(
+            "limit_added",
+            location,
+            BLOCKING,
+            constants=[number for _, number in limits],
+            limits=limits,
+            **where,
+        )
     dropped, numbers = replaced_references(expected, actual)
     if dropped:
         return _finding(
@@ -566,6 +578,7 @@ def _formula_change(
 _FORMULA_INPUT_KINDS = {
     "references_not_updated",
     "constant_added",
+    "limit_added",
     "reference_replaced",
     "range_narrowed",
 }

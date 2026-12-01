@@ -15,6 +15,7 @@ formula errors against a saved baseline.
 | Formula not updated after cells moved | `FAIL` when a formula keeps its exact text although the rows, columns or sheet it refers to moved (for example after openpyxl's `insert_rows`, which doesn't adjust formulas) |
 | Range narrowed | `FAIL` when a formula's only change is a range that now covers fewer cells, such as `=SUM(B2:B13)` to `=SUM(B2:B12)` |
 | Typed number added to a formula | `FAIL` when a formula keeps its references but adds a constant, such as `=SUM(B2:B13)+5000` |
+| Limit added to a formula | `FAIL` when a formula keeps its references but is newly wrapped in `MAX` or `MIN` with a typed number, such as `=MAX(SUM(D2:D13),20000)`; the digits of `ROUND`, `ROUNDUP` and `ROUNDDOWN` don't count |
 | Cell reference replaced by a typed number | `FAIL` when a changed formula drops a reference and gains a number, whether calculated with, compared with or passed to a function: `=D3*(1+Inputs!$B$3)` to `=D3*(1+0.15)`, `>Params!$B$3` to `>1000`, `=B5*C5` to `=1140` |
 | Number replaced by text | `FAIL` when a typed number becomes text that looks like a number |
 | Inserted or deleted rows and columns | Cells are compared with where they moved; a range that stops next to inserted cells is a review finding |

@@ -178,6 +178,78 @@ def added_constants(old_formula: str | None, new_formula: str | None) -> list[st
     return list((new_constants - old_constants).elements())
 
 
+_LIMIT_FUNCTIONS = {"MAX", "MIN"}
+
+
+def _lone_number(tokens: list) -> str | None:
+    """A function argument that is only a number, as ``-20000`` or ``5%``."""
+    sign = suffix = ""
+    if tokens and tokens[0].type == "OPERATOR-PREFIX":
+        sign = "-" if tokens[0].value == "-" else ""
+        tokens = tokens[1:]
+    if len(tokens) == 2 and tokens[1].type == "OPERATOR-POSTFIX":
+        suffix = tokens[1].value
+        tokens = tokens[:1]
+    if len(tokens) == 1 and tokens[0].type == "OPERAND" and tokens[0].subtype == "NUMBER":
+        return f"{sign}{tokens[0].value}{suffix}"
+    return None
+
+
+def _limits(formula: str) -> Counter | None:
+    """(MAX or MIN, number) for each number passed directly to MAX or MIN."""
+    body = formula.removeprefix("=")
+    if body.startswith("{") and body.endswith("}"):
+        body = body[1:-1]
+    try:
+        tokens = [t for t in Tokenizer("=" + body).items if t.type != "WHITE-SPACE"]
+    except TokenizerError:
+        return None
+    limits: Counter = Counter()
+    # One frame per open function or parenthesis: its name (None unless a
+    # function) and its arguments' tokens at that depth.
+    stack: list[tuple[str | None, list[list]]] = []
+    for token in tokens:
+        if token.subtype == "OPEN":
+            if stack:
+                stack[-1][1][-1].append(token)
+            name = token.value[:-1].upper() if token.type == "FUNC" else None
+            stack.append((name, [[]]))
+        elif token.subtype == "CLOSE" and stack:
+            name, arguments = stack.pop()
+            if name in _LIMIT_FUNCTIONS:
+                for argument in arguments:
+                    number = _lone_number(argument)
+                    if number is not None:
+                        limits[(name, number)] += 1
+        elif token.type == "SEP" and token.subtype == "ARG" and stack:
+            stack[-1][1].append([])
+        elif stack:
+            stack[-1][1][-1].append(token)
+    return limits
+
+
+def added_limits(old_formula: str | None, new_formula: str | None) -> list[tuple[str, str]]:
+    """Typed limits a formula gained through MAX or MIN, keeping its references.
+
+    ``=SUM(D2:D13)`` -> ``=MAX(SUM(D2:D13),20000)`` returns
+    ``[("MAX", "20000")]``: the total can no longer fall below 20000, however
+    its inputs change. Only numbers passed directly to MAX or MIN count, so
+    ``ROUND(x,2)`` and ``ROUNDUP``/``ROUNDDOWN`` digits never do. A rewrite
+    that drops a reference returns nothing.
+    """
+    old_terms = _formula_terms(old_formula)
+    new_terms = _formula_terms(new_formula)
+    if old_terms is None or new_terms is None:
+        return []
+    old_references, new_references = old_terms[0], new_terms[0]
+    if not old_references or old_references - new_references:
+        return []
+    old_limits, new_limits = _limits(old_formula), _limits(new_formula)
+    if old_limits is None or new_limits is None:
+        return []
+    return list((new_limits - old_limits).elements())
+
+
 def replaced_references(
     old_formula: str | None, new_formula: str | None
 ) -> tuple[list[str], list[str]]:

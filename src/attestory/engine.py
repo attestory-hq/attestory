@@ -343,6 +343,7 @@ def _diff_with_core(baseline, candidate, stored_cells: set[str]) -> dict:
         "references_not_updated": [],
         "ranges_narrowed": [],
         "references_replaced": [],
+        "limits_added": [],
         "names_changed": [],
         "structural_changes": [],
         "ranges_not_extended": [],
@@ -422,6 +423,7 @@ def _diff_with_core(baseline, candidate, stored_cells: set[str]) -> dict:
             "references_not_updated",
             "range_narrowed",
             "reference_replaced",
+            "limit_added",
         }:
             change = {
                 "location": location,
@@ -470,6 +472,19 @@ def _diff_with_core(baseline, candidate, stored_cells: set[str]) -> dict:
                         "new_formula": change["new_formula"],
                         "range": finding.range,
                         "narrowed_to": finding.narrowed_to,
+                        "old_val": change["old_formula"],
+                        "new_val": change["new_formula"],
+                        "reason": finding.explanation,
+                        **moved,
+                    }
+                )
+            elif kind == "limit_added":
+                report["limits_added"].append(
+                    {
+                        "location": location,
+                        "old_formula": change["old_formula"],
+                        "new_formula": change["new_formula"],
+                        "constants": list(finding.constants or []),
                         "old_val": change["old_formula"],
                         "new_val": change["new_formula"],
                         "reason": finding.explanation,
@@ -944,6 +959,12 @@ def _commit_file_locked(
             "A formula's cell reference was replaced by a typed number.",
         ),
         (
+            "limit_added",
+            "limits_added",
+            "new_formula",
+            "A formula was given a typed floor or cap with MAX or MIN.",
+        ),
+        (
             "formula_constant_added",
             "formula_constants_added",
             "new_formula",
@@ -1202,6 +1223,7 @@ def _commit_file_locked(
             ("references_not_updated", diff_report.get("references_not_updated", [])),
             ("range_narrowed", diff_report.get("ranges_narrowed", [])),
             ("reference_replaced", diff_report.get("references_replaced", [])),
+            ("limit_added", diff_report.get("limits_added", [])),
             ("name_changed", diff_report.get("names_changed", [])),
         ):
             for finding in entries:

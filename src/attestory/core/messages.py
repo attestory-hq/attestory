@@ -223,6 +223,23 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
             ),
             "Remove the typed number, or confirm the adjustment is intended.",
         )
+    if kind == "limit_added":
+        limits = data.get("limits") or []
+        clauses = " and ".join(
+            f"{function}(..., {number}) keeps it from going "
+            f"{'below' if function == 'MAX' else 'above'} {number}"
+            for function, number in limits
+        )
+        return (
+            "Limit added to a formula",
+            (
+                f"{_upper_first(where)} changed from {before.get('formula')} to "
+                f"{after.get('formula')}. It still uses the same cells, but now "
+                f"{clauses}, whatever its inputs are. A fixed floor or cap like this "
+                "is a common way to force a result."
+            ),
+            "Remove the limit, or confirm it is intended.",
+        )
     if kind == "reference_replaced":
         constants = data.get("constants") or []
         references = data.get("references") or []
