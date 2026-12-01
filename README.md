@@ -1,10 +1,10 @@
-![Attestory banner with a tilted red-orange spreadsheet cell on a citron background](docs/assets/attestory-banner.jpg)
+![Attestory banner with a tilted red-orange spreadsheet cell on a citron background](https://github.com/attestory-hq/attestory/raw/main/docs/assets/attestory-banner.jpg)
 
 # Attestory
 
 [![CI](https://github.com/attestory-hq/attestory/actions/workflows/ci.yml/badge.svg)](https://github.com/attestory-hq/attestory/actions/workflows/ci.yml)
 [![PyPI version](https://img.shields.io/pypi/v/attestory.svg)](https://pypi.org/project/attestory/)
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](https://github.com/attestory-hq/attestory/blob/main/LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
 
 **Catch broken Excel formulas after an AI edit.** A forecast can still show
@@ -17,7 +17,7 @@ in a local audit receipt.
 > `=SUM(B2:B3)` was replaced with hardcoded `412000`; the required formula
 > check failed.
 
-[View a sample receipt](docs/examples/sample_receipt.md) ·
+[View a sample receipt](https://github.com/attestory-hq/attestory/blob/main/docs/examples/sample_receipt.md) ·
 [Try the Excel audit](#try-the-excel-audit)
 
 The CLI, Python API and Cowork plugin run locally. Attestory catches formula
@@ -64,8 +64,18 @@ Excel errors) and lists what it didn't check.
 
 Python 3.11 or newer:
 
+> **Install 0.3.2 or install from GitHub.** Version 0.4.0 on PyPI was not
+> published through Trusted Publishing, so it has no provenance attestation
+> linking it to this repository's release workflow. Until a later release is
+> published that way, install 0.3.2 or the current source from GitHub:
+>
+> ```sh
+> python -m pip install "attestory==0.3.2"
+> python -m pip install "git+https://github.com/attestory-hq/attestory.git"
+> ```
+
 ```sh
-python -m pip install attestory
+python -m pip install "attestory==0.3.2"
 attestory demo --dir ./attestory-demo
 ```
 
@@ -158,7 +168,7 @@ flowchart LR
 - Versioned, signed manifests and offline verification
 
 For coverage boundaries and rule semantics, see
-[Excel verification coverage](docs/EXCEL_AUDIT.md).
+[Excel verification coverage](https://github.com/attestory-hq/attestory/blob/main/docs/EXCEL_AUDIT.md).
 
 ## Support and limitations
 
@@ -173,17 +183,18 @@ For coverage boundaries and rule semantics, see
 
 ## Learn more
 
-- [Excel verification coverage](docs/EXCEL_AUDIT.md)
-- [Local storage details](docs/INTEGRATIONS.md#local-storage)
-- [Python API, hooks, server, and integrations](docs/INTEGRATIONS.md)
-- [ChatGPT Excel edit-and-verify prototype](docs/CHATGPT_ACTION.md)
-- [Cowork and ChatGPT parity validation](docs/INTEGRATION_PARITY.md)
-- [Claude Cowork plugin](docs/COWORK_PLUGIN.md)
-- [Rule configuration](docs/INTEGRATIONS.md#rules)
-- [Rules example](examples/rules.yaml)
-- [Labeled regression corpus](tests/fixtures/excel_verification/cases.yaml)
-- [Contributing](CONTRIBUTING.md)
-- [Apache-2.0 license](LICENSE)
+- [Excel verification coverage](https://github.com/attestory-hq/attestory/blob/main/docs/EXCEL_AUDIT.md)
+- [Local storage details](https://github.com/attestory-hq/attestory/blob/main/docs/INTEGRATIONS.md#local-storage)
+- [Python API, hooks, server, and integrations](https://github.com/attestory-hq/attestory/blob/main/docs/INTEGRATIONS.md)
+- [ChatGPT Excel edit-and-verify prototype](https://github.com/attestory-hq/attestory/blob/main/docs/CHATGPT_ACTION.md)
+- [Cowork and ChatGPT parity validation](https://github.com/attestory-hq/attestory/blob/main/docs/INTEGRATION_PARITY.md)
+- [Claude Cowork plugin](https://github.com/attestory-hq/attestory/blob/main/docs/COWORK_PLUGIN.md)
+- [Rule configuration](https://github.com/attestory-hq/attestory/blob/main/docs/INTEGRATIONS.md#rules)
+- [Rules example](https://github.com/attestory-hq/attestory/blob/main/examples/rules.yaml)
+- [Labeled regression corpus](https://github.com/attestory-hq/attestory/blob/main/tests/fixtures/excel_verification/cases.yaml)
+- [Contributing](https://github.com/attestory-hq/attestory/blob/main/CONTRIBUTING.md)
+- [Security policy](https://github.com/attestory-hq/attestory/blob/main/SECURITY.md)
+- [Apache-2.0 license](https://github.com/attestory-hq/attestory/blob/main/LICENSE)
 
 ## Repository
 
