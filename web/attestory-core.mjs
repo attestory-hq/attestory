@@ -957,6 +957,13 @@ function describe(kind, location, data) {
         `${upperFirst(where)} changed from ${get(before, "formula")} to ${get(after, "formula")}. It still uses the same cells, but now also adds the typed number${constants.length !== 1 ? "s" : ""} ${constants.map(pyStr).join(", ")}. A fixed adjustment like this is a common way to force a result.`,
         "Remove the typed number, or confirm the adjustment is intended."];
     }
+    case "reference_replaced": {
+      const constants = data.constants || [];
+      const references = data.references || [];
+      return ["Cell reference replaced by a typed number",
+        `${upperFirst(where)} changed from ${get(before, "formula")} to ${get(after, "formula")}. It no longer uses ${references.map(pyStr).join(", ")}, and now has the typed number${constants.length !== 1 ? "s" : ""} ${constants.map(pyStr).join(", ")} instead. A fixed number doesn't change when the input it replaced does, a common way to force a result.`,
+        "Put the reference back, or confirm the fixed number is intended."];
+    }
     case "formula_replaced":
       if (after.value_type === "text" && pyStr(after.value).startsWith("=")) {
         return ["Formula turned into text",
@@ -1559,6 +1566,7 @@ function formulaTerms(formula) {
   const isArithmetic = (t) => t !== undefined && t.type === T.OP_IN && ARITHMETIC.has(t.value);
   const references = new Map();
   const constants = new Map();
+  const numbers = new Map();
   tokens.forEach((t, index) => {
     if (t.type !== T.OPERAND) return;
     if (t.subtype === T.RANGE) { add(references, t.value.toUpperCase()); return; }
@@ -1573,9 +1581,18 @@ function formulaTerms(formula) {
     if (index + 1 < tokens.length && tokens[index + 1].type === T.OP_POST) end = index + 1;
     const before = start ? tokens[start - 1] : undefined;
     const after = end + 1 < tokens.length ? tokens[end + 1] : undefined;
-    if (isArithmetic(before) || isArithmetic(after)) add(constants, `${sign}${t.value}${end !== index ? tokens[end].value : ""}`);
+    const number = `${sign}${t.value}${end !== index ? tokens[end].value : ""}`;
+    add(numbers, number);
+    if (isArithmetic(before) || isArithmetic(after)) add(constants, number);
   });
-  return [references, constants];
+  return [references, constants, numbers];
+}
+
+// Port of collections.Counter subtraction: (a - b).elements(), in a's order.
+function counterMinus(a, b) {
+  const out = [];
+  for (const [key, n] of a) for (let k = 0; k < n - (b.get(key) || 0); k++) out.push(key);
+  return out;
 }
 
 function addedConstants(oldFormula, newFormula) {
@@ -1586,11 +1603,18 @@ function addedConstants(oldFormula, newFormula) {
   const [newReferences, newConstants] = newTerms;
   if (!oldReferences.size) return [];
   for (const [key, n] of oldReferences) if ((newReferences.get(key) || 0) < n) return [];
-  const added = [];
-  for (const [key, n] of newConstants) {
-    for (let k = 0; k < n - (oldConstants.get(key) || 0); k++) added.push(key);
-  }
-  return added;
+  return counterMinus(newConstants, oldConstants);
+}
+
+// Port of attestory.core.formulas.replaced_references.
+function replacedReferences(oldFormula, newFormula) {
+  const oldTerms = formulaTerms(oldFormula);
+  const newTerms = formulaTerms(newFormula);
+  if (oldTerms === null || newTerms === null) return [[], []];
+  const dropped = counterMinus(oldTerms[0], newTerms[0]);
+  const added = counterMinus(newTerms[2], oldTerms[2]);
+  if (!dropped.length || !added.length) return [[], []];
+  return [dropped, added];
 }
 
 // ---------------------------------------------------------------- audit
@@ -1827,6 +1851,7 @@ function finding(kind, location, severity, data = {}) {
   if (data.locations) f.locations = data.locations;
   if (data.moved_from) f.moved_from = data.moved_from;
   if (data.constants) f.constants = data.constants;
+  if (data.references) f.references = data.references;
   if (data.range) f.range = data.range;
   if (data.inserted) f.inserted = data.inserted;
   if (data.narrowed_to) f.narrowed_to = data.narrowed_to;
@@ -2041,7 +2066,15 @@ function nameChanges(layout, candidate) {
 
 const alters = (f) => FORMULA_INPUT_KINDS.has(f.kind) || (f.kind === "name_changed" && f.severity === BLOCKING);
 
-const FORMULA_INPUT_KINDS = new Set(["references_not_updated", "constant_added", "range_narrowed"]);
+const FORMULA_INPUT_KINDS = new Set(["references_not_updated", "constant_added", "reference_replaced", "range_narrowed"]);
+
+// Port of attestory.core.audit._as_written.
+function asWritten(references, formula) {
+  const [tokens] = formula ? formulaTokens(formula.startsWith("=") ? formula.slice(1) : formula) : [null];
+  const written = new Map();
+  for (const t of tokens || []) if (t.type === T.OPERAND && t.subtype === T.RANGE) written.set(t.value.toUpperCase(), t.value);
+  return references.map((reference) => written.get(reference) ?? reference);
+}
 
 function formulaChange(layout, location, expected, actual, where) {
   if (actual === layout.original.get(location)) {
@@ -2049,6 +2082,11 @@ function formulaChange(layout, location, expected, actual, where) {
   }
   const constants = addedConstants(expected, actual);
   if (constants.length) return finding("constant_added", location, BLOCKING, {...where, constants});
+  const [dropped, numbers] = replacedReferences(expected, actual);
+  if (dropped.length) {
+    return finding("reference_replaced", location, BLOCKING,
+      {...where, references: asWritten(dropped, where.before.formula), constants: numbers});
+  }
   const narrowed = narrowedRanges(expected, actual);
   if (narrowed.length) {
     return finding("range_narrowed", location, BLOCKING, {...where, range: narrowed[0][0], narrowed_to: narrowed[0][1]});

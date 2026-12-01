@@ -105,12 +105,13 @@ def has_external_reference(formula: str) -> bool:
 _ARITHMETIC_OPERATORS = {"+", "-", "*", "/"}
 
 
-def _formula_terms(formula: str | None) -> tuple[Counter, Counter] | None:
-    """References and arithmetic constants of a formula, as multisets.
+def _formula_terms(formula: str | None) -> tuple[Counter, Counter, Counter] | None:
+    """References, arithmetic constants and all numbers of a formula, as multisets.
 
     A constant is a number that is a direct operand of + - * / (with its sign),
     as in ``SUM(B2:B10)+5000`` or ``B4*1.1``. Numbers that are function
-    arguments or comparisons, as in ``ROUND(B4,2)`` or ``IF(A1>5,...)``, are not.
+    arguments or comparisons, as in ``ROUND(B4,2)`` or ``IF(A1>5,...)``, are not
+    constants, but they are among the numbers.
     """
     if not formula:
         return None
@@ -131,6 +132,7 @@ def _formula_terms(formula: str | None) -> tuple[Counter, Counter] | None:
 
     references: Counter = Counter()
     constants: Counter = Counter()
+    numbers: Counter = Counter()
     for index, token in enumerate(tokens):
         if token.type != "OPERAND":
             continue
@@ -149,10 +151,12 @@ def _formula_terms(formula: str | None) -> tuple[Counter, Counter] | None:
             end = index + 1
         before = tokens[start - 1] if start else None
         after = tokens[end + 1] if end + 1 < len(tokens) else None
+        suffix = tokens[end].value if end != index else ""
+        number = f"{sign}{token.value}{suffix}"
+        numbers[number] += 1
         if is_arithmetic(before) or is_arithmetic(after):
-            suffix = tokens[end].value if end != index else ""
-            constants[f"{sign}{token.value}{suffix}"] += 1
-    return references, constants
+            constants[number] += 1
+    return references, constants, numbers
 
 
 def added_constants(old_formula: str | None, new_formula: str | None) -> list[str]:
@@ -166,8 +170,33 @@ def added_constants(old_formula: str | None, new_formula: str | None) -> list[st
     new_terms = _formula_terms(new_formula)
     if old_terms is None or new_terms is None:
         return []
-    old_references, old_constants = old_terms
-    new_references, new_constants = new_terms
+    old_references, old_constants, _ = old_terms
+    new_references, new_constants, _ = new_terms
     if not old_references or old_references - new_references:
         return []
     return list((new_constants - old_constants).elements())
+
+
+def replaced_references(
+    old_formula: str | None, new_formula: str | None
+) -> tuple[list[str], list[str]]:
+    """References a formula dropped and the typed numbers it gained instead.
+
+    ``=D3*(1+Inputs!$B$3)`` -> ``=D3*(1+0.15)`` returns
+    ``(["INPUTS!$B$3"], ["0.15"])``: the formula no longer follows its input.
+    Any new number counts, whether it is calculated with, compared with
+    (``IF(F2>1000,...)``) or passed to a function. Returns two empty lists
+    unless the formula both dropped a reference and gained a number, so a
+    rewritten or narrowed range on its own is not reported here.
+    """
+    old_terms = _formula_terms(old_formula)
+    new_terms = _formula_terms(new_formula)
+    if old_terms is None or new_terms is None:
+        return [], []
+    old_references, _, old_numbers = old_terms
+    new_references, _, new_numbers = new_terms
+    dropped = list((old_references - new_references).elements())
+    added = list((new_numbers - old_numbers).elements())
+    if not dropped or not added:
+        return [], []
+    return dropped, added

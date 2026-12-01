@@ -946,6 +946,10 @@ def diff(
             console.print(
                 f"  [red]RANGE NARROWED[/red] {item['location']}: {item['reason']}"
             )
+        for item in res.get("references_replaced", []):
+            console.print(
+                f"  [red]REFERENCE REPLACED[/red] {item['location']}: {item['reason']}"
+            )
         for item in res.get("names_changed", []):
             colour = "red" if item.get("used_by_formulas") else "yellow"
             console.print(
@@ -1137,6 +1141,7 @@ def generate_report(
             ("Constant added to formula", diff.get("formula_constants_added", [])),
             ("Formula not updated after cells moved", diff.get("references_not_updated", [])),
             ("Range narrowed", diff.get("ranges_narrowed", [])),
+            ("Cell reference replaced by a typed number", diff.get("references_replaced", [])),
             ("Name points to different cells", diff.get("names_changed", [])),
             ("Value update", diff["value_changes"]),
             ("Layout change", diff.get("structural_changes", [])),
