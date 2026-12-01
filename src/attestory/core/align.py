@@ -224,9 +224,22 @@ def rename_sheets(norm_formula: str, renames: dict[str, str], *, upper: bool = T
     return f"{{{rebuilt}}}" if wrapped else rebuilt
 
 
+# The last column and row of a worksheet: C:C is C1:C1048576, 2:2 is A2:XFD2.
+MAX_COLUMN = 16_384
+MAX_ROW = 1_048_576
+
+
 def _box(parsed) -> tuple[int, int, int, int] | None:
-    if parsed is None or len(parsed) != 2 or parsed[0][0] != "cell":
+    """(first column, first row, last column, last row) of a parsed range."""
+    if parsed is None or len(parsed) != 2:
         return None
+    kind = parsed[0][0]
+    if kind == "col":
+        cols = [column_index_from_string(match.group(2)) for _, match in parsed]
+        return min(cols), 1, max(cols), MAX_ROW
+    if kind == "row":
+        rows = [int(match.group(2)) for _, match in parsed]
+        return 1, min(rows), MAX_COLUMN, max(rows)
     cols = [column_index_from_string(match.group(2)) for _, match in parsed]
     rows = [int(match.group(4)) for _, match in parsed]
     return min(cols), min(rows), max(cols), max(rows)
@@ -236,8 +249,11 @@ def narrowed_ranges(old_formula: str | None, new_formula: str | None) -> list[tu
     """Ranges a formula now covers less of, when nothing else about it changed.
 
     ``=SUM(B2:B13)`` -> ``=SUM(B2:B12)`` returns ``[("B2:B13", "B2:B12")]``:
-    the total quietly drops a row. Any other change to the formula returns
-    nothing, so ordinary rewrites stay ordinary formula changes.
+    the total quietly drops a row. Whole columns and rows count as the full
+    sheet height or width, so ``GL!C:C`` -> ``GL!C2:C50`` is narrowed too. A
+    range written differently but covering the same cells (``B2:B3`` ->
+    ``$B$2:$B$3``) is not. Any other change to the formula returns nothing,
+    so ordinary rewrites stay ordinary formula changes.
     """
     if not old_formula or not new_formula:
         return []
@@ -270,7 +286,8 @@ def narrowed_ranges(old_formula: str | None, new_formula: str | None) -> list[tu
             and inner[3] <= outer[3]
         ):
             return []
-        narrowed.append((old.value, new.value))
+        if inner != outer:
+            narrowed.append((old.value, new.value))
     return narrowed
 
 

@@ -1267,8 +1267,20 @@ function renameSheets(normFormula, renames, upper = true) {
   return wrapped ? `{${rebuilt}}` : rebuilt;
 }
 
+// Port of attestory.core.align.MAX_COLUMN / MAX_ROW / _box.
+const MAX_COLUMN = 16384;
+const MAX_ROW = 1048576;
+
 function box(parsed) {
-  if (parsed === null || parsed.length !== 2 || parsed[0][0] !== "cell") return null;
+  if (parsed === null || parsed.length !== 2) return null;
+  if (parsed[0][0] === "col") {
+    const cols = parsed.map(([, m]) => columnIndex(m[2]));
+    return [Math.min(...cols), 1, Math.max(...cols), MAX_ROW];
+  }
+  if (parsed[0][0] === "row") {
+    const rows = parsed.map(([, m]) => Number(m[2]));
+    return [1, Math.min(...rows), MAX_COLUMN, Math.max(...rows)];
+  }
   const cols = parsed.map(([, m]) => columnIndex(m[2]));
   const rows = parsed.map(([, m]) => Number(m[4]));
   return [Math.min(...cols), Math.min(...rows), Math.max(...cols), Math.max(...rows)];
@@ -1294,7 +1306,7 @@ function narrowedRanges(oldFormula, newFormula) {
     inner = box(inner);
     if (outer === null || inner === null) return [];
     if (!(outer[0] <= inner[0] && outer[1] <= inner[1] && inner[2] <= outer[2] && inner[3] <= outer[3])) return [];
-    narrowed.push([a.value, b.value]);
+    if (inner.some((value, k) => value !== outer[k])) narrowed.push([a.value, b.value]);
   }
   return narrowed;
 }
