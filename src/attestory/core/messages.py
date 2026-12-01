@@ -193,6 +193,21 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
             ),
             "Remove the typed number, or confirm the adjustment is intended.",
         )
+    if kind == "reference_replaced":
+        constants = data.get("constants") or []
+        references = data.get("references") or []
+        listed = ", ".join(str(value) for value in constants)
+        return (
+            "Cell reference replaced by a typed number",
+            (
+                f"{_upper_first(where)} changed from {before.get('formula')} to "
+                f"{after.get('formula')}. It no longer uses {', '.join(references)}, and "
+                f"now has the typed number{'s' if len(constants) != 1 else ''} {listed} "
+                "instead. A fixed number doesn't change when the input it replaced "
+                "does, a common way to force a result."
+            ),
+            "Put the reference back, or confirm the fixed number is intended.",
+        )
     if (
         kind == "formula_replaced"
         and after.get("value_type") == "text"

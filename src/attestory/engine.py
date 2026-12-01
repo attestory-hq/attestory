@@ -342,6 +342,7 @@ def _diff_with_core(baseline, candidate, stored_cells: set[str]) -> dict:
         "formula_constants_added": [],
         "references_not_updated": [],
         "ranges_narrowed": [],
+        "references_replaced": [],
         "names_changed": [],
         "structural_changes": [],
         "ranges_not_extended": [],
@@ -419,6 +420,7 @@ def _diff_with_core(baseline, candidate, stored_cells: set[str]) -> dict:
             "constant_added",
             "references_not_updated",
             "range_narrowed",
+            "reference_replaced",
         }:
             change = {
                 "location": location,
@@ -467,6 +469,20 @@ def _diff_with_core(baseline, candidate, stored_cells: set[str]) -> dict:
                         "new_formula": change["new_formula"],
                         "range": finding.range,
                         "narrowed_to": finding.narrowed_to,
+                        "old_val": change["old_formula"],
+                        "new_val": change["new_formula"],
+                        "reason": finding.explanation,
+                        **moved,
+                    }
+                )
+            elif kind == "reference_replaced":
+                report["references_replaced"].append(
+                    {
+                        "location": location,
+                        "old_formula": change["old_formula"],
+                        "new_formula": change["new_formula"],
+                        "references": list(finding.references or []),
+                        "constants": list(finding.constants or []),
                         "old_val": change["old_formula"],
                         "new_val": change["new_formula"],
                         "reason": finding.explanation,
@@ -917,6 +933,12 @@ def _commit_file_locked(
         ),
         ("range_narrowed", "ranges_narrowed", "new_formula", "A formula's range lost cells."),
         (
+            "reference_replaced",
+            "references_replaced",
+            "new_formula",
+            "A formula's cell reference was replaced by a typed number.",
+        ),
+        (
             "formula_constant_added",
             "formula_constants_added",
             "new_formula",
@@ -1174,6 +1196,7 @@ def _commit_file_locked(
             ("formula_constant_added", diff_report.get("formula_constants_added", [])),
             ("references_not_updated", diff_report.get("references_not_updated", [])),
             ("range_narrowed", diff_report.get("ranges_narrowed", [])),
+            ("reference_replaced", diff_report.get("references_replaced", [])),
             ("name_changed", diff_report.get("names_changed", [])),
         ):
             for finding in entries:

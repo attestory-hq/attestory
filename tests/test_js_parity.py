@@ -303,6 +303,36 @@ def _input_cases() -> list[tuple]:
     ]
 
 
+def _replacement_cases() -> list[tuple]:
+    """A cell reference replaced by a typed number, and edits that aren't."""
+    inputs = {"A1": "Inputs", "A2": "Tax", "B2": 0.3, "A3": "Growth", "B3": 0.15}
+    shifted = {"A1": "Inputs", "A2": "Note", "A3": "Tax", "B3": 0.3, "A4": "Growth", "B4": 0.15}
+
+    def model(formula, sheet=inputs):
+        return _sheets({"Inputs": sheet, "Model": {"D3": 100, "E3": formula}},
+                       {"Model": {"E3": 115}})
+
+    def limit(test):
+        return _sheets({"Params": {"A1": "Params", "B3": 1000},
+                        "Model": {"F2": -1500, "G2": f'=IF(ABS(F2)>{test},"Check","OK")'}})
+
+    def product(formula):
+        return _sheets({"Model": {"B5": 10, "C5": 114, "D5": formula}}, {"Model": {"D5": 1140}})
+
+    def row13(formula, value):
+        return _sheets({"S": {"C13": 1, "G13": 5, "H13": 6, "I13": formula}}, {"S": {"I13": value}})
+
+    base = model("=D3*(1+Inputs!$B$3)")
+    return [
+        ("reference_replaced_arithmetic", base, model("=D3*(1+0.15)"), None),
+        ("reference_replaced_comparison", limit("Params!$B$3"), limit("1000"), None),
+        ("reference_replaced_by_result", product("=B5*C5"), product("=1140"), None),
+        ("reference_range_extended", row13("=SUM(C13:G13)", 6), row13("=SUM(C13:H13)", 12), None),
+        ("reference_shifted_by_insert", base, model("=D3*(1+Inputs!$B$4)", shifted), None),
+        ("reference_wrapped_in_round", base, model("=ROUND(D3*(1+Inputs!$B$3),2)"), None),
+    ]
+
+
 def _layout_cases() -> list[tuple]:
     """Moved rows and columns, constants and numbers retyped as text (#104)."""
     revenue = {
@@ -493,6 +523,7 @@ def _cases(tmp_path: Path) -> list[dict]:
     ]
     cases.extend(_layout_cases())
     cases.extend(_input_cases())
+    cases.extend(_replacement_cases())
     saved = _libreoffice_saved(tmp_path)
     if saved is not None:
         book = openpyxl.load_workbook(io.BytesIO(saved))
@@ -587,7 +618,7 @@ def test_corpus_covers_the_interesting_outcomes(results):
         "rows_inserted", "rows_deleted", "columns_inserted", "range_not_extended",
         "constant_added", "number_stored_as_text", "existing_error",
         "references_not_updated", "range_narrowed", "sheet_renamed",
-        "name_changed", "result_out_of_date",
+        "name_changed", "result_out_of_date", "reference_replaced",
     } <= kinds
     assert any("moved_from" in f for _, p, _ in results for f in p["report"]["findings"])
 

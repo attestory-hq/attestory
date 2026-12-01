@@ -43,7 +43,11 @@ from attestory.core.align import (
     translate_formula,
 )
 from attestory.core.evaluate import stale_results
-from attestory.core.formulas import added_constants, normalize_formula
+from attestory.core.formulas import (
+    added_constants,
+    normalize_formula,
+    replaced_references,
+)
 from attestory.core.locations import resolve
 from attestory.core.messages import describe, place
 from attestory.core.values import looks_numeric
@@ -73,8 +77,10 @@ class Finding:
     # Where the cell was in the original, when inserted or deleted rows or
     # columns moved it.
     moved_from: str | None = None
-    # constant_added: the typed numbers added to the formula.
+    # constant_added, reference_replaced: the typed numbers added to the formula.
     constants: list[str] | None = None
+    # reference_replaced: the references the formula no longer uses.
+    references: list[str] | None = None
     # range_not_extended: the range, and the inserted rows or columns it skips.
     # range_narrowed: the range the formula used, and what it uses now.
     range: str | None = None
@@ -146,6 +152,7 @@ def _finding(kind: str, location: str, severity: str, **data) -> Finding:
         locations=data.get("locations"),
         moved_from=data.get("moved_from"),
         constants=data.get("constants"),
+        references=data.get("references"),
         range=data.get("range"),
         inserted=data.get("inserted"),
         narrowed_to=data.get("narrowed_to"),
@@ -489,6 +496,17 @@ def _name_changes(layout: _Layout, candidate: WorkbookSnapshot) -> list[Finding]
     return findings
 
 
+def _as_written(references: list[str], formula: str | None) -> list[str]:
+    """Upper-case references as the original formula writes them, where it does."""
+    tokens, _ = _tokens(formula.removeprefix("=")) if formula else (None, False)
+    written = {
+        token.value.upper(): token.value
+        for token in tokens or []
+        if token.type == "OPERAND" and token.subtype == "RANGE"
+    }
+    return [written.get(reference, reference) for reference in references]
+
+
 def _formula_change(
     layout: _Layout, location: str, expected: str, actual: str, where: dict
 ) -> Finding:
@@ -506,6 +524,16 @@ def _formula_change(
     constants = added_constants(expected, actual)
     if constants:
         return _finding("constant_added", location, BLOCKING, constants=constants, **where)
+    dropped, numbers = replaced_references(expected, actual)
+    if dropped:
+        return _finding(
+            "reference_replaced",
+            location,
+            BLOCKING,
+            references=_as_written(dropped, where["before"].get("formula")),
+            constants=numbers,
+            **where,
+        )
     narrowed = narrowed_ranges(expected, actual)
     if narrowed:
         (old_range, new_range), *_ = narrowed
@@ -520,7 +548,12 @@ def _formula_change(
     return _finding("formula_changed", location, REVIEW, **where)
 
 
-_FORMULA_INPUT_KINDS = {"references_not_updated", "constant_added", "range_narrowed"}
+_FORMULA_INPUT_KINDS = {
+    "references_not_updated",
+    "constant_added",
+    "reference_replaced",
+    "range_narrowed",
+}
 
 
 def _alters_inputs(finding: Finding) -> bool:
