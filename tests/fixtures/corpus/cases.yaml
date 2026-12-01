@@ -171,6 +171,38 @@ workbooks:
     cache:
       T: {D2: 10, D3: 9, D4: 12, D5: 8}
 
+  dcf:
+    sheets:
+      Inputs:
+        A2: Base revenue
+        B2: 1000
+        A3: Growth
+        B3: 0.08
+        C3: 0.08
+        A4: Cost ratio
+        B4: 0.6
+      Model:
+        A2: Year
+        A3: Revenue
+        A4: Costs
+        C2: 2026
+        C3: "=Inputs!$B$2*(1+Inputs!$B$3)"
+        C4: =C3*Inputs!$B$4
+        D2: 2027
+        D3: "=C3*(1+Inputs!$B$3)"
+        D4: =D3*Inputs!$B$4
+        E2: 2028
+        E3: "=D3*(1+Inputs!$B$3)"
+        E4: =E3*Inputs!$B$4
+        F2: 2029
+        F3: "=E3*(1+Inputs!$B$3)"
+        F4: =F3*Inputs!$B$4
+        G2: 2030
+        G3: "=F3*(1+Inputs!$B$3)"
+        G4: =G3*Inputs!$B$4
+    cache:
+      Model: {C3: 1080.0, C4: 648.0, D3: 1166.4, D4: 699.84, E3: 1259.7120000000002, E4: 755.8272000000001, F3: 1360.4889600000004, F4: 816.2933760000002, G3: 1469.3280768000004, G4: 881.5968460800002}
+
 cases:
   # ---------------------------------------------------------------- must fail
 
@@ -372,7 +404,61 @@ cases:
         Inputs: null
     expected_outcome: FAIL
 
+  - id: new_column_typed_growth
+    label: must-fail
+    description: >-
+      A DCF gets a new 2031 column. Every revenue cell to its left grows by
+      Inputs!$B$3; the new one grows by a typed 0.08.
+    baseline: dcf
+    candidate:
+      from: dcf
+      sheets:
+        Model: {H2: 2031, H3: "=G3*(1+0.08)", H4: "=H3*Inputs!$B$4"}
+      cache:
+        Model: {H3: 1586.8743229440006, H4: 952.1245937664003}
+    expected_outcome: FAIL
+    expected_blocking: [inconsistent_with_neighbours]
+
   # ---------------------------------------------------------------- must pass
+
+  - id: new_column_consistent
+    label: must-pass
+    description: A DCF gets a new 2031 column built like the columns to its left.
+    baseline: dcf
+    candidate:
+      from: dcf
+      sheets:
+        Model: {H2: 2031, H3: "=G3*(1+Inputs!$B$3)", H4: "=H3*Inputs!$B$4"}
+      cache:
+        Model: {H3: 1586.8743229440006, H4: 952.1245937664003}
+    expected_outcome: PASS
+
+  - id: new_column_other_input
+    label: must-pass
+    description: >-
+      The new 2031 column reads its growth from another input cell. It's
+      listed for a look, but it is still a cell reference, not a typed number.
+    baseline: dcf
+    candidate:
+      from: dcf
+      sheets:
+        Model: {H2: 2031, H3: "=G3*(1+Inputs!$C$3)", H4: "=H3*Inputs!$B$4"}
+      cache:
+        Model: {H3: 1586.8743229440006, H4: 952.1245937664003}
+    expected_outcome: PASS
+
+  - id: new_total_row
+    label: must-pass
+    description: A total row is added under revenue and costs; it differs from the rows above it, as a total should.
+    baseline: dcf
+    candidate:
+      from: dcf
+      sheets:
+        Model: {A5: Total, C5: "=SUM(C3:C4)", D5: "=SUM(D3:D4)", E5: "=SUM(E3:E4)", F5: "=SUM(F3:F4)", G5: "=SUM(G3:G4)"}
+      cache:
+        Model: {C5: 1728.0, D5: 1866.2400000000002, E5: 2015.5392000000004, F5: 2176.7823360000007, G5: 2350.924922880001}
+    expected_outcome: PASS
+
 
   - id: input_change
     label: must-pass

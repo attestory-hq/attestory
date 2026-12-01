@@ -28,14 +28,18 @@ from __future__ import annotations
 import math
 from dataclasses import asdict, dataclass, field, replace
 
+from openpyxl.formula.translate import Translator, TranslatorError
 from openpyxl.utils import get_column_letter
 
 from attestory.core.align import (
+    _box,
+    _parse_reference,
     _split_operand,
     _tokens,
     align_snapshots,
     narrowed_ranges,
     ranges_not_extended,
+    relative_form,
     remap_old_rows,
     rename_sheets,
     split_cell_id,
@@ -84,11 +88,13 @@ class Finding:
     # reference_replaced: the references the formula no longer uses.
     references: list[str] | None = None
     # range_not_extended: the range, and the inserted rows or columns it skips.
+    # inconsistent_with_neighbours: the neighbours whose pattern it breaks.
     # range_narrowed: the range the formula used, and what it uses now.
     range: str | None = None
     inserted: str | None = None
     narrowed_to: str | None = None
     # references_not_updated: the formula as Excel would have adjusted it.
+    # inconsistent_with_neighbours: the neighbours' formula as it would read here.
     expected: str | None = None
     # result_out_of_date: the result recomputed from the saved values.
     calculated: float | None = None
@@ -390,8 +396,160 @@ def _compare(layout: _Layout, candidate: WorkbookSnapshot) -> list[Finding]:
             continue
         if not _same_value(old, new) and not new.uncalculated:
             findings.append(_finding("value_changed", location, INFO, **where))
+    findings.extend(_neighbour_findings(layout, candidate, findings))
     findings.extend(_name_changes(layout, candidate))
     return findings
+
+
+# Each axis is (step back, step ahead) as (column, row) offsets: along the
+# row (left, right), then along the column (up, down).
+_AXES = (((-1, 0), (1, 0)), ((0, -1), (0, 1)))
+
+
+def _formula_grid(cells: dict[str, Cell]) -> dict[str, dict[tuple[int, int], Cell]]:
+    """Formula cells by sheet and (column, row)."""
+    grid: dict[str, dict[tuple[int, int], Cell]] = {}
+    for location, cell in cells.items():
+        sheet, _, ref = location.rpartition("!")
+        position = split_cell_id(ref)
+        if cell.normalized_formula and position:
+            grid.setdefault(sheet, {})[position] = cell
+    return grid
+
+
+def _covers(formula: str, sheet: str, position: tuple[int, int]) -> bool:
+    """Whether a range in the formula includes the cell at ``position``."""
+    tokens, _ = _tokens(formula)
+    for token in tokens or []:
+        if token.type != "OPERAND" or token.subtype != "RANGE":
+            continue
+        split = _split_operand(token.value)
+        if split is None or split[0] not in (None, sheet.upper()):
+            continue
+        box = _box(_parse_reference(split[1]))
+        if box and box[0] <= position[0] <= box[2] and box[1] <= position[1] <= box[3]:
+            return True
+    return False
+
+
+def _neighbour_patterns(grid, sheet: str, position: tuple[int, int], formula: str) -> list:
+    """(pattern, neighbour positions) for each axis whose neighbours agree.
+
+    Along each axis the neighbours are up to two formula cells on each side,
+    stopping at the first cell that isn't a formula, so separate blocks
+    aren't compared. They agree when the two before, the two after, or the
+    nearest before and after share a position-independent form, and no other
+    pairing gives a different one. An axis is skipped where the cell starts
+    the block (the first cell of a series uses the base input, not the cell
+    before it) or where its own range includes the cell before it (a total
+    or subtotal).
+    """
+    col, row = position
+    found = []
+    for back, ahead in _AXES:
+        def line(step):
+            cells = []
+            for distance in (1, 2):
+                at = (col + step[0] * distance, row + step[1] * distance)
+                if at not in grid:
+                    break
+                cells.append((at, relative_form(grid[at].normalized_formula, *at, absolute=True)))
+            return cells
+
+        before, after = line(back), line(ahead)
+        if not before or _covers(formula, sheet, before[0][0]):
+            continue
+        patterns: dict[str, list] = {}
+        for pair in (before[:2], after[:2], before[:1] + after[:1]):
+            if len(pair) == 2 and pair[0][1] == pair[1][1]:
+                patterns.setdefault(pair[0][1], []).extend(at for at, _ in pair)
+        if len(patterns) == 1:
+            ((pattern, positions),) = patterns.items()
+            found.append((pattern, sorted(set(positions), key=lambda at: (at[1], at[0]))))
+    return found
+
+
+def _inconsistency(grid, sheet: str, position: tuple[int, int], cell: Cell):
+    """The first axis pattern the cell doesn't follow, if it follows none."""
+    found = _neighbour_patterns(grid, sheet, position, cell.normalized_formula)
+    own = relative_form(cell.normalized_formula, *position, absolute=True)
+    if not found or any(pattern == own for pattern, _ in found):
+        return None
+    return found[0]
+
+
+def _cells_text(positions: list[tuple[int, int]]) -> str:
+    """'F3:G3' for a contiguous line of cells, else 'G3, I3'."""
+    ids = [f"{get_column_letter(col)}{row}" for col, row in positions]
+    cols = {col for col, _ in positions}
+    rows = {row for _, row in positions}
+    if len(positions) > 1 and (
+        (len(rows) == 1 and max(cols) - min(cols) == len(positions) - 1)
+        or (len(cols) == 1 and max(rows) - min(rows) == len(positions) - 1)
+    ):
+        return f"{ids[0]}:{ids[-1]}"
+    return ", ".join(ids)
+
+
+def _neighbour_findings(
+    layout: _Layout, candidate: WorkbookSnapshot, findings: list[Finding]
+) -> list[Finding]:
+    """New and changed formulas that break the pattern of their neighbours.
+
+    A DCF given a new column whose revenue cell reads =G3*(1+0.08) where
+    every cell to its left reads =F3*(1+Inputs!$B$3) passes every other
+    check: the cell is new. Only formulas added or changed by the edit are
+    checked, and a cell that already broke its neighbours' pattern in the
+    original isn't reported again.
+    """
+    grid = _formula_grid(candidate.cells)
+    original = _formula_grid(layout.cells)
+    added = []
+    for finding in findings:
+        if finding.kind not in {"formula_added", "formula_changed"}:
+            continue
+        sheet, _, ref = finding.location.rpartition("!")
+        position = split_cell_id(ref)
+        cell = candidate.cells[finding.location]
+        if position is None or not cell.normalized_formula:
+            continue
+        mismatch = _inconsistency(grid.get(sheet, {}), sheet, position, cell)
+        if mismatch is None:
+            continue
+        old = layout.cells.get(finding.location)
+        if old is not None and old.normalized_formula and _inconsistency(
+            original.get(sheet, {}), sheet, position, old
+        ):
+            continue  # Already out of line in the original.
+        _, neighbours = mismatch
+        nearest = min(
+            neighbours, key=lambda at: abs(at[0] - position[0]) + abs(at[1] - position[1])
+        )
+        source = candidate.cells[f"{sheet}!{get_column_letter(nearest[0])}{nearest[1]}"]
+        try:
+            expected = Translator(
+                source.formula, origin=f"{get_column_letter(nearest[0])}{nearest[1]}"
+            ).translate_formula(ref)
+        except (TranslatorError, ValueError):
+            continue
+        dropped, numbers = replaced_references(
+            normalize_formula(expected), cell.normalized_formula
+        )
+        added.append(
+            _finding(
+                "inconsistent_with_neighbours",
+                finding.location,
+                BLOCKING if dropped else REVIEW,
+                before=finding.before,
+                after=finding.after,
+                moved_from=finding.moved_from,
+                expected=expected,
+                range=_cells_text(neighbours),
+                references=_as_written(dropped, expected) if dropped else None,
+                constants=numbers or None,
+            )
+        )
+    return added
 
 
 def _name_target(info: dict) -> tuple:
@@ -586,7 +744,8 @@ _FORMULA_INPUT_KINDS = {
 
 def _alters_inputs(finding: Finding) -> bool:
     return finding.kind in _FORMULA_INPUT_KINDS or (
-        finding.kind in {"name_redirected", "name_removed"} and finding.severity == BLOCKING
+        finding.kind in {"name_redirected", "name_removed", "inconsistent_with_neighbours"}
+        and finding.severity == BLOCKING
     )
 
 
