@@ -100,7 +100,7 @@ def test_name_pointed_at_another_cell_fails():
     )
 
     assert report.outcome == "FAIL"
-    [finding] = [f for f in report.findings if f.kind == "name_changed"]
+    [finding] = [f for f in report.findings if f.kind == "name_redirected"]
     assert (finding.location, finding.severity) == ("TaxRate", "blocking")
     assert finding.before == {"refers_to": "cell B1 on the S sheet"}
     assert finding.after == {"refers_to": "cell B2 on the S sheet"}
@@ -109,15 +109,17 @@ def test_name_pointed_at_another_cell_fails():
     assert check.status == "failed"
 
 
-def test_unused_name_pointed_elsewhere_is_a_review():
+def test_unused_name_pointed_elsewhere_fails():
+    # Charts, data validation and rules can use a name without any formula.
     report = audit_files(
         _book({"B1": 1, "B2": 2}, names={"Spare": "S!$B$1"}),
         _book({"B1": 1, "B2": 2}, names={"Spare": "S!$B$2"}),
     )
 
-    assert report.outcome == "PASS"
+    assert report.outcome == "FAIL"
     [finding] = report.findings
-    assert (finding.kind, finding.severity) == ("name_changed", "review")
+    assert (finding.kind, finding.severity) == ("name_redirected", "blocking")
+    assert "No formula uses it" in finding.explanation
 
 
 def test_name_moved_by_an_inserted_row_passes():
@@ -129,7 +131,7 @@ def test_name_moved_by_an_inserted_row_passes():
     )
 
     assert report.outcome == "PASS"
-    assert "name_changed" not in {kind for kind, _ in _kinds(report)}
+    assert "name_redirected" not in {kind for kind, _ in _kinds(report)}
 
 
 def test_engine_fails_a_name_pointed_elsewhere(tmp_path: Path):
@@ -142,7 +144,7 @@ def test_engine_fails_a_name_pointed_elsewhere(tmp_path: Path):
     record = commit_file(tmp_path, workbook)["record"]
 
     assert record["audit_status"] == "FAIL"
-    assert ("name_changed", "TaxRate") in {
+    assert ("name_redirected", "TaxRate") in {
         (v["rule"], v["location"]) for v in record["rule_violations"]
     }
 

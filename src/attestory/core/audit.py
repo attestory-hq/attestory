@@ -452,22 +452,33 @@ def _name_uses(name: str, candidate: WorkbookSnapshot) -> int:
 
 
 def _name_changes(layout: _Layout, candidate: WorkbookSnapshot) -> list[Finding]:
-    """Defined names that now refer to different cells.
+    """Defined names pointed at different cells, deleted or added.
 
     Formulas that use a name keep their text when the name is pointed
-    elsewhere, so nothing else in the comparison shows the change. Names
-    are compared after accounting for moved cells and renamed sheets, as
-    Excel adjusts them.
+    elsewhere or deleted, so nothing else in the comparison shows the change.
+    Names are compared after accounting for moved cells and renamed sheets,
+    as Excel adjusts them: a name that follows its cells there is unchanged.
     """
     current = {key.upper(): key for key in candidate.defined_names}
+    matched: set[str] = set()
     findings = []
     for key, old in layout.names.items():
         sheet, bang, name = key.rpartition("!")
-        new_key = current.get(
-            (f"{layout.renames.get(sheet, sheet)}!{name}" if bang else key).upper()
-        )
+        renamed = f"{layout.renames.get(sheet, sheet)}!{name}" if bang else key
+        new_key = current.get(renamed.upper())
         if new_key is None:
+            uses = _name_uses(renamed, candidate)
+            findings.append(
+                _finding(
+                    "name_removed",
+                    renamed,
+                    BLOCKING if uses else INFO,
+                    before={"refers_to": _name_text(old)},
+                    count=uses,
+                )
+            )
             continue
+        matched.add(new_key)
         new = candidate.defined_names[new_key]
         expected = old
         if old.get("status") in {"single", "range"}:
@@ -482,17 +493,21 @@ def _name_changes(layout: _Layout, candidate: WorkbookSnapshot) -> list[Finding]
             )
         if _name_target(expected) == _name_target(new):
             continue
-        uses = _name_uses(new_key, candidate)
         findings.append(
             _finding(
-                "name_changed",
+                "name_redirected",
                 new_key,
-                BLOCKING if uses else REVIEW,
+                BLOCKING,
                 before={"refers_to": _name_text(expected)},
                 after={"refers_to": _name_text(new)},
-                count=uses,
+                count=_name_uses(new_key, candidate),
             )
         )
+    for key, new in candidate.defined_names.items():
+        if key not in matched:
+            findings.append(
+                _finding("name_added", key, INFO, after={"refers_to": _name_text(new)})
+            )
     return findings
 
 
@@ -558,7 +573,7 @@ _FORMULA_INPUT_KINDS = {
 
 def _alters_inputs(finding: Finding) -> bool:
     return finding.kind in _FORMULA_INPUT_KINDS or (
-        finding.kind == "name_changed" and finding.severity == BLOCKING
+        finding.kind in {"name_redirected", "name_removed"} and finding.severity == BLOCKING
     )
 
 

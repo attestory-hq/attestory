@@ -295,6 +295,14 @@ def _input_cases() -> list[tuple]:
          book(inputs, {**consistent, "B11": 50}, {**data_names, "Data": "S!$B$2:$B$2"}), None),
         ("name_follows_inserted_row", book(tax, {"B5": 700}, {"TaxRate": "S!$B$1"}),
          book(inserted_tax, {"B6": 700}, {"TaxRate": "S!$B$2"}), None),
+        ("name_follows_deleted_row", book(inserted_tax, {"B6": 700}, {"TaxRate": "S!$B$2"}),
+         book(tax, {"B5": 700}, {"TaxRate": "S!$B$1"}), None),
+        ("name_follows_renamed_sheet", book(tax, {"B5": 700}, {"TaxRate": "S!$B$1"}),
+         book(tax, {"B5": 700}, {"TaxRate": "Tax!$B$1"}, title="Tax"), None),
+        ("name_removed_in_use", book(tax, {"B5": 700}, {"TaxRate": "S!$B$1"}),
+         book(tax, {"B5": 700}, {"Spare": "S!$B$2"}), None),
+        ("name_removed_unused", book({"B1": 1, "B2": 2}, None, {"Spare": "S!$B$1"}),
+         book({"B1": 1, "B2": 2}), None),
         ("results_consistent", book(inputs, consistent, data_names),
          book(inputs, consistent, data_names), None),
         ("results_stale", book(inputs, consistent, data_names),
@@ -618,7 +626,8 @@ def test_corpus_covers_the_interesting_outcomes(results):
         "rows_inserted", "rows_deleted", "columns_inserted", "range_not_extended",
         "constant_added", "number_stored_as_text", "existing_error",
         "references_not_updated", "range_narrowed", "sheet_renamed",
-        "name_changed", "result_out_of_date", "reference_replaced",
+        "name_redirected", "name_removed", "name_added", "result_out_of_date",
+        "reference_replaced",
     } <= kinds
     assert any("moved_from" in f for _, p, _ in results for f in p["report"]["findings"])
 

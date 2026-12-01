@@ -85,7 +85,7 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
             )
             next_step = "Check that the deleted cells held nothing still needed."
         return title, explanation, next_step
-    if kind == "name_changed":
+    if kind == "name_redirected":
         count = data.get("count", 0)
         if count:
             uses = (
@@ -109,6 +109,36 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
                 f"Point {location} back to {before.get('refers_to')}, or confirm the "
                 "change is intended."
             ),
+        )
+    if kind == "name_removed":
+        count = data.get("count", 0)
+        if count:
+            return (
+                "Name deleted while formulas use it",
+                (
+                    f"The name {location} referred to {before.get('refers_to')}. It was "
+                    f"deleted, but {count} formula{'s still use' if count != 1 else ' still uses'} "
+                    f"it, so {'they show' if count != 1 else 'it shows'} #NAME? instead of "
+                    "a result once the workbook is recalculated."
+                ),
+                (
+                    f"Define {location} again, pointing at {before.get('refers_to')}, or "
+                    "change the formulas that use it."
+                ),
+            )
+        return (
+            "Name deleted",
+            (
+                f"The name {location} referred to {before.get('refers_to')}. It was "
+                "deleted. No formula uses it."
+            ),
+            "No action needed if the name isn't needed.",
+        )
+    if kind == "name_added":
+        return (
+            "Name added",
+            f"The name {location} was added. It refers to {after.get('refers_to')}.",
+            "Check the new name is intended.",
         )
     if kind == "result_out_of_date":
         return (

@@ -918,7 +918,7 @@ function describe(kind, location, data) {
       return [title, `${upperFirst(lines)} ${verb} deleted from the ${pyStr(sheet)} sheet. The cells after ${them} moved, and each was compared with where it moved to. Values and formulas that were on the deleted cells are listed separately.`,
         "Check that the deleted cells held nothing still needed."];
     }
-    case "name_changed": {
+    case "name_redirected": {
       const n = data.count || 0;
       const uses = n
         ? `${n} formula${n !== 1 ? "s use" : " uses"} ${location}, so ${n !== 1 ? "they" : "it"} now calculate${n !== 1 ? "" : "s"} from different cells without ${n !== 1 ? "their" : "its"} text changing.`
@@ -927,6 +927,19 @@ function describe(kind, location, data) {
         `The name ${location} referred to ${get(before, "refers_to")}. It now refers to ${get(after, "refers_to")}. ${uses}`,
         `Point ${location} back to ${get(before, "refers_to")}, or confirm the change is intended.`];
     }
+    case "name_removed": {
+      const n = data.count || 0;
+      if (n) {
+        return ["Name deleted while formulas use it",
+          `The name ${location} referred to ${get(before, "refers_to")}. It was deleted, but ${n} formula${n !== 1 ? "s still use" : " still uses"} it, so ${n !== 1 ? "they show" : "it shows"} #NAME? instead of a result once the workbook is recalculated.`,
+          `Define ${location} again, pointing at ${get(before, "refers_to")}, or change the formulas that use it.`];
+      }
+      return ["Name deleted", `The name ${location} referred to ${get(before, "refers_to")}. It was deleted. No formula uses it.`,
+        "No action needed if the name isn't needed."];
+    }
+    case "name_added":
+      return ["Name added", `The name ${location} was added. It refers to ${get(after, "refers_to")}.`,
+        "Check the new name is intended."];
     case "result_out_of_date":
       return ["Saved result out of date",
         `${upperFirst(where)} has the formula ${get(after, "formula")}. Calculated from the values saved in the file, it gives ${show(data.calculated)}, but the file's saved result is ${show(after.value, "number")}. Its inputs were changed without recalculating, so this result, and anything that uses it, is out of date wherever the saved results are shown.`,
@@ -2040,14 +2053,22 @@ function nameUses(name, candidate) {
 }
 
 function nameChanges(layout, candidate) {
-  const current = new Map(Object.keys(candidate.defined_names || {}).map((key) => [key.toUpperCase(), key]));
+  const names = candidate.defined_names || {};
+  const current = new Map(Object.keys(names).map((key) => [key.toUpperCase(), key]));
+  const matched = new Set();
   const findings = [];
   for (const [key, old] of Object.entries(layout.names)) {
     const at = key.lastIndexOf("!");
-    const lookup = at >= 0 ? `${layout.renames.get(key.slice(0, at)) ?? key.slice(0, at)}!${key.slice(at + 1)}` : key;
-    const newKey = current.get(lookup.toUpperCase());
-    if (newKey === undefined) continue;
-    const now = candidate.defined_names[newKey];
+    const renamed = at >= 0 ? `${layout.renames.get(key.slice(0, at)) ?? key.slice(0, at)}!${key.slice(at + 1)}` : key;
+    const newKey = current.get(renamed.toUpperCase());
+    if (newKey === undefined) {
+      const uses = nameUses(renamed, candidate);
+      findings.push(finding("name_removed", renamed, uses ? BLOCKING : INFO,
+        {before: {refers_to: nameText(old)}, count: uses}));
+      continue;
+    }
+    matched.add(newKey);
+    const now = names[newKey];
     let expected = old;
     if (old.status === "single" || old.status === "range") {
       const targets = old.status === "range" ? old.locations : [old.location];
@@ -2057,14 +2078,17 @@ function nameChanges(layout, candidate) {
         : {status: "range", locations: [...new Set(moved)].sort(compareCodePoints)};
     }
     if (nameTarget(expected) === nameTarget(now)) continue;
-    const uses = nameUses(newKey, candidate);
-    findings.push(finding("name_changed", newKey, uses ? BLOCKING : REVIEW,
-      {before: {refers_to: nameText(expected)}, after: {refers_to: nameText(now)}, count: uses}));
+    findings.push(finding("name_redirected", newKey, BLOCKING,
+      {before: {refers_to: nameText(expected)}, after: {refers_to: nameText(now)}, count: nameUses(newKey, candidate)}));
+  }
+  for (const [key, now] of Object.entries(names)) {
+    if (!matched.has(key)) findings.push(finding("name_added", key, INFO, {after: {refers_to: nameText(now)}}));
   }
   return findings;
 }
 
-const alters = (f) => FORMULA_INPUT_KINDS.has(f.kind) || (f.kind === "name_changed" && f.severity === BLOCKING);
+const alters = (f) => FORMULA_INPUT_KINDS.has(f.kind)
+  || ((f.kind === "name_redirected" || f.kind === "name_removed") && f.severity === BLOCKING);
 
 const FORMULA_INPUT_KINDS = new Set(["references_not_updated", "constant_added", "reference_replaced", "range_narrowed"]);
 
