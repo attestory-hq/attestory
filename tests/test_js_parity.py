@@ -330,8 +330,17 @@ def _replacement_cases() -> list[tuple]:
     def row13(formula, value):
         return _sheets({"S": {"C13": 1, "G13": 5, "H13": 6, "I13": formula}}, {"S": {"I13": value}})
 
+    def ledger(total, value):
+        cells = {"C1": "Amount", **{f"C{row}": 1 for row in range(2, 61)}, "A2": 5, "F2": 7}
+        return _sheets({"GL": cells, "Summary": {"B1": total}}, {"Summary": {"B1": value}})
+
     base = model("=D3*(1+Inputs!$B$3)")
     return [
+        ("whole_column_narrowed", ledger("=SUM(GL!C:C)", 59), ledger("=SUM(GL!C2:C50)", 49), None),
+        ("whole_row_narrowed", ledger("=SUM(GL!2:2)", 13), ledger("=SUM(GL!A2:C2)", 6), None),
+        ("whole_column_respelled", ledger("=SUM(GL!C:C)", 59),
+         ledger("=SUM(GL!C1:C1048576)", 59), None),
+        ("range_made_absolute", ledger("=SUM(GL!C2:C60)", 59), ledger("=SUM(GL!$C$2:$C$60)", 59), None),
         ("reference_replaced_arithmetic", base, model("=D3*(1+0.15)"), None),
         ("reference_replaced_comparison", limit("Params!$B$3"), limit("1000"), None),
         ("reference_replaced_by_result", product("=B5*C5"), product("=1140"), None),
