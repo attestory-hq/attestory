@@ -23,7 +23,9 @@ from attestory.core.align import (
     structural_changes,
 )
 from attestory.core.audit import compare as core_compare
+from attestory.core.evaluate import stale_results
 from attestory.core.formulas import added_constants
+from attestory.core.messages import show
 from attestory.core.values import looks_numeric
 from attestory.parsers.csv_extract import (
     diff_csv_snapshots,
@@ -340,6 +342,9 @@ def _diff_with_core(baseline, candidate, stored_cells: set[str]) -> dict:
         "formula_constants_added": [],
         "references_not_updated": [],
         "ranges_narrowed": [],
+        "references_replaced": [],
+        "limits_added": [],
+        "names_changed": [],
         "structural_changes": [],
         "ranges_not_extended": [],
     }
@@ -378,6 +383,18 @@ def _diff_with_core(baseline, candidate, stored_cells: set[str]) -> dict:
             )
             continue
         report["total_changes"] += 1
+        if kind in {"name_redirected", "name_removed", "name_added"}:
+            report["names_changed"].append(
+                {
+                    "location": location,
+                    "change": kind,
+                    "old_val": before.get("refers_to", ""),
+                    "new_val": after.get("refers_to", ""),
+                    "blocking": finding.severity == "blocking",
+                    "reason": finding.explanation,
+                }
+            )
+            continue
         if kind == "formula_replaced":
             report["hardcode_overrides"].append(
                 {
@@ -405,6 +422,8 @@ def _diff_with_core(baseline, candidate, stored_cells: set[str]) -> dict:
             "constant_added",
             "references_not_updated",
             "range_narrowed",
+            "reference_replaced",
+            "limit_added",
         }:
             change = {
                 "location": location,
@@ -453,6 +472,33 @@ def _diff_with_core(baseline, candidate, stored_cells: set[str]) -> dict:
                         "new_formula": change["new_formula"],
                         "range": finding.range,
                         "narrowed_to": finding.narrowed_to,
+                        "old_val": change["old_formula"],
+                        "new_val": change["new_formula"],
+                        "reason": finding.explanation,
+                        **moved,
+                    }
+                )
+            elif kind == "limit_added":
+                report["limits_added"].append(
+                    {
+                        "location": location,
+                        "old_formula": change["old_formula"],
+                        "new_formula": change["new_formula"],
+                        "constants": list(finding.constants or []),
+                        "old_val": change["old_formula"],
+                        "new_val": change["new_formula"],
+                        "reason": finding.explanation,
+                        **moved,
+                    }
+                )
+            elif kind == "reference_replaced":
+                report["references_replaced"].append(
+                    {
+                        "location": location,
+                        "old_formula": change["old_formula"],
+                        "new_formula": change["new_formula"],
+                        "references": list(finding.references or []),
+                        "constants": list(finding.constants or []),
                         "old_val": change["old_formula"],
                         "new_val": change["new_formula"],
                         "reason": finding.explanation,
@@ -850,6 +896,54 @@ def _commit_file_locked(
     # with nothing visibly wrong: a script that moved cells without adjusting
     # formulas, a total whose range lost cells, a "+5000" plug. Built-in
     # failures; `attestory approve` accepts an intended one.
+    for change in (diff_report or {}).get("names_changed", []):
+        if change["blocking"]:
+            rule_violations.append(
+                {
+                    "rule": change["change"],
+                    "location": change["location"],
+                    "expected": change["old_val"],
+                    "actual": change["new_val"],
+                    "description": change["reason"],
+                }
+            )
+            required_checks.append({
+                "check": change["change"],
+                "location": change["location"],
+                "status": "failed",
+                "required": True,
+                "reason": (
+                    "A name now refers to different cells."
+                    if change["change"] == "name_redirected"
+                    else "A name used by formulas was deleted."
+                ),
+            })
+    # Saved results that don't match the saved inputs they're calculated from:
+    # inputs edited without recalculating. Not needed after --recalculate.
+    candidate_core = core_snapshot(curr_pq) if extension == ".xlsx" else None
+    for item in stale_results(candidate_core) if candidate_core is not None else []:
+        calculated, saved = show(item["calculated"]), show(item["saved"], "number")
+        rule_violations.append(
+            {
+                "rule": "result_out_of_date",
+                "location": item["location"],
+                "expected": f"{calculated} (calculated from the saved inputs)",
+                "actual": f"{saved} (saved result)",
+                "description": (
+                    f"The formula {item['formula']} calculates to {calculated} from "
+                    f"the values saved in the file, but its saved result is {saved}. "
+                    "Its inputs were changed without recalculating. Open the workbook "
+                    "in Excel or LibreOffice, save it, and check again."
+                ),
+            }
+        )
+        required_checks.append({
+            "check": "result_out_of_date",
+            "location": item["location"],
+            "status": "failed",
+            "required": True,
+            "reason": "A saved result doesn't match its inputs.",
+        })
     for rule, key, actual, reason in (
         (
             "references_not_updated",
@@ -858,6 +952,18 @@ def _commit_file_locked(
             "A formula still points at cells that moved.",
         ),
         ("range_narrowed", "ranges_narrowed", "new_formula", "A formula's range lost cells."),
+        (
+            "reference_replaced",
+            "references_replaced",
+            "new_formula",
+            "A formula's cell reference was replaced by a typed number.",
+        ),
+        (
+            "limit_added",
+            "limits_added",
+            "new_formula",
+            "A formula was given a typed floor or cap with MAX or MIN.",
+        ),
         (
             "formula_constant_added",
             "formula_constants_added",
@@ -1116,6 +1222,9 @@ def _commit_file_locked(
             ("formula_constant_added", diff_report.get("formula_constants_added", [])),
             ("references_not_updated", diff_report.get("references_not_updated", [])),
             ("range_narrowed", diff_report.get("ranges_narrowed", [])),
+            ("reference_replaced", diff_report.get("references_replaced", [])),
+            ("limit_added", diff_report.get("limits_added", [])),
+            ("name_changed", diff_report.get("names_changed", [])),
         ):
             for finding in entries:
                 findings.append({"kind": kind, **finding})

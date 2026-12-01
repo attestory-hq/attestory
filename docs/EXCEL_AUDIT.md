@@ -15,9 +15,16 @@ formula errors against a saved baseline.
 | Formula not updated after cells moved | `FAIL` when a formula keeps its exact text although the rows, columns or sheet it refers to moved (for example after openpyxl's `insert_rows`, which doesn't adjust formulas) |
 | Range narrowed | `FAIL` when a formula's only change is a range that now covers fewer cells, such as `=SUM(B2:B13)` to `=SUM(B2:B12)` |
 | Typed number added to a formula | `FAIL` when a formula keeps its references but adds a constant, such as `=SUM(B2:B13)+5000` |
+| Limit added to a formula | `FAIL` when a formula keeps its references but is newly wrapped in `MAX` or `MIN` with a typed number, such as `=MAX(SUM(D2:D13),20000)`; the digits of `ROUND`, `ROUNDUP` and `ROUNDDOWN` don't count |
+| Cell reference replaced by a typed number | `FAIL` when a changed formula drops a reference and gains a number, whether calculated with, compared with or passed to a function: `=D3*(1+Inputs!$B$3)` to `=D3*(1+0.15)`, `>Params!$B$3` to `>1000`, `=B5*C5` to `=1140` |
 | Number replaced by text | `FAIL` when a typed number becomes text that looks like a number |
 | Inserted or deleted rows and columns | Cells are compared with where they moved; a range that stops next to inserted cells is a review finding |
 | Renamed sheet | One finding; its cells are compared with the renamed sheet |
+| Formula turned into text | `FAIL`: text such as `=D13/D2-1` is plain text, not the formula it reads like; only cells the file stores as formulas count as formulas |
+| Name points to different cells | `FAIL` (`name_redirected`) when a defined name refers to different cells, after accounting for moved cells and renamed sheets, whether or not formulas use it |
+| Name deleted | `FAIL` (`name_removed`) when a deleted name is still used by formulas; an information finding when nothing uses it |
+| Name added | Information finding (`name_added`) |
+| Saved result out of date | `FAIL` when a formula's saved result doesn't match the saved values it's calculated from, as when inputs are edited without recalculating. Only formulas built from numbers, cell references, `+ - * / ^ %` and `SUM`, `MIN`, `MAX`, `AVERAGE` are recomputed; others are skipped. `--recalculate` checks every formula when LibreOffice is installed |
 | Numeric assertion | `PASS` when executed and satisfied; `FAIL` on mismatch; `INCOMPLETE` when the value or cache is unavailable |
 | Named range | Supported for a workbook- or sheet-scoped name that refers to a single cell |
 | Formula cache | Missing/stale cached values are reported |

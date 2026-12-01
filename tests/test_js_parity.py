@@ -254,6 +254,109 @@ def _sheets(cells: dict, cached: dict | None = None) -> bytes:
     return data
 
 
+def _input_cases() -> list[tuple]:
+    """Formulas turned into text, names pointed elsewhere, stale saved results."""
+    from openpyxl.workbook.defined_name import DefinedName
+
+    def book(cells, cache=None, names=None, text=(), title="S"):
+        workbook = openpyxl.Workbook()
+        sheet = workbook.active
+        sheet.title = title
+        for ref, value in cells.items():
+            sheet[ref] = value
+            if ref in text:
+                sheet[ref].data_type = "s"
+        for name, target in (names or {}).items():
+            workbook.defined_names[name] = DefinedName(name, attr_text=target)
+        data = _save(workbook)
+        return _cache(data, cache) if cache else data
+
+    growth = {"D2": 100, "D13": 120, "E1": "=D13/D2-1"}
+    tax = {"A1": "Tax", "B1": 0.3, "B2": 0, "A4": "Profit", "B4": 1000, "B5": "=B4*(1-TaxRate)"}
+    # A row inserted at the top, in Excel: everything moves down, the name with it.
+    inserted_tax = {"A1": "Note", "A2": "Tax", "B2": 0.3, "B3": 0, "A5": "Profit", "B5": 1000,
+                    "B6": "=B5*(1-TaxRate)"}
+    inputs = {
+        "B2": 100, "B3": 200, "B4": "=SUM(B2:B3)", "B5": "=B4*2", "B6": "=-2^2+B2%",
+        "B7": "=AVERAGE(B2:B3,10)", "B8": "=MAX(B2:B3)-MIN(B2,B3)", "B9": "=IF(B2>1,1,0)",
+        "B10": "=B2/3", "B11": "=SUM(Data)*Rate", "C1": 0.5,
+    }
+    consistent = {"B4": 300, "B5": 600, "B6": 5, "B7": 103.33333333333333, "B8": 100, "B9": 1,
+                  "B10": 33.333333333333336, "B11": 150}
+    data_names = {"Data": "S!$B$2:$B$3", "Rate": "S!$C$1"}
+    return [
+        ("formula_to_text", book(growth, {"E1": 0.2}), book(growth, text={"E1"}), None),
+        ("text_like_formula_unchanged", book(growth, text={"E1"}), book(growth, text={"E1"}), None),
+        ("name_retargeted", book(tax, {"B5": 700}, {"TaxRate": "S!$B$1"}),
+         book(tax, {"B5": 1000}, {"TaxRate": "S!$B$2"}), None),
+        ("name_retargeted_unused", book({"B1": 1, "B2": 2}, None, {"Spare": "S!$B$1"}),
+         book({"B1": 1, "B2": 2}, None, {"Spare": "S!$B$2"}), None),
+        ("name_range_narrowed", book(inputs, consistent, data_names),
+         book(inputs, {**consistent, "B11": 50}, {**data_names, "Data": "S!$B$2:$B$2"}), None),
+        ("name_follows_inserted_row", book(tax, {"B5": 700}, {"TaxRate": "S!$B$1"}),
+         book(inserted_tax, {"B6": 700}, {"TaxRate": "S!$B$2"}), None),
+        ("name_follows_deleted_row", book(inserted_tax, {"B6": 700}, {"TaxRate": "S!$B$2"}),
+         book(tax, {"B5": 700}, {"TaxRate": "S!$B$1"}), None),
+        ("name_follows_renamed_sheet", book(tax, {"B5": 700}, {"TaxRate": "S!$B$1"}),
+         book(tax, {"B5": 700}, {"TaxRate": "Tax!$B$1"}, title="Tax"), None),
+        ("name_removed_in_use", book(tax, {"B5": 700}, {"TaxRate": "S!$B$1"}),
+         book(tax, {"B5": 700}, {"Spare": "S!$B$2"}), None),
+        ("name_removed_unused", book({"B1": 1, "B2": 2}, None, {"Spare": "S!$B$1"}),
+         book({"B1": 1, "B2": 2}), None),
+        ("results_consistent", book(inputs, consistent, data_names),
+         book(inputs, consistent, data_names), None),
+        ("results_stale", book(inputs, consistent, data_names),
+         book({**inputs, "B2": 500}, consistent, data_names), None),
+        ("results_stale_no_baseline", None, book({**inputs, "B3": 0.1}, consistent, data_names), None),
+    ]
+
+
+def _replacement_cases() -> list[tuple]:
+    """A cell reference replaced by a typed number, and edits that aren't."""
+    inputs = {"A1": "Inputs", "A2": "Tax", "B2": 0.3, "A3": "Growth", "B3": 0.15}
+    shifted = {"A1": "Inputs", "A2": "Note", "A3": "Tax", "B3": 0.3, "A4": "Growth", "B4": 0.15}
+
+    def model(formula, sheet=inputs):
+        return _sheets({"Inputs": sheet, "Model": {"D3": 100, "E3": formula}},
+                       {"Model": {"E3": 115}})
+
+    def limit(test):
+        return _sheets({"Params": {"A1": "Params", "B3": 1000},
+                        "Model": {"F2": -1500, "G2": f'=IF(ABS(F2)>{test},"Check","OK")'}})
+
+    def product(formula):
+        return _sheets({"Model": {"B5": 10, "C5": 114, "D5": formula}}, {"Model": {"D5": 1140}})
+
+    def row13(formula, value):
+        return _sheets({"S": {"C13": 1, "G13": 5, "H13": 6, "I13": formula}}, {"S": {"I13": value}})
+
+    def ledger(total, value):
+        cells = {"C1": "Amount", **{f"C{row}": 1 for row in range(2, 61)}, "A2": 5, "F2": 7}
+        return _sheets({"GL": cells, "Summary": {"B1": total}}, {"Summary": {"B1": value}})
+
+    def plan(total, value):
+        cells = {f"D{row}": 1000 for row in range(2, 14)}
+        return _sheets({"Plan": {**cells, "D14": total}}, {"Plan": {"D14": value}})
+
+    base = model("=D3*(1+Inputs!$B$3)")
+    return [
+        ("limit_added_max", plan("=SUM(D2:D13)", 12000), plan("=MAX(SUM(D2:D13),20000)", 20000), None),
+        ("limit_added_min", plan("=SUM(D2:D13)", 12000), plan("=MIN(-5%,SUM(D2:D13))", -0.05), None),
+        ("limit_round_wrap", plan("=SUM(D2:D13)", 12000), plan("=ROUNDDOWN(SUM(D2:D13),-3)", 12000), None),
+        ("whole_column_narrowed", ledger("=SUM(GL!C:C)", 59), ledger("=SUM(GL!C2:C50)", 49), None),
+        ("whole_row_narrowed", ledger("=SUM(GL!2:2)", 13), ledger("=SUM(GL!A2:C2)", 6), None),
+        ("whole_column_respelled", ledger("=SUM(GL!C:C)", 59),
+         ledger("=SUM(GL!C1:C1048576)", 59), None),
+        ("range_made_absolute", ledger("=SUM(GL!C2:C60)", 59), ledger("=SUM(GL!$C$2:$C$60)", 59), None),
+        ("reference_replaced_arithmetic", base, model("=D3*(1+0.15)"), None),
+        ("reference_replaced_comparison", limit("Params!$B$3"), limit("1000"), None),
+        ("reference_replaced_by_result", product("=B5*C5"), product("=1140"), None),
+        ("reference_range_extended", row13("=SUM(C13:G13)", 6), row13("=SUM(C13:H13)", 12), None),
+        ("reference_shifted_by_insert", base, model("=D3*(1+Inputs!$B$4)", shifted), None),
+        ("reference_wrapped_in_round", base, model("=ROUND(D3*(1+Inputs!$B$3),2)"), None),
+    ]
+
+
 def _layout_cases() -> list[tuple]:
     """Moved rows and columns, constants and numbers retyped as text (#104)."""
     revenue = {
@@ -443,6 +546,8 @@ def _cases(tmp_path: Path) -> list[dict]:
         ),
     ]
     cases.extend(_layout_cases())
+    cases.extend(_input_cases())
+    cases.extend(_replacement_cases())
     saved = _libreoffice_saved(tmp_path)
     if saved is not None:
         book = openpyxl.load_workbook(io.BytesIO(saved))
@@ -537,6 +642,8 @@ def test_corpus_covers_the_interesting_outcomes(results):
         "rows_inserted", "rows_deleted", "columns_inserted", "range_not_extended",
         "constant_added", "number_stored_as_text", "existing_error",
         "references_not_updated", "range_narrowed", "sheet_renamed",
+        "name_redirected", "name_removed", "name_added", "result_out_of_date",
+        "reference_replaced", "limit_added",
     } <= kinds
     assert any("moved_from" in f for _, p, _ in results for f in p["report"]["findings"])
 

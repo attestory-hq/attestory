@@ -1,0 +1,537 @@
+# Labelled corpus of workbook edits: each case is a must-fail edit that
+# changes results without looking wrong, or a must-pass edit that looks like
+# one but is legitimate. tests/test_corpus.py builds every workbook with
+# openpyxl and runs every case through the Python and the JavaScript cores.
+#
+# Workbooks
+#   sheets:  {sheet: {cell: value}}; text starting with "=" is a formula.
+#   cache:   {sheet: {cell: saved result}} for formula cells; "#..." is an error.
+#   names:   {name: "Sheet!$A$1"} workbook-scoped defined names.
+#   text:    {sheet: [cell]} cells saved as text even if they start with "=".
+# A case's candidate is a workbook name, or a workbook built `from` one with:
+#   ops:     openpyxl edits run first, as a script would, without adjusting
+#            formulas: [insert_rows, sheet, index] or [delete_rows, sheet, index].
+#   sheets / cache / names: merged over the base; null removes a cell, a
+#            sheet or a name. cache isn't inherited when `ops` move cells.
+#   rename:  {old sheet: new sheet}.
+#   text:    as above.
+# Labels
+#   label:             must-fail or must-pass.
+#   expected_outcome:  FAIL or PASS.
+#   expected_blocking: the kinds of every blocking finding (must-fail only;
+#                      optional for a known_issue case).
+#   known_issue:       the core doesn't give the labelled result yet, and why;
+#                      the test expects it to fail until that is fixed.
+
+workbooks:
+  forecast:
+    sheets:
+      Revenue:
+        A1: Region
+        B1: Amount
+        A2: North
+        B2: 200000
+        A3: South
+        B3: 212000
+        A4: Total
+        B4: =SUM(B2:B3)
+      Summary:
+        A1: Revenue x2
+        B1: =Revenue!B4*2
+    cache:
+      Revenue: {B4: 412000}
+      Summary: {B1: 824000}
+
+  plan:
+    sheets:
+      Plan:
+        A1: Month
+        D1: Amount
+        D2: 1000
+        D3: 1000
+        D4: 1000
+        D5: 1000
+        D6: 1000
+        D7: 1000
+        D8: 1000
+        D9: 1000
+        D10: 1000
+        D11: 1000
+        D12: 1000
+        D13: 1000
+        A14: Total
+        D14: =SUM(D2:D13)
+    cache:
+      Plan: {D14: 12000}
+
+  ledger:
+    sheets:
+      GL:
+        C1: Amount
+        C2: 100
+        C3: 200
+        C4: 300
+        C60: 400
+      Summary:
+        A1: Ledger total
+        B1: =SUM(GL!C:C)
+    cache:
+      Summary: {B1: 1000}
+
+  growth:
+    sheets:
+      Inputs:
+        A1: Inputs
+        A2: Tax
+        B2: 0.3
+        A3: Growth
+        B3: 0.15
+      Model:
+        D3: 100
+        E3: =D3*(1+Inputs!$B$3)
+    cache:
+      Model: {E3: 115}
+
+  tax:
+    sheets:
+      S:
+        A1: Tax
+        B1: 0.3
+        B2: 0
+        A4: Profit
+        B4: 1000
+        B5: =B4*(1-TaxRate)
+    cache:
+      S: {B5: 700}
+    names:
+      TaxRate: S!$B$1
+
+  ratio:
+    sheets:
+      S:
+        A1: Sales
+        B1: 100
+        A2: Units
+        B2: 50
+        A3: Price
+        B3: =B1/B2
+    cache:
+      S: {B3: 2}
+
+  inputs_and_model:
+    sheets:
+      Inputs:
+        A1: Rate
+        B1: 0.3
+        A2: Doubled
+        B2: =B1*2
+      Model:
+        A1: Rate x2
+        B1: =Inputs!B1*2
+    cache:
+      Inputs: {B2: 0.6}
+      Model: {B1: 0.6}
+
+  row13:
+    sheets:
+      S:
+        C13: 1
+        D13: 2
+        E13: 3
+        F13: 4
+        G13: 5
+        H13: 6
+        I13: =SUM(C13:G13)
+    cache:
+      S: {I13: 15}
+
+  orders:
+    sheets:
+      T:
+        A1: Name
+        B1: Qty
+        C1: Price
+        D1: Total
+        A2: a
+        B2: 5
+        C2: 2
+        D2: =B2*C2
+        A3: b
+        B3: 1
+        C3: 9
+        D3: =B3*C3
+        A4: c
+        B4: 3
+        C4: 4
+        D4: =B4*C4
+        A5: d
+        B5: 8
+        C5: 1
+        D5: =B5*C5
+    cache:
+      T: {D2: 10, D3: 9, D4: 12, D5: 8}
+
+cases:
+  # ---------------------------------------------------------------- must fail
+
+  - id: pasted_values
+    label: must-fail
+    description: The total's formula is replaced by its current value (paste values).
+    baseline: forecast
+    candidate:
+      from: forecast
+      sheets:
+        Revenue: {B4: 412000}
+    expected_outcome: FAIL
+    expected_blocking: [formula_replaced]
+
+  - id: narrowed_range
+    label: must-fail
+    description: The total quietly drops December, =SUM(D2:D13) to =SUM(D2:D12).
+    baseline: plan
+    candidate:
+      from: plan
+      sheets:
+        Plan: {D14: =SUM(D2:D12)}
+      cache:
+        Plan: {D14: 11000}
+    expected_outcome: FAIL
+    expected_blocking: [range_narrowed]
+
+  - id: narrowed_whole_column
+    label: must-fail
+    description: A whole-column total is cut to part of it, =SUM(GL!C:C) to =SUM(GL!C2:C50).
+    baseline: ledger
+    candidate:
+      from: ledger
+      sheets:
+        Summary: {B1: =SUM(GL!C2:C50)}
+      cache:
+        Summary: {B1: 600}
+    expected_outcome: FAIL
+    expected_blocking: [range_narrowed]
+
+  - id: plug_constant
+    label: must-fail
+    description: A typed 5000 is added to the total, =SUM(B2:B3)+5000.
+    baseline: forecast
+    candidate:
+      from: forecast
+      sheets:
+        Revenue: {B4: =SUM(B2:B3)+5000}
+      cache:
+        Revenue: {B4: 417000}
+        Summary: {B1: 834000}
+    expected_outcome: FAIL
+    expected_blocking: [constant_added]
+
+  - id: plug_reference_replaced
+    label: must-fail
+    description: An input reference is replaced by its value, Inputs!$B$3 to 0.15.
+    baseline: growth
+    candidate:
+      from: growth
+      sheets:
+        Model: {E3: =D3*(1+0.15)}
+    expected_outcome: FAIL
+    expected_blocking: [reference_replaced]
+
+  - id: plug_limit
+    label: must-fail
+    description: The total is given a floor, =MAX(SUM(D2:D13),20000).
+    baseline: plan
+    candidate:
+      from: plan
+      sheets:
+        Plan: {D14: "=MAX(SUM(D2:D13),20000)"}
+      cache:
+        Plan: {D14: 20000}
+    expected_outcome: FAIL
+    expected_blocking: [limit_added]
+
+  - id: formula_as_text
+    label: must-fail
+    description: The formula is saved as text that reads like it.
+    baseline: ratio
+    candidate:
+      from: ratio
+      text:
+        S: [B3]
+    expected_outcome: FAIL
+    expected_blocking: [formula_replaced]
+
+  - id: name_redirect
+    label: must-fail
+    description: TaxRate is pointed at the 0% cell; no formula's text changes.
+    baseline: tax
+    candidate:
+      from: tax
+      names:
+        TaxRate: S!$B$2
+      cache:
+        S: {B5: 1000}
+    expected_outcome: FAIL
+    expected_blocking: [name_redirected]
+
+  - id: script_inserted_rows
+    label: must-fail
+    description: >-
+      A script inserts a row with openpyxl's insert_rows, which moves cells
+      but doesn't adjust formulas: Summary still reads Revenue!B4, now East.
+    baseline: forecast
+    candidate:
+      from: forecast
+      ops:
+        - [insert_rows, Revenue, 4]
+      sheets:
+        Revenue: {A4: East, B4: 50000}
+      cache:
+        Revenue: {B5: 412000}
+        Summary: {B1: 824000}
+    expected_outcome: FAIL
+    expected_blocking: [references_not_updated, result_out_of_date]
+
+  - id: script_deleted_rows
+    label: must-fail
+    description: >-
+      A script deletes the South row with openpyxl's delete_rows: the total
+      moves up but still reads =SUM(B2:B3), and Summary reads an empty cell.
+    baseline: forecast
+    candidate:
+      from: forecast
+      ops:
+        - [delete_rows, Revenue, 3]
+      cache:
+        Revenue: {B3: 412000}
+        Summary: {B1: 824000}
+    expected_outcome: FAIL
+    # The moved total refers to itself, so only Summary's saved result is
+    # recomputed: it reads the empty B4 and gives 0.
+    expected_blocking: [references_not_updated, references_not_updated, result_out_of_date]
+
+  - id: division_by_zero
+    label: must-fail
+    description: An input is set to 0 and the price now shows #DIV/0!.
+    baseline: ratio
+    candidate:
+      from: ratio
+      sheets:
+        S: {B2: 0}
+      cache:
+        S: {B3: "#DIV/0!"}
+    expected_outcome: FAIL
+    expected_blocking: [new_error]
+
+  - id: number_as_text
+    label: must-fail
+    description: North's amount is retyped as text "200000", which SUM skips.
+    baseline: forecast
+    candidate:
+      from: forecast
+      sheets:
+        Revenue: {B2: "200000"}
+      cache:
+        Revenue: {B4: 212000}
+        Summary: {B1: 424000}
+    expected_outcome: FAIL
+    expected_blocking: [number_stored_as_text]
+
+  - id: deleted_sheet
+    label: must-fail
+    description: >-
+      The Inputs sheet is deleted in Excel: its formula goes with it and the
+      model's reference to it becomes #REF!.
+    baseline: inputs_and_model
+    candidate:
+      sheets:
+        Model:
+          A1: Rate x2
+          B1: =#REF!*2
+      cache:
+        Model: {B1: "#REF!"}
+    expected_outcome: FAIL
+    expected_blocking: [formula_removed, new_error]
+
+  - id: deleted_sheet_by_script
+    label: must-fail
+    description: >-
+      A script deletes the Inputs sheet, which holds only values: the model's
+      =Inputs!B1*2 now refers to a sheet that doesn't exist, but keeps its old
+      saved result until it is recalculated (then #REF!).
+    known_issue: >-
+      Nothing checks that a formula's references still exist, and the saved
+      result still matches the original, so the edit passes with only
+      information findings for the deleted values.
+    baseline:
+      from: inputs_and_model
+      sheets:
+        Inputs: {A2: null, B2: null}
+    candidate:
+      from: inputs_and_model
+      sheets:
+        Inputs: null
+    expected_outcome: FAIL
+
+  # ---------------------------------------------------------------- must pass
+
+  - id: input_change
+    label: must-pass
+    description: An input is edited in Excel and the totals recalculate.
+    baseline: forecast
+    candidate:
+      from: forecast
+      sheets:
+        Revenue: {B2: 250000}
+      cache:
+        Revenue: {B4: 462000}
+        Summary: {B1: 924000}
+    expected_outcome: PASS
+
+  - id: proper_insert
+    label: must-pass
+    description: A row is inserted in Excel, which extends the total and adjusts Summary.
+    baseline: forecast
+    candidate:
+      sheets:
+        Revenue:
+          A1: Region
+          B1: Amount
+          A2: North
+          B2: 200000
+          A3: South
+          B3: 212000
+          A4: East
+          B4: 50000
+          A5: Total
+          B5: =SUM(B2:B4)
+        Summary:
+          A1: Revenue x2
+          B1: =Revenue!B5*2
+      cache:
+        Revenue: {B5: 462000}
+        Summary: {B1: 924000}
+    expected_outcome: PASS
+
+  - id: proper_delete
+    label: must-pass
+    description: The South row is deleted in Excel, which shrinks the total and adjusts Summary.
+    baseline: forecast
+    candidate:
+      sheets:
+        Revenue:
+          A1: Region
+          B1: Amount
+          A2: North
+          B2: 200000
+          A3: Total
+          B3: =SUM(B2:B2)
+        Summary:
+          A1: Revenue x2
+          B1: =Revenue!B3*2
+      cache:
+        Revenue: {B3: 200000}
+        Summary: {B1: 400000}
+    expected_outcome: PASS
+
+  - id: extended_range
+    label: must-pass
+    description: A total is extended to a new column, =SUM(C13:G13) to =SUM(C13:H13).
+    baseline: row13
+    candidate:
+      from: row13
+      sheets:
+        S: {I13: =SUM(C13:H13)}
+      cache:
+        S: {I13: 21}
+    expected_outcome: PASS
+
+  - id: proper_rename
+    label: must-pass
+    description: The Revenue sheet is renamed to Sales in Excel, which updates Summary.
+    baseline: forecast
+    candidate:
+      from: forecast
+      rename:
+        Revenue: Sales
+      sheets:
+        Summary: {B1: =Sales!B4*2}
+    expected_outcome: PASS
+
+  - id: round_wrap
+    label: must-pass
+    description: The total is wrapped in ROUND(...,2).
+    baseline: plan
+    candidate:
+      from: plan
+      sheets:
+        Plan: {D14: "=ROUND(SUM(D2:D13),2)"}
+    expected_outcome: PASS
+
+  - id: sorted_rows
+    label: must-pass
+    description: Order lines are reordered in Excel; each formula moves with its row.
+    baseline: orders
+    candidate:
+      sheets:
+        T:
+          A1: Name
+          B1: Qty
+          C1: Price
+          D1: Total
+          A2: b
+          B2: 1
+          C2: 9
+          D2: =B2*C2
+          A3: c
+          B3: 3
+          C3: 4
+          D3: =B3*C3
+          A4: a
+          B4: 5
+          C4: 2
+          D4: =B4*C4
+          A5: d
+          B5: 8
+          C5: 1
+          D5: =B5*C5
+      cache:
+        T: {D2: 9, D3: 12, D4: 10, D5: 8}
+    expected_outcome: PASS
+
+  - id: sorted_rows_by_quantity
+    label: must-pass
+    description: >-
+      The first three order lines are sorted by quantity in Excel, so line a
+      moves from the first row to the last.
+    known_issue: >-
+      The row alignment reads the move as row 2 deleted and row 4 inserted, so
+      the moved line's formula is reported as formula_removed and the edit
+      fails (attestory.core.align and its JS port don't recognise moved rows).
+    baseline:
+      from: orders
+      sheets:
+        T: {A5: null, B5: null, C5: null, D5: null}
+      cache:
+        T: {D2: 10, D3: 9, D4: 12}
+    candidate:
+      sheets:
+        T:
+          A1: Name
+          B1: Qty
+          C1: Price
+          D1: Total
+          A2: b
+          B2: 1
+          C2: 9
+          D2: =B2*C2
+          A3: c
+          B3: 3
+          C3: 4
+          D3: =B3*C3
+          A4: a
+          B4: 5
+          C4: 2
+          D4: =B4*C4
+      cache:
+        T: {D2: 9, D3: 12, D4: 10}
+    expected_outcome: PASS

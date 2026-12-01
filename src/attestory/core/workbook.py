@@ -212,7 +212,7 @@ def read_workbook(source: str | Path | bytes | BinaryIO) -> WorkbookSnapshot:
                     raw = getattr(cell, "value", None)
                     if raw is None:
                         continue
-                    text = formula_text(raw)
+                    text = formula_text(raw, getattr(cell, "data_type", None))
                     value_cell = cached.get(cell.coordinate)
                     if text is not None:
                         value, value_type = (

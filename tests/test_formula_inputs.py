@@ -28,7 +28,14 @@ PNL = {
     "A16": "After tax", "B16": "=B14-B15",
 }
 TOTAL = sum(AMOUNTS.values())
-PNL_CACHE = {"B14": TOTAL, "B15": TOTAL * 0.3, "B16": TOTAL * 0.7}
+
+
+def _results(total: float, at: int = 14) -> dict:
+    """Saved results of the total, tax and after-tax rows, starting at row ``at``."""
+    return {f"B{at}": total, f"B{at + 1}": total * 0.3, f"B{at + 2}": total - total * 0.3}
+
+
+PNL_CACHE = _results(TOTAL)
 
 
 def _kinds(report):
@@ -47,11 +54,16 @@ def _openpyxl_insert_row(cells: dict, at: int) -> dict:
 def test_rows_inserted_without_adjusting_formulas_fail():
     after = _openpyxl_insert_row(PNL, 5)
     after.update({"A5": "Extra", "B5": 500})
-    # As recalculated: the total now skips the last month, tax and after-tax
-    # read a month's amount instead of the total.
+    # As recalculated: the total now skips the last month and includes the
+    # new row; tax and after-tax read the last month instead of the total.
+    total = sum(v for k, v in after.items() if k[0] == "B" and 2 <= int(k[1:]) <= 13)
+    last_month = after["B14"]
     report = audit_files(
         _book({"P": PNL}, {"P": PNL_CACHE}),
-        _book({"P": after}, {"P": {"B15": 12000, "B16": 300, "B17": -11700}}),
+        _book(
+            {"P": after},
+            {"P": {"B15": total, "B16": last_month * 0.3, "B17": last_month - total}},
+        ),
     )
 
     assert report.outcome == "FAIL"
@@ -67,17 +79,17 @@ def test_rows_inserted_without_adjusting_formulas_fail():
     assert "formula_changed" not in _kinds(report)
     check = next(c for c in report.checks if c.id == "formula_inputs_kept")
     assert check.status == "failed"
-    assert check.detail == "3 formulas now calculate from different cells or a typed number."
+    assert check.detail == "3 changes make formulas calculate from different cells or a typed number."
+    assert "result_out_of_date" not in _kinds(report)
 
 
 def test_rows_inserted_in_excel_still_pass():
     after = _openpyxl_insert_row(PNL, 5)
     after.update({"A5": "Extra", "B5": 500})
     after.update({"B15": "=SUM(B2:B14)", "B16": "=B15*0.3", "B17": "=B15-B16"})
-    total = TOTAL + 500
     report = audit_files(
         _book({"P": PNL}, {"P": PNL_CACHE}),
-        _book({"P": after}, {"P": {"B15": total, "B16": total * 0.3, "B17": total * 0.7}}),
+        _book({"P": after}, {"P": _results(TOTAL + 500, at=15)}),
     )
 
     assert report.outcome == "PASS"
@@ -85,13 +97,17 @@ def test_rows_inserted_in_excel_still_pass():
 
 
 @pytest.mark.parametrize(
-    ("formula", "narrowed_to"),
-    [("=SUM(B2:B12)", "B2:B12"), ("=SUM(B3:B13)", "B3:B13"), ("=SUM(B2)", "B2")],
+    ("formula", "narrowed_to", "total"),
+    [
+        ("=SUM(B2:B12)", "B2:B12", TOTAL - AMOUNTS["B13"]),
+        ("=SUM(B3:B13)", "B3:B13", TOTAL - AMOUNTS["B2"]),
+        ("=SUM(B2)", "B2", AMOUNTS["B2"]),
+    ],
 )
-def test_narrowed_range_fails(formula, narrowed_to):
+def test_narrowed_range_fails(formula, narrowed_to, total):
     report = audit_files(
         _book({"P": PNL}, {"P": PNL_CACHE}),
-        _book({"P": {**PNL, "B14": formula}}, {"P": PNL_CACHE}),
+        _book({"P": {**PNL, "B14": formula}}, {"P": _results(total)}),
     )
 
     assert report.outcome == "FAIL"
@@ -101,11 +117,14 @@ def test_narrowed_range_fails(formula, narrowed_to):
     assert "No problems found" not in report.headline
 
 
-@pytest.mark.parametrize("formula", ["=SUM(B2:B14)", "=AVERAGE(B2:B13)", "=SUM(C2:C13)"])
-def test_other_range_edits_stay_reviews(formula):
+@pytest.mark.parametrize(
+    ("formula", "total"),
+    [("=SUM(B1:B13)", TOTAL), ("=AVERAGE(B2:B13)", TOTAL / 12), ("=SUM(C2:C13)", 0)],
+)
+def test_other_range_edits_stay_reviews(formula, total):
     report = audit_files(
         _book({"P": PNL}, {"P": PNL_CACHE}),
-        _book({"P": {**PNL, "B14": formula}}, {"P": PNL_CACHE}),
+        _book({"P": {**PNL, "B14": formula}}, {"P": _results(total)}),
     )
 
     assert report.outcome == "PASS"
@@ -116,7 +135,7 @@ def test_other_range_edits_stay_reviews(formula):
 def test_added_constant_fails():
     report = audit_files(
         _book({"P": PNL}, {"P": PNL_CACHE}),
-        _book({"P": {**PNL, "B14": "=SUM(B2:B13)+5000"}}, {"P": PNL_CACHE}),
+        _book({"P": {**PNL, "B14": "=SUM(B2:B13)+5000"}}, {"P": _results(TOTAL + 5000)}),
     )
 
     assert report.outcome == "FAIL"
@@ -146,12 +165,15 @@ def test_renamed_sheet_is_one_finding():
 def test_renamed_sheet_still_reports_real_changes_on_it():
     report = audit_files(
         _book({"P": PNL}, {"P": PNL_CACHE}),
-        _book({"PnL": {**PNL, "B2": 9999}}, {"PnL": PNL_CACHE}),
+        _book(
+            {"PnL": {**PNL, "B2": 9999}},
+            {"PnL": _results(TOTAL - AMOUNTS["B2"] + 9999)},
+        ),
     )
 
     assert {(f.kind, f.location) for f in report.findings} == {
         ("sheet_renamed", "PnL"),
-        ("value_changed", "PnL!B2"),
+        *(("value_changed", f"PnL!B{row}") for row in (2, 14, 15, 16)),
     }
 
 
