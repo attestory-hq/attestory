@@ -20,7 +20,9 @@ formula errors against a saved baseline.
 | Inserted or deleted rows and columns | Cells are compared with where they moved; a range that stops next to inserted cells is a review finding |
 | Renamed sheet | One finding; its cells are compared with the renamed sheet |
 | Formula turned into text | `FAIL`: text such as `=D13/D2-1` is plain text, not the formula it reads like; only cells the file stores as formulas count as formulas |
-| Name points to different cells | `FAIL` when a defined name used by formulas refers to different cells, after accounting for moved cells and renamed sheets; a review finding when no formula uses it |
+| Name points to different cells | `FAIL` (`name_redirected`) when a defined name refers to different cells, after accounting for moved cells and renamed sheets, whether or not formulas use it |
+| Name deleted | `FAIL` (`name_removed`) when a deleted name is still used by formulas; an information finding when nothing uses it |
+| Name added | Information finding (`name_added`) |
 | Saved result out of date | `FAIL` when a formula's saved result doesn't match the saved values it's calculated from, as when inputs are edited without recalculating. Only formulas built from numbers, cell references, `+ - * / ^ %` and `SUM`, `MIN`, `MAX`, `AVERAGE` are recomputed; others are skipped. `--recalculate` checks every formula when LibreOffice is installed |
 | Numeric assertion | `PASS` when executed and satisfied; `FAIL` on mismatch; `INCOMPLETE` when the value or cache is unavailable |
 | Named range | Supported for a workbook- or sheet-scoped name that refers to a single cell |

@@ -382,13 +382,14 @@ def _diff_with_core(baseline, candidate, stored_cells: set[str]) -> dict:
             )
             continue
         report["total_changes"] += 1
-        if kind == "name_changed":
+        if kind in {"name_redirected", "name_removed", "name_added"}:
             report["names_changed"].append(
                 {
                     "location": location,
+                    "change": kind,
                     "old_val": before.get("refers_to", ""),
                     "new_val": after.get("refers_to", ""),
-                    "used_by_formulas": finding.severity == "blocking",
+                    "blocking": finding.severity == "blocking",
                     "reason": finding.explanation,
                 }
             )
@@ -881,10 +882,10 @@ def _commit_file_locked(
     # formulas, a total whose range lost cells, a "+5000" plug. Built-in
     # failures; `attestory approve` accepts an intended one.
     for change in (diff_report or {}).get("names_changed", []):
-        if change["used_by_formulas"]:
+        if change["blocking"]:
             rule_violations.append(
                 {
-                    "rule": "name_changed",
+                    "rule": change["change"],
                     "location": change["location"],
                     "expected": change["old_val"],
                     "actual": change["new_val"],
@@ -892,11 +893,15 @@ def _commit_file_locked(
                 }
             )
             required_checks.append({
-                "check": "name_changed",
+                "check": change["change"],
                 "location": change["location"],
                 "status": "failed",
                 "required": True,
-                "reason": "A name used by formulas now refers to different cells.",
+                "reason": (
+                    "A name now refers to different cells."
+                    if change["change"] == "name_redirected"
+                    else "A name used by formulas was deleted."
+                ),
             })
     # Saved results that don't match the saved inputs they're calculated from:
     # inputs edited without recalculating. Not needed after --recalculate.
