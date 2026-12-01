@@ -334,8 +334,15 @@ def _replacement_cases() -> list[tuple]:
         cells = {"C1": "Amount", **{f"C{row}": 1 for row in range(2, 61)}, "A2": 5, "F2": 7}
         return _sheets({"GL": cells, "Summary": {"B1": total}}, {"Summary": {"B1": value}})
 
+    def plan(total, value):
+        cells = {f"D{row}": 1000 for row in range(2, 14)}
+        return _sheets({"Plan": {**cells, "D14": total}}, {"Plan": {"D14": value}})
+
     base = model("=D3*(1+Inputs!$B$3)")
     return [
+        ("limit_added_max", plan("=SUM(D2:D13)", 12000), plan("=MAX(SUM(D2:D13),20000)", 20000), None),
+        ("limit_added_min", plan("=SUM(D2:D13)", 12000), plan("=MIN(-5%,SUM(D2:D13))", -0.05), None),
+        ("limit_round_wrap", plan("=SUM(D2:D13)", 12000), plan("=ROUNDDOWN(SUM(D2:D13),-3)", 12000), None),
         ("whole_column_narrowed", ledger("=SUM(GL!C:C)", 59), ledger("=SUM(GL!C2:C50)", 49), None),
         ("whole_row_narrowed", ledger("=SUM(GL!2:2)", 13), ledger("=SUM(GL!A2:C2)", 6), None),
         ("whole_column_respelled", ledger("=SUM(GL!C:C)", 59),
@@ -636,7 +643,7 @@ def test_corpus_covers_the_interesting_outcomes(results):
         "constant_added", "number_stored_as_text", "existing_error",
         "references_not_updated", "range_narrowed", "sheet_renamed",
         "name_redirected", "name_removed", "name_added", "result_out_of_date",
-        "reference_replaced",
+        "reference_replaced", "limit_added",
     } <= kinds
     assert any("moved_from" in f for _, p, _ in results for f in p["report"]["findings"])
 
