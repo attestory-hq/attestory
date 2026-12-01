@@ -223,6 +223,71 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
             ),
             "Remove the typed number, or confirm the adjustment is intended.",
         )
+    if kind == "same_change":
+        count = data.get("count", 0)
+        sheet, cells = split_sheet(location)
+        example = split_sheet(data.get("example") or "")[1]
+        change = f" ({data['change']})" if data.get("change") else ""
+        if data.get("kind") == "formula_added":
+            return (
+                f"The same formula added in {count} cells",
+                (
+                    f"{count} formulas were added in {cells} on the {sheet} sheet, all "
+                    f"following the same pattern. For example, {example} has "
+                    f"{after.get('formula')}. Each is still listed in the full results."
+                ),
+                "Check one of them, and that the new formulas are intended.",
+            )
+        return (
+            f"The same change in {count} cells",
+            (
+                f"{count} formulas in {cells} on the {sheet} sheet changed the same "
+                f"way{change}. For example, {example} changed from "
+                f"{before.get('formula')} to {after.get('formula')}. Each is still "
+                "listed in the full results."
+            ),
+            "Check one of them, and confirm the change is right for all of them.",
+        )
+    if kind == "partially_applied":
+        sheet, cells = split_sheet(location)
+        count, unchanged = data.get("count", 0), data.get("unchanged", 0)
+        example = split_sheet(data.get("example") or "")[1]
+        return (
+            "Change applied to only part of a block",
+            (
+                f"{count} formulas in {data.get('range')} on the {sheet} sheet changed "
+                f"the same way: for example, {example} changed from "
+                f"{before.get('formula')} to {after.get('formula')}. "
+                f"{unchanged} formula{'s' if unchanged != 1 else ''} next to them in "
+                f"{cells}, which followed the same pattern, didn't change. A change "
+                "applied to only part of a block usually means some rows or columns "
+                "were missed."
+            ),
+            f"Apply the same change to {cells}, or confirm they should stay as they are.",
+        )
+    if kind == "inconsistent_with_neighbours":
+        references = data.get("references") or []
+        constants = data.get("constants") or []
+        typed = ""
+        if references:
+            typed = (
+                f" It has the typed number{'s' if len(constants) != 1 else ''} "
+                f"{', '.join(str(value) for value in constants)} where they use "
+                f"{', '.join(references)}, so it won't follow that input."
+            )
+        return (
+            "Formula differs from its neighbours",
+            (
+                f"{_upper_first(where)} has the formula {after.get('formula')}, but its "
+                f"neighbours {data.get('range')} follow a pattern that would read "
+                f"{data.get('expected')} here.{typed} A cell that breaks the pattern of "
+                "its row or column is a common slip when a model is extended."
+            ),
+            (
+                f"Change it to {data.get('expected')}, or confirm it should differ from "
+                "its neighbours."
+            ),
+        )
     if kind == "limit_added":
         limits = data.get("limits") or []
         clauses = " and ".join(

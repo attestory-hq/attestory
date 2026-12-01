@@ -291,8 +291,18 @@ def narrowed_ranges(old_formula: str | None, new_formula: str | None) -> list[tu
     return narrowed
 
 
-def relative_form(norm_formula: str, col: int, row: int) -> str:
-    """Position-independent form of a formula, used only to match rows."""
+def relative_form(norm_formula: str, col: int, row: int, *, absolute: bool = False) -> str:
+    """Position-independent form of a formula.
+
+    References become offsets from the cell (R[-1]C[0]). With ``absolute``,
+    parts anchored with "$" stay fixed (R3C2 for $B$3), as Excel copies them;
+    without it every part is an offset, which is how rows are matched.
+    """
+
+    def part(index: int, anchored: str, own: int, axis: str) -> str:
+        if absolute and anchored:
+            return f"{axis}{index}"
+        return f"{axis}[{index - own}]"
 
     def rewrite(sheet, parsed):
         out = []
@@ -300,11 +310,14 @@ def relative_form(norm_formula: str, col: int, row: int) -> str:
             if kind == "cell":
                 target_col = column_index_from_string(match.group(2))
                 target_row = int(match.group(4))
-                out.append(f"R[{target_row - row}]C[{target_col - col}]")
+                out.append(
+                    part(target_row, match.group(3), row, "R")
+                    + part(target_col, match.group(1), col, "C")
+                )
             elif kind == "col":
-                out.append(f"C[{column_index_from_string(match.group(2)) - col}]")
+                out.append(part(column_index_from_string(match.group(2)), match.group(1), col, "C"))
             else:
-                out.append(f"R[{int(match.group(2)) - row}]")
+                out.append(part(int(match.group(2)), match.group(1), row, "R"))
         return ":".join(out)
 
     return _rewrite(norm_formula, rewrite)
