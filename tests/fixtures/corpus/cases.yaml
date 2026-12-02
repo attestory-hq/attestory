@@ -133,6 +133,25 @@ workbooks:
       Inputs: {B2: 0.6}
       Model: {B1: 0.6}
 
+  # Model refers to its inputs through a quoted sheet name. B2 only mentions
+  # that sheet in a string literal, and B3 uses a sheet of another workbook.
+  quoted_inputs:
+    sheets:
+      Q4 Inputs:
+        A1: Rate
+        B1: 0.3
+      Notes:
+        A1: Scratch
+      Model:
+        A1: Rate x2
+        B1: "='Q4 Inputs'!B1*2"
+        A2: Label length
+        B2: '=LEN("Q4 Inputs!B1")'
+        A3: External rate x2
+        B3: =[1]Rates!B1*2
+    cache:
+      Model: {B1: 0.6, B2: 12, B3: 0.5}
+
   row13:
     sheets:
       S:
@@ -412,10 +431,6 @@ cases:
       A script deletes the Inputs sheet, which holds only values: the model's
       =Inputs!B1*2 now refers to a sheet that doesn't exist, but keeps its old
       saved result until it is recalculated (then #REF!).
-    known_issue: >-
-      Nothing checks that a formula's references still exist, and the saved
-      result still matches the original, so the edit passes with only
-      information findings for the deleted values.
     baseline:
       from: inputs_and_model
       sheets:
@@ -425,6 +440,34 @@ cases:
       sheets:
         Inputs: null
     expected_outcome: FAIL
+    expected_blocking: [missing_sheet]
+
+  - id: deleted_quoted_sheet_by_script
+    label: must-fail
+    description: >-
+      A script deletes the 'Q4 Inputs' sheet; ='Q4 Inputs'!B1*2 keeps its old
+      saved result. The string literal and the other workbook's sheet are not
+      references to it.
+    baseline: quoted_inputs
+    candidate:
+      from: quoted_inputs
+      sheets:
+        Q4 Inputs: null
+    expected_outcome: FAIL
+    expected_blocking: [missing_sheet]
+
+  - id: renamed_sheet_by_script
+    label: must-fail
+    description: >-
+      A script renames 'Q4 Inputs' to 'Q4 Rates' without updating the formula
+      that uses it, which Excel would have done.
+    baseline: quoted_inputs
+    candidate:
+      from: quoted_inputs
+      rename:
+        Q4 Inputs: Q4 Rates
+    expected_outcome: FAIL
+    expected_blocking: [missing_sheet, references_not_updated]
 
   - id: new_column_typed_growth
     label: must-fail
@@ -610,6 +653,47 @@ cases:
         Revenue: Sales
       sheets:
         Summary: {B1: =Sales!B4*2}
+    expected_outcome: PASS
+
+  - id: proper_quoted_rename
+    label: must-pass
+    description: >-
+      'Q4 Inputs' is renamed to 'Q4 Rates' in Excel, which updates the formula
+      but not the string literal.
+    baseline: quoted_inputs
+    candidate:
+      from: quoted_inputs
+      rename:
+        Q4 Inputs: Q4 Rates
+      sheets:
+        Model: {B1: "='Q4 Rates'!B1*2"}
+    expected_outcome: PASS
+
+  - id: sheet_already_missing
+    label: must-pass
+    description: >-
+      The model's =Inputs!B1*2 already referred to a deleted sheet before the
+      edit, which only relabels it; the edit didn't cause the broken reference.
+    baseline:
+      from: inputs_and_model
+      sheets:
+        Inputs: null
+    candidate:
+      from: inputs_and_model
+      sheets:
+        Inputs: null
+        Model: {A1: Rate times two}
+    expected_outcome: PASS
+    expected_review: []
+
+  - id: unreferenced_sheet_deleted
+    label: must-pass
+    description: The Notes sheet, which no formula uses, is deleted.
+    baseline: quoted_inputs
+    candidate:
+      from: quoted_inputs
+      sheets:
+        Notes: null
     expected_outcome: PASS
 
   - id: round_wrap

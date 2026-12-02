@@ -24,7 +24,7 @@ from attestory.core.align import (
     structural_changes,
 )
 from attestory.core.audit import compare as core_compare
-from attestory.core.audit import groups_of
+from attestory.core.audit import groups_of, missing_sheets
 from attestory.core.evaluate import stale_results
 from attestory.core.formulas import added_constants
 from attestory.core.messages import show
@@ -1000,6 +1000,31 @@ def _commit_file_locked(
             "status": "failed",
             "required": True,
             "reason": "A saved result doesn't match its inputs.",
+        })
+    # Formulas that refer to a sheet the workbook no longer has.
+    baseline_core = (
+        core_snapshot(root / baseline_commit["snapshot"])
+        if candidate_core is not None and baseline_commit
+        else None
+    )
+    for finding in missing_sheets(baseline_core, candidate_core) if candidate_core else []:
+        if finding.kind != "missing_sheet":
+            continue
+        rule_violations.append(
+            {
+                "rule": "missing_sheet",
+                "location": finding.location,
+                "expected": f"a sheet called {finding.sheet}",
+                "actual": f"no sheet called {finding.sheet} (formula {finding.after['formula']})",
+                "description": f"{finding.explanation} {finding.next_step}",
+            }
+        )
+        required_checks.append({
+            "check": "missing_sheet",
+            "location": finding.location,
+            "status": "failed",
+            "required": True,
+            "reason": "A formula refers to a sheet that doesn't exist.",
         })
     for rule, key, actual, reason in (
         (

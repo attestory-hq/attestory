@@ -216,6 +216,62 @@ export function hasExternalReference(formula) {
   return operands.some((value) => EXTERNAL_REFERENCE.test(value));
 }
 
+// Port of attestory.core.formulas._operand_sheets / sheet_references.
+function operandSheets(operand) {
+  const sheets = [];
+  let start = 0;
+  let afterSheet = false;
+  for (let index = 0; index < operand.length; index++) {
+    const character = operand[index];
+    if (character === "'") {
+      index++;
+      while (index < operand.length) {
+        if (operand[index] === "'") {
+          if (operand[index + 1] === "'") { index += 2; continue; }
+          break;
+        }
+        index++;
+      }
+    } else if (character === ":" && afterSheet) {
+      start = index + 1;
+      afterSheet = false;
+    } else if (character === "!") {
+      const prefix = operand.slice(start, index);
+      const parts = prefix.length >= 2 && prefix[0] === "'" && prefix[prefix.length - 1] === "'"
+        ? [prefix.slice(1, -1).replaceAll("''", "'")]
+        : prefix.split(":").map((part) => part.replaceAll("''", "'"));
+      for (const part of parts) sheets.push(...part.split(":"));
+      afterSheet = true;
+    }
+  }
+  return sheets;
+}
+
+export function sheetReferences(formula) {
+  if (!formula || !formula.startsWith("=")) return [];
+  let body = formula.slice(1);
+  if (body.startsWith("{") && body.endsWith("}")) body = body.slice(1, -1);
+  let tokens;
+  try {
+    tokens = tokenize("=" + body);
+  } catch (error) {
+    if (!(error instanceof TokenizerError)) throw error;
+    return [];
+  }
+  const found = new Map();
+  for (const t of tokens) {
+    if (t.type !== T.OPERAND || t.subtype !== T.RANGE) continue;
+    if (t.value.includes("[") && EXTERNAL_REFERENCE.test(t.value)) continue;
+    for (let name of operandSheets(t.value)) {
+      name = name.trim();
+      if (name && !name.startsWith("#") && !name.startsWith("[") && !found.has(name.toLowerCase())) {
+        found.set(name.toLowerCase(), name);
+      }
+    }
+  }
+  return [...found.values()];
+}
+
 // Column letters and the shared-formula translator (openpyxl.formula.translate).
 
 function columnIndex(letters) {
@@ -1037,6 +1093,24 @@ function describe(kind, location, data) {
       return [`Existing ${get(after, "value")} error`,
         `${upperFirst(where)} shows ${get(after, "value")}. It already did before the edit, so the edit didn't cause it.`,
         "No action needed for this check; fix it if the error isn't intended."];
+    case "missing_sheet":
+    case "existing_missing_sheet": {
+      const sheet = data.sheet;
+      const uses = `${upperFirst(where)} has the formula ${get(after, "formula")}, which uses the ${sheet} sheet.`;
+      if (kind === "existing_missing_sheet") {
+        return ["Formula refers to a missing sheet",
+          `${uses} The workbook has no sheet called ${sheet}, and didn't before the edit either, so the edit didn't cause it.`,
+          "No action needed for this check; fix the formula if it should use another sheet."];
+      }
+      const cause = data.renamed_to ? `That sheet was renamed to ${data.renamed_to} without updating this formula.`
+        : data.deleted ? "That sheet was deleted." : `The workbook has no sheet called ${sheet}.`;
+      const result = ["number", "text", "bool", "date"].includes(after.value_type)
+        ? ` Its saved result, ${show(after.value, after.value_type)}, is left over from before, and Excel will show #REF! when it recalculates.`
+        : " Excel will show #REF! when it recalculates.";
+      return [data.deleted ? "Formula refers to a deleted sheet" : "Formula refers to a missing sheet",
+        `${uses} ${cause}${result}`,
+        `Restore the ${sheet} sheet, or point the formula at the cells it should use.`];
+    }
     case "formula_changed":
       return ["Formula changed", `${upperFirst(where)} changed from ${get(before, "formula")} to ${get(after, "formula")}.`,
         "Check that the new formula covers the right cells and is intended."];
@@ -1988,6 +2062,7 @@ function finding(kind, location, severity, data = {}) {
   if (data.narrowed_to) f.narrowed_to = data.narrowed_to;
   if (data.expected) f.expected = data.expected;
   if (data.calculated !== undefined && data.calculated !== null) f.calculated = data.calculated;
+  if (data.sheet) f.sheet = data.sheet;
   return f;
 }
 
@@ -2604,6 +2679,30 @@ function errors(layout, candidate) {
   return out;
 }
 
+// Port of attestory.core.audit._missing_sheets.
+function missingSheetsOf(layout, baseline, candidate) {
+  const present = new Set(candidate.sheets.map((name) => name.toLowerCase()));
+  const original = new Set(baseline ? baseline.sheets.map((name) => name.toLowerCase()) : []);
+  const renamed = new Map([...(layout ? layout.renames : new Map())].map(([old, now]) => [old.toLowerCase(), now]));
+  const out = [];
+  for (const [location, cell] of Object.entries(candidate.cells)) {
+    if (!cell.formula) continue;
+    const missing = sheetReferences(cell.formula).filter((name) => !present.has(name.toLowerCase()));
+    if (!missing.length) continue;
+    const old = layout ? layout.cells[location] : undefined;
+    // Normalized formulas have no "=" and use the edited sheet names.
+    const oldFormula = old && old.normalized_formula ? `=${old.normalized_formula}` : null;
+    const oldSheets = new Set(sheetReferences(oldFormula).map((name) => name.toLowerCase()));
+    for (const name of missing) {
+      const key = name.toLowerCase();
+      const existing = oldSheets.has(key) && !original.has(key);
+      out.push(finding(existing ? "existing_missing_sheet" : "missing_sheet", location, existing ? INFO : BLOCKING,
+        {after: state(cell), sheet: name, renamed_to: renamed.get(key), deleted: original.has(key) && !renamed.has(key)}));
+    }
+  }
+  return out;
+}
+
 function applies(entry, artifact) {
   const target = entry.file;
   if (target === undefined || target === null || artifact === null || artifact === undefined) return true;
@@ -2756,6 +2855,12 @@ export function audit(baseline, candidate, rules = null, {artifact = null} = {})
   if (newErrors.length) { status = "failed"; detail = `${count(newErrors.length, "new error", "new errors")}.`; }
   else if (missing.length) { status = "incomplete"; detail = `${count(missing.length, "formula has", "formulas have")} no result.`; }
   checks.push({id: "no_new_errors", label: "No new Excel errors", status, required: true, detail});
+  const dangling = missingSheetsOf(layout, baseline, candidate);
+  findings.push(...dangling);
+  const brokenReferences = new Set(dangling.filter((f) => f.kind === "missing_sheet").map((f) => f.location)).size;
+  checks.push({id: "sheets_exist", label: "Formulas refer to sheets that exist", status: brokenReferences ? "failed" : "passed",
+    required: true, detail: brokenReferences
+      ? `${count(brokenReferences, "formula refers", "formulas refer")} to a sheet that doesn't exist.` : ""});
   const stale = staleResults(candidate);
   checks.push({id: "results_current", label: "Saved results match their inputs", status: stale.length ? "failed" : "passed",
     required: true, detail: stale.length ? `${count(stale.length, "formula has", "formulas have")} an out-of-date saved result.` : ""});
