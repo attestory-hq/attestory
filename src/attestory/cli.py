@@ -1634,18 +1634,6 @@ def demo(
         "version": 1,
         "must_be_formula": ["Revenue!B4"],
         "assertions": [],
-        "cross_file_checks": [
-            {
-                "pptx_file": "Board_Deck.pptx",
-                "xlsx_file": "Q4_Forecast.xlsx",
-                "slide_num": 2,
-                "element_type": "text",
-                "label": "ARR",
-                "location": "Revenue!B4",
-                "tolerance": 0.01,
-                "description": "Slide 2 ARR must match the forecast total.",
-            }
-        ],
         "business_rules": [],
     }
     import yaml
@@ -1655,8 +1643,6 @@ def demo(
     )
 
     import openpyxl
-    from pptx import Presentation
-    from pptx.util import Inches
 
     workbook_path = target / "Q4_Forecast.xlsx"
 
@@ -1665,7 +1651,7 @@ def demo(
         sheet = workbook.active
         sheet.title = "Revenue"
         sheet["A1"] = "Segment"
-        sheet["B1"] = "ARR"
+        sheet["B1"] = "Revenue"
         sheet["A2"] = "Enterprise"
         sheet["B2"] = 250000
         sheet["A3"] = "Mid-Market"
@@ -1676,15 +1662,6 @@ def demo(
 
     save_workbook(hardcoded=False)
     commit_file(target, workbook_path, "Clean formula baseline")
-    presentation = Presentation()
-    presentation.slides.add_slide(presentation.slide_layouts[6])
-    slide = presentation.slides.add_slide(presentation.slide_layouts[6])
-    shape = slide.shapes.add_textbox(Inches(1), Inches(1), Inches(6), Inches(1))
-    shape.name = "ARR"
-    shape.text_frame.text = "ARR $428,000"
-    deck_path = target / "Board_Deck.pptx"
-    presentation.save(deck_path)
-    commit_file(target, deck_path, "Board deck ARR figure")
 
     save_workbook(hardcoded=True)
     workbook_result = commit_file(target, workbook_path, "Simulated AI hardcode edit")

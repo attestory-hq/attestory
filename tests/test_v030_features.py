@@ -206,7 +206,12 @@ def test_demo_creates_warning_violation_and_receipt(tmp_path: Path):
     changelog = (demo_dir / ".attestory" / "changelog.md").read_text(encoding="utf-8")
     assert "HARDCODE OVERRIDE" in changelog
     assert "RULE VIOLATION" in changelog
-    assert "412000" in changelog and "428000" in changelog
+    assert "412000" in changelog
+    assert not list(demo_dir.rglob("*.pptx"))
+    for output in (result.stdout, receipt, changelog):
+        assert "Board_Deck" not in output
+        assert "Slide 2 ARR" not in output
+    assert "cross_file_check" not in receipt
 
 
 def test_fastapi_bridge_endpoints(tmp_path: Path):
