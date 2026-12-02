@@ -728,6 +728,11 @@ def commit(
             f"[bold]Uncached/Stale Formulas:[/bold] "
             f"{len(formula_cache_warnings(rec['stats']))}"
         )
+        if rec["stats"].get("external_references"):
+            summary_lines.append(
+                f"[bold]External References:[/bold] {rec['stats']['external_references']} "
+                "(values from other workbooks aren't checked)"
+            )
         for warning in formula_cache_warnings(rec["stats"]):
             console.print(
                 f"[yellow]⚠️ {warning['warning'].upper()} FORMULA CACHE[/yellow] "

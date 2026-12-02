@@ -23,9 +23,9 @@ from attestory.core.align import (
     split_cell_id,
     structural_changes,
 )
+from attestory.core.audit import audit as core_audit
 from attestory.core.audit import compare as core_compare
-from attestory.core.audit import groups_of, missing_sheets
-from attestory.core.evaluate import stale_results
+from attestory.core.audit import groups_of
 from attestory.core.formulas import added_constants
 from attestory.core.messages import show
 from attestory.core.values import looks_numeric
@@ -748,6 +748,75 @@ def diff_file_snapshots(prev_pq: Path, curr_pq: Path, file_name: str) -> dict:
     raise ValueError(f"Unsupported file type: {file_name}")
 
 
+# Blocking core findings the engine reports in its own way: a missing
+# baseline and formulas without results are incomplete findings here.
+_ENGINE_REPORTED = {"no_baseline", "not_calculated"}
+# Blocking core findings shown as changes and formula errors rather than as
+# rule violations; they still fail the audit.
+_SHOWN_AS_CHANGES = {"formula_replaced", "formula_removed", "new_error"}
+# The engine's names for core finding kinds, where they differ.
+_RULE_NAMES = {"constant_added": "formula_constant_added"}
+_CHECK_REASONS = {
+    "number_stored_as_text": "A number was replaced by text.",
+    "inconsistent_with_neighbours": (
+        "A new or changed formula has a typed number where its neighbours use a cell."
+    ),
+    "name_redirected": "A name now refers to different cells.",
+    "name_removed": "A name used by formulas was deleted.",
+    "result_out_of_date": "A saved result doesn't match its inputs.",
+    "missing_sheet": "A formula refers to a sheet that doesn't exist.",
+    "references_not_updated": "A formula still points at cells that moved.",
+    "range_narrowed": "A formula's range lost cells.",
+    "reference_replaced": "A formula's cell reference was replaced by a typed number.",
+    "limit_added": "A formula was given a typed floor or cap with MAX or MIN.",
+    "formula_constant_added": "A typed number was added to a formula.",
+}
+
+
+def _core_violation(finding) -> dict:
+    """A blocking attestory.core finding as an engine rule violation."""
+    before, after = finding.before or {}, finding.after or {}
+    rule = _RULE_NAMES.get(finding.kind, finding.kind)
+    description = finding.explanation
+    if rule == "number_stored_as_text":
+        expected = f"a number (was {_core_value(before)})"
+        actual = f"text {_core_value(after)!r}"
+        description = (
+            "This cell held a number and now holds text that looks like a "
+            "number. Excel's SUM and most formulas skip text, so totals that "
+            "depend on it change. Enter it as a number."
+        )
+    elif rule == "result_out_of_date":
+        calculated, saved = show(finding.calculated), show(after.get("value"), "number")
+        expected = f"{calculated} (calculated from the saved inputs)"
+        actual = f"{saved} (saved result)"
+        description = (
+            f"The formula {after.get('formula')} calculates to {calculated} from "
+            f"the values saved in the file, but its saved result is {saved}. "
+            "Its inputs were changed without recalculating. Open the workbook "
+            "in Excel or LibreOffice, save it, and check again."
+        )
+    elif rule == "missing_sheet":
+        expected = f"a sheet called {finding.sheet}"
+        actual = f"no sheet called {finding.sheet} (formula {after.get('formula')})"
+        description = f"{finding.explanation} {finding.next_step}"
+    elif rule in {"name_redirected", "name_removed"}:
+        expected, actual = before.get("refers_to", ""), after.get("refers_to", "")
+    elif rule in {"inconsistent_with_neighbours", "references_not_updated"}:
+        expected, actual = finding.expected or "", after.get("formula", "")
+    elif before.get("formula") or after.get("formula"):
+        expected, actual = before.get("formula", ""), after.get("formula", "")
+    else:
+        expected, actual = _core_value(before), _core_value(after)
+    return {
+        "rule": rule,
+        "location": finding.location,
+        "expected": expected,
+        "actual": actual,
+        "description": description,
+    }
+
+
 def commit_file(
     root: Path,
     target_file: Path,
@@ -907,169 +976,37 @@ def _commit_file_locked(
     rule_violations = rule_results["violations"]
     incomplete_findings = rule_results["incomplete_findings"]
     required_checks = list(rule_results.get("check_statuses", []))
-    # A number retyped as text drops out of SUM and other arithmetic without
-    # an error, so the workbook's totals silently change. It's a built-in
-    # check, reported like a rule so every interface treats it as a failure.
-    for change in (diff_report or {}).get("numbers_stored_as_text", []):
-        rule_violations.append(
-            {
-                "rule": "number_stored_as_text",
-                "location": change["location"],
-                "expected": f"a number (was {change['old_val']})",
-                "actual": f"text {change['new_val']!r}",
-                "description": (
-                    "This cell held a number and now holds text that looks like a "
-                    "number. Excel's SUM and most formulas skip text, so totals that "
-                    "depend on it change. Enter it as a number."
-                ),
-            }
-        )
-        required_checks.append({
-            "check": "number_stored_as_text",
-            "location": change["location"],
-            "status": "failed",
-            "required": True,
-            "reason": "A number was replaced by text.",
-        })
-    # Formulas that now calculate from different cells or a typed number,
-    # with nothing visibly wrong: a script that moved cells without adjusting
-    # formulas, a total whose range lost cells, a "+5000" plug. Built-in
-    # failures; `attestory approve` accepts an intended one.
-    for change in (diff_report or {}).get("formulas_inconsistent", []):
-        if change["blocking"]:
-            rule_violations.append(
-                {
-                    "rule": "inconsistent_with_neighbours",
-                    "location": change["location"],
-                    "expected": change["expected_formula"],
-                    "actual": change["formula"],
-                    "description": change["reason"],
-                }
-            )
-            required_checks.append({
-                "check": "inconsistent_with_neighbours",
-                "location": change["location"],
-                "status": "failed",
-                "required": True,
-                "reason": "A new or changed formula has a typed number where its neighbours use a cell.",
-            })
-    for change in (diff_report or {}).get("names_changed", []):
-        if change["blocking"]:
-            rule_violations.append(
-                {
-                    "rule": change["change"],
-                    "location": change["location"],
-                    "expected": change["old_val"],
-                    "actual": change["new_val"],
-                    "description": change["reason"],
-                }
-            )
-            required_checks.append({
-                "check": change["change"],
-                "location": change["location"],
-                "status": "failed",
-                "required": True,
-                "reason": (
-                    "A name now refers to different cells."
-                    if change["change"] == "name_redirected"
-                    else "A name used by formulas was deleted."
-                ),
-            })
-    # Saved results that don't match the saved inputs they're calculated from:
-    # inputs edited without recalculating. Not needed after --recalculate.
+    # The verdict on the workbook itself comes from attestory.core, the same
+    # audit the browser checker runs; the engine adds rules.yaml, history and
+    # recalculation around it. Snapshots taken before the core existed can't
+    # be compared by it, so their edits are judged by the older diff below.
     candidate_core = core_snapshot(curr_pq) if extension == ".xlsx" else None
-    for item in stale_results(candidate_core) if candidate_core is not None else []:
-        calculated, saved = show(item["calculated"]), show(item["saved"], "number")
-        rule_violations.append(
-            {
-                "rule": "result_out_of_date",
-                "location": item["location"],
-                "expected": f"{calculated} (calculated from the saved inputs)",
-                "actual": f"{saved} (saved result)",
-                "description": (
-                    f"The formula {item['formula']} calculates to {calculated} from "
-                    f"the values saved in the file, but its saved result is {saved}. "
-                    "Its inputs were changed without recalculating. Open the workbook "
-                    "in Excel or LibreOffice, save it, and check again."
-                ),
-            }
-        )
-        required_checks.append({
-            "check": "result_out_of_date",
-            "location": item["location"],
-            "status": "failed",
-            "required": True,
-            "reason": "A saved result doesn't match its inputs.",
-        })
-    # Formulas that refer to a sheet the workbook no longer has.
     baseline_core = (
         core_snapshot(root / baseline_commit["snapshot"])
         if candidate_core is not None and baseline_commit
         else None
     )
-    for finding in missing_sheets(baseline_core, candidate_core) if candidate_core else []:
-        if finding.kind != "missing_sheet":
-            continue
-        rule_violations.append(
-            {
-                "rule": "missing_sheet",
-                "location": finding.location,
-                "expected": f"a sheet called {finding.sheet}",
-                "actual": f"no sheet called {finding.sheet} (formula {finding.after['formula']})",
-                "description": f"{finding.explanation} {finding.next_step}",
-            }
-        )
-        required_checks.append({
-            "check": "missing_sheet",
-            "location": finding.location,
-            "status": "failed",
-            "required": True,
-            "reason": "A formula refers to a sheet that doesn't exist.",
-        })
-    for rule, key, actual, reason in (
-        (
-            "references_not_updated",
-            "references_not_updated",
-            "formula",
-            "A formula still points at cells that moved.",
-        ),
-        ("range_narrowed", "ranges_narrowed", "new_formula", "A formula's range lost cells."),
-        (
-            "reference_replaced",
-            "references_replaced",
-            "new_formula",
-            "A formula's cell reference was replaced by a typed number.",
-        ),
-        (
-            "limit_added",
-            "limits_added",
-            "new_formula",
-            "A formula was given a typed floor or cap with MAX or MIN.",
-        ),
-        (
-            "formula_constant_added",
-            "formula_constants_added",
-            "new_formula",
-            "A typed number was added to a formula.",
-        ),
-    ):
-        for change in (diff_report or {}).get(key, []):
-            expected = change.get("expected_formula") or change.get("old_formula", "")
-            rule_violations.append(
-                {
-                    "rule": rule,
-                    "location": change["location"],
-                    "expected": expected,
-                    "actual": change.get(actual, ""),
-                    "description": change.get("reason", reason),
-                }
-            )
+    legacy_baseline = baseline_commit is not None and baseline_core is None
+    core_failed = False
+    if candidate_core is not None:
+        core_report = core_audit(baseline_core, candidate_core)
+        for finding in core_report.findings:
+            if finding.severity != "blocking" or finding.kind in _ENGINE_REPORTED:
+                continue
+            # LibreOffice can't evaluate these; reported as incomplete below.
+            if finding.kind == "new_error" and finding.location in unsupported_locations:
+                continue
+            core_failed = True
+            if finding.kind in _SHOWN_AS_CHANGES:
+                continue
+            violation = _core_violation(finding)
+            rule_violations.append(violation)
             required_checks.append({
-                "check": rule,
-                "location": change["location"],
+                "check": violation["rule"],
+                "location": finding.location,
                 "status": "failed",
                 "required": True,
-                "reason": reason,
+                "reason": _CHECK_REASONS.get(violation["rule"], finding.title + "."),
             })
     if unsupported_locations:
         retained = []
@@ -1224,24 +1161,16 @@ def _commit_file_locked(
             "required": True,
             "reason": item["reason"],
         })
-    for external in stats.get("unresolved_external_references", []):
-        incomplete_findings.append({
-            "rule": "external_reference",
-            "location": external["location"],
-            "reason": external["reason"],
-        })
-        required_checks.append({
-            "check": "external_reference",
-            "location": external["location"],
-            "status": "unsupported",
-            "required": True,
-            "reason": external["reason"],
-        })
+    # Without the core's audit (other formats, or an Excel baseline from before
+    # the core), formula errors and the older diff's lost formulas fail.
+    judged_by_diff = candidate_core is None or legacy_baseline
     failed_checks = bool(
-        stats.get("errors")
+        core_failed
         or rule_violations
+        or (candidate_core is None and stats.get("errors"))
         or (
-            diff_report
+            judged_by_diff
+            and diff_report
             and (
                 diff_report.get("hardcode_overrides")
                 or diff_report.get("formula_to_blanks")

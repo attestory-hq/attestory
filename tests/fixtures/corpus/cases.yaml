@@ -686,6 +686,26 @@ cases:
     expected_outcome: PASS
     expected_review: []
 
+  - id: existing_error_kept
+    label: must-pass
+    description: >-
+      The model already showed #DIV/0! before the edit, which only changes a
+      label; the edit didn't cause the error.
+    baseline:
+      from: inputs_and_model
+      sheets:
+        Model: {C1: =B1/0}
+      cache:
+        Model: {C1: "#DIV/0!"}
+    candidate:
+      from: inputs_and_model
+      sheets:
+        Model: {A1: Rate times two, C1: =B1/0}
+      cache:
+        Model: {C1: "#DIV/0!"}
+    expected_outcome: PASS
+    expected_review: []
+
   - id: unreferenced_sheet_deleted
     label: must-pass
     description: The Notes sheet, which no formula uses, is deleted.

@@ -406,7 +406,7 @@ def evaluate_rules(
     check_statuses = []
     target_is_excel = target_file.suffix.lower() == ".xlsx"
     if isinstance(config.get("guardrails"), dict):
-        # Hardcoded formula overrides and Excel errors always fail an audit;
+        # Hardcoded formula overrides and new Excel errors always fail an audit;
         # these switches were never read, so say so instead of ignoring them.
         check_statuses.append({
             "check": "guardrails",
@@ -415,7 +415,7 @@ def evaluate_rules(
             "required": False,
             "reason": (
                 "The guardrails settings are not supported and have no effect; "
-                "hardcoded formula overrides and Excel errors always fail."
+                "hardcoded formula overrides and new Excel errors always fail."
             ),
         })
     target_key = artifact_key or target_file.relative_to(root).as_posix()

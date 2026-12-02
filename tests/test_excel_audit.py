@@ -928,8 +928,12 @@ def test_labeled_excel_verification_corpus(tmp_path: Path, monkeypatch):
             assert record["outcome"] == "INCOMPLETE"
             assert "formula_cache" in finding_rules
         elif "unresolved_external_reference" == case["id"]:
+            # Listed in the stats, as the core lists it under "not inspected";
+            # the missing saved result is what makes the audit incomplete.
             assert record["outcome"] == "INCOMPLETE"
-            assert "external_reference" in finding_rules
+            assert "external_reference" not in finding_rules
+            assert "formula_cache" in finding_rules
+            assert record["stats"]["external_references"] == 1
         elif "row_insertion_named_range" == case["id"]:
             # The inserted row moves the total; it isn't a hardcode. But
             # openpyxl left its formula unadjusted, so it sums the wrong rows.
