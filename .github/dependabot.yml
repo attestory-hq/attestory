@@ -1,0 +1,42 @@
+# Dependabot version updates: one grouped pull request per ecosystem, once a
+# month, for releases at least 7 days old.
+#
+# Security updates are not affected by these settings: `groups` apply to
+# version updates only (no `applies-to: security-updates`), `cooldown` never
+# applies to security updates, and they have their own limit of 10 open pull
+# requests. They arrive as soon as an advisory is published, provided
+# "Dependabot security updates" is enabled under Settings > Code security.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+    labels:
+      - "dependencies"
+      - "github-actions"
+    commit-message:
+      prefix: "deps(actions)"
+
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    cooldown:
+      default-days: 7
+    groups:
+      python-packages:
+        patterns:
+          - "*"
+    labels:
+      - "dependencies"
+      - "python"
+    commit-message:
+      prefix: "deps(python)"
+    open-pull-requests-limit: 5
