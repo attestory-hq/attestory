@@ -91,6 +91,7 @@ Each of these passes a glance at the numbers. Each fails the audit.
 | Name pointed elsewhere, or deleted while in use | `TaxRate` moved from B1 to B2 | FAIL |
 | Inputs changed without recalculating | the saved total no longer matches its inputs | FAIL |
 | New Excel error | `#DIV/0!`, `#REF!` | FAIL |
+| Sheet deleted by a script while formulas use it | `=Inputs!B1*2` keeps its old result until Excel recalculates it to `#REF!` | FAIL |
 | Your own rule broken | "B4 must stay a formula", "between 0 and 1,000,000" | FAIL |
 
 What doesn't fail: rows inserted or deleted in Excel and a renamed sheet are

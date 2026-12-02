@@ -273,3 +273,70 @@ def replaced_references(
     if not dropped or not added:
         return [], []
     return dropped, added
+
+
+def _operand_sheets(operand: str) -> list[str]:
+    """Sheet names a range operand refers to, unquoted, as written.
+
+    ``'Q4 Plan'!B4`` -> ``["Q4 Plan"]``; ``Jan:Dec!B4`` (a 3D reference) ->
+    ``["Jan", "Dec"]``; ``Inputs!A1:Inputs!B2`` -> ``["Inputs", "Inputs"]``.
+    """
+    sheets = []
+    start = 0  # where the text before the next "!" starts
+    after_sheet = False
+    index = 0
+    while index < len(operand):
+        character = operand[index]
+        if character == "'":
+            index += 1
+            while index < len(operand):
+                if operand[index] == "'":
+                    if operand[index + 1 : index + 2] == "'":
+                        index += 2
+                        continue
+                    break
+                index += 1
+        elif character == ":" and after_sheet:
+            # Inputs!A1:Inputs!B2: a second sheet prefix may follow.
+            start, after_sheet = index + 1, False
+        elif character == "!":
+            prefix = operand[start:index]
+            if len(prefix) >= 2 and prefix[0] == prefix[-1] == "'":
+                parts = [prefix[1:-1].replace("''", "'")]
+            else:
+                parts = [part.replace("''", "'") for part in prefix.split(":")]
+            # Sheet names can't contain ":", so a quoted 3D reference
+            # ('Jan 1:Dec 1'!B4) splits the same way.
+            sheets.extend(name for part in parts for name in part.split(":"))
+            after_sheet = True
+        index += 1
+    return sheets
+
+
+def sheet_references(formula: str | None) -> list[str]:
+    """The worksheets of this workbook that a formula refers to, unquoted.
+
+    Each name appears once, as first written. References to other workbooks
+    (``[1]Inputs!B1``, ``'[Book.xlsx]Inputs'!B1``), text in string literals
+    (``"Inputs!B1"``) and ``#REF!`` are not worksheet references.
+    """
+    if not formula or not formula.startswith("="):
+        return []
+    body = formula.removeprefix("=")
+    if body.startswith("{") and body.endswith("}"):
+        body = body[1:-1]
+    try:
+        tokens = Tokenizer("=" + body).items
+    except TokenizerError:
+        return []
+    found: dict[str, str] = {}
+    for token in tokens:
+        if token.type != "OPERAND" or token.subtype != "RANGE":
+            continue
+        if "[" in token.value and EXTERNAL_REFERENCE.search(token.value):
+            continue
+        for name in _operand_sheets(token.value):
+            name = name.strip()
+            if name and not name.startswith(("#", "[")):
+                found.setdefault(name.lower(), name)
+    return list(found.values())

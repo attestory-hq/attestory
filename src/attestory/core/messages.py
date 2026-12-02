@@ -369,6 +369,43 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
             + ". It didn't before the edit.",
             "Fix the formula or the cells it refers to.",
         )
+    if kind in {"missing_sheet", "existing_missing_sheet"}:
+        sheet = data.get("sheet")
+        uses = (
+            f"{_upper_first(where)} has the formula {after.get('formula')}, which uses "
+            f"the {sheet} sheet."
+        )
+        if kind == "existing_missing_sheet":
+            return (
+                "Formula refers to a missing sheet",
+                (
+                    f"{uses} The workbook has no sheet called {sheet}, and didn't before "
+                    "the edit either, so the edit didn't cause it."
+                ),
+                "No action needed for this check; fix the formula if it should use another sheet.",
+            )
+        if data.get("renamed_to"):
+            cause = (
+                f"That sheet was renamed to {data['renamed_to']} without updating this formula."
+            )
+        elif data.get("deleted"):
+            cause = "That sheet was deleted."
+        else:
+            cause = f"The workbook has no sheet called {sheet}."
+        if after.get("value_type") in {"number", "text", "bool", "date"}:
+            result = (
+                f" Its saved result, {show(after.get('value'), after.get('value_type'))}, is "
+                "left over from before, and Excel will show #REF! when it recalculates."
+            )
+        else:
+            result = " Excel will show #REF! when it recalculates."
+        return (
+            "Formula refers to a deleted sheet"
+            if data.get("deleted")
+            else "Formula refers to a missing sheet",
+            f"{uses} {cause}{result}",
+            f"Restore the {sheet} sheet, or point the formula at the cells it should use.",
+        )
     if kind == "existing_error":
         return (
             f"Existing {after.get('value')} error",
