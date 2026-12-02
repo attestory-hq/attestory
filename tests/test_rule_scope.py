@@ -185,7 +185,8 @@ def test_external_defined_names_are_still_reported(tmp_path: Path):
     book.save(workbook)
 
     record = commit_file(tmp_path, workbook)["record"]
-    external = {
-        f["location"] for f in record["incomplete_findings"] if f["rule"] == "external_reference"
-    }
+    external = {item["location"] for item in record["stats"]["unresolved_external_references"]}
     assert external == {"name:Budget", "name:Revenue!Local"}
+    # Listed, as the core lists them under "not inspected", without making
+    # the audit incomplete.
+    assert not [f for f in record["incomplete_findings"] if f["rule"] == "external_reference"]
