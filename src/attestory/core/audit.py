@@ -14,7 +14,9 @@ Checks that run with no configuration:
   name they use was pointed at different cells;
 - saved results match the saved values they're calculated from (simple
   formulas only; see attestory.core.evaluate);
-- the edit didn't introduce Excel errors (#REF!, #DIV/0!, ...).
+- the edit didn't introduce Excel errors (#REF!, #DIV/0!, ...);
+- formulas don't refer to sheets that no longer exist (a sheet deleted by a
+  script leaves them with their old saved result until recalculated).
 
 Cells are compared with where they moved to when rows or columns were
 inserted or deleted (see attestory.core.align), and with their sheet's new
@@ -52,6 +54,7 @@ from attestory.core.formulas import (
     added_limits,
     normalize_formula,
     replaced_references,
+    sheet_references,
 )
 from attestory.core.locations import resolve
 from attestory.core.messages import describe, place
@@ -98,6 +101,8 @@ class Finding:
     expected: str | None = None
     # result_out_of_date: the result recomputed from the saved values.
     calculated: float | None = None
+    # missing_sheet, existing_missing_sheet: the sheet the formula refers to.
+    sheet: str | None = None
     # The group of identical changes the finding belongs to (FindingGroup.id).
     group: str | None = None
 
@@ -191,6 +196,7 @@ def _finding(kind: str, location: str, severity: str, **data) -> Finding:
         narrowed_to=data.get("narrowed_to"),
         expected=data.get("expected"),
         calculated=data.get("calculated"),
+        sheet=data.get("sheet"),
     )
 
 
@@ -1047,6 +1053,60 @@ def _errors(layout: _Layout | None, candidate: WorkbookSnapshot) -> list[Finding
     return findings
 
 
+def _missing_sheets(
+    layout: _Layout | None, baseline: WorkbookSnapshot | None, candidate: WorkbookSnapshot
+) -> list[Finding]:
+    """Formulas that refer to a worksheet the workbook doesn't have.
+
+    One finding per formula and missing sheet. It is ``existing_missing_sheet``
+    when the original's formula at that place already referred to that
+    sheet and the original didn't have it either.
+    """
+    present = {name.lower() for name in candidate.sheets}
+    # The original's sheets, by their name in the original (lower case), and
+    # the new name of each that was renamed.
+    original = {name.lower() for name in baseline.sheets} if baseline is not None else set()
+    renamed = {old.lower(): new for old, new in (layout.renames if layout else {}).items()}
+    findings = []
+    for location, cell in candidate.cells.items():
+        if not cell.formula:
+            continue
+        missing = [name for name in sheet_references(cell.formula) if name.lower() not in present]
+        if not missing:
+            continue
+        old = layout.cells.get(location) if layout else None
+        # Normalized formulas have no "=" and use the edited sheet names.
+        old_formula = f"={old.normalized_formula}" if old and old.normalized_formula else None
+        old_sheets = {name.lower() for name in sheet_references(old_formula)}
+        for name in missing:
+            key = name.lower()
+            existing = key in old_sheets and key not in original
+            findings.append(
+                _finding(
+                    "existing_missing_sheet" if existing else "missing_sheet",
+                    location,
+                    INFO if existing else BLOCKING,
+                    after=_state(cell),
+                    sheet=name,
+                    renamed_to=renamed.get(key),
+                    deleted=key in original and key not in renamed,
+                )
+            )
+    return findings
+
+
+def missing_sheets(
+    baseline: WorkbookSnapshot | None, candidate: WorkbookSnapshot
+) -> list[Finding]:
+    """Formulas in ``candidate`` that refer to a worksheet it doesn't have.
+
+    ``missing_sheet`` findings are blocking; ``existing_missing_sheet`` ones
+    were already in ``baseline``. Used by :func:`audit` and the engine.
+    """
+    layout = _layout(baseline, candidate) if baseline is not None else None
+    return _missing_sheets(layout, baseline, candidate)
+
+
 def _applies(entry: dict, artifact: str | None) -> bool:
     target = entry.get("file")
     if target is None or artifact is None:
@@ -1280,6 +1340,22 @@ def audit(
     else:
         status, detail = "passed", ""
     checks.append(Check("no_new_errors", "No new Excel errors", status, detail=detail))
+    dangling = _missing_sheets(layout, baseline, candidate)
+    findings.extend(dangling)
+    broken_references = {f.location for f in dangling if f.kind == "missing_sheet"}
+    checks.append(
+        Check(
+            "sheets_exist",
+            "Formulas refer to sheets that exist",
+            "failed" if broken_references else "passed",
+            detail=(
+                f"{_count(len(broken_references), 'formula refers', 'formulas refer')} "
+                "to a sheet that doesn't exist."
+                if broken_references
+                else ""
+            ),
+        )
+    )
     stale = stale_results(candidate)
     checks.append(
         Check(
