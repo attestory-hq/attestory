@@ -35,6 +35,7 @@ formula errors against a saved baseline.
 | Functions LibreOffice can't evaluate | A formula that returns `#NAME?` only after recalculation (for example XLOOKUP before LibreOffice 24.8) is `INCOMPLETE`, not a workbook error |
 | External reference | Listed when detectable; it does not prove the external workbook is valid |
 | Excel formula error | Reported, for example `#REF!`, `#DIV/0!`, `#SPILL!`, or `#CALC!` |
+| Formula uses a sheet that doesn't exist | `FAIL` (`missing_sheet`) when a formula refers to a worksheet the workbook doesn't have, as when a script deletes or renames a sheet without updating the formulas that use it; the finding names the cell, its formula and the sheet. Quoted (`'Q4 Plan'!B4`) and 3D (`Jan:Dec!B4`) references are checked; references to other workbooks and text inside string literals are not. An information finding (`existing_missing_sheet`) when the original already had the same broken reference |
 
 ## Baselines
 
