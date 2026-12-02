@@ -36,7 +36,10 @@ cases:
       - formula_cache
 
   - id: unresolved_external_reference
-    description: A formula contains an unresolved external workbook reference.
+    description: >-
+      A formula contains an unresolved external workbook reference. The
+      reference is listed but doesn't make the audit incomplete; the formula
+      has no saved result, which does.
     baseline: external
     candidate: external
     rules:
@@ -45,4 +48,4 @@ cases:
           equals: 412000
     expected_outcome: INCOMPLETE
     expected_findings:
-      - external_reference
+      - formula_cache
