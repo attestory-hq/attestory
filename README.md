@@ -7,7 +7,7 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](https://github.com/attestory-hq/attestory/blob/main/LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
 
-**Know exactly what the AI changed in your spreadsheet.**
+**Know exactly what the AI changed in your Excel workbook.**
 
 You asked an AI assistant to tidy up your forecast. It replaced the revenue
 total's formula with the number it showed: 412,000. The total still looks
@@ -23,12 +23,11 @@ check.
 | What the edit left | `412000`, a typed number |
 | Attestory | **FAIL**: formula replaced by a typed value |
 
-This is the output of `attestory demo`, unedited:
+For `Revenue!B4`, `attestory demo` reports:
 
 ```text
 HARDCODE OVERRIDE at Revenue!B4: =SUM(B2:B3) -> 412000
 RULE VIOLATION Revenue!B4 must remain a formula.: expected Excel formula, actual 412000
-RULE VIOLATION Slide 2 ARR must match the forecast total.: expected 412000.0, actual 428000.0
 ```
 
 And the finding in plain words, as the report states it:
@@ -92,7 +91,7 @@ Each of these passes a glance at the numbers. Each fails the audit.
 | Name pointed elsewhere, or deleted while in use | `TaxRate` moved from B1 to B2 | FAIL |
 | Inputs changed without recalculating | the saved total no longer matches its inputs | FAIL |
 | New Excel error | `#DIV/0!`, `#REF!` | FAIL |
-| Your own rule broken | "B4 must stay a formula", "between 0 and 1,000,000", "slide 2 matches the forecast" | FAIL |
+| Your own rule broken | "B4 must stay a formula", "between 0 and 1,000,000" | FAIL |
 
 What doesn't fail: rows inserted or deleted in Excel and a renamed sheet are
 recognised, and each cell is compared with where it moved. Other formula
@@ -148,8 +147,7 @@ is still your call.
 
 ## Limits
 
-- Excel checks cover `.xlsx` files. Macros aren't run. PowerPoint, HTML and
-  CSV files get snapshots and change lists with fewer checks.
+- Excel checks cover `.xlsx` files. Macros aren't run.
 - Checks that use calculated values need results saved in the file. If a
   script saved the workbook, run `attestory commit --recalculate` (needs
   LibreOffice) or open and save the file in Excel; otherwise the result is
@@ -174,7 +172,7 @@ is still your call.
 - **Your own tools**: a Python API, a local HTTP bridge (`attestory serve`),
   and `attestory watch` to audit files as they're saved. See
   [integrations](https://github.com/attestory-hq/attestory/blob/main/docs/INTEGRATIONS.md)
-  and the [rules example](https://github.com/attestory-hq/attestory/blob/main/examples/rules.yaml).
+  and [Excel verification coverage](https://github.com/attestory-hq/attestory/blob/main/docs/EXCEL_AUDIT.md).
 
 ## Get involved
 
