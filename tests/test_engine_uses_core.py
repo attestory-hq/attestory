@@ -94,3 +94,32 @@ def test_baseline_without_a_core_snapshot_uses_the_duckdb_comparison(tmp_path: P
     # The DuckDB path predates constant detection on moved formulas but still
     # returns every category the engine reads.
     assert {"structural_changes", "ranges_not_extended", "numbers_stored_as_text"} <= set(diff)
+
+
+def _strip_core_snapshot(path: Path) -> None:
+    pq.write_table(pq.read_table(path).replace_schema_metadata(None), path)
+
+
+def test_verdict_against_a_baseline_without_a_core_snapshot(tmp_path: Path):
+    # Histories from before the core (0.3.x) have no core snapshot to compare
+    # with: the older comparison still fails a formula replaced by its value,
+    # and the core still checks the edited workbook on its own.
+    init_workspace(tmp_path)
+    workbook = tmp_path / "Model.xlsx"
+    _save(workbook, BASE)
+    first = commit_file(tmp_path, workbook)["record"]
+    _strip_core_snapshot(tmp_path / first["snapshot"])
+
+    _save(workbook, BASE)
+    unchanged = commit_file(tmp_path, workbook)["record"]
+    assert unchanged["baseline_version"] == 1
+    # openpyxl saves no results, so this is INCOMPLETE and v1 stays the baseline.
+    assert unchanged["audit_status"] == "INCOMPLETE"
+
+    _save(workbook, {**BASE, "B4": 412000})
+    replaced = commit_file(tmp_path, workbook)["record"]
+    assert replaced["baseline_version"] == 1
+    assert replaced["audit_status"] == "FAIL"
+    assert [f["location"] for f in replaced["findings"] if f["kind"] == "hardcode_override"] == [
+        "Revenue!B4"
+    ]
