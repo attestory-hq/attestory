@@ -15,7 +15,5 @@ check fails intentionally for this example.
 ## Required checks
 
 - `must_be_formula` at `Revenue!B4` — **failed**
-- Cross-file ARR check against `Board_Deck.pptx` — **failed** (expected
-  `412000`; found `428000`)
 
 [Open the standalone HTML receipt](sample_receipt.html).
