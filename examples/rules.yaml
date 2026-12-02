@@ -10,14 +10,6 @@ assertions:
     file: Q4_Forecast.xlsx
     description: Revenue total must remain above the approved floor.
 cross_file_checks:
-  - pptx_file: Board_Deck.pptx
-    xlsx_file: Q4_Forecast.xlsx
-    slide_num: 2
-    element_type: text
-    label: ARR
-    location: Revenue!B4
-    tolerance: 0.01
-    description: Board slide ARR must match the forecast.
   - file_a: actuals.csv
     file_b: Q4_Forecast.xlsx
     metric_a:
