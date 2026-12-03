@@ -67,11 +67,12 @@ def test_inserted_row_above_a_total_is_not_a_hardcode(tmp_path: Path):
     assert formula_change["location"] == "Revenue!B5"
     assert formula_change["old_location"] == "Revenue!B4"
     assert formula_change["new_formula"] == "=SUM(B2:B4)"
-    # Summary!B1 followed the total from B4 to B5, as Excel does: no change.
+    # Summary!B1 followed the total from B4 to B5, as Excel does: its formula
+    # is unchanged, and only its calculated value moved with the new row.
     assert all(
         f["location"] != "Summary!B1"
         for f in record["findings"]
-        if f["kind"] != "incomplete"
+        if f["kind"] not in {"incomplete", "value_change"}
     )
     [layout] = _findings(record, "structural_change")
     assert layout["location"] == "Revenue!4:4"
@@ -79,6 +80,7 @@ def test_inserted_row_above_a_total_is_not_a_hardcode(tmp_path: Path):
     assert {f["location"] for f in _findings(record, "value_change")} == {
         "Revenue!A4",
         "Revenue!B4",
+        "Summary!B1",  # calculated result, now that results are filled in (#75)
     }
 
 
@@ -133,8 +135,14 @@ def test_deleted_row_shrinks_ranges_like_excel(tmp_path: Path):
     assert not _findings(record, "formula_change")
     [layout] = _findings(record, "structural_change")
     assert (layout["location"], layout["change"]) == ("Revenue!3:3", "rows_deleted")
-    removed = {f["location"] for f in _findings(record, "value_change")}
-    assert removed == {"Revenue!A3 (deleted)", "Revenue!B3 (deleted)"}
+    changed = {f["location"] for f in _findings(record, "value_change")}
+    # The deleted row, plus the calculated results that changed with it (#75).
+    assert changed == {
+        "Revenue!A3 (deleted)",
+        "Revenue!B3 (deleted)",
+        "Revenue!B3",
+        "Summary!B1",
+    }
 
 
 def test_deleting_a_row_with_a_formula_still_fails(tmp_path: Path):
@@ -187,9 +195,10 @@ def test_ordinary_edits_keep_the_address_comparison(tmp_path: Path):
     record = _audit(tmp_path, BASE, edited)
 
     assert not _findings(record, "structural_change")
-    [change] = _findings(record, "value_change")
-    assert change["location"] == "Revenue!B2"
-    assert "old_location" not in change
+    changes = {f["location"]: f for f in _findings(record, "value_change")}
+    # The edited input, and the calculated results that follow it (#75).
+    assert set(changes) == {"Revenue!B2", "Revenue!B4", "Summary!B1"}
+    assert "old_location" not in changes["Revenue!B2"]
 
 
 def test_diff_and_receipt_show_where_a_cell_moved_from(tmp_path: Path):

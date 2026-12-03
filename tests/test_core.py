@@ -145,7 +145,9 @@ def test_formula_change_passes_but_is_flagged_for_review():
 
 
 def test_uncalculated_formulas_are_incomplete_with_next_step():
-    report = audit_files(_forecast(), _forecast(cached=False))
+    # ROUND isn't one of the formulas Attestory calculates itself (#75).
+    total = "=ROUND(SUM(B2:B3),0)"
+    report = audit_files(_forecast(total), _forecast(total, cached=False))
     assert report.outcome == "INCOMPLETE"
     assert "open and save the file in Excel" in report.headline
     finding = next(f for f in report.findings if f.kind == "not_calculated")
@@ -315,7 +317,10 @@ def test_file_key_limits_rules_to_one_workbook():
 
 def test_assertion_on_uncalculated_formula_is_incomplete():
     rules = {"assertions": [{"location": "Revenue!B4", "equals": 412000}]}
-    report = audit_files(_forecast(cached=False), _forecast(cached=False), rules)
+    total = "=ROUND(SUM(B2:B3),0)"
+    report = audit_files(
+        _forecast(total, cached=False), _forecast(total, cached=False), rules
+    )
     assert report.outcome == "INCOMPLETE"
     rule = next(c for c in report.checks if c.id == "rule")
     assert rule.status == "incomplete"

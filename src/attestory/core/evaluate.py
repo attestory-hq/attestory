@@ -15,6 +15,7 @@ skipped rather than guessed at, so a mismatch is a real one.
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 from openpyxl.formula import Tokenizer
 from openpyxl.formula.tokenizer import TokenizerError
@@ -288,3 +289,52 @@ def stale_results(snapshot: WorkbookSnapshot) -> list[dict]:
                 }
             )
     return stale
+
+
+def calculate_missing(snapshot: WorkbookSnapshot) -> tuple[WorkbookSnapshot, list[str]]:
+    """Fill in results for simple formulas saved without one.
+
+    Files saved by scripts (openpyxl, most AI agents) store formulas without
+    their results, so checks that read values can't run. Formulas this module
+    can recompute get the result Excel would calculate, rounded to Excel's 15
+    significant digits; a formula that uses another such formula is
+    calculated once that one is. Anything else keeps no result.
+
+    Returns the snapshot with those results and the locations filled in, in
+    the snapshot's order. The original snapshot is not changed.
+    """
+    pending = [
+        location
+        for location, cell in snapshot.cells.items()
+        if cell.uncalculated and cell.formula_kind == "normal"
+    ]
+    if not pending:
+        return snapshot, []
+    evaluator = _Evaluator(snapshot)
+    cells = dict(snapshot.cells)
+    filled: set[str] = set()
+    progress = True
+    while pending and progress:
+        progress, remaining = False, []
+        for location in pending:
+            cell = cells[location]
+            sheet, _, ref = location.rpartition("!")
+            try:
+                value = evaluator.run(sheet, ref, cell.formula)
+            except _Skip:
+                remaining.append(location)
+                continue
+            number = float(f"{value:.15g}")
+            if number.is_integer() and abs(number) < 2**53:
+                # Whole numbers read back from a saved file are ints.
+                number = int(number)
+            result = replace(cell, value=number, value_type="number")
+            cells[location] = result
+            evaluator.cells[(sheet.upper(), ref)] = result
+            filled.add(location)
+            progress = True
+        pending = remaining
+    if not filled:
+        return snapshot, []
+    order = [location for location in snapshot.cells if location in filled]
+    return replace(snapshot, cells=cells), order

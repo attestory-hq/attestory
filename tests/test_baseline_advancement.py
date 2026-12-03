@@ -86,7 +86,7 @@ def test_incomplete_audit_with_a_baseline_does_not_advance_it(tmp_path: Path):
     _forecast(workbook)
     commit_file(tmp_path, workbook)
 
-    _forecast(workbook, total="=B2+B3")
+    _forecast(workbook, total="=ROUND(SUM(B2:B3),0)")  # ROUND isn't calculated by Attestory (#75)
     second = commit_file(tmp_path, workbook)["record"]
     assert second["audit_status"] == "INCOMPLETE"
     assert second["baseline_eligible"] is False

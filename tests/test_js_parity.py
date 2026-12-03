@@ -13,6 +13,7 @@ from pathlib import Path
 
 import openpyxl
 import pytest
+import test_calculated_results as calculated
 import test_change_list as change_lists
 import test_direct_edits as direct_edits
 from openpyxl.chart import BarChart, Reference
@@ -653,6 +654,34 @@ def _cases(tmp_path: Path) -> list[dict]:
         )
     )
     cases.extend(_change_list_cases())
+    cases.extend(
+        [
+            (
+                "calculated_chain",
+                calculated.script_saved(calculated.CHAIN),
+                calculated.script_saved({**calculated.CHAIN, "B2": 120}),
+                {"assertions": [{"location": "Model!C2", "equals": 360}]},
+            ),
+            (
+                "calculated_mixed",
+                calculated.script_saved(calculated.FORECAST),
+                calculated.script_saved(
+                    {
+                        **calculated.FORECAST,
+                        "C1": "=ROUND(B2,0)",
+                        "C2": "=C1*2",
+                        "C3": "=B2/0",
+                        "D1": "=D2+1",
+                        "D2": "=D1+1",
+                        "E1": "=B4*3",
+                    }
+                ),
+                None,
+            ),
+            ("calculated_hardcode", calculated.script_saved(calculated.FORECAST),
+             calculated.script_saved({**calculated.FORECAST, "B4": 412000}), None),
+        ]
+    )
     cases.extend(_layout_cases())
     cases.extend(_input_cases())
     cases.extend(_replacement_cases())
