@@ -49,7 +49,7 @@ from attestory.core.align import (
     structural_changes,
     translate_formula,
 )
-from attestory.core.evaluate import stale_results
+from attestory.core.evaluate import calculate_missing, stale_results
 from attestory.core.formulas import (
     added_constants,
     added_limits,
@@ -155,6 +155,9 @@ class AuditReport:
     direct_edits: list[str] = field(default_factory=list)
     knock_on_changes: list[str] = field(default_factory=list)
     edit_summary: str = ""
+    # Formula results the edited workbook didn't store, calculated by
+    # Attestory for simple formulas (see evaluate.calculate_missing).
+    calculated_results: list[str] = field(default_factory=list)
     # The change list's requests and their results (docs/CHANGE_LIST.md);
     # None when neither workbook has one and none was given.
     change_list: dict | None = None
@@ -181,6 +184,7 @@ class AuditReport:
             "knock_on_changes": self.knock_on_changes,
             "edit_summary": self.edit_summary,
             "change_list": self.change_list,
+            "calculated_results": self.calculated_results,
         }
 
 
@@ -1087,6 +1091,8 @@ def compare(baseline: WorkbookSnapshot, candidate: WorkbookSnapshot) -> list[Fin
     :func:`audit` that the history-keeping engine uses; it applies its own
     error, rule and outcome logic around it.
     """
+    baseline, _ = calculate_missing(baseline)
+    candidate, _ = calculate_missing(candidate)
     return _compare(_layout(baseline, candidate), candidate)
 
 
@@ -1315,6 +1321,11 @@ def audit(
     findings: list[Finding] = []
     checks: list[Check] = []
     requests = _RequestState.read(baseline, candidate, change_list)
+    # Files saved by scripts carry no formula results; fill in the ones that
+    # can be calculated, in both workbooks so they compare like for like.
+    if baseline is not None:
+        baseline, _ = calculate_missing(baseline)
+    candidate, calculated = calculate_missing(candidate)
 
     if baseline is None:
         checks.append(
@@ -1505,6 +1516,7 @@ def audit(
         knock_on_changes=knock_on,
         edit_summary=_edit_summary(len(direct), len(knock_on)) if baseline else "",
         change_list=change_list_report,
+        calculated_results=calculated,
     )
 
 

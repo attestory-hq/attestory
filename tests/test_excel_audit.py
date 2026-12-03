@@ -35,7 +35,7 @@ def _build_labeled_workbook(path: Path, variant: str) -> None:
         ws["B4"] = 412000
         wb.defined_names.add(DefinedName("ForecastTotal", attr_text="Revenue!$B$4"))
     elif variant == "uncached":
-        ws["B4"] = "=SUM(B2:B3)"
+        ws["B4"] = "=ROUND(SUM(B2:B3),0)"  # ROUND isn't calculated by Attestory (#75)
         wb.defined_names.add(DefinedName("ForecastTotal", attr_text="Revenue!$B$4"))
     elif variant == "external":
         ws["B4"] = "='[Budget.xlsx]Revenue'!B4"
@@ -166,8 +166,8 @@ def test_formula_reference_change_is_reported_as_formula_edit(tmp_path: Path):
             "location": "Revenue!B4",
             "old_formula": "=SUM(B2:B3)",
             "new_formula": "=SUM(B2:B2)",
-            "old_val": "",
-            "new_val": "",
+            "old_val": "412",
+            "new_val": "250",
         }
     ]
 
@@ -193,7 +193,7 @@ def test_formula_cleared_to_blank_is_reported_and_fails_audit(
         {
             "location": "Revenue!B4",
             "formula": "=SUM(B2:B3)",
-            "old_val": "",
+            "old_val": "412",
         }
     ]
     report = runner.invoke(app, ["report", "Revenue.xlsx", "--json"])
@@ -222,7 +222,7 @@ def test_missing_formula_cell_is_reported_separately(tmp_path: Path):
         {
             "location": "Revenue!B4",
             "formula": "=SUM(B2:B3)",
-            "old_val": "",
+            "old_val": "412",
         }
     ]
     assert result["record"]["audit_status"] == "FAIL"
@@ -346,7 +346,7 @@ def test_uncached_formula_cannot_pass_numeric_assertion(tmp_path: Path):
         encoding="utf-8",
     )
     workbook = tmp_path / "Revenue.xlsx"
-    _build_formula_workbook(workbook, "=SUM(B2:B3)")
+    _build_formula_workbook(workbook, "=ROUND(SUM(B2:B3),0)")
 
     result = commit_file(tmp_path, workbook)
 
@@ -366,6 +366,10 @@ def test_uncached_formula_is_flagged_in_commit_and_html_receipt(
     runner.invoke(app, ["init"])
     workbook = tmp_path / "Model.xlsx"
     _build_sample_workbook(workbook)
+    # ROUND isn't calculated by Attestory (#75), so its result stays missing.
+    book = openpyxl.load_workbook(workbook)
+    book["Revenue"]["B4"] = "=ROUND(SUM(B2:B3),0)"
+    book.save(workbook)
 
     result = runner.invoke(app, ["commit", "Model.xlsx"])
 
@@ -377,7 +381,7 @@ def test_uncached_formula_is_flagged_in_commit_and_html_receipt(
     assert record["stats"]["formula_cache_warnings"] == [
         {
             "location": "Revenue!B4",
-            "formula": "=SUM(B2:B3)",
+            "formula": "=ROUND(SUM(B2:B3),0)",
             "warning": "uncached",
         }
     ]
@@ -832,7 +836,8 @@ def test_labeled_excel_verification_corpus(tmp_path: Path, monkeypatch):
             assert "references_not_updated" in finding_kinds
             assert "structural_change" in finding_kinds
             assert record["outcome"] == "FAIL"
-            assert finding_rules == {"formula_cache"}
+            # The total's result is calculated (#75), so nothing is incomplete.
+            assert finding_rules == set()
         else:
             assert record["outcome"] in {"PASS", "FAIL"}
 

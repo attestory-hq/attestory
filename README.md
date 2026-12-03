@@ -184,10 +184,13 @@ is still your call.
 ## Limits
 
 - Excel checks cover `.xlsx` files. Macros aren't run.
-- Checks that use calculated values need results saved in the file. If a
-  script saved the workbook, run `attestory commit --recalculate` (needs
-  LibreOffice) or open and save the file in Excel; otherwise the result is
-  INCOMPLETE rather than PASS.
+- Files saved by scripts (openpyxl, most AI agents) store formulas without
+  their results. Attestory calculates simple ones itself: numbers, cell
+  references, `+ - * / ^ %`, `SUM`, `MIN`, `MAX` and `AVERAGE`, including
+  formulas built on other such formulas; the receipt lists which. For other
+  formulas, run `attestory commit --recalculate` (needs LibreOffice) or open
+  and save the file in Excel; otherwise the result is INCOMPLETE rather than
+  PASS.
 - Values from other workbooks are listed, not checked.
 - A name used in a rule must refer to a single cell.
 - Sorting rows can be reported as a deleted row and an inserted one, and a

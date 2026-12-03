@@ -32,6 +32,7 @@ formula errors against a saved baseline.
 | Numeric assertion | `PASS` when executed and satisfied; `FAIL` on mismatch; `INCOMPLETE` when the value or cache is unavailable |
 | Named range | Supported for a workbook- or sheet-scoped name that refers to a single cell |
 | Formula cache | Missing/stale cached values are reported |
+| Results not saved in the file | Files saved by scripts store formulas without results. Formulas built from numbers, cell references, `+ - * / ^ %` and `SUM`, `MIN`, `MAX`, `AVERAGE` (and formulas built on those) get the result Excel would calculate, so checks and rules can use it; the receipt lists them under "Calculated by Attestory". A division by zero, a circular reference or any other function leaves the result missing, and the check is `INCOMPLETE` |
 | LibreOffice recalculation | Forces a full recalculation of a temporary copy, so stale and missing caches are replaced; failures make value-dependent checks `INCOMPLETE` |
 | Functions LibreOffice can't evaluate | A formula that returns `#NAME?` only after recalculation (for example XLOOKUP before LibreOffice 24.8) is `INCOMPLETE`, not a workbook error |
 | External reference | Listed when detectable; it does not prove the external workbook is valid |

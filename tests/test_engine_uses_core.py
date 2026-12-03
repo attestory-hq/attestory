@@ -70,7 +70,7 @@ def test_engine_categories_come_from_the_core(tmp_path: Path):
     assert hardcode == {
         "location": "Revenue!B4",
         "old_formula": "=SUM(B2:B3)",
-        "old_val": "",
+        "old_val": "412000",
         "new_hardcoded_val": "412000",
     }
     assert diff["numbers_stored_as_text"] == [
@@ -113,12 +113,15 @@ def test_verdict_against_a_baseline_without_a_core_snapshot(tmp_path: Path):
     _save(workbook, BASE)
     unchanged = commit_file(tmp_path, workbook)["record"]
     assert unchanged["baseline_version"] == 1
-    # openpyxl saves no results, so this is INCOMPLETE and v1 stays the baseline.
-    assert unchanged["audit_status"] == "INCOMPLETE"
+    # The total's result is calculated (#75), so this passes and becomes the
+    # baseline; strip its core snapshot too, so the next audit still compares
+    # with a baseline from before the core.
+    assert unchanged["audit_status"] == "PASS"
+    _strip_core_snapshot(tmp_path / unchanged["snapshot"])
 
     _save(workbook, {**BASE, "B4": 412000})
     replaced = commit_file(tmp_path, workbook)["record"]
-    assert replaced["baseline_version"] == 1
+    assert replaced["baseline_version"] == 2
     assert replaced["audit_status"] == "FAIL"
     assert [f["location"] for f in replaced["findings"] if f["kind"] == "hardcode_override"] == [
         "Revenue!B4"
