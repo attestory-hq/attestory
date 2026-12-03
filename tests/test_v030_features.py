@@ -1,18 +1,12 @@
-import base64
 import csv
-import hashlib
-import io
 from pathlib import Path
 
 import openpyxl
 import pyarrow.parquet as pq
 import pytest
 import yaml
-from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
-import attestory
-import attestory.server as server_module
 from attestory.cli import app
 from attestory.engine import commit_file, init_workspace
 from attestory.parsers.csv_extract import (
@@ -23,7 +17,6 @@ from attestory.parsers.html import (
     diff_html_snapshots,
     extract_html_to_parquet,
 )
-from attestory.server import create_app
 
 runner = CliRunner()
 
@@ -214,291 +207,16 @@ def test_demo_creates_warning_violation_and_receipt(tmp_path: Path):
     assert "cross_file_check" not in receipt
 
 
-def test_fastapi_bridge_endpoints(tmp_path: Path):
-    init_workspace(tmp_path)
-    client = TestClient(create_app(tmp_path))
-
-    health = client.get("/health")
-    assert health.status_code == 200
-    assert health.json() == {"status": "ok", "version": attestory.__version__}
-    context = client.get("/v1/context")
-    assert context.status_code == 200
-    assert "must_be_formula" in context.json()["rules_yaml"]
-
-    workbook = tmp_path / "Model.xlsx"
-    _write_workbook(workbook, 100)
-    first = client.post(
-        "/v1/commit", json={"file_path": "Model.xlsx", "message": "baseline"}
-    )
-    assert first.status_code == 200
-    _write_workbook(workbook, 125)
-    second = client.post(
-        "/v1/commit", json={"file_path": "Model.xlsx", "message": "updated"}
-    )
-    assert second.status_code == 200
-    assert second.json()["version"] == 2
-    assert second.json()["diff_summary"]["total_changes"] == 1
-
-    diff = client.get("/v1/diff/Model.xlsx")
-    assert diff.status_code == 200
-    assert diff.json()["from_version"] == 1
-    assert diff.json()["to_version"] == 2
-    assert diff.json()["total_changes"] == 1
-
-    report = client.post("/v1/report/Model.xlsx")
-    assert report.status_code == 200
-    assert (tmp_path / report.json()["path"]).is_file()
-
-    upload = client.post(
-        "/v1/commit",
-        files={"file": ("uploaded.csv", "Revenue\n42\n", "text/csv")},
-        data={"message": "uploaded source"},
-    )
-    assert upload.status_code == 200
-    assert upload.json()["file"] == ".attestory/uploads/uploaded.csv"
-    assert not list((tmp_path / ".attestory" / ".incoming").glob("*/uploaded.csv"))
-
-    outside = tmp_path.parent / f"{tmp_path.name}-outside.csv"
-    outside.write_text("value\n1\n", encoding="utf-8")
-    try:
-        rejected = client.post("/v1/commit", json={"file_path": str(outside)})
-        assert rejected.status_code == 400
-    finally:
-        outside.unlink(missing_ok=True)
 
 
-def test_chatgpt_excel_action_returns_exact_candidate_and_receipt(tmp_path: Path):
-    def workbook_bytes(total_formula: bool) -> bytes:
-        workbook = openpyxl.Workbook()
-        sheet = workbook.active
-        sheet.title = "Revenue"
-        sheet["B2"] = 250
-        sheet["B3"] = 162
-        sheet["B4"] = "=SUM(B2:B3)" if total_formula else 412
-        buffer = io.BytesIO()
-        workbook.save(buffer)
-        return buffer.getvalue()
-
-    original_bytes = workbook_bytes(total_formula=True)
-    candidate_bytes = workbook_bytes(total_formula=False)
-    client = TestClient(create_app(tmp_path))
-
-    response = client.post(
-        "/v1/excel/edit-verify",
-        files={
-            "original_file": ("original.xlsx", original_bytes),
-            "candidate_file": ("edited.xlsx", candidate_bytes),
-        },
-        data={"confirm_backend_processing": "true"},
-    )
-
-    assert response.status_code == 200
-    result = response.json()
-    assert result["status"] == "FAIL"
-    assert result["verified"] is False
-    assert result["candidate_sha256"] == hashlib.sha256(candidate_bytes).hexdigest()
-    assert any(
-        finding["location"] == "Revenue!B4"
-        for finding in result["cell_findings"]
-    )
-    assert result["audit_outcome"] == "FAIL"
-    assert result["actionable_findings"]
-    assert len(result["openaiFileResponse"]) == 2
-    workbook_attachment, receipt_attachment = result["openaiFileResponse"]
-    assert workbook_attachment["name"] == "edited.xlsx"
-    assert workbook_attachment["mime_type"] == (
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-    )
-    assert base64.b64decode(workbook_attachment["content"]) == candidate_bytes
-    assert receipt_attachment["name"] == "audit-receipt.html"
-    assert receipt_attachment["mime_type"] == "text/html"
-    receipt_bytes = base64.b64decode(receipt_attachment["content"])
-    assert result["candidate_sha256"].encode("ascii") in receipt_bytes
-    assert hashlib.sha256(receipt_bytes).hexdigest() == result["receipt_sha256"]
-
-    candidate_download = client.get(result["candidate_download_url"])
-    assert candidate_download.content == candidate_bytes
-    assert candidate_download.headers["x-attestory-sha256"] == result[
-        "candidate_sha256"
-    ]
-    receipt_download = client.get(result["receipt_download_url"])
-    assert receipt_download.status_code == 200
-    assert "FAIL" in receipt_download.text
 
 
-def test_chatgpt_attachment_limit_preserves_audit_outcome(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    workbook = openpyxl.Workbook()
-    workbook.active["B4"] = 412
-    buffer = io.BytesIO()
-    workbook.save(buffer)
-    candidate_bytes = buffer.getvalue()
-
-    monkeypatch.setattr(server_module, "MAX_OPENAI_FILE_RESPONSE_BYTES", 1)
-    client = TestClient(create_app(tmp_path))
-    response = client.post(
-        "/v1/excel/edit-verify",
-        files={
-            "candidate_file": ("oversize.xlsx", candidate_bytes),
-        },
-        data={"confirm_backend_processing": "true"},
-    )
-
-    assert response.status_code == 200
-    result = response.json()
-    assert result["audit_outcome"] == "INCOMPLETE"
-    assert result["openaiFileResponse"] == []
-    assert result["attachment_delivery"]["status"] == "failed"
-    assert "10 MiB" in result["attachment_delivery"]["recovery"]
-    assert result["candidate_sha256"] == hashlib.sha256(candidate_bytes).hexdigest()
-
-    monkeypatch.setattr(
-        server_module.time,
-        "monotonic",
-        lambda: 100000,
-    )
-    expired = client.get(result["candidate_download_url"])
-    assert expired.status_code == 410
 
 
-def test_chatgpt_excel_action_requires_processing_consent_and_reports_incomplete(
-    tmp_path: Path,
-):
-    client = TestClient(create_app(tmp_path))
-    files = {
-        "original_file": ("original.xlsx", b"original"),
-        "candidate_file": ("edited.xlsx", b"not-an-xlsx"),
-    }
-
-    rejected = client.post(
-        "/v1/excel/edit-verify",
-        files=files,
-        data={"confirm_backend_processing": "false"},
-    )
-    assert rejected.status_code == 400
-
-    incomplete = client.post(
-        "/v1/excel/edit-verify",
-        files=files,
-        data={"confirm_backend_processing": "true"},
-    )
-    assert incomplete.status_code == 200
-    result = incomplete.json()
-    assert result["status"] == "INCOMPLETE"
 
 
-@pytest.mark.parametrize(
-    ("status", "with_original", "original_formula", "revenue"),
-    [
-        ("FAIL", True, True, 250),
-        ("PASS", True, False, 260),
-        ("INCOMPLETE", False, False, 260),
-    ],
-)
-def test_chatgpt_json_file_refs_resolve_workbooks_by_id(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: str,
-    with_original: bool, original_formula: bool, revenue: int,
-):
-    def workbook_bytes(*, formula: bool, revenue: int) -> bytes:
-        workbook = openpyxl.Workbook()
-        sheet = workbook.active
-        sheet.title = "Revenue"
-        sheet["B2"] = revenue
-        sheet["B3"] = 162
-        sheet["B4"] = "=SUM(B2:B3)" if formula else revenue + 162
-        buffer = io.BytesIO()
-        workbook.save(buffer)
-        return buffer.getvalue()
-
-    def file_ref(file_id: str) -> dict[str, str]:
-        return {
-            "id": file_id,
-            "name": "model.xlsx",
-            "mime_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            "download_link": f"https://files.oaiusercontent.com/{file_id}",
-        }
-
-    original = file_ref("file-original")
-    candidate = file_ref("file-candidate")
-    candidate_bytes = workbook_bytes(formula=False, revenue=revenue)
-    downloads = {
-        original["download_link"]: workbook_bytes(
-            formula=original_formula, revenue=250
-        ),
-        candidate["download_link"]: candidate_bytes,
-    }
-
-    def controlled_download(download_link: str) -> tuple[bytes, str]:
-        return downloads[download_link], candidate["mime_type"]
-
-    monkeypatch.setattr(
-        server_module, "_download_openai_file_reference", controlled_download
-    )
-    client = TestClient(create_app(tmp_path))
-    body = {
-        "confirm_backend_processing": True,
-        "candidate_file_id": candidate["id"],
-        "openaiFileIdRefs": [candidate],
-    }
-    if with_original:
-        body["original_file_id"] = original["id"]
-        body["openaiFileIdRefs"].append(original)
-
-    response = client.post("/v1/excel/edit-verify", json=body)
-    assert response.status_code == 200, response.json()
-    result = response.json()
-    assert result["status"] == status
-    assert result["verified"] is (status == "PASS")
-    if status == "FAIL":
-        assert any(
-            finding["location"] == "Revenue!B4"
-            for finding in result["cell_findings"]
-        )
-    if status == "INCOMPLETE":
-        assert result["incomplete_findings"]
-
-    workbook, receipt = result["openaiFileResponse"]
-    returned_bytes = base64.b64decode(workbook["content"])
-    assert returned_bytes == candidate_bytes
-    returned_hash = hashlib.sha256(returned_bytes).hexdigest()
-    assert returned_hash == result["candidate_sha256"]
-    assert returned_hash.encode("ascii") in base64.b64decode(receipt["content"])
-    assert client.get(result["candidate_download_url"]).content == returned_bytes
 
 
-@pytest.mark.parametrize(
-    ("overrides", "status", "detail"),
-    [
-        ({"confirm_backend_processing": False}, 400, "Confirm backend processing"),
-        ({"candidate_file_id": None}, 422, "candidate_file_id must be"),
-        ({"original_file_id": ""}, 422, "original_file_id must be"),
-        ({"candidate_file_id": "unknown"}, 422, "Unknown candidate_file_id"),
-        ({"original_file_id": "unknown"}, 422, "Unknown original_file_id"),
-        ({"original_file_id": "file-edited"}, 422, "must be distinct"),
-        ({"openaiFileIdRefs": [{}]}, 422, "non-empty id"),
-        (
-            {"openaiFileIdRefs": [{"id": "file-edited"}, {"id": "file-edited"}]},
-            422,
-            "Duplicate workbook file reference id",
-        ),
-        (
-            {"openaiFileIdRefs": [{"id": "file-edited"}, {"id": "file-extra"}]},
-            422,
-            "must match a workbook file ID argument",
-        ),
-    ],
-)
-def test_chatgpt_rejects_invalid_file_id_assignments(tmp_path, overrides, status, detail):
-    body = {
-        "confirm_backend_processing": True,
-        "candidate_file_id": "file-edited",
-        "openaiFileIdRefs": [{"id": "file-edited"}],
-        **overrides,
-    }
-    response = TestClient(create_app(tmp_path)).post("/v1/excel/edit-verify", json=body)
-    assert response.status_code == status
-    assert detail in response.json()["detail"]
 
 
 @pytest.mark.parametrize("extension", [".html", ".csv"])

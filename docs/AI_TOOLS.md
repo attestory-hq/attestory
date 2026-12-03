@@ -33,9 +33,9 @@ AI add-ins inside Excel can't run outside code anyway.
 | **Claude Code, scripts and agents** | On the file on disk | Run `attestory commit Model.xlsx` after each edit, or keep `attestory watch` running | Pass the list as YAML: `attestory commit Model.xlsx --requests requests.yaml` |
 | **Claude Cowork, ChatGPT with a file upload** | A copy of the file | Download the edited copy and check it against the original | Not supported |
 
-The Claude Cowork plugin, the ChatGPT Action and the Claude Code hooks are
-deprecated and will be removed in a future release
-([#134](https://github.com/attestory-hq/attestory/issues/134)): the routes
+The Claude Cowork plugin, the ChatGPT Action and the Claude Code hooks were
+removed ([#134](https://github.com/attestory-hq/attestory/issues/134)); earlier
+releases still include them; the routes
 above cover the same needs for every tool.
 
 Whatever made the edit, the check is the same: Attestory compares two files.
