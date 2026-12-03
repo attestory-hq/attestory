@@ -400,24 +400,37 @@ def verify_excel_edit(
                     "location": "workbook",
                     "reason": "The original XLSX baseline is unavailable.",
                 }
-                findings = [{"kind": "incomplete", **finding}]
+                # Without the original, changes can't be compared, so the
+                # result is never PASS; but problems in the candidate itself,
+                # such as new Excel errors, still FAIL.
+                status = "FAIL" if record.get("audit_status") == "FAIL" else "INCOMPLETE"
+                problems = [
+                    item
+                    for item in record.get("findings", [])
+                    if item.get("kind") != "incomplete"
+                ]
+                findings = [{"kind": "incomplete", **finding}, *problems]
                 receipt_sha256 = hashlib.sha256(
                     receipt_html.encode("utf-8")
                 ).hexdigest()
                 return ExcelEditResult(
-                    status="INCOMPLETE",
+                    status=status,
                     verified=False,
                     original_sha256=None,
                     candidate_sha256=candidate_sha256,
                     baseline_sha256=None,
                     outcome={
-                        "status": "INCOMPLETE",
+                        "status": status,
                         "passed": False,
                         "incomplete_findings": [finding],
                         "required_checks": record.get("required_checks", []),
                     },
                     findings=findings,
-                    cell_findings=[],
+                    cell_findings=[
+                        item
+                        for item in problems
+                        if item.get("location") not in {None, "", "workbook"}
+                    ],
                     record=record,
                     diff=result["diff"],
                     receipt_html=receipt_html,
