@@ -1,7 +1,7 @@
 """Attestory's Excel audit core.
 
 Depends only on openpyxl and the Python standard library, so the same audit
-can run in the CLI, the Cowork plugin and a browser.
+can run in the CLI, the Python API and a browser.
 
     from attestory.core import audit_files
     report = audit_files("forecast_original.xlsx", "forecast_edited.xlsx")

@@ -63,12 +63,13 @@ jobs:
           wheel=$(realpath dist/*.whl)
           smoke="$RUNNER_TEMP/attestory-release-smoke"
           python -m venv "$smoke/venv"
-          cp scripts/smoke_chatgpt_release.py "$smoke/"
           cd "$smoke"
-          venv/bin/python -m pip install "${wheel}[server]"
-          venv/bin/python smoke_chatgpt_release.py \
-            --version "${GITHUB_REF_NAME#v}" \
-            --schema "$GITHUB_WORKSPACE/skills/chatgpt-action/openapi.yaml"
+          venv/bin/python -m pip install "$wheel"
+          # The installed version matches the tag, and the demo audits end to end.
+          venv/bin/python -c "import attestory, sys; sys.exit(attestory.__version__ != sys.argv[1])" \
+            "${GITHUB_REF_NAME#v}"
+          venv/bin/attestory demo --dir demo
+          test -f demo/.attestory/reports/Q4_Forecast_v2_receipt.html
 
       - name: Publish package to PyPI
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1

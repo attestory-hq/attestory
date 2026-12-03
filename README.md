@@ -210,9 +210,9 @@ is still your call.
   [integrations](https://github.com/attestory-hq/attestory/blob/main/docs/INTEGRATIONS.md)
   and [Excel verification coverage](https://github.com/attestory-hq/attestory/blob/main/docs/EXCEL_AUDIT.md).
 
-The Claude Cowork plugin, the ChatGPT Action and the Claude Code hooks are
-deprecated and will be removed in a future release
-([#134](https://github.com/attestory-hq/attestory/issues/134)).
+The Claude Cowork plugin, the ChatGPT Action and the Claude Code hooks were
+removed ([#134](https://github.com/attestory-hq/attestory/issues/134)); earlier
+releases still include them.
 
 ## Get involved
 

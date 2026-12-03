@@ -1,7 +1,7 @@
 """Read an .xlsx workbook into a plain, JSON-serializable snapshot.
 
 Uses only openpyxl and the standard library, so it can run in the CLI, the
-Cowork plugin and a browser (Pyodide) alike.
+Python API and a browser alike.
 """
 
 from __future__ import annotations
