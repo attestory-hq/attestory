@@ -26,6 +26,7 @@ from attestory.core.align import (
 from attestory.core.audit import audit as core_audit
 from attestory.core.audit import compare as core_compare
 from attestory.core.audit import groups_of
+from attestory.core.changelist import marked_sheets
 from attestory.core.formulas import added_constants
 from attestory.core.messages import show
 from attestory.core.values import looks_numeric
@@ -353,7 +354,17 @@ def _diff_with_core(baseline, candidate, stored_cells: set[str]) -> dict:
         "ranges_not_extended": [],
         "groups": [],
     }
-    findings = core_compare(baseline, candidate)
+    # Change list sheets (docs/CHANGE_LIST.md) are never compared as edits.
+    list_sheets = {
+        sheet.upper()
+        for snapshot in (baseline, candidate)
+        for sheet, _ in marked_sheets(snapshot)
+    }
+    findings = [
+        finding
+        for finding in core_compare(baseline, candidate)
+        if finding.location.rpartition("!")[0].upper() not in list_sheets
+    ]
     # Identical changes side by side are shown once; each entry keeps its
     # group id. Blocking findings are never grouped.
     report["groups"] = [asdict(group) for group in groups_of(findings)]
@@ -800,6 +811,9 @@ def _core_violation(finding) -> dict:
         expected = f"a sheet called {finding.sheet}"
         actual = f"no sheet called {finding.sheet} (formula {after.get('formula')})"
         description = f"{finding.explanation} {finding.next_step}"
+    elif rule == "request_done_wrong":
+        expected = f"request {finding.request} in the change list done as asked"
+        actual = "its check doesn't pass"
     elif rule in {"name_redirected", "name_removed"}:
         expected, actual = before.get("refers_to", ""), after.get("refers_to", "")
     elif rule in {"inconsistent_with_neighbours", "references_not_updated"}:
@@ -824,8 +838,13 @@ def commit_file(
     *,
     recalculate: bool = False,
     artifact_path: str | Path | None = None,
+    change_list: dict | None = None,
 ) -> dict:
-    """Create and publish one snapshot while holding the workspace commit lock."""
+    """Create and publish one snapshot while holding the workspace commit lock.
+
+    ``change_list`` is a change list given outside the workbook (the YAML form
+    in docs/CHANGE_LIST.md); without it, the workbook's own list is read.
+    """
     root = root.expanduser().resolve()
     with _workspace_lock(root / ATTESTORY_DIR):
         _init_workspace_locked(root)
@@ -835,6 +854,7 @@ def commit_file(
             message,
             recalculate=recalculate,
             artifact_path=artifact_path,
+            change_list=change_list,
         )
 
 
@@ -845,6 +865,7 @@ def _commit_file_locked(
     *,
     recalculate: bool = False,
     artifact_path: str | Path | None = None,
+    change_list: dict | None = None,
 ) -> dict:
     """Create a new Parquet snapshot for target_file, diff against prior version, and append to changelog.md."""
     root = root.expanduser().resolve()
@@ -988,8 +1009,12 @@ def _commit_file_locked(
     )
     legacy_baseline = baseline_commit is not None and baseline_core is None
     core_failed = False
+    change_list_report = None
+    if change_list is not None and candidate_core is None:
+        raise ValueError("A change list can only be checked for an .xlsx workbook.")
     if candidate_core is not None:
-        core_report = core_audit(baseline_core, candidate_core)
+        core_report = core_audit(baseline_core, candidate_core, change_list=change_list)
+        change_list_report = core_report.change_list
         for finding in core_report.findings:
             if finding.severity != "blocking" or finding.kind in _ENGINE_REPORTED:
                 continue
@@ -1326,6 +1351,9 @@ def _commit_file_locked(
             recalculation["changed_cached_values"] if recalculation else []
         ),
         "recalculation": recalculation_record,
+        # The change list read or given for this check, kept so the record
+        # survives if the sheet is later deleted (docs/CHANGE_LIST.md).
+        "change_list": change_list_report,
         "audit_id": audit_id,
         "manifest_schema_version": AUDIT_MANIFEST_SCHEMA_VERSION,
         "schema_version": AUDIT_MANIFEST_SCHEMA_VERSION,

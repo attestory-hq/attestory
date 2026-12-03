@@ -28,6 +28,7 @@ formula errors against a saved baseline.
 | Name deleted | `FAIL` (`name_removed`) when a deleted name is still used by formulas; an information finding when nothing uses it |
 | Name added | Information finding (`name_added`) |
 | Saved result out of date | `FAIL` when a formula's saved result doesn't match the saved values it's calculated from, as when inputs are edited without recalculating. Only formulas built from numbers, cell references, `+ - * / ^ %` and `SUM`, `MIN`, `MAX`, `AVERAGE` are recomputed; others are skipped. `--recalculate` checks every formula when LibreOffice is installed |
+| Requested changes (change list) | When the workbook has a change list sheet ([CHANGE_LIST.md](CHANGE_LIST.md)) or one is given with `--requests`: each new request is done, done wrong (`FAIL`), not done or unverified, and direct edits no request covers are listed. The change list sheet itself is never compared |
 | Numeric assertion | `PASS` when executed and satisfied; `FAIL` on mismatch; `INCOMPLETE` when the value or cache is unavailable |
 | Named range | Supported for a workbook- or sheet-scoped name that refers to a single cell |
 | Formula cache | Missing/stale cached values are reported |

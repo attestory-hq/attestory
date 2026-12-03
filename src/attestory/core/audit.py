@@ -33,6 +33,7 @@ from dataclasses import asdict, dataclass, field, replace
 from openpyxl.formula.translate import Translator, TranslatorError
 from openpyxl.utils import get_column_letter
 
+from attestory.core import changelist
 from attestory.core.align import (
     _box,
     _parse_reference,
@@ -105,6 +106,8 @@ class Finding:
     sheet: str | None = None
     # The group of identical changes the finding belongs to (FindingGroup.id).
     group: str | None = None
+    # request_done_wrong, request_not_done: the request's ID in the change list.
+    request: str | None = None
 
 
 @dataclass
@@ -152,6 +155,9 @@ class AuditReport:
     direct_edits: list[str] = field(default_factory=list)
     knock_on_changes: list[str] = field(default_factory=list)
     edit_summary: str = ""
+    # The change list's requests and their results (docs/CHANGE_LIST.md);
+    # None when neither workbook has one and none was given.
+    change_list: dict | None = None
 
     @property
     def passed(self) -> bool:
@@ -174,6 +180,7 @@ class AuditReport:
             "direct_edits": self.direct_edits,
             "knock_on_changes": self.knock_on_changes,
             "edit_summary": self.edit_summary,
+            "change_list": self.change_list,
         }
 
 
@@ -205,6 +212,7 @@ def _finding(kind: str, location: str, severity: str, **data) -> Finding:
         expected=data.get("expected"),
         calculated=data.get("calculated"),
         sheet=data.get("sheet"),
+        request=data.get("request"),
     )
 
 
@@ -1294,15 +1302,19 @@ def audit(
     rules: dict | None = None,
     *,
     artifact: str | None = None,
+    change_list: dict | None = None,
 ) -> AuditReport:
     """Audit ``candidate`` against ``baseline`` (the workbook before the edit).
 
     ``rules`` is the parsed rules mapping (as in .attestory/rules.yaml).
     ``artifact`` is the workbook's name or path, used to apply rules that
-    have a ``file`` key.
+    have a ``file`` key. ``change_list`` is a change list given outside the
+    workbook (the YAML form in docs/CHANGE_LIST.md); without it, the
+    workbook's own change list sheet is read.
     """
     findings: list[Finding] = []
     checks: list[Check] = []
+    requests = _RequestState.read(baseline, candidate, change_list)
 
     if baseline is None:
         checks.append(
@@ -1326,7 +1338,9 @@ def audit(
     else:
         checks.append(Check("baseline", "Original available for comparison", "passed"))
         layout = _layout(baseline, candidate)
-        comparison = _compare(layout, candidate)
+        comparison = [
+            f for f in _compare(layout, candidate) if not requests.on_list(f.location)
+        ]
         broken = [
             f for f in comparison if f.kind in {"formula_replaced", "formula_removed"}
         ]
@@ -1369,11 +1383,17 @@ def audit(
             )
         )
         findings.extend(comparison)
+        direct, knock_on = (
+            [location for location in edits if not requests.on_list(location)]
+            for edits in _edits(layout, candidate)
+        )
+        request_outcome = requests.evaluate(candidate, direct)
+        _mark_requested(comparison, request_outcome[2])
         groups = groups_of(comparison)
-        direct, knock_on = _edits(layout, candidate)
     if baseline is None:
         groups = []
         direct, knock_on = [], []
+        request_outcome = requests.evaluate(candidate, None)
 
     errors = _errors(layout, candidate)
     findings.extend(errors)
@@ -1447,6 +1467,10 @@ def audit(
     checks.extend(rule_checks)
     findings.extend(rule_findings)
 
+    request_checks, request_findings, change_list_report = request_outcome
+    checks.extend(request_checks)
+    findings.extend(request_findings)
+
     required = [check for check in checks if check.required]
     if any(check.status == "failed" for check in required):
         outcome = "FAIL"
@@ -1480,7 +1504,195 @@ def audit(
         direct_edits=direct,
         knock_on_changes=knock_on,
         edit_summary=_edit_summary(len(direct), len(knock_on)) if baseline else "",
+        change_list=change_list_report,
     )
+
+
+@dataclass
+class _RequestState:
+    """The change lists of both workbooks (docs/CHANGE_LIST.md)."""
+
+    current: changelist.ChangeList | None
+    previous: changelist.ChangeList | None
+    source: str  # workbook or provided
+    error: str | None
+    sheets: set[str]  # upper case: the change list sheets, never compared
+
+    @classmethod
+    def read(
+        cls,
+        baseline: WorkbookSnapshot | None,
+        candidate: WorkbookSnapshot,
+        provided: dict | None,
+    ) -> _RequestState:
+        sheets = {
+            sheet.upper()
+            for snapshot in (baseline, candidate)
+            if snapshot is not None
+            for sheet, _ in changelist.marked_sheets(snapshot)
+        }
+        previous = None
+        if baseline is not None:
+            try:
+                previous = changelist.read_change_list(baseline)
+            except changelist.ChangeListError:
+                previous = None
+        if provided is not None:
+            # A list given outside the workbook is all new requests; raises
+            # ChangeListError for the caller to report.
+            current = changelist.change_list_from_mapping(provided)
+            return cls(current, None, "provided", None, sheets)
+        try:
+            current, error = changelist.read_change_list(candidate), None
+        except changelist.ChangeListError as exc:
+            current, error = None, str(exc)
+        return cls(current, previous, "workbook", error, sheets)
+
+    def on_list(self, location: str) -> bool:
+        sheet, bang, _ = location.rpartition("!")
+        return bool(bang) and sheet.upper() in self.sheets
+
+    def evaluate(
+        self, candidate: WorkbookSnapshot, direct: list[str] | None
+    ) -> tuple[list[Check], list[Finding], dict | None]:
+        if self.error is not None:
+            finding = _finding(
+                "change_list_unreadable", "change list", REVIEW, reason=self.error
+            )
+            report = {"source": self.source, "status": "unreadable", "reason": self.error}
+            return [], [finding], report
+        if self.current is None:
+            if self.previous is None:
+                return [], [], None
+            count = len(self.previous.requests)
+            finding = _finding(
+                "change_list_removed",
+                self.previous.sheet or "change list",
+                REVIEW,
+                count=count,
+            )
+            report = {
+                "source": self.source,
+                "status": "removed",
+                "sheet": self.previous.sheet,
+                "reason": finding.explanation,
+            }
+            return [], [finding], report
+        if direct is None:
+            report = {
+                "source": self.source,
+                "status": "found",
+                "sheet": self.current.sheet,
+                "reason": "No original was provided, so the requests weren't checked.",
+                "requests": [],
+                "unrequested": [],
+                "summary": "",
+            }
+            return [], [], report
+
+        results = changelist.evaluate(self.current, self.previous, candidate, direct)
+        entries, unrequested = results["requests"], results["unrequested"]
+        findings = []
+        for entry in entries:
+            if entry["result"] == "done_wrong":
+                failed = next(c for c in entry["checks"] if c["result"] == "failed")
+                findings.append(
+                    _finding(
+                        "request_done_wrong",
+                        failed["cell"],
+                        BLOCKING,
+                        request=entry["id"],
+                        request_text=entry["request"],
+                        reason=failed["detail"],
+                    )
+                )
+            elif entry["result"] == "not_done":
+                findings.append(
+                    _finding(
+                        "request_not_done",
+                        ", ".join(entry["covers"]) or "change list",
+                        REVIEW,
+                        request=entry["id"],
+                        request_text=entry["request"],
+                        note=entry["note"],
+                    )
+                )
+        if unrequested:
+            findings.append(
+                _finding(
+                    "edit_not_requested",
+                    unrequested[0],
+                    REVIEW,
+                    count=len(unrequested),
+                    locations=unrequested,
+                )
+            )
+        checks = []
+        current = [entry for entry in entries if entry["current"]]
+        if current:
+            wrong = sum(entry["result"] == "done_wrong" for entry in current)
+            checks.append(
+                Check(
+                    "requests",
+                    "Requested changes done as asked",
+                    "failed" if wrong else "passed",
+                    detail=(
+                        f"{_count(wrong, 'request was', 'requests were')} done wrong."
+                        if wrong
+                        else ""
+                    ),
+                )
+            )
+        report = {
+            "source": self.source,
+            "status": "found",
+            "sheet": self.current.sheet,
+            "reason": "",
+            "requests": entries,
+            "unrequested": unrequested,
+            "summary": changelist.summary(entries, unrequested),
+        }
+        return checks, findings, report
+
+
+def _mark_requested(comparison: list[Finding], change_list: dict | None) -> None:
+    """Formula changes a request asked for, and whose checks pass, are information.
+
+    A group of identical changes is marked only when every cell in it was
+    asked for, so a group never mixes severities.
+    """
+    if not change_list or change_list.get("status") != "found":
+        return
+    requested = {
+        location: entry["id"]
+        for entry in change_list.get("requests", [])
+        if entry.get("result") == "done"
+        for location in entry["edited"]
+    }
+    candidates: dict[object, list[Finding]] = {}
+    for finding in comparison:
+        if finding.kind == "formula_changed" and finding.severity == REVIEW:
+            candidates.setdefault(finding.group or id(finding), []).append(finding)
+    for members in candidates.values():
+        if not all(f.location in requested for f in members):
+            continue
+        for finding in members:
+            request = requested[finding.location]
+            finding.severity = INFO
+            finding.request = request
+            finding.explanation += (
+                f" Request {request} in the change list asked for this change, and "
+                "its check passes."
+            )
+
+
+_REQUEST_KINDS = {
+    "request_done_wrong",
+    "request_not_done",
+    "edit_not_requested",
+    "change_list_removed",
+    "change_list_unreadable",
+}
 
 
 _INCOMPLETE_REASONS = {
@@ -1519,6 +1731,11 @@ def _headline(outcome: str, checks: list[Check], findings: list[Finding]) -> str
     reviews = [f for f in findings if f.severity == REVIEW]
     # A group of identical changes counts once.
     items = len({f.group or id(f) for f in reviews})
+    if any(f.kind in _REQUEST_KINDS for f in reviews):
+        return (
+            f"Checks passed, but {_count(items, 'item needs', 'items need')} a look "
+            "before you share this workbook."
+        )
     if items:
         cells = f" in {len(reviews)} cells" if len(reviews) != items else ""
         if items == 1:

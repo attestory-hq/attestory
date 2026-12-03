@@ -1,6 +1,7 @@
 # Change list format, version 1
 
-**Status: draft for review** (#125). Nothing reads this format yet.
+Read by Attestory's checker in the browser, the CLI (`attestory commit`) and
+the Python API (`attestory.core.audit`).
 
 A change list is a sheet inside a workbook that records what an editor (usually
 an AI tool) was asked to change, which cells each request may touch, and what
@@ -63,7 +64,7 @@ optional.
 | `ID` | Identifier of the request, unique within its batch. Text or number. |
 | `Batch` | Groups the requests of one editing session, typically the date and time they were written (`2026-12-03 14:05`). Text or date. |
 | `Request` | The request in plain words, as the user asked it. |
-| `Covers` | The cells the request may change: references or ranges separated by commas, each qualified with its sheet (`Inputs!B4, Model!C8:G8`). Quote sheet names as Excel does (`'Q4 Plan'!B2`). |
+| `Covers` | The cells the request may change: references or ranges separated by commas, each qualified with its sheet (`Inputs!B4, Model!C8:G8`). Quote sheet names as Excel does (`'Q4 Plan'!B2`). When empty, the request covers the cells its checks read. |
 | `Check` | Optional test of the saved file; see [Checks](#checks). |
 | `Check cell` | The cell or range the check applies to. |
 | `Expected` | The value the check compares with. |
@@ -92,6 +93,13 @@ no AI is involved.
 | `formula contains` | Every cell in `Check cell` is a formula whose text contains `Expected`, ignoring case and `$` signs. | Text, for example a reference (`C11`) or function (`XLOOKUP`). |
 | `range covers` | Every cell in `Check cell` is a formula with a range that includes the cell or range in `Expected`. | A reference, for example `Model!C13` for a total that should include row 13. |
 
+When `Check cell` is a range, references in `Expected` for `formula contains`
+and `range covers` are relative to its first cell and move for the other
+cells the way Excel fills a formula: `Model!C12:G12` with `formula contains`
+`C11` expects D12 to contain D11, E12 to contain E11, and so on. Parts
+marked with `$` don't move (`$C$11`, `Inputs!$B$6`). Function names and text
+in quotes are never moved.
+
 An unknown check name makes that request **unverified**, not failed.
 
 ## Results
@@ -111,6 +119,28 @@ and lists separately:
 
 - **Unrequested edits:** direct edits to cells that no current request
   covers. Changes to the change-list sheet itself are never counted as edits.
+  When the list has no current requests, no edits are reported as
+  unrequested: the list makes no claim about them.
+
+A check that can't run (an unknown check name, a sheet that doesn't exist, a
+range of more than 10,000 cells) is reported with its reason and doesn't
+count as passed or failed.
+
+### Effect on the outcome (Attestory)
+
+- **Done wrong** fails the check (`FAIL`), as a blocking finding
+  (`request_done_wrong`) and a failed "Requested changes done as asked" check.
+- **Not done**, **unrequested edits**, a **removed** list and an
+  **unreadable** list are findings worth a look (`request_not_done`,
+  `edit_not_requested`, `change_list_removed`, `change_list_unreadable`); they
+  don't fail the check on their own.
+- A **formula change a request asked for**, when that request is done
+  (its checks pass), is shown as information rather than worth a look, with
+  the request's ID. A group of identical changes is treated this way only
+  when every cell in it was asked for.
+- The report's `change_list` field holds every request with its result,
+  checks and edited cells, the unrequested edits and a one-line summary. It is
+  absent (`null`) when neither workbook has a change list and none was given.
 
 ### Which requests are current
 
@@ -146,7 +176,9 @@ desktop app) SHOULD:
 ## Same list without a workbook
 
 Tools that work on files may pass the same list as YAML instead (Attestory:
-`--requests requests.yaml`). Keys are the column headers in lower case with
+`attestory commit Model.xlsx --requests requests.yaml`, or
+`audit(..., change_list=...)` in Python). A list given this way replaces the
+workbook's sheet, and all its requests are current. Keys are the column headers in lower case with
 underscores:
 
 ```yaml

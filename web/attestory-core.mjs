@@ -926,6 +926,8 @@ function resolve(reference, sheets, definedNames) {
 
 const upperFirst = (text) => text.slice(0, 1).toUpperCase() + text.slice(1);
 
+const sentence = (text) => (/[.!?]$/.test(text) ? text : `${text}.`);
+
 function place(location) {
   const [sheet, ref] = splitSheet(location);
   return sheet === null ? location : `cell ${ref} on the ${sheet} sheet`;
@@ -1139,6 +1141,34 @@ function describe(kind, location, data) {
     case "rule_not_checked":
       return ["Rule couldn't be checked", `${pyStr(data.rule_label)}: ${pyStr(data.reason)}`,
         "Fix the rule or the workbook so the rule can run."];
+    case "request_done_wrong":
+      return ["Request done wrong",
+        `Request ${pyStr(data.request)} in the change list ("${pyStr(data.request_text)}") was edited, but its check doesn't pass: ${pyStr(data.reason)}`,
+        "Fix the cells, or correct the request in the change list if it was wrong."];
+    case "request_not_done": {
+      const note = data.note;
+      return ["Request not done",
+        `Request ${pyStr(data.request)} in the change list ("${pyStr(data.request_text)}") covers ${location}, but none of those cells was edited.` +
+          (note ? ` The editor's note: ${sentence(note)}` : ""),
+        "Make the change, or check that leaving it out is intended."];
+    }
+    case "edit_not_requested": {
+      const n = data.count ?? 1;
+      const cells = data.locations && data.locations.length ? data.locations : [location];
+      const listed = cells.slice(0, 5).join(", ") + (n > 5 ? ` and ${n - 5} more` : "");
+      return [n !== 1 ? "Edits nobody asked for" : "Edit nobody asked for",
+        `${n} ${n !== 1 ? "cells were" : "cell was"} edited without being covered by any new request in the change list: ${listed}.`,
+        "Check these edits are intended, and add them to the change list if they are."];
+    }
+    case "change_list_removed": {
+      const n = data.count ?? 0;
+      return ["Change list removed",
+        `The original had a change list on the ${location} sheet (${n} request${n !== 1 ? "s" : ""}), but the edited workbook has none, so the edits can't be checked against what was asked.`,
+        "Restore the change list sheet, or check the edits by hand."];
+    }
+    case "change_list_unreadable":
+      return ["Change list couldn't be read", pyStr(data.reason ?? ""),
+        "Fix the change list sheet so it follows the format in docs/CHANGE_LIST.md."];
     case "no_baseline":
       return ["No original to compare with",
         "Attestory doesn't have the workbook as it was before the edit, so it can't tell what changed. It still checked the edited file for errors and rules.",
@@ -2063,6 +2093,7 @@ function finding(kind, location, severity, data = {}) {
   if (data.expected) f.expected = data.expected;
   if (data.calculated !== undefined && data.calculated !== null) f.calculated = data.calculated;
   if (data.sheet) f.sheet = data.sheet;
+  if (data.request !== undefined && data.request !== null) f.request = data.request;
   return f;
 }
 
@@ -2814,6 +2845,417 @@ function evaluateRules(rules, candidate, artifact) {
   return [checks, findings];
 }
 
+
+// ---------------------------------------------------------------- change list
+
+// Port of attestory.core.changelist (docs/CHANGE_LIST.md).
+const CL_MARKER = /^\s*change-list\s+v(\d+)\s*$/i;
+const CL_COLUMNS = {
+  "id": "id", "batch": "batch", "request": "request", "covers": "covers", "check": "check",
+  "check cell": "check_cell", "expected": "expected", "status": "status", "note": "note",
+};
+const CL_CHECKS = new Set(["equals", "is formula", "formula contains", "range covers"]);
+const MAX_CHECK_CELLS = 10000;
+const CL_MAX_ROWS = 5000;
+const CL_MAX_COLUMNS = 50;
+const CL_TOLERANCE = /^(.*?)\s*(?:±|\+\/-)\s*(.+)$/;
+const CL_NUMBER = /^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/;
+
+export class ChangeListError extends Error {
+  constructor(message) { super(message); this.name = "ChangeListError"; }
+}
+
+function clText(value, valueType = null) {
+  if (value === null || value === undefined || valueType === "empty") return "";
+  if (value === true) return "TRUE";
+  if (value === false) return "FALSE";
+  if (typeof value === "number") return pyStr(value);
+  return String(value).trim();
+}
+
+function markedSheets(snapshot) {
+  const found = [];
+  for (const sheet of snapshot.sheets) {
+    const cell = snapshot.cells[`${sheet}!A1`];
+    if (!cell || cell.value_type !== "text") continue;
+    const m = CL_MARKER.exec(String(cell.value));
+    if (m) found.push([sheet, Number(m[1])]);
+  }
+  return found;
+}
+
+function readChangeList(snapshot) {
+  const marked = markedSheets(snapshot);
+  if (!marked.length) return null;
+  if (marked.length > 1) {
+    throw new ChangeListError(`Several sheets are marked as change lists (${marked.map(([s]) => s).join(", ")}); keep only one.`);
+  }
+  const [sheet, version] = marked[0];
+  if (version !== 1) {
+    throw new ChangeListError(`The change list on the ${sheet} sheet is version ${version}; this version of Attestory reads version 1.`);
+  }
+  const cell = (column, row) => snapshot.cells[`${sheet}!${columnLetter(column)}${row}`] ?? NO_CELL;
+  const headers = new Map();
+  for (let column = 1; column <= CL_MAX_COLUMNS; column++) {
+    const c = cell(column, 2);
+    const name = clText(c.value, c.value_type).toLowerCase();
+    if (Object.hasOwn(CL_COLUMNS, name) && !headers.has(CL_COLUMNS[name])) headers.set(CL_COLUMNS[name], column);
+  }
+  const missing = ["id", "request"].filter((name) => !headers.has(name));
+  if (missing.length) {
+    throw new ChangeListError(`The change list on the ${sheet} sheet has no ${missing.map(upperFirst).join(" or ")} column in row 2.`);
+  }
+  const rows = [];
+  for (let row = 3; row < CL_MAX_ROWS + 3; row++) {
+    const values = new Map([...headers].map(([name, column]) => [name, cell(column, row)]));
+    if ([...values.values()].every((c) => c.value_type === "empty")) break;
+    rows.push(values);
+  }
+  return {sheet, requests: clRequests(rows)};
+}
+
+function clRequests(rows) {
+  const requests = new Map();
+  for (const values of rows) {
+    const text = (name) => { const c = values.get(name) ?? NO_CELL; return clText(c.value, c.value_type); };
+    const key = JSON.stringify([text("id"), text("batch")]);
+    let request = requests.get(key);
+    if (!request) {
+      request = {id: text("id"), batch: text("batch"), request: text("request"), covers: splitCovers(text("covers")),
+        checks: [], status: text("status"), note: text("note")};
+      requests.set(key, request);
+    }
+    const check = text("check").toLowerCase();
+    if (check) {
+      const expected = values.get("expected") ?? NO_CELL;
+      request.checks.push({check, cell: text("check_cell"), expected: expected.value, expected_type: expected.value_type});
+    }
+  }
+  return [...requests.values()];
+}
+
+const splitCovers = (text) => text.split(",").map((part) => part.trim()).filter(Boolean);
+
+const clValueType = (value) => value === null || value === undefined ? "empty"
+  : typeof value === "boolean" ? "bool" : typeof value === "number" ? "number" : "text";
+
+export function changeListFromMapping(data) {
+  if (data === null || typeof data !== "object" || Array.isArray(data)) {
+    throw new ChangeListError("The change list must be a mapping with a requests list.");
+  }
+  const version = data.version ?? 1;
+  if (version !== 1) throw new ChangeListError(`The change list is version ${pyStr(version)}; this version of Attestory reads version 1.`);
+  if (!Array.isArray(data.requests)) throw new ChangeListError("The change list has no requests list.");
+  const requests = data.requests.map((item, i) => {
+    const index = i + 1;
+    if (item === null || typeof item !== "object" || Array.isArray(item) || !("request" in item)) {
+      throw new ChangeListError(`Request ${index} needs at least a request text.`);
+    }
+    let covers = item.covers || [];
+    if (typeof covers === "string") covers = splitCovers(covers);
+    const checks = (item.checks || []).map((entry) => {
+      if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+        throw new ChangeListError(`Request ${index} has a check that isn't a mapping.`);
+      }
+      const expected = entry.expected ?? null;
+      return {check: clText(entry.check).toLowerCase(), cell: clText(entry.check_cell), expected, expected_type: clValueType(expected)};
+    });
+    return {id: clText(item.id ?? index), batch: clText(item.batch), request: clText(item.request),
+      covers: covers.map((part) => clText(part)), checks, status: clText(item.status), note: clText(item.note)};
+  });
+  return {sheet: null, requests};
+}
+
+const signature = (r) => JSON.stringify([r.id, r.batch, r.request, r.covers,
+  r.checks.map((c) => [c.check, c.cell, clText(c.expected, c.expected_type)])]);
+
+function clBox(parsed) {
+  if (parsed === null) return null;
+  const kind = parsed[0][0];
+  if (kind === "col") {
+    const cols = parsed.map(([, m]) => columnIndex(m[2]));
+    return [Math.min(...cols), 1, Math.max(...cols), MAX_ROW];
+  }
+  if (kind === "row") {
+    const rows = parsed.map(([, m]) => Number(m[2]));
+    return [1, Math.min(...rows), MAX_COLUMN, Math.max(...rows)];
+  }
+  const cols = parsed.map(([, m]) => columnIndex(m[2]));
+  const rows = parsed.map(([, m]) => Number(m[4]));
+  if (Math.min(...rows) < 1) return null;
+  return [Math.min(...cols), Math.min(...rows), Math.max(...cols), Math.max(...rows)];
+}
+
+function parseArea(reference, defaultSheet = null) {
+  const split = splitOperand(reference.trim());
+  if (split === null) return null;
+  const sheet = split[0] ?? (defaultSheet ? defaultSheet.toUpperCase() : null);
+  let box;
+  try { box = clBox(parseReference(split[1].trim().toUpperCase())); } catch (error) {
+    if (error instanceof RangeError) return null;
+    throw error;
+  }
+  if (sheet === null || box === null) return null;
+  return {sheet, box};
+}
+
+const areaContains = (a, b) => a.sheet === b.sheet && a.box[0] <= b.box[0] && a.box[1] <= b.box[1]
+  && b.box[2] <= a.box[2] && b.box[3] <= a.box[3];
+const areaSize = (a) => (a.box[2] - a.box[0] + 1) * (a.box[3] - a.box[1] + 1);
+
+function locationArea(location) {
+  if (location.endsWith(DELETED_SUFFIX)) location = location.slice(0, -DELETED_SUFFIX.length);
+  const at = location.lastIndexOf("!");
+  const sheet = at < 0 ? "" : location.slice(0, at);
+  const ref = at < 0 ? location : location.slice(at + 1);
+  const position = CELL_ID.test(ref) ? splitCellId(ref) : null;
+  if (!sheet || position === null) return null;
+  return {sheet: sheet.toUpperCase(), box: [position[0], position[1], position[0], position[1]]};
+}
+
+const sheetNames = (snapshot) => new Map(snapshot.sheets.map((name) => [name.toUpperCase(), name]));
+
+function areaLocations(area, snapshot) {
+  const sheet = sheetNames(snapshot).get(area.sheet) ?? area.sheet;
+  const [c1, r1, c2, r2] = area.box;
+  const out = [];
+  for (let row = r1; row <= r2; row++) for (let col = c1; col <= c2; col++) out.push(`${sheet}!${columnLetter(col)}${row}`);
+  return out;
+}
+
+function expectedNumber(check) {
+  if (check.expected_type === "number" && typeof check.expected === "number") {
+    return [check.expected, 1e-9 * Math.max(1, Math.abs(check.expected))];
+  }
+  if (check.expected_type !== "text") return null;
+  const text = String(check.expected).trim();
+  const m = CL_TOLERANCE.exec(text);
+  let base = m ? m[1] : text;
+  let tolerance = m ? m[2] : null;
+  base = base.trim().replaceAll(",", "");
+  tolerance = tolerance === null ? null : tolerance.trim().replaceAll(",", "");
+  if (!CL_NUMBER.test(base) || (tolerance !== null && !CL_NUMBER.test(tolerance))) return null;
+  const number = Number(base);
+  return [number, tolerance !== null ? Math.abs(Number(tolerance)) : 1e-9 * Math.max(1, Math.abs(number))];
+}
+
+function formulaAreas(cell, sheet) {
+  const [tokens] = formulaTokens(cell.normalized_formula || cell.formula.replace(/^=+/, ""));
+  if (tokens === null) return [];
+  const areas = [];
+  for (const t of tokens) {
+    if (t.type === T.OPERAND && t.subtype === T.RANGE) {
+      const area = parseArea(t.value, sheet);
+      if (area !== null) areas.push(area);
+    }
+  }
+  return areas;
+}
+
+// Port of attestory.core.changelist._shifted.
+function shifted(text, origin, dest) {
+  if (origin === dest) return text;
+  try { return translateFormula(`=${text}`, origin, dest).slice(1); } catch (error) {
+    if (error instanceof TranslatorError || error instanceof TokenizerError || error instanceof RangeError) return text;
+    throw error;
+  }
+}
+
+function runCheck(check, snapshot) {
+  const expected = clText(check.expected, check.expected_type);
+  const outcome = {check: check.check, cell: check.cell, expected};
+  const unknown = (detail) => ({...outcome, result: "unknown", detail});
+  if (!CL_CHECKS.has(check.check)) return unknown(`"${check.check}" isn't a check Attestory knows.`);
+  const area = check.cell ? parseArea(check.cell) : null;
+  if (area === null) return unknown(`"${check.cell}" isn't a cell or range with its sheet name.`);
+  const names = sheetNames(snapshot);
+  if (!names.has(area.sheet)) return unknown(`There is no sheet called "${splitSheet(check.cell)[0]}".`);
+  if (areaSize(area) > MAX_CHECK_CELLS) return unknown(`${check.cell} has more than ${numberComma(MAX_CHECK_CELLS)} cells to check.`);
+  const sheetName = names.get(area.sheet);
+  const failures = [];
+  const shown = (cell) => show(cell.value, cell.value_type);
+  const all = areaLocations(area, snapshot);
+  const origin = all[0].slice(all[0].lastIndexOf("!") + 1);
+  for (const location of all) {
+    const cell = snapshot.cells[location] ?? NO_CELL;
+    const ref = location.slice(location.lastIndexOf("!") + 1);
+    // References in the expected text are relative to the first cell.
+    const wanted = expected ? shifted(expected, origin, ref) : expected;
+    if (check.check === "is formula") {
+      if (!isFormula(cell)) failures.push(`${ref} holds ${shown(cell)}, not a formula`);
+    } else if (check.check === "formula contains") {
+      if (!expected) return unknown("The check has no expected text.");
+      if (!isFormula(cell)) failures.push(`${ref} holds ${shown(cell)}, not a formula`);
+      else if (!cell.formula.toUpperCase().replaceAll("$", "").includes(wanted.toUpperCase().replaceAll("$", ""))) {
+        failures.push(`${ref} is ${cell.formula}, without ${wanted}`);
+      }
+    } else if (check.check === "range covers") {
+      const target = expected ? parseArea(wanted, sheetName) : null;
+      if (target === null) return unknown(`"${expected}" isn't a cell or range.`);
+      if (!isFormula(cell)) failures.push(`${ref} holds ${shown(cell)}, not a formula`);
+      else if (!formulaAreas(cell, sheetName).some((a) => areaContains(a, target))) {
+        failures.push(`${ref} is ${cell.formula}, with no range covering ${wanted}`);
+      }
+    } else {
+      const number = expectedNumber(check);
+      if (number !== null) {
+        const [value, tolerance] = number;
+        if (cell.value_type !== "number" || typeof cell.value !== "number" || Math.abs(cell.value - value) > tolerance) {
+          failures.push(`${ref} is ${shown(cell)}, not ${expected}`);
+        }
+      } else if (clText(cell.value, cell.value_type) !== expected) {
+        failures.push(`${ref} is ${shown(cell)}, not ${expected || "empty"}`);
+      }
+    }
+  }
+  if (failures.length) {
+    const more = failures.length > 3 ? `; and ${failures.length - 3} more` : "";
+    return {...outcome, result: "failed", detail: `${failures.slice(0, 3).join("; ")}${more}.`};
+  }
+  return {...outcome, result: "passed", detail: ""};
+}
+
+function evaluateRequests(changeList, previous, candidate, directEdits) {
+  const earlier = new Set(previous ? previous.requests.map(signature) : []);
+  const edited = directEdits.map((location) => [location, locationArea(location)]);
+  const covered = new Set();
+  const results = [];
+  for (const request of changeList.requests) {
+    const current = !earlier.has(signature(request));
+    let areas = request.covers.map((text) => parseArea(text)).filter((a) => a !== null);
+    if (!request.covers.length) areas = request.checks.map((c) => parseArea(c.cell)).filter((a) => a !== null);
+    const touched = edited.filter(([, area]) => area !== null && areas.some((a) => areaContains(a, area))).map(([l]) => l);
+    const checks = request.checks.map((check) => runCheck(check, candidate));
+    const entry = {id: request.id, batch: request.batch, request: request.request, covers: request.covers,
+      status: request.status, note: request.note, current, edited: touched, checks};
+    if (current) {
+      for (const l of touched) covered.add(l);
+      const known = checks.filter((c) => c.result !== "unknown");
+      if (known.length && known.every((c) => c.result === "passed")) entry.result = "done";
+      else if (known.length && touched.length) entry.result = "done_wrong";
+      else if (!touched.length) entry.result = "not_done";
+      else entry.result = "unverified";
+    } else {
+      entry.result = "earlier";
+    }
+    results.push(entry);
+  }
+  const unrequested = results.some((e) => e.current) ? directEdits.filter((l) => !covered.has(l)) : [];
+  return {requests: results, unrequested};
+}
+
+function requestSummary(requests, unrequested) {
+  const current = requests.filter((r) => r.current);
+  if (!current.length) return "No new requests in the change list.";
+  const done = current.filter((r) => r.result === "done").length;
+  const parts = [`${done} of ${current.length} request${current.length !== 1 ? "s" : ""} done`];
+  for (const [result, words] of [["done_wrong", "done wrong"], ["not_done", "not done"], ["unverified", "unverified"]]) {
+    const n = current.filter((r) => r.result === result).length;
+    if (n) parts.push(`${n} ${words}`);
+  }
+  let text = parts.join(", ");
+  if (unrequested.length) text += `; ${unrequested.length} ${unrequested.length === 1 ? "edit" : "edits"} nobody asked for`;
+  return `${text}.`;
+}
+
+// Port of attestory.core.audit._mark_requested.
+function markRequested(comparison, changeList) {
+  if (!changeList || changeList.status !== "found") return;
+  const requested = new Map();
+  for (const entry of changeList.requests || []) {
+    if (entry.result === "done") for (const location of entry.edited) requested.set(location, entry.id);
+  }
+  const candidates = new Map();
+  comparison.forEach((f, i) => {
+    if (f.kind === "formula_changed" && f.severity === REVIEW) {
+      const key = f.group || `#${i}`;
+      if (!candidates.has(key)) candidates.set(key, []);
+      candidates.get(key).push(f);
+    }
+  });
+  for (const members of candidates.values()) {
+    if (!members.every((f) => requested.has(f.location))) continue;
+    for (const f of members) {
+      const request = requested.get(f.location);
+      f.severity = INFO;
+      f.request = request;
+      f.explanation += ` Request ${request} in the change list asked for this change, and its check passes.`;
+    }
+  }
+}
+
+const REQUEST_KINDS = new Set(["request_done_wrong", "request_not_done", "edit_not_requested",
+  "change_list_removed", "change_list_unreadable"]);
+
+// Port of attestory.core.audit._RequestState.
+function requestState(baseline, candidate, provided) {
+  const sheets = new Set();
+  for (const snapshot of [baseline, candidate]) {
+    if (snapshot) for (const [sheet] of markedSheets(snapshot)) sheets.add(sheet.toUpperCase());
+  }
+  let previous = null;
+  if (baseline) {
+    try { previous = readChangeList(baseline); } catch (error) {
+      if (!(error instanceof ChangeListError)) throw error;
+    }
+  }
+  if (provided !== null && provided !== undefined) {
+    return {current: changeListFromMapping(provided), previous: null, source: "provided", error: null, sheets};
+  }
+  let current = null;
+  let error = null;
+  try { current = readChangeList(candidate); } catch (e) {
+    if (!(e instanceof ChangeListError)) throw e;
+    error = e.message;
+  }
+  return {current, previous, source: "workbook", error, sheets};
+}
+
+function onList(state, location) {
+  const at = location.lastIndexOf("!");
+  return at >= 0 && state.sheets.has(location.slice(0, at).toUpperCase());
+}
+
+function requestResults(state, candidate, direct) {
+  if (state.error !== null) {
+    const f = finding("change_list_unreadable", "change list", REVIEW, {reason: state.error});
+    return [[], [f], {source: state.source, status: "unreadable", reason: state.error}];
+  }
+  if (state.current === null) {
+    if (state.previous === null) return [[], [], null];
+    const f = finding("change_list_removed", state.previous.sheet || "change list", REVIEW, {count: state.previous.requests.length});
+    return [[], [f], {source: state.source, status: "removed", sheet: state.previous.sheet, reason: f.explanation}];
+  }
+  if (direct === null) {
+    return [[], [], {source: state.source, status: "found", sheet: state.current.sheet,
+      reason: "No original was provided, so the requests weren't checked.", requests: [], unrequested: [], summary: ""}];
+  }
+  const {requests: entries, unrequested} = evaluateRequests(state.current, state.previous, candidate, direct);
+  const findings = [];
+  for (const entry of entries) {
+    if (entry.result === "done_wrong") {
+      const failed = entry.checks.find((c) => c.result === "failed");
+      findings.push(finding("request_done_wrong", failed.cell, BLOCKING,
+        {request: entry.id, request_text: entry.request, reason: failed.detail}));
+    } else if (entry.result === "not_done") {
+      findings.push(finding("request_not_done", entry.covers.join(", ") || "change list", REVIEW,
+        {request: entry.id, request_text: entry.request, note: entry.note}));
+    }
+  }
+  if (unrequested.length) {
+    findings.push(finding("edit_not_requested", unrequested[0], REVIEW, {count: unrequested.length, locations: unrequested}));
+  }
+  const checks = [];
+  const current = entries.filter((e) => e.current);
+  if (current.length) {
+    const wrong = current.filter((e) => e.result === "done_wrong").length;
+    checks.push({id: "requests", label: "Requested changes done as asked", status: wrong ? "failed" : "passed",
+      required: true, detail: wrong ? `${count(wrong, "request was", "requests were")} done wrong.` : ""});
+  }
+  return [checks, findings, {source: state.source, status: "found", sheet: state.current.sheet, reason: "",
+    requests: entries, unrequested, summary: requestSummary(entries, unrequested)}];
+}
+
 const INCOMPLETE_REASONS = {
   baseline: "the original workbook wasn't provided, so changes couldn't be compared",
   no_new_errors: "some formulas have no calculated results; open and save the file in Excel, then check again",
@@ -2838,6 +3280,9 @@ function headline(outcome, checks, findings) {
   }
   const reviews = findings.filter((f) => f.severity === REVIEW);
   const items = new Set(reviews.map((f, i) => f.group || `#${i}`)).size;
+  if (reviews.some((f) => REQUEST_KINDS.has(f.kind))) {
+    return `Checks passed, but ${count(items, "item needs", "items need")} a look before you share this workbook.`;
+  }
   if (items) {
     const cells = reviews.length !== items ? ` in ${reviews.length} cells` : "";
     if (items === 1) return `Checks passed, but 1 formula change${cells} needs a look before you share this workbook.`;
@@ -2847,23 +3292,26 @@ function headline(outcome, checks, findings) {
 }
 
 /** Port of attestory.core.audit: returns the same dict as AuditReport.to_dict(). */
-export function audit(baseline, candidate, rules = null, {artifact = null} = {}) {
+export function audit(baseline, candidate, rules = null, {artifact = null, changeList = null} = {}) {
   const findings = [];
   const checks = [];
+  const state = requestState(baseline, candidate, changeList);
   let layout = null;
   let groups = [];
   let direct = [];
   let knockOn = [];
+  let requestOutcome;
   if (!baseline) {
     checks.push({id: "baseline", label: "Original available for comparison", status: "incomplete", required: true,
       detail: "No original workbook was provided."});
     checks.push({id: "formulas_kept", label: "No formulas replaced or deleted", status: "incomplete", required: true,
       detail: "Needs the original workbook."});
     findings.push(finding("no_baseline", "workbook", BLOCKING));
+    requestOutcome = requestResults(state, candidate, null);
   } else {
     checks.push({id: "baseline", label: "Original available for comparison", status: "passed", required: true, detail: ""});
     layout = layoutOf(baseline, candidate);
-    const comparison = compare(layout, candidate);
+    const comparison = compare(layout, candidate).filter((f) => !onList(state, f.location));
     const broken = comparison.filter((f) => f.kind === "formula_replaced" || f.kind === "formula_removed");
     checks.push({id: "formulas_kept", label: "No formulas replaced or deleted", status: broken.length ? "failed" : "passed",
       required: true, detail: broken.length ? `${count(broken.length, "formula was", "formulas were")} replaced or deleted.` : ""});
@@ -2875,8 +3323,10 @@ export function audit(baseline, candidate, rules = null, {artifact = null} = {})
       required: true, detail: altered.length
         ? `${count(altered.length, "change makes", "changes make")} formulas calculate from different cells or a typed number.` : ""});
     findings.push(...comparison);
+    [direct, knockOn] = edits(layout, candidate).map((list) => list.filter((l) => !onList(state, l)));
+    requestOutcome = requestResults(state, candidate, direct);
+    markRequested(comparison, requestOutcome[2]);
     groups = groupsOf(comparison);
-    [direct, knockOn] = edits(layout, candidate);
   }
   const errorFindings = errors(layout, candidate);
   findings.push(...errorFindings);
@@ -2905,6 +3355,9 @@ export function audit(baseline, candidate, rules = null, {artifact = null} = {})
   const [ruleChecks, ruleFindings] = evaluateRules(rules || {}, candidate, artifact);
   checks.push(...ruleChecks);
   findings.push(...ruleFindings);
+  const [requestChecks, requestFindings, changeListReport] = requestOutcome;
+  checks.push(...requestChecks);
+  findings.push(...requestFindings);
 
   const required = checks.filter((c) => c.required);
   const outcome = required.some((c) => c.status === "failed") ? "FAIL"
@@ -2928,6 +3381,7 @@ export function audit(baseline, candidate, rules = null, {artifact = null} = {})
     direct_edits: direct,
     knock_on_changes: knockOn,
     edit_summary: baseline ? editSummary(direct.length, knockOn.length) : "",
+    change_list: changeListReport,
   };
 }
 
