@@ -13,6 +13,10 @@ def _upper_first(text: str) -> str:
     return text[:1].upper() + text[1:]
 
 
+def _sentence(text: str) -> str:
+    return text if text[-1:] in {".", "!", "?"} else text + "."
+
+
 def place(location: str) -> str:
     """'Revenue!B4' -> 'cell B4 on the Revenue sheet'."""
     sheet, ref = split_sheet(location)
@@ -472,6 +476,58 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
             "Rule couldn't be checked",
             f"{data.get('rule_label')}: {data.get('reason')}",
             "Fix the rule or the workbook so the rule can run.",
+        )
+    if kind == "request_done_wrong":
+        return (
+            "Request done wrong",
+            (
+                f"Request {data.get('request')} in the change list "
+                f"(\"{data.get('request_text')}\") was edited, but its check "
+                f"doesn't pass: {data.get('reason')}"
+            ),
+            "Fix the cells, or correct the request in the change list if it was wrong.",
+        )
+    if kind == "request_not_done":
+        note = data.get("note")
+        return (
+            "Request not done",
+            (
+                f"Request {data.get('request')} in the change list "
+                f"(\"{data.get('request_text')}\") covers {location}, but none of "
+                "those cells was edited."
+                + (f" The editor's note: {_sentence(note)}" if note else "")
+            ),
+            "Make the change, or check that leaving it out is intended.",
+        )
+    if kind == "edit_not_requested":
+        count = data.get("count", 1)
+        cells = data.get("locations") or [location]
+        listed = ", ".join(cells[:5]) + (f" and {count - 5} more" if count > 5 else "")
+        return (
+            "Edits nobody asked for" if count != 1 else "Edit nobody asked for",
+            (
+                f"{count} {'cells were' if count != 1 else 'cell was'} edited without "
+                f"being covered by any new request in the change list: {listed}."
+            ),
+            "Check these edits are intended, and add them to the change list if they are.",
+        )
+    if kind == "change_list_removed":
+        count = data.get("count", 0)
+        return (
+            "Change list removed",
+            (
+                f"The original had a change list on the {location} sheet "
+                f"({count} request{'s' if count != 1 else ''}), but the edited "
+                "workbook has none, so the edits can't be checked against what "
+                "was asked."
+            ),
+            "Restore the change list sheet, or check the edits by hand.",
+        )
+    if kind == "change_list_unreadable":
+        return (
+            "Change list couldn't be read",
+            str(data.get("reason", "")),
+            "Fix the change list sheet so it follows the format in docs/CHANGE_LIST.md.",
         )
     if kind == "no_baseline":
         return (

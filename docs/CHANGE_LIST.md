@@ -1,6 +1,7 @@
 # Change list format, version 1
 
-**Status: draft for review** (#125). Nothing reads this format yet.
+Read by Attestory's checker in the browser, the CLI (`attestory commit`) and
+the Python API (`attestory.core.audit`).
 
 A change list is a sheet inside a workbook that records what an editor (usually
 an AI tool) was asked to change, which cells each request may touch, and what
@@ -63,7 +64,7 @@ optional.
 | `ID` | Identifier of the request, unique within its batch. Text or number. |
 | `Batch` | Groups the requests of one editing session, typically the date and time they were written (`2026-12-03 14:05`). Text or date. |
 | `Request` | The request in plain words, as the user asked it. |
-| `Covers` | The cells the request may change: references or ranges separated by commas, each qualified with its sheet (`Inputs!B4, Model!C8:G8`). Quote sheet names as Excel does (`'Q4 Plan'!B2`). |
+| `Covers` | The cells the request may change: references or ranges separated by commas, each qualified with its sheet (`Inputs!B4, Model!C8:G8`). Quote sheet names as Excel does (`'Q4 Plan'!B2`). When empty, the request covers the cells its checks read. |
 | `Check` | Optional test of the saved file; see [Checks](#checks). |
 | `Check cell` | The cell or range the check applies to. |
 | `Expected` | The value the check compares with. |
@@ -111,6 +112,24 @@ and lists separately:
 
 - **Unrequested edits:** direct edits to cells that no current request
   covers. Changes to the change-list sheet itself are never counted as edits.
+  When the list has no current requests, no edits are reported as
+  unrequested: the list makes no claim about them.
+
+A check that can't run (an unknown check name, a sheet that doesn't exist, a
+range of more than 10,000 cells) is reported with its reason and doesn't
+count as passed or failed.
+
+### Effect on the outcome (Attestory)
+
+- **Done wrong** fails the check (`FAIL`), as a blocking finding
+  (`request_done_wrong`) and a failed "Requested changes done as asked" check.
+- **Not done**, **unrequested edits**, a **removed** list and an
+  **unreadable** list are findings worth a look (`request_not_done`,
+  `edit_not_requested`, `change_list_removed`, `change_list_unreadable`); they
+  don't fail the check on their own.
+- The report's `change_list` field holds every request with its result,
+  checks and edited cells, the unrequested edits and a one-line summary. It is
+  absent (`null`) when neither workbook has a change list and none was given.
 
 ### Which requests are current
 
@@ -146,7 +165,9 @@ desktop app) SHOULD:
 ## Same list without a workbook
 
 Tools that work on files may pass the same list as YAML instead (Attestory:
-`--requests requests.yaml`). Keys are the column headers in lower case with
+`attestory commit Model.xlsx --requests requests.yaml`, or
+`audit(..., change_list=...)` in Python). A list given this way replaces the
+workbook's sheet, and all its requests are current. Keys are the column headers in lower case with
 underscores:
 
 ```yaml

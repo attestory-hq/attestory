@@ -173,6 +173,29 @@ function group(title, items, open) {
   return `<details><summary>${esc(title)} (${items.length})</summary>${shown}${more}</details>`;
 }
 
+// The change list (docs/CHANGE_LIST.md): each new request with its result.
+const RESULT = {done: ["passed", "Done"], done_wrong: ["failed", "Done wrong"],
+  not_done: ["incomplete", "Not done"], unverified: ["not_applicable", "Unverified"]};
+
+function requestsHtml(list) {
+  if (!list) return "";
+  if (list.status !== "found") return `<h2>Requested changes</h2><p>${esc(list.reason)}</p>`;
+  const current = (list.requests || []).filter((r) => r.current);
+  const earlier = (list.requests || []).length - current.length;
+  const items = current.map((r) => {
+    const [cls, label] = RESULT[r.result] || ["not_applicable", r.result];
+    const detail = r.checks.filter((c) => c.result !== "passed" && c.detail).map((c) => c.detail).join(" ");
+    const claimed = [r.status ? `The editor says: ${r.status}.` : "", r.note].filter(Boolean).join(" ");
+    return `<li><span class="st ${cls}">${esc(label)}</span><span>${esc(r.id)}. ${esc(r.request)}` +
+      `${detail ? `<span class="w d">${esc(detail)}</span>` : ""}${claimed ? `<span class="w d">${esc(claimed)}</span>` : ""}</span></li>`;
+  }).join("");
+  const unrequested = list.unrequested && list.unrequested.length
+    ? `<p><b>Edited without a request:</b> ${esc(list.unrequested.slice(0, 20).join(", "))}${list.unrequested.length > 20 ? ` and ${list.unrequested.length - 20} more` : ""}</p>` : "";
+  const older = earlier ? `<p class="w">${earlier} earlier ${earlier === 1 ? "request was" : "requests were"} checked before and ${earlier === 1 ? "isn't" : "aren't"} shown.</p>` : "";
+  return `<h2>Requested changes</h2><p>${esc(list.summary || list.reason)}</p>` +
+    (items ? `<ul class="checks">${items}</ul>` : "") + unrequested + older;
+}
+
 function render(report, meta) {
   current = {report, meta};
   const f = report.findings;
@@ -188,6 +211,7 @@ function render(report, meta) {
     `<div class="sliphead">${stamp}<div><p class="headline">${esc(report.headline)}</p>` +
       (report.edit_summary ? `<p class="edits">${esc(report.edit_summary)}</p>` : "") + `</div></div>` +
     `<div class="cols"><section>` +
+      requestsHtml(report.change_list) +
       group("Needs attention", f.filter((x) => x.severity === "blocking"), true) +
       group("Worth a look", collapse(f.filter((x) => x.severity === "review"), report.groups), true) +
       group("Other changes", collapse(info.filter((x) => !result(x)), report.groups), false) +
@@ -207,6 +231,8 @@ function summaryText() {
   const {report, meta} = current;
   const lines = [`Attestory check: ${STAMP[report.outcome]} — ${report.headline}`, `Before: ${meta.original || "not provided"}`, `After: ${meta.edited} (SHA-256 ${report.candidate_sha256})`];
   if (report.edit_summary) lines.splice(1, 0, report.edit_summary);
+  const list = report.change_list;
+  if (list) lines.splice(report.edit_summary ? 2 : 1, 0, `Change list: ${list.summary || list.reason}`);
   for (const x of collapse(report.findings.filter((y) => y.severity !== "info"), report.groups)) lines.push(`- ${x.title} (${x.location}): ${x.explanation}`);
   return lines.join("\n");
 }
