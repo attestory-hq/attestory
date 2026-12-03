@@ -196,6 +196,14 @@ function requestsHtml(list) {
     (items ? `<ul class="checks">${items}</ul>` : "") + unrequested + older;
 }
 
+// Results the file didn't store, calculated by Attestory (simple formulas only).
+function calculatedHtml(locations) {
+  if (!locations || !locations.length) return "";
+  const n = locations.length;
+  return `<p class="w">${n} formula ${n === 1 ? "result wasn't" : "results weren't"} saved in the file, ` +
+    `so Attestory calculated ${n === 1 ? "it" : "them"} from the saved values.</p>`;
+}
+
 function render(report, meta) {
   current = {report, meta};
   const f = report.findings;
@@ -218,6 +226,7 @@ function render(report, meta) {
       group("Values changed as a result", info.filter(result), false) +
       (f.length ? "" : `<p>No changes were found between the two files.</p>`) +
     `</section><aside><h2>What was checked</h2><ul class="checks">${checks}</ul>` +
+      calculatedHtml(report.calculated_results) +
       `<h2>Not checked</h2><ul class="plain">${report.not_inspected.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></aside></div>` +
     `<div class="meta">Before: ${esc(meta.original || "not provided")}${report.baseline_sha256 ? ` · SHA-256 <code>${esc(report.baseline_sha256)}</code>` : ""}<br>` +
       `After: ${esc(meta.edited)} · SHA-256 <code>${esc(report.candidate_sha256)}</code>` +

@@ -2064,6 +2064,38 @@ function staleResults(snapshot) {
   return stale;
 }
 
+// Port of attestory.core.evaluate.calculate_missing.
+function calculateMissing(snapshot) {
+  let pending = Object.entries(snapshot.cells)
+    .filter(([, cell]) => isUncalculated(cell) && cell.formula_kind === "normal").map(([location]) => location);
+  if (!pending.length) return [snapshot, []];
+  const evaluator = new Evaluator(snapshot);
+  const cells = {...snapshot.cells};
+  const filled = new Set();
+  let progress = true;
+  while (pending.length && progress) {
+    progress = false;
+    const remaining = [];
+    for (const location of pending) {
+      const cell = cells[location];
+      const at = location.lastIndexOf("!");
+      let value;
+      try { value = evaluator.run(location.slice(0, at), location.slice(at + 1), cell.formula); } catch (error) {
+        if (error instanceof Skip) { remaining.push(location); continue; }
+        throw error;
+      }
+      const result = {...cell, value: Number(value.toPrecision(15)), value_type: "number"};
+      cells[location] = result;
+      evaluator.cells.set(`${location.slice(0, at).toUpperCase()}!${location.slice(at + 1)}`, result);
+      filled.add(location);
+      progress = true;
+    }
+    pending = remaining;
+  }
+  if (!filled.size) return [snapshot, []];
+  return [{...snapshot, cells}, Object.keys(snapshot.cells).filter((location) => filled.has(location))];
+}
+
 const BLOCKING = "blocking";
 const REVIEW = "review";
 const INFO = "info";
@@ -3296,6 +3328,11 @@ export function audit(baseline, candidate, rules = null, {artifact = null, chang
   const findings = [];
   const checks = [];
   const state = requestState(baseline, candidate, changeList);
+  // Files saved by scripts carry no formula results; fill in the ones that
+  // can be calculated, in both workbooks so they compare like for like.
+  if (baseline) [baseline] = calculateMissing(baseline);
+  let calculated;
+  [candidate, calculated] = calculateMissing(candidate);
   let layout = null;
   let groups = [];
   let direct = [];
@@ -3382,6 +3419,7 @@ export function audit(baseline, candidate, rules = null, {artifact = null, chang
     knock_on_changes: knockOn,
     edit_summary: baseline ? editSummary(direct.length, knockOn.length) : "",
     change_list: changeListReport,
+    calculated_results: calculated,
   };
 }
 

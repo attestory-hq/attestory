@@ -18,6 +18,7 @@ from openpyxl.formula import Tokenizer
 from openpyxl.formula.tokenizer import TokenizerError
 from openpyxl.worksheet.formula import ArrayFormula, DataTableFormula
 
+from attestory.core.evaluate import calculate_missing
 from attestory.core.formulas import added_constants  # noqa: F401  (re-exported)
 from attestory.core.workbook import WorkbookReadError, WorkbookSnapshot, read_workbook
 
@@ -587,11 +588,37 @@ def extract_xlsx_to_parquet(xlsx_path: Path, parquet_out: Path) -> dict:
         ]
     )
     # The core's snapshot travels inside the Parquet file, so it's covered by
-    # the snapshot hash that audits record and sign.
+    # the snapshot hash that audits record and sign. It keeps the file as
+    # saved; the results filled in below are recorded beside it.
     try:
-        core_data = read_workbook(xlsx_path).to_dict()
+        core = read_workbook(xlsx_path)
     except WorkbookReadError:
-        core_data = None
+        core = None
+    core_data = core.to_dict() if core is not None else None
+    calculated_results = []
+    if core is not None:
+        # Files saved by scripts carry no formula results. Fill in the ones
+        # that can be calculated, so values, rules and comparisons can use them.
+        filled, locations = calculate_missing(core)
+        values = {location: filled.cells[location].value for location in locations}
+        for row in rows:
+            location = f"{row['sheet_name']}!{row['cell_id']}"
+            if location in values:
+                row["val_str"] = str(values[location])
+                row["val_type"] = "number"
+        formula_cache_warnings = [
+            warning
+            for warning in formula_cache_warnings
+            if warning["location"] not in values
+        ]
+        calculated_results = [
+            {
+                "location": location,
+                "formula": filled.cells[location].formula,
+                "value": values[location],
+            }
+            for location in locations
+        ]
     if core_data is not None:
         schema = schema.with_metadata(
             {CORE_SNAPSHOT_KEY: json.dumps(core_data, sort_keys=True).encode("utf-8")}
@@ -604,6 +631,7 @@ def extract_xlsx_to_parquet(xlsx_path: Path, parquet_out: Path) -> dict:
         "populated_cells": len(rows),
         "errors": errors,
         "formula_cache_warnings": formula_cache_warnings,
+        "calculated_results": calculated_results,
         "external_references": len(unresolved_external_references),
         "unresolved_external_references": unresolved_external_references,
     }
