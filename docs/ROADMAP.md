@@ -44,8 +44,15 @@ and Python API stay the reference for developers, CI and agents.
   receives them, with no account ([#59](https://github.com/attestory-hq/attestory/issues/59)).
 - **Results for script-saved files** without LibreOffice, by calculating
   simple formulas ([#75](https://github.com/attestory-hq/attestory/issues/75)).
-- **The Cowork plugin on the shared checks** instead of its own
-  ([#89](https://github.com/attestory-hq/attestory/issues/89)).
+
+## Deprecated
+
+The Claude Cowork plugin, the ChatGPT Action with its local bridge
+(`attestory serve`), and the Claude Code hooks (`attestory install-skill`)
+are deprecated and will be removed in a future release
+([#134](https://github.com/attestory-hq/attestory/issues/134)). Each
+duplicated the "check the saved file" route for one assistant; the command
+line, the browser checker and the desktop app cover every tool.
 
 ## Not planned for now
 

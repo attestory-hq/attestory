@@ -30,9 +30,13 @@ AI add-ins inside Excel can't run outside code anyway.
 | **Claude for Excel** | Inside Excel, through its own spreadsheet tools | Save, then check the original and the saved file in the browser checker or with `attestory commit` | The [change list skill](../skills/claude-excel/) makes it write one. Being tested ([#126](https://github.com/attestory-hq/attestory/issues/126)) |
 | **Copilot in Excel** | Inside Excel | Same as above | Whether it accepts the same skill is being tested ([#126](https://github.com/attestory-hq/attestory/issues/126)) |
 | **ChatGPT for Excel** | Inside Excel | Same as above | Not tested |
-| **Claude Code, scripts and agents** | On the file on disk | `attestory install-skill --target claude-code --hook` audits after each edit; `attestory commit` in any script | Pass the list as YAML: `attestory commit Model.xlsx --requests requests.yaml` |
-| **Claude Cowork** | A copy of the file | The [Cowork plugin](COWORK_PLUGIN.md) audits the copy | Not yet |
-| **ChatGPT (file upload)** | A copy, in ChatGPT | The [Action prototype](CHATGPT_ACTION.md) audits it on a server you run | Not yet |
+| **Claude Code, scripts and agents** | On the file on disk | Run `attestory commit Model.xlsx` after each edit, or keep `attestory watch` running | Pass the list as YAML: `attestory commit Model.xlsx --requests requests.yaml` |
+| **Claude Cowork, ChatGPT with a file upload** | A copy of the file | Download the edited copy and check it against the original | Not supported |
+
+The Claude Cowork plugin, the ChatGPT Action and the Claude Code hooks are
+deprecated and will be removed in a future release
+([#134](https://github.com/attestory-hq/attestory/issues/134)): the routes
+above cover the same needs for every tool.
 
 Whatever made the edit, the check is the same: Attestory compares two files.
 A tool doesn't need an integration to be checked.
