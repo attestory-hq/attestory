@@ -424,6 +424,14 @@ def commit(
         f"[bold]File:[/bold] {rec['file']}  |  [bold]Version:[/bold] v{rec['version']}",
         f"[bold]SHA-256:[/bold] {rec['sha256'][:20]}...",
     ]
+    calculated = rec.get("stats", {}).get("calculated_results") or []
+    if calculated:
+        count = len(calculated)
+        summary_lines.append(
+            f"[bold]Calculated:[/bold] {count} formula "
+            f"{'result' if count == 1 else 'results'} not saved in the file "
+            "(simple formulas)"
+        )
     change_list = rec.get("change_list")
     if change_list:
         summary_lines.append(
@@ -1045,6 +1053,22 @@ def generate_report(
         for item in incomplete_findings
     )
     change_list_html = _change_list_html(latest.get("change_list"))
+    calculated = latest.get("stats", {}).get("calculated_results") or []
+    calculated_html = (
+        "<section class='card'><strong>Calculated by Attestory</strong>"
+        f"<p>{len(calculated)} formula "
+        f"{'result was' if len(calculated) == 1 else 'results were'} not saved in "
+        "the file, so Attestory calculated them from the saved values (simple "
+        "formulas only).</p><ul>"
+        + "".join(
+            f"<li>{escape(item['location'])}: {escape(item['formula'])} = "
+            f"{escape(str(item['value']))}</li>"
+            for item in calculated[:MAX_RECEIPT_ROWS]
+        )
+        + "</ul></section>"
+        if calculated
+        else ""
+    )
     required_check_html = "".join(
         "<li><strong>"
         f"{escape(item['check'])}</strong> — {escape(item['status'])}"
@@ -1092,6 +1116,7 @@ th{{background:color-mix(in srgb,var(--accent) 10%,var(--card));color:var(--ink)
 <div class="card"><span>Formula Cache Warnings</span><strong>{len(formula_cache_warnings(latest.get("stats", {})))}</strong></div>
 <div class="card"><span>External References</span><strong>{latest.get("stats", {}).get("external_references", 0)}</strong></div></section>
 {change_list_html}
+{calculated_html}
 {"<section class='card violations'><strong>Rule violations</strong><ul>" + violation_html + "</ul></section>" if violations else ""}
 {"<section class='card'><strong>Incomplete checks</strong><ul>" + incomplete_html + "</ul></section>" if incomplete_html else ""}
 {"<section class='card'><strong>Required check execution</strong><ul>" + required_check_html + "</ul></section>" if required_check_html else ""}

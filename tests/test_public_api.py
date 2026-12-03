@@ -65,9 +65,10 @@ def test_audit_result_json_has_stable_compact_diagnostic_schema(tmp_path: Path):
         "incomplete_findings",
         "summary_stats",
     }
-    assert payload["passed"] is False
-    assert payload["status"] == "INCOMPLETE"
-    assert payload["incomplete_findings"]
+    # The workbook's formula result is calculated (#75), so the check passes.
+    assert payload["passed"] is True
+    assert payload["status"] == "PASS"
+    assert payload["incomplete_findings"] == []
     assert ": " not in encoded
 
 
