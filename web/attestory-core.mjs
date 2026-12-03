@@ -3158,6 +3158,32 @@ function requestSummary(requests, unrequested) {
   return `${text}.`;
 }
 
+// Port of attestory.core.audit._mark_requested.
+function markRequested(comparison, changeList) {
+  if (!changeList || changeList.status !== "found") return;
+  const requested = new Map();
+  for (const entry of changeList.requests || []) {
+    if (entry.result === "done") for (const location of entry.edited) requested.set(location, entry.id);
+  }
+  const candidates = new Map();
+  comparison.forEach((f, i) => {
+    if (f.kind === "formula_changed" && f.severity === REVIEW) {
+      const key = f.group || `#${i}`;
+      if (!candidates.has(key)) candidates.set(key, []);
+      candidates.get(key).push(f);
+    }
+  });
+  for (const members of candidates.values()) {
+    if (!members.every((f) => requested.has(f.location))) continue;
+    for (const f of members) {
+      const request = requested.get(f.location);
+      f.severity = INFO;
+      f.request = request;
+      f.explanation += ` Request ${request} in the change list asked for this change, and its check passes.`;
+    }
+  }
+}
+
 const REQUEST_KINDS = new Set(["request_done_wrong", "request_not_done", "edit_not_requested",
   "change_list_removed", "change_list_unreadable"]);
 
@@ -3274,12 +3300,14 @@ export function audit(baseline, candidate, rules = null, {artifact = null, chang
   let groups = [];
   let direct = [];
   let knockOn = [];
+  let requestOutcome;
   if (!baseline) {
     checks.push({id: "baseline", label: "Original available for comparison", status: "incomplete", required: true,
       detail: "No original workbook was provided."});
     checks.push({id: "formulas_kept", label: "No formulas replaced or deleted", status: "incomplete", required: true,
       detail: "Needs the original workbook."});
     findings.push(finding("no_baseline", "workbook", BLOCKING));
+    requestOutcome = requestResults(state, candidate, null);
   } else {
     checks.push({id: "baseline", label: "Original available for comparison", status: "passed", required: true, detail: ""});
     layout = layoutOf(baseline, candidate);
@@ -3295,8 +3323,10 @@ export function audit(baseline, candidate, rules = null, {artifact = null, chang
       required: true, detail: altered.length
         ? `${count(altered.length, "change makes", "changes make")} formulas calculate from different cells or a typed number.` : ""});
     findings.push(...comparison);
-    groups = groupsOf(comparison);
     [direct, knockOn] = edits(layout, candidate).map((list) => list.filter((l) => !onList(state, l)));
+    requestOutcome = requestResults(state, candidate, direct);
+    markRequested(comparison, requestOutcome[2]);
+    groups = groupsOf(comparison);
   }
   const errorFindings = errors(layout, candidate);
   findings.push(...errorFindings);
@@ -3325,7 +3355,7 @@ export function audit(baseline, candidate, rules = null, {artifact = null, chang
   const [ruleChecks, ruleFindings] = evaluateRules(rules || {}, candidate, artifact);
   checks.push(...ruleChecks);
   findings.push(...ruleFindings);
-  const [requestChecks, requestFindings, changeListReport] = requestResults(state, candidate, baseline ? direct : null);
+  const [requestChecks, requestFindings, changeListReport] = requestOutcome;
   checks.push(...requestChecks);
   findings.push(...requestFindings);
 

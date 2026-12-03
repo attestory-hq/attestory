@@ -534,6 +534,22 @@ def _change_list_cases() -> list[tuple]:
         ),
         ("change_list_provided", base, cl.workbook({"Model": cl.model(**units)}), None,
          change_lists.PROVIDED),
+        (
+            "change_list_requested_formulas",
+            cl.workbook({"Model": cl._totals({"C": "=C10", "D": "=D10", "E": "=E10"})}),
+            cl.workbook(
+                {
+                    "Model": cl._totals({"C": "=C10+C11", "D": "=D10+D11", "E": "=E10+E11"}),
+                    "AI change list": cl.change_list(
+                        [[1, "b1", "Totals", "Model!C12:D12", "formula contains",
+                          "Model!C12:D12", "C11", "done", None],
+                         [2, "b1", "Total E", "Model!E12", "formula contains",
+                          "Model!E12", "E11", "done", None]]
+                    ),
+                }
+            ),
+            None,
+        ),
     ]
 
 

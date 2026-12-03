@@ -470,3 +470,30 @@ def test_references_shift_across_the_check_cells(check, expected, totals, result
     if result == "failed":
         assert "E12" in entry["checks"][0]["detail"]
         assert "E11" in entry["checks"][0]["detail"]
+
+
+def _requested_totals(covers: str):
+    before = {"C": "=C10", "D": "=D10", "E": "=E10"}
+    after = {"C": "=C10+C11", "D": "=D10+D11", "E": "=E10+E11"}
+    rows = [[1, "b1", "Totals include C11", covers, "formula contains", covers, "C11", "done", None]]
+    original = workbook({"Model": _totals(before)})
+    edited = workbook({"Model": _totals(after), "AI change list": change_list(rows)})
+    return audit_files(original, edited)
+
+
+def test_requested_formula_changes_are_information():
+    report = _requested_totals("Model!C12:E12")
+    changed = [f for f in report.findings if f.kind == "formula_changed"]
+    assert [(f.severity, f.request) for f in changed] == [("info", "1")] * 3
+    assert changed[0].explanation.endswith(
+        "Request 1 in the change list asked for this change, and its check passes."
+    )
+    assert [g.severity for g in report.groups] == ["info"]
+    assert report.headline == "No problems found in the checks that ran."
+
+
+def test_partly_requested_group_still_needs_a_look():
+    report = _requested_totals("Model!C12:D12")
+    changed = [f for f in report.findings if f.kind == "formula_changed"]
+    assert {f.severity for f in changed} == {"review"}
+    assert report.change_list["unrequested"] == ["Model!E12"]
