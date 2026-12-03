@@ -1,0 +1,16 @@
+{
+  "name": "attestory-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Attestory desktop app: checks saved workbooks with the same checks as the browser checker.",
+  "type": "module",
+  "scripts": {
+    "sync-core": "node scripts/sync-core.mjs",
+    "tauri": "tauri",
+    "dev": "npm run sync-core && tauri dev",
+    "build": "npm run sync-core && tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

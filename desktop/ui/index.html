@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Attestory</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header>
+    <h1>Attestory</h1>
+    <p class="muted">Checks run on this computer. Workbooks are never sent anywhere.</p>
+  </header>
+
+  <main>
+    <section>
+      <h2>Check a saved workbook</h2>
+      <p class="muted">Choose the workbook as it was before the edit, and as it was saved after.</p>
+      <div class="pair">
+        <button id="pick-original" type="button">Original…</button>
+        <span id="name-original" class="file">No file chosen</span>
+        <button id="pick-edited" type="button">Edited…</button>
+        <span id="name-edited" class="file">No file chosen</span>
+      </div>
+      <div class="actions">
+        <button id="check" type="button" class="primary" disabled>Check</button>
+        <span id="status" class="muted" role="status"></span>
+      </div>
+      <div id="receipt"></div>
+    </section>
+
+    <section>
+      <h2>Tracked folders</h2>
+      <p class="muted">Folders whose workbooks Attestory lists, such as a OneDrive or SharePoint folder synced to this computer. Checks on every save come in the next version.</p>
+      <ul id="folders" class="rows"></ul>
+      <button id="add-folder" type="button">Add folder…</button>
+    </section>
+
+    <section>
+      <h2>Workbooks</h2>
+      <ul id="workbooks" class="rows"></ul>
+    </section>
+  </main>
+</body>
+</html>
