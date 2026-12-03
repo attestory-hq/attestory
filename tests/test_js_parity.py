@@ -13,6 +13,7 @@ from pathlib import Path
 
 import openpyxl
 import pytest
+import test_change_list as change_lists
 import test_direct_edits as direct_edits
 from openpyxl.chart import BarChart, Reference
 from openpyxl.styles import Font
@@ -456,6 +457,102 @@ def _layout_cases() -> list[tuple]:
     ]
 
 
+def _change_list_cases() -> list[tuple]:
+    cl = change_lists
+    base = cl.workbook({"Model": cl.model()})
+    units = {"B1": 3, "C4": ("=B1*B2", 300), "C6": ("=SUM(C4:C5)", 350)}
+    earlier = [[1, "b0", "Set E1 to 1", "Model!E1", "equals", "Model!E1", 1, "done", None]]
+    new = [[2, "b1", "Set units to 3", "Model!B1", "equals", "Model!B1", 3, "done", None]]
+    checks = [
+        [10, "b1", "Tolerance", "Model!B1", "equals", "Model!B1", "2.5 ± 0.6", "", ""],
+        [11, "b1", "Tolerance fails", "Model!B1", "equals", "Model!B1", "2.5 +/- 0.1", "", ""],
+        [12, "b1", "Range covers", "Model!C6", "range covers", "Model!C6", "C5", "", ""],
+        [13, "b1", "Range misses", "Model!C6", "range covers", "Model!C6", "Model!C7", "", ""],
+        [14, "b1", "Contains", "Model!C4", "formula contains", "Model!C4", "$b$1", "", ""],
+        [15, "b1", "Unknown", "Model!B1", "looks right", "Model!B1", None, "", ""],
+        [16, "b1", "No sheet", "Model!B1", "equals", "Nowhere!B1", 3, "", ""],
+        [17, "b1", "Too large", "Model!B1", "is formula", "Model!A:A", None, "", ""],
+        [18, "b1", "Text", "Model!B3", "equals", "Model!B3", "draft", "", ""],
+        [18, "b1", None, None, "is formula", "Model!B1:B2", None, None, None],
+        [19, "b1", "No covers", None, "equals", "Model!B1", 3, "", ""],
+        [20, "b1", "Shifted", "Model!C4:C6", "formula contains", "Model!C4:C6", "B1", "", ""],
+        [21, "b1", "Shifted range", "Model!C6", "range covers", "Model!C4:C6", "C3", "", ""],
+        [22, "b1", "Bad text", "Model!C4", "formula contains", "Model!C4:C5", "SUM(", "", ""],
+    ]
+    examples = ROOT / "docs" / "examples" / "change-list"
+    return [
+        ("change_list_six", *cl.six_requests(), None),
+        (
+            "change_list_example",
+            (examples / "Forecast - original.xlsx").read_bytes(),
+            (examples / "Forecast - edited.xlsx").read_bytes(),
+            None,
+        ),
+        (
+            "change_list_earlier",
+            cl.workbook({"Model": cl.model(), "AI change list": cl.change_list(earlier)}),
+            cl.workbook(
+                {"Model": cl.model(**units), "AI change list": cl.change_list(earlier + new)}
+            ),
+            None,
+        ),
+        (
+            "change_list_no_new",
+            cl.workbook({"Model": cl.model(), "AI change list": cl.change_list(earlier)}),
+            cl.workbook({"Model": cl.model(B4=9), "AI change list": cl.change_list(earlier)}),
+            None,
+        ),
+        (
+            "change_list_removed",
+            cl.workbook({"Model": cl.model(), "AI change list": cl.change_list(earlier)}),
+            base,
+            None,
+        ),
+        (
+            "change_list_two",
+            base,
+            cl.workbook({"Model": cl.model(), "A": cl.change_list([]), "B": cl.change_list([])}),
+            None,
+        ),
+        (
+            "change_list_v2",
+            base,
+            cl.workbook({"Model": cl.model(), "A": cl.change_list([], marker="change-list v2")}),
+            None,
+        ),
+        (
+            "change_list_checks",
+            base,
+            cl.workbook({"Model": cl.model(**units), "AI change list": cl.change_list(checks)}),
+            None,
+        ),
+        (
+            "change_list_no_original",
+            None,
+            cl.workbook({"Model": cl.model(), "AI change list": cl.change_list(new)}),
+            None,
+        ),
+        ("change_list_provided", base, cl.workbook({"Model": cl.model(**units)}), None,
+         change_lists.PROVIDED),
+        (
+            "change_list_requested_formulas",
+            cl.workbook({"Model": cl._totals({"C": "=C10", "D": "=D10", "E": "=E10"})}),
+            cl.workbook(
+                {
+                    "Model": cl._totals({"C": "=C10+C11", "D": "=D10+D11", "E": "=E10+E11"}),
+                    "AI change list": cl.change_list(
+                        [[1, "b1", "Totals", "Model!C12:D12", "formula contains",
+                          "Model!C12:D12", "C11", "done", None],
+                         [2, "b1", "Total E", "Model!E12", "formula contains",
+                          "Model!E12", "E11", "done", None]]
+                    ),
+                }
+            ),
+            None,
+        ),
+    ]
+
+
 def _cases(tmp_path: Path) -> list[dict]:
     forecast = _forecast()
     everything = _everything()
@@ -555,6 +652,7 @@ def _cases(tmp_path: Path) -> list[dict]:
             None,
         )
     )
+    cases.extend(_change_list_cases())
     cases.extend(_layout_cases())
     cases.extend(_input_cases())
     cases.extend(_replacement_cases())
@@ -574,8 +672,9 @@ def _cases(tmp_path: Path) -> list[dict]:
         cases.append(("libreoffice_self", saved, saved, None))
 
     manifest = []
-    for case_id, original, edited, rules in cases:
+    for case_id, original, edited, rules, *provided in cases:
         entry = {"id": case_id, "rules": rules, "artifact": "reports/Q4.xlsx"}
+        entry["change_list"] = provided[0] if provided else None
         if original is not None:
             entry["original"] = str(tmp_path / f"{case_id}_original.xlsx")
             Path(entry["original"]).write_bytes(original)
@@ -588,7 +687,13 @@ def _cases(tmp_path: Path) -> list[dict]:
 def _python(case: dict) -> dict:
     original = read_workbook(case["original"]) if case.get("original") else None
     edited = read_workbook(case["edited"])
-    report = audit(original, edited, case["rules"], artifact=case["artifact"])
+    report = audit(
+        original,
+        edited,
+        case["rules"],
+        artifact=case["artifact"],
+        change_list=case.get("change_list"),
+    )
     return {
         "original": original.to_dict() if original else None,
         "edited": edited.to_dict(),

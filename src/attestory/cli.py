@@ -15,6 +15,7 @@ import duckdb
 import typer
 from openpyxl.utils.exceptions import InvalidFileException
 from rich.console import Console
+from rich.markup import escape as escape_markup
 from rich.panel import Panel
 from rich.table import Table
 
@@ -621,6 +622,19 @@ def snapshot_before_command(
         )
 
 
+def _read_requests(path: Path) -> dict:
+    import yaml
+
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as error:
+        raise ValueError(f"{path} isn't valid YAML: {error}") from error
+    if not isinstance(data, dict):
+        # ValueError, like other bad input, so the command reports it plainly.
+        raise ValueError(f"{path} must hold a mapping with a requests list.")  # noqa: TRY004
+    return data
+
+
 @app.command()
 def commit(
     file: Path = typer.Argument(
@@ -637,11 +651,26 @@ def commit(
         "--recalculate",
         help="Recalculate an .xlsx workbook with LibreOffice before auditing.",
     ),
+    requests: Path | None = typer.Option(
+        None,
+        "--requests",
+        exists=True,
+        dir_okay=False,
+        help=(
+            "A change list in YAML (docs/CHANGE_LIST.md) to check the edit against, "
+            "instead of the workbook's own change list sheet."
+        ),
+    ),
 ):
     """Audit and snapshot a supported local file."""
     try:
+        change_list = _read_requests(requests) if requests is not None else None
         result = commit_file(
-            Path.cwd(), file.resolve(), message=message, recalculate=recalculate
+            Path.cwd(),
+            file.resolve(),
+            message=message,
+            recalculate=recalculate,
+            change_list=change_list,
         )
     except AUDIT_ERRORS as error:
         console.print(f"[red]Could not audit {file}: {error}[/red]")
@@ -682,6 +711,7 @@ def commit(
                 ),
             },
         )
+        output["change_list"] = rec.get("change_list")
         print_machine_output(output)
         if not output["passed"]:
             raise typer.Exit(1)
@@ -711,6 +741,12 @@ def commit(
         f"[bold]File:[/bold] {rec['file']}  |  [bold]Version:[/bold] v{rec['version']}",
         f"[bold]SHA-256:[/bold] {rec['sha256'][:20]}...",
     ]
+    change_list = rec.get("change_list")
+    if change_list:
+        summary_lines.append(
+            "[bold]Change list:[/bold] "
+            + escape_markup(change_list.get("summary") or change_list.get("reason") or "")
+        )
     if not rec.get("baseline_eligible", True):
         summary_lines.append(
             "[bold]Baseline:[/bold] not advanced; the next audit is compared against "
@@ -1053,6 +1089,47 @@ def _grouped(changes: list[dict], groups: list[dict]) -> list[dict]:
     return rows
 
 
+_REQUEST_RESULTS = {
+    "done": "DONE",
+    "done_wrong": "DONE WRONG",
+    "not_done": "NOT DONE",
+    "unverified": "UNVERIFIED",
+}
+
+
+def _change_list_html(change_list: dict | None) -> str:
+    """The receipt's change list section (docs/CHANGE_LIST.md)."""
+    if not change_list:
+        return ""
+    summary = change_list.get("summary") or change_list.get("reason") or ""
+    items = []
+    for request in change_list.get("requests", []):
+        if not request.get("current"):
+            continue
+        details = " ".join(
+            check["detail"]
+            for check in request.get("checks", [])
+            if check.get("result") != "passed" and check.get("detail")
+        )
+        claimed = f" The editor says: {request['status']}." if request.get("status") else ""
+        items.append(
+            f"<li><strong>{escape(_REQUEST_RESULTS.get(request['result'], request['result']))}"
+            f"</strong> — {escape(request['id'])}. {escape(request['request'])}"
+            f"{(': ' + escape(details)) if details else ''}{escape(claimed)}</li>"
+        )
+    unrequested = change_list.get("unrequested") or []
+    if unrequested:
+        shown = ", ".join(unrequested[:20])
+        more = f" and {len(unrequested) - 20} more" if len(unrequested) > 20 else ""
+        items.append(
+            f"<li><strong>EDITED WITHOUT A REQUEST</strong> — {escape(shown + more)}</li>"
+        )
+    return (
+        "<section class='card'><strong>Requested changes</strong>"
+        f"<p>{escape(summary)}</p><ul>{''.join(items)}</ul></section>"
+    )
+
+
 def generate_report(
     root: Path,
     filename: str,
@@ -1284,6 +1361,7 @@ def generate_report(
         f"{escape(item['location'])}: {escape(item['reason'])}</li>"
         for item in incomplete_findings
     )
+    change_list_html = _change_list_html(latest.get("change_list"))
     required_check_html = "".join(
         "<li><strong>"
         f"{escape(item['check'])}</strong> — {escape(item['status'])}"
@@ -1330,6 +1408,7 @@ th{{background:color-mix(in srgb,var(--accent) 10%,var(--card));color:var(--ink)
 <div class="card"><span>Rule Violations</span><strong>{len(violations)}</strong></div>
 <div class="card"><span>Formula Cache Warnings</span><strong>{len(formula_cache_warnings(latest.get("stats", {})))}</strong></div>
 <div class="card"><span>External References</span><strong>{latest.get("stats", {}).get("external_references", 0)}</strong></div></section>
+{change_list_html}
 {"<section class='card violations'><strong>Rule violations</strong><ul>" + violation_html + "</ul></section>" if violations else ""}
 {"<section class='card'><strong>Incomplete checks</strong><ul>" + incomplete_html + "</ul></section>" if incomplete_html else ""}
 {"<section class='card'><strong>Required check execution</strong><ul>" + required_check_html + "</ul></section>" if required_check_html else ""}

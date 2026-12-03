@@ -13,7 +13,8 @@ for (const item of manifest.cases) {
     results[item.id] = {
       original,
       edited,
-      report: audit(original, edited, item.rules ?? null, {artifact: item.artifact ?? null}),
+      report: audit(original, edited, item.rules ?? null,
+        {artifact: item.artifact ?? null, changeList: item.change_list ?? null}),
     };
   } catch (error) {
     results[item.id] = {error: `${error.name}: ${error.message}`};
