@@ -1383,14 +1383,17 @@ def audit(
             )
         )
         findings.extend(comparison)
-        groups = groups_of(comparison)
         direct, knock_on = (
             [location for location in edits if not requests.on_list(location)]
             for edits in _edits(layout, candidate)
         )
+        request_outcome = requests.evaluate(candidate, direct)
+        _mark_requested(comparison, request_outcome[2])
+        groups = groups_of(comparison)
     if baseline is None:
         groups = []
         direct, knock_on = [], []
+        request_outcome = requests.evaluate(candidate, None)
 
     errors = _errors(layout, candidate)
     findings.extend(errors)
@@ -1464,9 +1467,7 @@ def audit(
     checks.extend(rule_checks)
     findings.extend(rule_findings)
 
-    request_checks, request_findings, change_list_report = requests.evaluate(
-        candidate, direct if baseline is not None else None
-    )
+    request_checks, request_findings, change_list_report = request_outcome
     checks.extend(request_checks)
     findings.extend(request_findings)
 
@@ -1652,6 +1653,37 @@ class _RequestState:
             "summary": changelist.summary(entries, unrequested),
         }
         return checks, findings, report
+
+
+def _mark_requested(comparison: list[Finding], change_list: dict | None) -> None:
+    """Formula changes a request asked for, and whose checks pass, are information.
+
+    A group of identical changes is marked only when every cell in it was
+    asked for, so a group never mixes severities.
+    """
+    if not change_list or change_list.get("status") != "found":
+        return
+    requested = {
+        location: entry["id"]
+        for entry in change_list.get("requests", [])
+        if entry.get("result") == "done"
+        for location in entry["edited"]
+    }
+    candidates: dict[object, list[Finding]] = {}
+    for finding in comparison:
+        if finding.kind == "formula_changed" and finding.severity == REVIEW:
+            candidates.setdefault(finding.group or id(finding), []).append(finding)
+    for members in candidates.values():
+        if not all(f.location in requested for f in members):
+            continue
+        for finding in members:
+            request = requested[finding.location]
+            finding.severity = INFO
+            finding.request = request
+            finding.explanation += (
+                f" Request {request} in the change list asked for this change, and "
+                "its check passes."
+            )
 
 
 _REQUEST_KINDS = {

@@ -134,6 +134,10 @@ count as passed or failed.
   **unreadable** list are findings worth a look (`request_not_done`,
   `edit_not_requested`, `change_list_removed`, `change_list_unreadable`); they
   don't fail the check on their own.
+- A **formula change a request asked for**, when that request is done
+  (its checks pass), is shown as information rather than worth a look, with
+  the request's ID. A group of identical changes is treated this way only
+  when every cell in it was asked for.
 - The report's `change_list` field holds every request with its result,
   checks and edited cells, the unrequested edits and a one-line summary. It is
   absent (`null`) when neither workbook has a change list and none was given.
