@@ -13,6 +13,7 @@ from pathlib import Path
 
 import openpyxl
 import pytest
+import test_direct_edits as direct_edits
 from openpyxl.chart import BarChart, Reference
 from openpyxl.styles import Font
 from openpyxl.workbook.defined_name import DefinedName
@@ -545,6 +546,15 @@ def _cases(tmp_path: Path) -> list[dict]:
             {"must_be_formula": ["'Q4 Plan'!B4"]},
         ),
     ]
+    cases.append(("knock_on_changes", direct_edits.model(), direct_edits.model(b2=110), None))
+    cases.append(
+        (
+            "direct_edits_mixed",
+            direct_edits.model(extra={"E5": "note"}),
+            direct_edits.model(b2=110, formulas={"D1": "=B1*20"}, extra={"F2": 7}),
+            None,
+        )
+    )
     cases.extend(_layout_cases())
     cases.extend(_input_cases())
     cases.extend(_replacement_cases())

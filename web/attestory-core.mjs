@@ -2315,9 +2315,38 @@ function formulaChange(layout, location, expected, actual, where) {
   return finding("formula_changed", location, REVIEW, where);
 }
 
+const locationsOf = (layout, candidate) =>
+  [...Object.keys(layout.cells), ...Object.keys(candidate.cells).filter((k) => !(k in layout.cells))];
+const sameValue = (a, b) => a.value_type === b.value_type && a.value === b.value;
+
+// Port of attestory.core.audit._edits.
+function edits(layout, candidate) {
+  const direct = [];
+  const knockOn = [];
+  for (const location of locationsOf(layout, candidate)) {
+    const old = layout.cells[location] ?? NO_CELL;
+    const now = candidate.cells[location] ?? NO_CELL;
+    if (isFormula(old) && isFormula(now)) {
+      if ((old.normalized_formula || old.formula) !== (now.normalized_formula || now.formula)) direct.push(location);
+      else if (!sameValue(old, now) && !uncalculated(now)) knockOn.push(location);
+    } else if (isFormula(old) || isFormula(now) || !sameValue(old, now)) {
+      direct.push(location);
+    }
+  }
+  return [direct, knockOn];
+}
+
+// Port of attestory.core.audit._edit_summary.
+function editSummary(direct, knockOn) {
+  if (!direct && !knockOn) return "No cell contents changed.";
+  const edited = direct ? `${count(direct, "cell", "cells")} edited directly` : "No cells edited directly";
+  if (!knockOn) return `${edited}.`;
+  return `${edited}; ${knockOn} ${knockOn === 1 ? "value" : "values"} changed as a result.`;
+}
+
 function compare(layout, candidate) {
   const findings = [...layout.findings];
-  const keys = [...Object.keys(layout.cells), ...Object.keys(candidate.cells).filter((k) => !(k in layout.cells))];
+  const keys = locationsOf(layout, candidate);
   for (const location of keys) {
     const old = layout.cells[location] ?? NO_CELL;
     const now = candidate.cells[location] ?? NO_CELL;
@@ -2823,6 +2852,8 @@ export function audit(baseline, candidate, rules = null, {artifact = null} = {})
   const checks = [];
   let layout = null;
   let groups = [];
+  let direct = [];
+  let knockOn = [];
   if (!baseline) {
     checks.push({id: "baseline", label: "Original available for comparison", status: "incomplete", required: true,
       detail: "No original workbook was provided."});
@@ -2845,6 +2876,7 @@ export function audit(baseline, candidate, rules = null, {artifact = null} = {})
         ? `${count(altered.length, "change makes", "changes make")} formulas calculate from different cells or a typed number.` : ""});
     findings.push(...comparison);
     groups = groupsOf(comparison);
+    [direct, knockOn] = edits(layout, candidate);
   }
   const errorFindings = errors(layout, candidate);
   findings.push(...errorFindings);
@@ -2893,6 +2925,9 @@ export function audit(baseline, candidate, rules = null, {artifact = null} = {})
     checks,
     not_inspected: notInspected,
     groups,
+    direct_edits: direct,
+    knock_on_changes: knockOn,
+    edit_summary: baseline ? editSummary(direct.length, knockOn.length) : "",
   };
 }
 
