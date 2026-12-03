@@ -47,6 +47,7 @@ button:focus-visible{outline:3px solid var(--warn);outline-offset:2px}
 .stamp.FAIL{color:var(--fail)}.stamp.PASS{color:var(--pass)}
 .stamp.INCOMPLETE{color:var(--warnink);background:var(--warn);border-color:var(--warnink)}
 .headline{font-size:clamp(20px,2.4vw,26px);font-weight:600;line-height:1.25;margin:0}
+.edits{margin:6px 0 0;color:var(--muted)}
 .example{display:inline-block;font-size:14px;background:var(--tray);padding:2px 10px;border-radius:4px;margin-bottom:8px}
 .cols{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:32px}
 .finding{border-left:4px solid var(--line);padding:4px 0 4px 14px;margin:0 0 18px}
@@ -175,16 +176,22 @@ function group(title, items, open) {
 function render(report, meta) {
   current = {report, meta};
   const f = report.findings;
+  // Values that changed only because cells they depend on were edited.
+  const knockOn = new Set(report.knock_on_changes || []);
+  const result = (x) => x.kind === "value_changed" && knockOn.has(x.location);
+  const info = f.filter((x) => x.severity === "info");
   const stamp = `<div class="stamp ${esc(report.outcome)}">${esc(STAMP[report.outcome] || report.outcome)}</div>`;
   const checks = report.checks.map((c) =>
     `<li><span class="st ${esc(c.status)}">${esc(LABEL[c.status] || c.status)}</span><span>${esc(c.label)}${c.detail ? `<span class="w d">${esc(c.detail)}</span>` : ""}</span></li>`).join("");
   $("slip").innerHTML =
     (meta.example ? `<span class="example">Example result from the sample files</span>` : "") +
-    `<div class="sliphead">${stamp}<p class="headline">${esc(report.headline)}</p></div>` +
+    `<div class="sliphead">${stamp}<div><p class="headline">${esc(report.headline)}</p>` +
+      (report.edit_summary ? `<p class="edits">${esc(report.edit_summary)}</p>` : "") + `</div></div>` +
     `<div class="cols"><section>` +
       group("Needs attention", f.filter((x) => x.severity === "blocking"), true) +
       group("Worth a look", collapse(f.filter((x) => x.severity === "review"), report.groups), true) +
-      group("Other changes", collapse(f.filter((x) => x.severity === "info"), report.groups), false) +
+      group("Other changes", collapse(info.filter((x) => !result(x)), report.groups), false) +
+      group("Values changed as a result", info.filter(result), false) +
       (f.length ? "" : `<p>No changes were found between the two files.</p>`) +
     `</section><aside><h2>What was checked</h2><ul class="checks">${checks}</ul>` +
       `<h2>Not checked</h2><ul class="plain">${report.not_inspected.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></aside></div>` +
@@ -199,6 +206,7 @@ function render(report, meta) {
 function summaryText() {
   const {report, meta} = current;
   const lines = [`Attestory check: ${STAMP[report.outcome]} — ${report.headline}`, `Before: ${meta.original || "not provided"}`, `After: ${meta.edited} (SHA-256 ${report.candidate_sha256})`];
+  if (report.edit_summary) lines.splice(1, 0, report.edit_summary);
   for (const x of collapse(report.findings.filter((y) => y.severity !== "info"), report.groups)) lines.push(`- ${x.title} (${x.location}): ${x.explanation}`);
   return lines.join("\n");
 }
