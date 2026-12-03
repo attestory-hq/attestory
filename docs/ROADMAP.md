@@ -36,6 +36,17 @@ Python is needed on the user's computer.
 The browser checker stays as the no-install option, and the command line
 and Python API stay the reference for developers, CI and agents.
 
+## Later
+
+- **A portable signed receipt** to send with the workbook, saved from the
+  desktop app's receipt window ([#58](https://github.com/attestory-hq/attestory/issues/58)).
+- **Checking a workbook and its receipt in the browser**, for the person who
+  receives them, with no account ([#59](https://github.com/attestory-hq/attestory/issues/59)).
+- **Results for script-saved files** without LibreOffice, by calculating
+  simple formulas ([#75](https://github.com/attestory-hq/attestory/issues/75)).
+- **The Cowork plugin on the shared checks** instead of its own
+  ([#89](https://github.com/attestory-hq/attestory/issues/89)).
+
 ## Not planned for now
 
 | Idea | Why not |
@@ -43,3 +54,4 @@ and Python API stay the reference for developers, CI and agents.
 | An Excel add-in | Checking the saved file covers every AI tool and script at once; an add-in would run inside the tool it checks and needs IT approval in each company. |
 | Our own formula engine | Files saved by Excel include calculated results, so the checks don't need one. To revisit if agent workflows (files saved by scripts) make it necessary. |
 | Checking workbooks on our servers | It would break the promise that workbooks stay on your computer. |
+| A team review gate ([#61](https://github.com/attestory-hq/attestory/issues/61)) | Pinned baselines, policies and trusted signers for a team's review list are a separate product; the focus is the analyst checking their own saves. Can come back with team features. |
