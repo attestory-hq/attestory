@@ -178,7 +178,15 @@ def verify_manifest(
         raise typer.Exit(1)
 
 
-@app.command()
+_DEPRECATED_INTEGRATIONS = (
+    "Deprecated: the Claude Cowork plugin, the ChatGPT Action with its local bridge, "
+    "and the Claude Code hooks will be removed in a future release. Check saved "
+    "workbooks with `attestory commit`, `attestory watch` or the browser checker "
+    "instead; see docs/AI_TOOLS.md."
+)
+
+
+@app.command(deprecated=True)
 def install_skill(
     target: SkillTarget = typer.Option(
         SkillTarget.COWORK,
@@ -197,6 +205,7 @@ def install_skill(
     ),
 ):
     """Install the Attestory skill into the current workspace."""
+    console.print(f"[yellow]{_DEPRECATED_INTEGRATIONS}[/yellow]")
     root = Path.cwd()
     if hook and target == SkillTarget.COWORK:
         raise typer.BadParameter(
@@ -509,7 +518,7 @@ def _describe_audit(label: str, result: AuditResult) -> str:
 
 @app.command("hook-post-tool-use")
 def hook_post_tool_use():
-    """Audit supported files changed by a Claude Code tool call.
+    """Deprecated. Audit supported files changed by a Claude Code tool call.
 
     Write/Edit/MultiEdit events audit the edited file. Bash events audit
     tracked files whose contents changed and supported files created or
@@ -562,7 +571,7 @@ def hook_post_tool_use():
 
 @app.command("hook-pre-tool-use")
 def hook_pre_tool_use():
-    """Capture supported files before a Claude Code tool call changes them.
+    """Deprecated. Capture supported files before a Claude Code tool call changes them.
 
     Write/Edit/MultiEdit events capture the named file. Bash events capture
     tracked files whose contents changed since their last audit, and record
@@ -1785,7 +1794,7 @@ def _is_loopback(host: str) -> bool:
         return False
 
 
-@app.command()
+@app.command(deprecated=True)
 def serve(
     host: str = typer.Option("127.0.0.1", "--host", help="Interface to bind to."),
     port: int = typer.Option(8765, "--port", help="Port to listen on."),
@@ -1798,12 +1807,13 @@ def serve(
         ),
     ),
 ):
-    """Start the local FastAPI bridge for ChatGPT Actions and integrations.
+    """Start the local FastAPI bridge for ChatGPT Actions.
 
     Set ATTESTORY_SERVER_TOKEN (at least 32 characters) to require
     `Authorization: Bearer <token>` on every route except /health and the
     edit-and-verify download links. It is required to listen beyond loopback.
     """
+    console.print(f"[yellow]{_DEPRECATED_INTEGRATIONS}[/yellow]")
     try:
         import uvicorn
 

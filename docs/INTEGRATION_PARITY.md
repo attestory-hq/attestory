@@ -1,5 +1,11 @@
 # Cowork and ChatGPT integration parity
 
+> **Deprecated.** The Claude Cowork plugin, the ChatGPT Action with its local
+> bridge, and the Claude Code hooks will be removed in a future release.
+> Check saved workbooks with `attestory commit`, `attestory watch` or the
+> browser checker instead; see
+> [Using Attestory with AI tools](https://github.com/attestory-hq/attestory/blob/main/docs/AI_TOOLS.md).
+
 The automated parity tests exercise Attestory's local ChatGPT Action endpoint
 and the bundled Cowork audit script with the same generated XLSX bytes. They
 check formula-override `FAIL` results, clean-edit `PASS` results, missing

@@ -10,7 +10,7 @@
     {
       "name": "attestory-cowork",
       "source": "./plugins/claude-cowork",
-      "description": "Audit Excel edits through a local, plugin-managed working copy."
+      "description": "Deprecated; to be removed in a future release. Audit Excel edits through a local, plugin-managed working copy."
     }
   ]
 }
