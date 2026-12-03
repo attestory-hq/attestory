@@ -258,7 +258,7 @@ def _init_workspace_locked(root: Path) -> Path:
                     "assertions": [],
                     "cross_file_checks": [],
                     "business_rules": [
-                        "Add recurring metric definitions or exclusions here for Claude/ChatGPT continuity."
+                        "Add recurring metric definitions or exclusions here so later edits keep them."
                     ],
                 },
                 sort_keys=False,

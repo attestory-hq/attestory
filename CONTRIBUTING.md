@@ -3,7 +3,7 @@
 ## Local setup
 
 Attestory supports Python 3.11 and newer. Create and activate a virtual
-environment, then install the development and HTTP bridge dependencies:
+environment, then install the development dependencies:
 
 ```bash
 python -m venv .venv

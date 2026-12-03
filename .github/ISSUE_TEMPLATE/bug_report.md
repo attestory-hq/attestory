@@ -14,7 +14,7 @@ or the openpyxl code that builds one, is the most useful reproduction.
 
 ### Environment
 - Attestory version: <!-- `pip show attestory`, or the commit if installed from a checkout -->
-- Interface: <!-- CLI / Claude Code hooks / Cowork plugin / ChatGPT Action / HTTP server -->
+- Interface: <!-- CLI / Python API / browser checker / Claude for Excel skill -->
 - OS and Python version:
 - LibreOffice version, if you used `--recalculate`:
 - Last saved by: <!-- Excel, LibreOffice, openpyxl or another script, Google Sheets... -->

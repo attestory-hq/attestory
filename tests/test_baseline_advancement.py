@@ -2,8 +2,6 @@
 
 import io
 import json
-import subprocess
-import sys
 from pathlib import Path
 
 import openpyxl
@@ -20,15 +18,6 @@ from attestory.engine import (
 )
 
 runner = CliRunner()
-COWORK_SCRIPT = (
-    Path(__file__).resolve().parents[1]
-    / "plugins"
-    / "claude-cowork"
-    / "skills"
-    / "attestory-cowork"
-    / "scripts"
-    / "workbook_audit.py"
-)
 
 
 def _forecast(path: Path, total: object = "=SUM(B2:B3)", b2: int = 250000) -> None:
@@ -248,43 +237,7 @@ def test_edit_and_verify_uses_the_supplied_original_even_with_findings():
     )
 
 
-def _cowork(*arguments: str) -> dict:
-    completed = subprocess.run(
-        [sys.executable, str(COWORK_SCRIPT), *arguments],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return json.loads(completed.stdout)
 
 
-def test_cowork_cannot_restage_a_candidate_to_launder_it(tmp_path: Path):
-    original = tmp_path / "Q4_Forecast.xlsx"
-    _forecast(original)
-    staged = _cowork("stage", str(original))
-    candidate = Path(staged["candidate"])
-    _forecast(candidate, total=412000)
-
-    restaged = _cowork("stage", str(candidate))
-    assert restaged["status"] == "INCOMPLETE"
-    assert "cannot be staged again" in restaged["error"]
 
 
-def test_cowork_rejects_a_baseline_from_another_staging(tmp_path: Path):
-    original = tmp_path / "Q4_Forecast.xlsx"
-    _forecast(original)
-    first = _cowork("stage", str(original))
-    candidate = Path(first["candidate"])
-    _forecast(candidate, total=412000)
-
-    other = tmp_path / "Other.xlsx"
-    _forecast(other, total=412000)
-    second = _cowork("stage", str(other))
-
-    result = _cowork("audit", second["baseline"], str(candidate))
-    assert result["status"] != "PASS"
-    assert result["verified"] is False
-    assert any(
-        "not captured for this candidate" in item["reason"]
-        for item in result["incomplete_findings"]
-    )
