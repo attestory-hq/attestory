@@ -3052,6 +3052,15 @@ function formulaAreas(cell, sheet) {
   return areas;
 }
 
+// Port of attestory.core.changelist._shifted.
+function shifted(text, origin, dest) {
+  if (origin === dest) return text;
+  try { return translateFormula(`=${text}`, origin, dest).slice(1); } catch (error) {
+    if (error instanceof TranslatorError || error instanceof TokenizerError || error instanceof RangeError) return text;
+    throw error;
+  }
+}
+
 function runCheck(check, snapshot) {
   const expected = clText(check.expected, check.expected_type);
   const outcome = {check: check.check, cell: check.cell, expected};
@@ -3065,23 +3074,27 @@ function runCheck(check, snapshot) {
   const sheetName = names.get(area.sheet);
   const failures = [];
   const shown = (cell) => show(cell.value, cell.value_type);
-  for (const location of areaLocations(area, snapshot)) {
+  const all = areaLocations(area, snapshot);
+  const origin = all[0].slice(all[0].lastIndexOf("!") + 1);
+  for (const location of all) {
     const cell = snapshot.cells[location] ?? NO_CELL;
     const ref = location.slice(location.lastIndexOf("!") + 1);
+    // References in the expected text are relative to the first cell.
+    const wanted = expected ? shifted(expected, origin, ref) : expected;
     if (check.check === "is formula") {
       if (!isFormula(cell)) failures.push(`${ref} holds ${shown(cell)}, not a formula`);
     } else if (check.check === "formula contains") {
       if (!expected) return unknown("The check has no expected text.");
       if (!isFormula(cell)) failures.push(`${ref} holds ${shown(cell)}, not a formula`);
-      else if (!cell.formula.toUpperCase().replaceAll("$", "").includes(expected.toUpperCase().replaceAll("$", ""))) {
-        failures.push(`${ref} is ${cell.formula}, without ${expected}`);
+      else if (!cell.formula.toUpperCase().replaceAll("$", "").includes(wanted.toUpperCase().replaceAll("$", ""))) {
+        failures.push(`${ref} is ${cell.formula}, without ${wanted}`);
       }
     } else if (check.check === "range covers") {
-      const target = expected ? parseArea(expected, sheetName) : null;
+      const target = expected ? parseArea(wanted, sheetName) : null;
       if (target === null) return unknown(`"${expected}" isn't a cell or range.`);
       if (!isFormula(cell)) failures.push(`${ref} holds ${shown(cell)}, not a formula`);
       else if (!formulaAreas(cell, sheetName).some((a) => areaContains(a, target))) {
-        failures.push(`${ref} is ${cell.formula}, with no range covering ${expected}`);
+        failures.push(`${ref} is ${cell.formula}, with no range covering ${wanted}`);
       }
     } else {
       const number = expectedNumber(check);

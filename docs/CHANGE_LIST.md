@@ -93,6 +93,13 @@ no AI is involved.
 | `formula contains` | Every cell in `Check cell` is a formula whose text contains `Expected`, ignoring case and `$` signs. | Text, for example a reference (`C11`) or function (`XLOOKUP`). |
 | `range covers` | Every cell in `Check cell` is a formula with a range that includes the cell or range in `Expected`. | A reference, for example `Model!C13` for a total that should include row 13. |
 
+When `Check cell` is a range, references in `Expected` for `formula contains`
+and `range covers` are relative to its first cell and move for the other
+cells the way Excel fills a formula: `Model!C12:G12` with `formula contains`
+`C11` expects D12 to contain D11, E12 to contain E11, and so on. Parts
+marked with `$` don't move (`$C$11`, `Inputs!$B$6`). Function names and text
+in quotes are never moved.
+
 An unknown check name makes that request **unverified**, not failed.
 
 ## Results
