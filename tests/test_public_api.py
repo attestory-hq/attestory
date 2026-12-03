@@ -156,3 +156,40 @@ def test_excel_edit_workflow_returns_incomplete_for_missing_baseline():
     assert result.verified is False
     assert result.outcome["incomplete_findings"]
     assert "baseline" in result.outcome["incomplete_findings"][0]["reason"].lower()
+
+
+def test_excel_edit_without_baseline_still_fails_on_new_errors():
+    """#77: problems in the candidate itself fail even without the original."""
+    import io
+    import re
+    import zipfile
+
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    sheet.title = "Revenue"
+    sheet["B2"] = 250
+    sheet["B3"] = "=B2/0"
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    source = zipfile.ZipFile(io.BytesIO(buffer.getvalue()))
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w") as target:
+        for item in source.infolist():
+            data = source.read(item.filename)
+            if item.filename == "xl/worksheets/sheet1.xml":
+                data = re.sub(
+                    rb'<c r="B3"><f>B2/0</f>(<v\s*/>|<v></v>)?</c>',
+                    rb'<c r="B3" t="e"><f>B2/0</f><v>#DIV/0!</v></c>',
+                    data,
+                )
+            target.writestr(item, data)
+
+    result = audit_excel_edit(None, output.getvalue(), filename="Revenue.xlsx")
+
+    assert result.status == "FAIL"
+    assert result.verified is False
+    assert result.outcome["incomplete_findings"][0]["rule"] == "missing_baseline"
+    assert any(
+        finding.get("kind") == "formula_error" and finding["location"] == "Revenue!B3"
+        for finding in result.cell_findings
+    )

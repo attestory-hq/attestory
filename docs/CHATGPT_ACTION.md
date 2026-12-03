@@ -28,8 +28,21 @@ user explicitly consents. Each file is limited to 25 MiB. The response is
 the cell-level findings and explain any `incomplete_findings`. The generated
 fallback receipt for an unavailable audit is explicitly labeled
 `INCOMPLETE` and is not a signed workspace report.
-The original upload may be omitted only to exercise the missing-baseline case;
-the candidate-only request returns `INCOMPLETE`.
+The original upload may be omitted only to exercise the missing-baseline case.
+A candidate-only request never returns `PASS`: it returns `INCOMPLETE`, or
+`FAIL` when the candidate itself has a problem such as a new Excel error.
+
+### What this path doesn't check
+
+- **Workspace rules aren't applied.** Each request is audited in a fresh
+  temporary workspace with default checks, so the workspace's `rules.yaml`
+  (which the GPT can read through `/v1/context`) isn't enforced here. Use
+  `attestory commit` in the workspace when rules must apply.
+- **The caller chooses the original.** The file sent as `original_file_id` is
+  treated as the version before the edit. Attestory can't tell whether it is
+  the real original, so a model that sends the wrong file gets a comparison
+  against the wrong reference. Keep the original yourself and check the
+  receipt's "Before" fingerprint against it.
 
 ## Operator setup
 
