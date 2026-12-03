@@ -440,3 +440,33 @@ def test_cli_receipt_shows_the_change_list(tmp_path, monkeypatch):
     assert "Requested changes" in html
     assert "DONE WRONG</strong> — 4. Price to 150: B2 is 140, not 150." in html
     assert "EDITED WITHOUT A REQUEST</strong> — Model!B4" in html
+
+
+def _totals(totals: dict[str, str]):
+    """Model with Other income in row 11 and totals in row 12, saved with results."""
+    cells = {**{f"{c}11": 5 for c in "CDE"}, **{f"{c}10": 10 for c in "CDE"}}
+    for col, formula in totals.items():
+        cells[f"{col}12"] = (formula, 15)
+    return cells
+
+
+@pytest.mark.parametrize(
+    "check, expected, totals, result",
+    [
+        # References in Expected are relative to the first check cell, as Excel fills.
+        ("formula contains", "C11", {"C": "=C10+C11", "D": "=D10+D11", "E": "=E10+E11"}, "passed"),
+        ("formula contains", "C11", {"C": "=C10+C11", "D": "=D10+D11", "E": "=E10"}, "failed"),
+        ("formula contains", "$C$11", {"C": "=C10+C11", "D": "=D10+C11", "E": "=E10+C11"}, "passed"),
+        ("range covers", "C11", {"C": "=SUM(C10:C11)", "D": "=SUM(D10:D11)", "E": "=SUM(E10:E11)"}, "passed"),
+        ("range covers", "C11", {"C": "=SUM(C10:C11)", "D": "=SUM(D10:D11)", "E": "=SUM(E10)"}, "failed"),
+    ],
+)
+def test_references_shift_across_the_check_cells(check, expected, totals, result):
+    rows = [[1, "b1", "Totals", "Model!C12:E12", check, "Model!C12:E12", expected, "done", None]]
+    edited = workbook({"Model": _totals(totals), "AI change list": change_list(rows)})
+    report = audit_files(workbook({"Model": _totals({})}), edited)
+    entry = report.change_list["requests"][0]
+    assert entry["checks"][0]["result"] == result, entry["checks"][0]
+    if result == "failed":
+        assert "E12" in entry["checks"][0]["detail"]
+        assert "E11" in entry["checks"][0]["detail"]

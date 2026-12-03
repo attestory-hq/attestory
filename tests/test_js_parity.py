@@ -475,6 +475,9 @@ def _change_list_cases() -> list[tuple]:
         [18, "b1", "Text", "Model!B3", "equals", "Model!B3", "draft", "", ""],
         [18, "b1", None, None, "is formula", "Model!B1:B2", None, None, None],
         [19, "b1", "No covers", None, "equals", "Model!B1", 3, "", ""],
+        [20, "b1", "Shifted", "Model!C4:C6", "formula contains", "Model!C4:C6", "B1", "", ""],
+        [21, "b1", "Shifted range", "Model!C6", "range covers", "Model!C4:C6", "C3", "", ""],
+        [22, "b1", "Bad text", "Model!C4", "formula contains", "Model!C4:C5", "SUM(", "", ""],
     ]
     examples = ROOT / "docs" / "examples" / "change-list"
     return [

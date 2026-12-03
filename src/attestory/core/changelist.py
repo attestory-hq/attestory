@@ -11,6 +11,9 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from openpyxl.formula.tokenizer import TokenizerError
+from openpyxl.formula.translate import Translator, TranslatorError
+
 from attestory.core.align import (
     _CELL_ID,
     DELETED_SUFFIX,
@@ -385,6 +388,17 @@ def _formula_areas(cell: Cell, sheet: str) -> list[Area]:
     return areas
 
 
+def _shifted(text: str, origin: str, dest: str) -> str:
+    """``text`` with its references moved from ``origin`` to ``dest``, as Excel
+    does when it fills a formula: relative parts move, ``$`` parts stay."""
+    if origin == dest:
+        return text
+    try:
+        return Translator("=" + text, origin=origin).translate_formula(dest)[1:]
+    except (TranslatorError, TokenizerError, ValueError):
+        return text
+
+
 def run_check(check: RequestCheck, snapshot: WorkbookSnapshot) -> dict:
     """{'check', 'cell', 'expected', 'result': passed|failed|unknown, 'detail'}."""
     expected = _text(check.expected, check.expected_type)
@@ -405,9 +419,12 @@ def run_check(check: RequestCheck, snapshot: WorkbookSnapshot) -> dict:
     sheet_name = _sheet_names(snapshot)[area.sheet]
 
     failures = []
+    origin = _locations(area, snapshot)[0].rpartition("!")[2]
     for location in _locations(area, snapshot):
         cell = snapshot.cells.get(location, _EMPTY)
         ref = location.rpartition("!")[2]
+        # References in the expected text are relative to the first cell.
+        wanted = _shifted(expected, origin, ref) if expected else expected
         if check.check == "is formula":
             if not cell.is_formula:
                 failures.append(f"{ref} holds {_show(cell)}, not a formula")
@@ -416,18 +433,18 @@ def run_check(check: RequestCheck, snapshot: WorkbookSnapshot) -> dict:
                 return unknown("The check has no expected text.")
             if not cell.is_formula:
                 failures.append(f"{ref} holds {_show(cell)}, not a formula")
-            elif expected.upper().replace("$", "") not in cell.formula.upper().replace(
+            elif wanted.upper().replace("$", "") not in cell.formula.upper().replace(
                 "$", ""
             ):
-                failures.append(f"{ref} is {cell.formula}, without {expected}")
+                failures.append(f"{ref} is {cell.formula}, without {wanted}")
         elif check.check == "range covers":
-            target = parse_area(expected, sheet_name) if expected else None
+            target = parse_area(wanted, sheet_name) if expected else None
             if target is None:
                 return unknown(f'"{expected}" isn\'t a cell or range.')
             if not cell.is_formula:
                 failures.append(f"{ref} holds {_show(cell)}, not a formula")
             elif not any(a.contains(target) for a in _formula_areas(cell, sheet_name)):
-                failures.append(f"{ref} is {cell.formula}, with no range covering {expected}")
+                failures.append(f"{ref} is {cell.formula}, with no range covering {wanted}")
         else:  # equals
             number = _expected_number(check)
             if number is not None:
