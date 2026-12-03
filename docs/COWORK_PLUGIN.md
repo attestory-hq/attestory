@@ -1,5 +1,11 @@
 # Claude Cowork plugin
 
+> **Deprecated.** The Claude Cowork plugin, the ChatGPT Action with its local
+> bridge, and the Claude Code hooks will be removed in a future release.
+> Check saved workbooks with `attestory commit`, `attestory watch` or the
+> browser checker instead; see
+> [Using Attestory with AI tools](https://github.com/attestory-hq/attestory/blob/main/docs/AI_TOOLS.md).
+
 Install **Attestory for Cowork** from the Attestory marketplace repository in
 Claude Desktop: open **Customize → Plugins → Add → Add marketplace**, enter
 `https://github.com/attestory-hq/attestory`, then add the plugin. Start a Cowork

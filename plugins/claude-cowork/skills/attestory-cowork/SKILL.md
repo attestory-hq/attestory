@@ -5,6 +5,12 @@ description: Use when a user asks to edit or audit an Excel workbook in Claude C
 
 # Attestory workbook workflow for Cowork
 
+> **Deprecated.** The Claude Cowork plugin, the ChatGPT Action with its local
+> bridge, and the Claude Code hooks will be removed in a future release.
+> Check saved workbooks with `attestory commit`, `attestory watch` or the
+> browser checker instead; see
+> [Using Attestory with AI tools](https://github.com/attestory-hq/attestory/blob/main/docs/AI_TOOLS.md).
+
 Use the local workbook folder the user authorized. Workbook bytes are processed
 by the bundled Python-standard-library script on that device; they are not sent
 to Attestory or another service.

@@ -1,5 +1,11 @@
 # Attestory on iPad
 
+> **Deprecated.** The Claude Cowork plugin, the ChatGPT Action with its local
+> bridge, and the Claude Code hooks will be removed in a future release.
+> Check saved workbooks with `attestory commit`, `attestory watch` or the
+> browser checker instead; see
+> [Using Attestory with AI tools](https://github.com/attestory-hq/attestory/blob/main/docs/AI_TOOLS.md).
+
 Open the configured Attestory GPT in ChatGPT on iPad. Start a new
 conversation, attach [Forecast.xlsx](examples/Forecast.xlsx) from Files,
 and type **“Change March revenue to $220,000.”** Approve backend processing

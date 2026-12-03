@@ -57,6 +57,9 @@ baseline.
 
 ## Claude hooks
 
+> **Deprecated**, with the Claude Cowork plugin and the ChatGPT Action; to be
+> removed in a future release. See [Using Attestory with AI tools](AI_TOOLS.md).
+
 Install the Claude Cowork or Claude Code skill:
 
 ```bash
@@ -131,6 +134,9 @@ signature validity and workbook hash match separately from the recorded audit
 outcome.
 
 ## Local HTTP bridge
+
+> **Deprecated**, with the Claude Cowork plugin and the ChatGPT Action; to be
+> removed in a future release. See [Using Attestory with AI tools](AI_TOOLS.md).
 
 ```bash
 pip install "attestory[server]"
