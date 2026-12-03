@@ -1,5 +1,11 @@
 # ChatGPT Excel edit-and-verify prototype
 
+> **Deprecated.** The Claude Cowork plugin, the ChatGPT Action with its local
+> bridge, and the Claude Code hooks will be removed in a future release.
+> Check saved workbooks with `attestory commit`, `attestory watch` or the
+> browser checker instead; see
+> [Using Attestory with AI tools](https://github.com/attestory-hq/attestory/blob/main/docs/AI_TOOLS.md).
+
 The ChatGPT Action accepts an original `.xlsx` and an edited candidate
 `.xlsx`, audits the exact candidate bytes against the original, and returns
 cell-level findings with short-lived download links for the candidate and

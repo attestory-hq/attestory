@@ -5,6 +5,12 @@ description: Deterministic auditing, local Parquet versioning, and semantic diff
 
 # Attestory Workflow Rules for Claude Cowork and ChatGPT
 
+> **Deprecated.** The Claude Cowork plugin, the ChatGPT Action with its local
+> bridge, and the Claude Code hooks will be removed in a future release.
+> Check saved workbooks with `attestory commit`, `attestory watch` or the
+> browser checker instead; see
+> [Using Attestory with AI tools](https://github.com/attestory-hq/attestory/blob/main/docs/AI_TOOLS.md).
+
 Whenever you work in a folder containing `.xlsx`, `.pptx`, `.html`, or `.csv` deliverables:
 1. **Before editing:** Check if `.attestory/rules.yaml` and `.attestory/changelog.md` exist. Read them first so you preserve all saved business rules, metric exclusions, and formula structures from prior sessions. If `.attestory/` does not exist, run `attestory init`.
 2. **Never overwrite dynamic Excel formulas (`=SUM(...)`, `=INDEX(...)`, etc.) with hardcoded numbers** unless explicitly instructed by the user.

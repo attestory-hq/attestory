@@ -1,5 +1,11 @@
 # Attestory for Claude Cowork
 
+> **Deprecated.** The Claude Cowork plugin, the ChatGPT Action with its local
+> bridge, and the Claude Code hooks will be removed in a future release.
+> Check saved workbooks with `attestory commit`, `attestory watch` or the
+> browser checker instead; see
+> [Using Attestory with AI tools](https://github.com/attestory-hq/attestory/blob/main/docs/AI_TOOLS.md).
+
 Attestory for Cowork captures an original `.xlsx` workbook, creates a separate
 working copy, and audits the saved candidate after Cowork edits it. Ask Claude
 to prepare and audit a workbook in one request, or run
