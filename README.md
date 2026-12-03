@@ -134,9 +134,8 @@ tested). Scripts and agents can pass the same list as YAML:
 ## Why you can trust the result
 
 - **Your workbook stays on your machine.** The command line, the Python
-  library, the Claude plugin and the browser checker all work on local
-  files. The one exception is the optional ChatGPT Action, which sends both
-  workbooks to the server you set up for it.
+  library and the browser checker all work on local files; nothing is sent
+  anywhere.
 - **Rules, not AI guesses.** Every check compares cells, formulas and saved
   results. No AI model is involved, so the same two files always give the
   same answer, and the report lists what wasn't checked.
@@ -151,23 +150,21 @@ tested). Scripts and agents can pass the same list as YAML:
 
 ## Questions
 
-**Does my file get uploaded?** No, except through the optional ChatGPT
-Action, which sends both workbooks to the server you configure. An audit
-never modifies your workbook either; `--recalculate` works on a temporary
-copy.
+**Does my file get uploaded?** No. Every check runs on your computer. An
+audit never modifies your workbook either; `--recalculate` works on a
+temporary copy.
 
 **Do I need to code?** No. The command line needs a few typed commands, all
 shown above, and the browser checker is drag and drop once its page is
-built. In Claude Cowork, ask
-Claude to edit and audit the workbook, and the plugin does the rest.
+built.
 
 **Does it work with Copilot, Claude or ChatGPT edits?** Yes: Attestory
 compares files, so it doesn't matter which tool saved the workbook. For AI
 tools inside Excel (Claude for Excel, Copilot, ChatGPT for Excel), save the
 workbook and check it against the original. A change list skill for Claude
 for Excel is being tested; whether Copilot accepts it too is still open.
-Claude Code can run Attestory automatically after each edit, and the Claude
-Cowork plugin edits a copy and audits it. See
+Agents that edit files on disk, such as Claude Code, can run `attestory
+commit` after each edit. See
 [Using Attestory with AI tools](https://github.com/attestory-hq/attestory/blob/main/docs/AI_TOOLS.md).
 
 **Will it check every save automatically?** Not yet for most people:
@@ -205,18 +202,17 @@ is still your call.
 - **AI tools inside Excel**: save, then check the file. The
   [change list skill](https://github.com/attestory-hq/attestory/blob/main/skills/claude-excel/) for Claude for Excel
   records what was asked so the check can compare (being tested).
-- **Claude Code**: `attestory install-skill --target claude-code --hook`
-  snapshots files before each edit and audits them after.
-- **Claude Cowork**: a [plugin](https://github.com/attestory-hq/attestory/blob/main/docs/COWORK_PLUGIN.md)
-  that edits a copy of the workbook and audits it, leaving the original untouched.
-- **ChatGPT**: an [Action prototype](https://github.com/attestory-hq/attestory/blob/main/docs/CHATGPT_ACTION.md)
-  that audits an edited workbook against the original.
-- **Agents and scripts**: `attestory commit --requests requests.yaml` checks
-  an edit against a change list given as YAML.
-- **Your own tools**: a Python API, a local HTTP bridge (`attestory serve`),
-  and `attestory watch` to audit files as they're saved. See
+- **Agents and scripts** (Claude Code and others): run `attestory commit`
+  after each edit; `--requests requests.yaml` checks the edit against a
+  change list given as YAML.
+- **Your own tools**: a Python API, and `attestory watch` to audit files as
+  they're saved. See
   [integrations](https://github.com/attestory-hq/attestory/blob/main/docs/INTEGRATIONS.md)
   and [Excel verification coverage](https://github.com/attestory-hq/attestory/blob/main/docs/EXCEL_AUDIT.md).
+
+The Claude Cowork plugin, the ChatGPT Action and the Claude Code hooks are
+deprecated and will be removed in a future release
+([#134](https://github.com/attestory-hq/attestory/issues/134)).
 
 ## Get involved
 
