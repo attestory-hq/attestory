@@ -1,0 +1,71 @@
+# Using Attestory with AI tools
+
+AI tools edit the workbook. Attestory checks the saved file, on your
+computer, with fixed rules and no AI. The two jobs stay separate on purpose:
+a check run by the same tool that made the edit isn't independent, and the
+AI add-ins inside Excel can't run outside code anyway.
+
+```text
+  You ask  ──►  AI tool edits in Excel  ──►  you save  ──►  Attestory checks the saved file
+                (and writes what it was                     (what changed, what broke,
+                 asked in the change list)                   and whether each request was done)
+```
+
+## What Attestory checks
+
+1. **What changed**: every cell edited directly, kept apart from the values
+   that changed as a result ("9 cells edited directly; 58 values changed as
+   a result").
+2. **What broke**: formulas replaced by typed numbers, deleted, narrowed or
+   pointed at different cells, new Excel errors, out-of-date results and the
+   rest of the [checks](EXCEL_AUDIT.md).
+3. **What was asked**: when the workbook has a [change list](CHANGE_LIST.md),
+   whether each request was done, done wrong or not done, and which edits
+   nobody asked for.
+
+## By tool
+
+| Tool | Where it edits | How to check its work today | Change list |
+|---|---|---|---|
+| **Claude for Excel** | Inside Excel, through its own spreadsheet tools | Save, then check the original and the saved file in the browser checker or with `attestory commit` | The [change list skill](../skills/claude-excel/) makes it write one. Being tested ([#126](https://github.com/attestory-hq/attestory/issues/126)) |
+| **Copilot in Excel** | Inside Excel | Same as above | Whether it accepts the same skill is being tested ([#126](https://github.com/attestory-hq/attestory/issues/126)) |
+| **ChatGPT for Excel** | Inside Excel | Same as above | Not tested |
+| **Claude Code, scripts and agents** | On the file on disk | `attestory install-skill --target claude-code --hook` audits after each edit; `attestory commit` in any script | Pass the list as YAML: `attestory commit Model.xlsx --requests requests.yaml` |
+| **Claude Cowork** | A copy of the file | The [Cowork plugin](COWORK_PLUGIN.md) audits the copy | Not yet |
+| **ChatGPT (file upload)** | A copy, in ChatGPT | The [Action prototype](CHATGPT_ACTION.md) audits it on a server you run | Not yet |
+
+Whatever made the edit, the check is the same: Attestory compares two files.
+A tool doesn't need an integration to be checked.
+
+## A typical edit today
+
+1. **Keep the original.** Either save a copy before asking the AI, or record
+   it once with `attestory commit Model.xlsx` in the workbook's folder.
+2. **Ask the AI tool** for the change. With the change list skill, it first
+   writes each request into the `AI change list` sheet, then edits only the
+   cells listed and tells you what it did.
+3. **Save the workbook** as usual. Files saved by Excel keep their
+   calculated results, so every check can run.
+4. **Check it**: drop the original and the saved file into the browser
+   checker, or run `attestory commit Model.xlsx` again. The receipt shows the
+   outcome, the cells edited, any problems with their cells, and the
+   requested changes.
+
+A planned desktop app ([roadmap](ROADMAP.md)) does steps 1 and 4 for you:
+choose the folders to watch, and every save is checked, quietly when it's
+fine and with a notification naming the cell when it isn't.
+
+## What the AI tool should and shouldn't do
+
+- **Should:** write the requests in the change list before editing, change
+  only the cells listed, and report what it changed.
+- **Shouldn't:** say the work is verified. The change list's `Status`
+  column is the tool's claim; Attestory never treats it as proof and checks
+  the saved file instead.
+
+## Why there's no Attestory add-in for Excel
+
+An add-in would run inside the tool whose edits it checks, would need
+installing and approving by IT in each company, and couldn't check files
+saved by scripts or agents. Checking the saved file covers every tool at
+once, needs no add-in, and keeps the workbook on your computer.

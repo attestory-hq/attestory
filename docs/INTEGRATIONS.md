@@ -1,5 +1,27 @@
 # Integrations and configuration
 
+For how Attestory fits with AI tools that edit inside Excel (Claude for
+Excel, Copilot, ChatGPT for Excel), see [Using Attestory with AI
+tools](AI_TOOLS.md). This page covers the Python API, storage, hooks, rules
+and the local bridge.
+
+## Audit two workbooks in Python
+
+```python
+from attestory.core import audit_files
+
+report = audit_files("Forecast - original.xlsx", "Forecast - edited.xlsx")
+print(report.outcome, report.headline)
+print(report.edit_summary)           # "7 cells edited directly; 13 values changed as a result."
+if report.change_list:               # present when a change list was found or given
+    print(report.change_list["summary"])
+```
+
+`attestory.core` needs only openpyxl. To check against a change list kept
+outside the workbook, read both files with `read_workbook` and call
+`audit(original, edited, change_list=data)` with the
+[YAML form](CHANGE_LIST.md#same-list-without-a-workbook) as a dict.
+
 ## Python API
 
 ```python
