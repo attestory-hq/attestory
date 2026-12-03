@@ -147,6 +147,11 @@ class AuditReport:
     checks: list[Check] = field(default_factory=list)
     not_inspected: list[str] = field(default_factory=list)
     groups: list[FindingGroup] = field(default_factory=list)
+    # Cells the edit changed itself (typed values, formulas, cells added or
+    # removed), and formula cells whose result changed only because of them.
+    direct_edits: list[str] = field(default_factory=list)
+    knock_on_changes: list[str] = field(default_factory=list)
+    edit_summary: str = ""
 
     @property
     def passed(self) -> bool:
@@ -166,6 +171,9 @@ class AuditReport:
             "checks": [asdict(item) for item in self.checks],
             "not_inspected": self.not_inspected,
             "groups": [asdict(item) for item in self.groups],
+            "direct_edits": self.direct_edits,
+            "knock_on_changes": self.knock_on_changes,
+            "edit_summary": self.edit_summary,
         }
 
 
@@ -393,11 +401,53 @@ def _layout(baseline: WorkbookSnapshot, candidate: WorkbookSnapshot) -> _Layout:
     )
 
 
-def _compare(layout: _Layout, candidate: WorkbookSnapshot) -> list[Finding]:
-    findings = list(layout.findings)
-    locations = list(layout.cells) + [
+def _locations(layout: _Layout, candidate: WorkbookSnapshot) -> list[str]:
+    return list(layout.cells) + [
         key for key in candidate.cells if key not in layout.cells
     ]
+
+
+def _edits(layout: _Layout, candidate: WorkbookSnapshot) -> tuple[list[str], list[str]]:
+    """Cells edited directly, and formula cells whose result changed as a result.
+
+    A direct edit is a typed value that changed, a formula that changed, or a
+    cell added or removed. A knock-on change is a formula cell whose formula
+    is the same but whose result changed. Uses the same comparison as
+    :func:`_compare`.
+    """
+    direct, knock_on = [], []
+    for location in _locations(layout, candidate):
+        old = layout.cells.get(location, _NO_CELL)
+        new = candidate.cells.get(location, _NO_CELL)
+        if old.is_formula and new.is_formula:
+            expected = old.normalized_formula or old.formula
+            actual = new.normalized_formula or new.formula
+            if expected != actual:
+                direct.append(location)
+            elif not _same_value(old, new) and not new.uncalculated:
+                knock_on.append(location)
+        elif old.is_formula or new.is_formula or not _same_value(old, new):
+            direct.append(location)
+    return direct, knock_on
+
+
+def _edit_summary(direct: int, knock_on: int) -> str:
+    if not direct and not knock_on:
+        return "No cell contents changed."
+    edited = (
+        f"{_count(direct, 'cell', 'cells')} edited directly"
+        if direct
+        else "No cells edited directly"
+    )
+    if not knock_on:
+        return f"{edited}."
+    result = "value" if knock_on == 1 else "values"
+    return f"{edited}; {knock_on} {result} changed as a result."
+
+
+def _compare(layout: _Layout, candidate: WorkbookSnapshot) -> list[Finding]:
+    findings = list(layout.findings)
+    locations = _locations(layout, candidate)
     for location in locations:
         old = layout.cells.get(location, _NO_CELL)
         new = candidate.cells.get(location, _NO_CELL)
@@ -1320,8 +1370,10 @@ def audit(
         )
         findings.extend(comparison)
         groups = groups_of(comparison)
+        direct, knock_on = _edits(layout, candidate)
     if baseline is None:
         groups = []
+        direct, knock_on = [], []
 
     errors = _errors(layout, candidate)
     findings.extend(errors)
@@ -1425,6 +1477,9 @@ def audit(
         checks=checks,
         not_inspected=not_inspected,
         groups=groups,
+        direct_edits=direct,
+        knock_on_changes=knock_on,
+        edit_summary=_edit_summary(len(direct), len(knock_on)) if baseline else "",
     )
 
 
