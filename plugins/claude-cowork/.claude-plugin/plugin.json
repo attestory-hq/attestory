@@ -1,8 +1,8 @@
 {
   "name": "attestory-cowork",
   "displayName": "Attestory for Cowork",
-  "version": "0.1.0",
-  "description": "Make an auditable working copy of an Excel workbook, review Cowork's saved edits, and return a local audit receipt.",
+  "version": "0.1.1",
+  "description": "Deprecated; to be removed in a future release. Make an auditable working copy of an Excel workbook, review Cowork's saved edits, and return a local audit receipt.",
   "author": {
     "name": "Attestory",
     "url": "https://github.com/attestory-hq/attestory"
