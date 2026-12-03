@@ -2,8 +2,8 @@
 
 For how Attestory fits with AI tools that edit inside Excel (Claude for
 Excel, Copilot, ChatGPT for Excel), see [Using Attestory with AI
-tools](AI_TOOLS.md). This page covers the Python API, storage, hooks, rules
-and the local bridge.
+tools](AI_TOOLS.md). This page covers the Python API, storage, rules and
+offline verification.
 
 ## Audit two workbooks in Python
 
@@ -77,44 +77,6 @@ Keep `.attestory/` with the workbook when you need its baseline and audit
 history; a workbook copied without its snapshots cannot be compared to that
 baseline.
 
-## Claude hooks
-
-> **Deprecated**, with the Claude Cowork plugin and the ChatGPT Action; to be
-> removed in a future release. See [Using Attestory with AI tools](AI_TOOLS.md).
-
-Install the Claude Cowork or Claude Code skill:
-
-```bash
-attestory install-skill
-attestory install-skill --target claude-code --hook
-```
-
-The Claude Code pre/post hooks preserve existing settings and run for `Write`,
-`Edit`, `MultiEdit` and `Bash` tool calls on `.xlsx`, `.pptx`, `.html` and
-`.csv` files:
-
-- `Write`/`Edit`/`MultiEdit` capture the named file before the edit and audit
-  it afterwards.
-- `Bash` captures tracked files whose contents changed since their last audit
-  before the command runs, then audits tracked files that changed and
-  supported files created or modified while it ran (skipping `.git`,
-  `.attestory`, virtual environments and `node_modules`).
-
-Results are returned to Claude: a `FAIL` with `"decision": "block"` and the
-findings as the reason; `PASS` and `INCOMPLETE` as additional context. If a
-pre-edit capture fails, the edit is blocked and the reason is written to
-stderr. Re-running `install-skill --hook` upgrades hook entries written by
-earlier versions. A pre-edit capture cannot create a missing baseline for a
-new file.
-
-### Claude Cowork plugin
-
-The install-once Cowork plugin and its supported edit paths, folder
-permissions, local processing, and audit limits are documented in
-[`COWORK_PLUGIN.md`](COWORK_PLUGIN.md). The plugin uses a managed working-copy
-flow because Cowork does not provide a pre-write hook for every editor and
-script-driven change.
-
 ## Rules
 
 Edit `.attestory/rules.yaml` after initialization. A complete example is
@@ -154,23 +116,3 @@ attestory verify-manifest .attestory/history.json Q4_Forecast.xlsx \
 Manifests use deterministic JSON and Ed25519 signatures. The verifier reports
 signature validity and workbook hash match separately from the recorded audit
 outcome.
-
-## Local HTTP bridge
-
-> **Deprecated**, with the Claude Cowork plugin and the ChatGPT Action; to be
-> removed in a future release. See [Using Attestory with AI tools](AI_TOOLS.md).
-
-```bash
-pip install "attestory[server]"
-attestory serve --host 127.0.0.1 --port 8765
-```
-
-The bridge is scoped to the current workspace and listens only on the supplied
-host/port. Bind to localhost for local use; do not expose it directly to an
-untrusted network. The OpenAPI bridge specification is at
-[`skills/chatgpt-action/openapi.yaml`](../skills/chatgpt-action/openapi.yaml).
-The ChatGPT Action prototype and its two-file fallback, consent disclosure,
-and artifact-retention behavior are documented in
-[`CHATGPT_ACTION.md`](CHATGPT_ACTION.md).
-The shared Cowork/ChatGPT regression tests and the still-pending live UI smoke
-test record are in [`INTEGRATION_PARITY.md`](INTEGRATION_PARITY.md).
