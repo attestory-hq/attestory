@@ -1,0 +1,30 @@
+:root { --ink: #08060a; --muted: #5b5b62; --line: #dcdcd4; --bg: #fbfcf4; --citron: #defb3f;
+        --fail: #c62a00; --pass: #1d7a33; --warn: #8a5a00; --warnbg: #fff1c7; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: var(--bg); }
+header { padding: 20px 28px 12px; border-bottom: 3px solid var(--ink); background: var(--citron); }
+h1 { margin: 0; font-size: 24px; }
+h2 { font-size: 18px; margin: 0 0 6px; }
+main { padding: 8px 28px 40px; max-width: 980px; }
+section { padding: 18px 0; border-bottom: 1px solid var(--line); }
+.muted { color: var(--muted); margin: 0 0 10px; }
+button { font: inherit; padding: 6px 12px; border: 1.5px solid var(--ink); background: #fff; border-radius: 6px; cursor: pointer; }
+button.primary { background: var(--ink); color: #fff; }
+button:disabled { opacity: .45; cursor: default; }
+.pair { display: grid; grid-template-columns: auto 1fr; gap: 8px 12px; align-items: center; margin-bottom: 12px; }
+.file { overflow-wrap: anywhere; }
+.actions { display: flex; gap: 12px; align-items: center; }
+ul.rows { list-style: none; padding: 0; margin: 0 0 12px; }
+ul.rows li { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+ul.rows li .grow { flex: 1; overflow-wrap: anywhere; }
+.tag { font-size: 12px; padding: 1px 6px; border-radius: 4px; background: var(--warnbg); color: var(--warn); }
+#receipt:empty { display: none; }
+#receipt { margin-top: 18px; padding: 18px; background: #fff; border: 1.5px solid var(--ink); border-radius: 8px; }
+.stamp { display: inline-block; font-weight: 800; letter-spacing: .05em; padding: 2px 10px; border: 3px solid currentColor; border-radius: 4px; margin-right: 10px; }
+.stamp.PASS { color: var(--pass); } .stamp.FAIL { color: var(--fail); } .stamp.INCOMPLETE { color: var(--warn); }
+.headline { font-size: 18px; font-weight: 600; }
+.finding { padding: 8px 0; border-top: 1px solid var(--line); }
+.where { color: var(--muted); font-size: 13px; }
+.st { display: inline-block; min-width: 7.5em; font-weight: 600; }
+.st.passed, .st.done { color: var(--pass); } .st.failed, .st.done_wrong { color: var(--fail); }
+.st.incomplete, .st.not_done { color: var(--warn); } .st.not_applicable, .st.unverified { color: var(--muted); }
