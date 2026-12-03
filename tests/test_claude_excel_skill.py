@@ -85,3 +85,65 @@ def test_skill_example_is_read_and_passes(tmp_path):
     assert [r["result"] for r in change_list["requests"]] == ["done", "done"]
     assert change_list["unrequested"] == []
     assert report.outcome == "PASS"
+
+
+def test_skill_followed_on_the_example_forecast(tmp_path):
+    """A three-item request done as the skill says passes all its checks."""
+    import io
+    import re as regex
+    import zipfile
+
+    import openpyxl
+
+    book = openpyxl.load_workbook(EXAMPLES / "Forecast - original.xlsx")
+    sheet = book.create_sheet("AI change list")
+    sheet["A1"] = "change-list v1"
+    for col, header in enumerate(COLUMNS, start=1):
+        sheet.cell(row=2, column=col, value=header.title())
+    batch = "2026-12-03 15:10"
+    rows = [
+        [1, batch, "Raise 2027 growth to 6%", "Inputs!B4", "equals", "Inputs!B4", 0.06],
+        [2, batch, "Make EBITDA a formula for every year", "Model!C8:G8", "is formula",
+         "Model!C8:G8", None],
+        [2, batch, None, None, "formula contains", "Model!C8", "Inputs!$B$6"],
+        [3, batch, "Include Other income in Total income", "Model!C12:G12",
+         "formula contains", "Model!C12:G12", "C11"],
+    ]
+    for row, values in enumerate(rows, start=3):
+        for col, value in enumerate(values, start=1):
+            sheet.cell(row=row, column=col, value=value)
+    book["Inputs"]["B4"] = 0.06
+    results, revenue = {}, 0.0
+    for index, col in enumerate("CDEFG"):
+        book["Model"][f"{col}8"] = f"={col}5*Inputs!$B$6"
+        book["Model"][f"{col}12"] = f"={col}8+{col}11"
+        revenue = 1_000_000 if index == 0 else revenue * 1.06
+        total = revenue * 0.2 + 25_000
+        results |= {f"{col}5": revenue, f"{col}8": revenue * 0.2, f"{col}12": total,
+                    f"{col}13": total * 0.25}
+    for row in (3, 4, 6):
+        sheet.cell(row=row, column=8, value="done")
+
+    buffer = io.BytesIO()
+    book.save(buffer)
+    part = f"xl/worksheets/sheet{book.sheetnames.index('Model') + 1}.xml"
+    source = zipfile.ZipFile(io.BytesIO(buffer.getvalue()))
+    edited = tmp_path / "edited.xlsx"
+    with zipfile.ZipFile(edited, "w", zipfile.ZIP_DEFLATED) as target:
+        for item in source.infolist():
+            contents = source.read(item.filename)
+            if item.filename == part:
+                text = contents.decode()
+                for ref, value in results.items():
+                    text = regex.sub(
+                        rf'<c r="{ref}"([^>]*)>(<f>.*?</f>)(<v>.*?</v>|<v\s*/>)?</c>',
+                        rf'<c r="{ref}"\1>\2<v>{value!r}</v></c>',
+                        text,
+                    )
+                contents = text.encode()
+            target.writestr(item, contents)
+
+    report = audit_files(EXAMPLES / "Forecast - original.xlsx", edited)
+    assert report.change_list["summary"] == "3 of 3 requests done."
+    assert report.change_list["unrequested"] == []
+    assert report.outcome == "PASS"

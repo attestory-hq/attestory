@@ -58,6 +58,12 @@ exactly one of these names:
 | `formula contains` | A formula must use a cell, range or function. | Text the formula must contain, such as `Inputs!B4`, `C11` or `XLOOKUP`. |
 | `range covers` | A total or lookup must include certain cells. | The cell or range it must include, such as `Model!C13`. |
 
+For a row or column of formulas, give the whole range as `Check cell` and
+write `Expected` for its first cell: references move for the other cells the
+way Excel fills a formula. `Model!C12:G12` with `formula contains` `C11`
+means D12 must use D11, E12 must use E11, and so on. Put `$` on references
+every cell must use: `Inputs!$B$6`.
+
 To give one item several checks, add another row with the same `ID` and
 `Batch`, leave `Request` and `Covers` empty, and fill only `Check`,
 `Check cell` and `Expected`.
