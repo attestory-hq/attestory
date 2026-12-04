@@ -101,16 +101,68 @@ def test_hardcoded_total_after_an_inserted_row_fails_at_the_right_cell():
     assert (hardcode.location, hardcode.moved_from) == ("Revenue!B5", "Revenue!B4")
 
 
-def test_total_that_skips_the_inserted_row_is_flagged_for_review():
+def test_total_that_skips_the_row_inserted_above_it_fails():
+    # East is inserted between the regions and their total, which still
+    # adds up B2:B3.
     cells, cache = _with_east(total="=SUM(B2:B3)", total_value=412000)
     report = audit_files(_book(BASE, BASE_CACHE), _book(cells, cache))
 
+    assert report.outcome == "FAIL"
+    [finding] = _by_kind(report, "total_misses_inserted")
+    assert finding.location == "Revenue!B5"
+    assert finding.severity == "blocking"
+    assert (finding.range, finding.inserted) == ("B2:B3", "4:4")
+    assert finding.title == "Total leaves out inserted lines"
+    assert "B2:B3" in finding.explanation and "4:4" in finding.explanation
+    check = next(c for c in report.checks if c.id == "totals_include_new_lines")
+    assert check.status == "failed"
+
+
+def test_range_elsewhere_that_skips_inserted_rows_is_flagged_for_review():
+    # A formula on another sheet that reads the regions: the inserted row
+    # isn't between its range and itself, so it may be meant to stop there.
+    cells, cache = _with_east()
+    cells["Summary"].update({"A2": "First two regions", "B2": "=SUM(Revenue!B2:B3)"})
+    cache["Summary"]["B2"] = 412000
+    base = {**BASE, "Summary": {**BASE["Summary"], "A2": "First two regions",
+                                "B2": "=SUM(Revenue!B2:B3)"}}
+    base_cache = {**BASE_CACHE, "Summary": {**BASE_CACHE["Summary"], "B2": 412000}}
+    report = audit_files(_book(base, base_cache), _book(cells, cache))
+
     assert report.outcome == "PASS"
     [finding] = _by_kind(report, "range_not_extended")
-    assert finding.location == "Revenue!B5"
+    assert finding.location == "Summary!B2"
     assert finding.severity == "review"
     assert (finding.range, finding.inserted) == ("B2:B3", "4:4")
-    assert "B2:B3" in finding.explanation and "4:4" in finding.explanation
+
+
+# A plan with FY totals across months, before and after Excel inserts a
+# Software line (row 4) and extends the monthly totals.
+MONTHS = "BCD"
+ROW_TOTALS_BEFORE = {"Plan": {"A2": "Rent", "A3": "Marketing", "A4": "Total",
+                   **{f"{c}2": 10 for c in MONTHS}, **{f"{c}3": 5 for c in MONTHS},
+                   **{f"{c}4": f"=SUM({c}2:{c}3)" for c in MONTHS},
+                   "E2": "=SUM(B2:D2)", "E3": "=SUM(B3:D3)", "E4": "=SUM(B4:D4)"}}
+ROW_TOTALS_AFTER = {"Plan": {"A2": "Rent", "A3": "Marketing", "A4": "Software", "A5": "Total",
+                  **{f"{c}2": 10 for c in MONTHS}, **{f"{c}3": 5 for c in MONTHS},
+                  **{f"{c}4": 2 for c in MONTHS},
+                  **{f"{c}5": f"=SUM({c}2:{c}4)" for c in MONTHS},
+                  "E2": "=SUM(B2:D2)", "E3": "=SUM(B3:D3)", "E4": "=SUM(B4:D4)",
+                  "E5": "=SUM(B5:D5)"}}
+ROW_TOTALS_BEFORE_CACHE = {"Plan": {**{f"{c}4": 15 for c in MONTHS}, "E2": 30, "E3": 15, "E4": 45}}
+ROW_TOTALS_AFTER_CACHE = {"Plan": {**{f"{c}5": 17 for c in MONTHS}, "E2": 30, "E3": 15, "E4": 6, "E5": 51}}
+
+
+def test_row_totals_beside_an_inserted_row_are_not_flagged():
+    # FY totals across months (E2 = SUM(B2:D2)) can't miss an inserted row.
+    report = audit_files(
+        _book(ROW_TOTALS_BEFORE, ROW_TOTALS_BEFORE_CACHE),
+        _book(ROW_TOTALS_AFTER, ROW_TOTALS_AFTER_CACHE),
+    )
+
+    assert report.outcome == "PASS"
+    assert not _by_kind(report, "range_not_extended")
+    assert not _by_kind(report, "total_misses_inserted")
 
 
 def test_deleted_row_shrinks_ranges_and_reports_what_was_removed():

@@ -785,6 +785,7 @@ _CHECK_REASONS = {
     "range_narrowed": "A formula's range lost cells.",
     "subtotal_counted_twice": "A total adds up a subtotal and the cells it already adds up.",
     "error_hidden": "A formula now shows a value where it would show an error.",
+    "total_misses_inserted": "A total leaves out lines inserted between its range and itself.",
     "lookup_made_approximate": "A lookup changed from an exact to an approximate match.",
     "reference_replaced": "A formula's cell reference was replaced by a typed number.",
     "limit_added": "A formula was given a typed floor or cap with MAX or MIN.",
@@ -824,6 +825,9 @@ def _core_violation(finding) -> dict:
         actual = "its check doesn't pass"
     elif rule in {"name_redirected", "name_removed"}:
         expected, actual = before.get("refers_to", ""), after.get("refers_to", "")
+    elif rule == "total_misses_inserted":
+        expected = f"a range that includes the inserted {finding.inserted}"
+        actual = f"{finding.range} ({after.get('formula')})"
     elif rule in {"inconsistent_with_neighbours", "references_not_updated"}:
         expected, actual = finding.expected or "", after.get("formula", "")
     elif before.get("formula") or after.get("formula"):

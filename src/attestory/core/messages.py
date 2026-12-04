@@ -217,6 +217,17 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
             explanation + " The total comes out higher than the items it lists.",
             "Leave the subtotal rows out of the range, or add up only the subtotals.",
         )
+    if kind == "total_misses_inserted":
+        return (
+            "Total leaves out inserted lines",
+            (
+                f"{_upper_first(where)} uses {data.get('range')}, but the cells inserted "
+                f"at {data.get('inserted')}, between that range and the formula, hold "
+                "values it doesn't include. A line added to a list without extending "
+                "its total quietly drops out of the total."
+            ),
+            "Extend the range to include the inserted lines, or confirm they should be left out.",
+        )
     if kind == "range_not_extended":
         return (
             "Range may leave out inserted cells",
