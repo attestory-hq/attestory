@@ -28,13 +28,17 @@ and signed installers ([#123](https://github.com/attestory-hq/attestory/issues/1
 
 ## Download it
 
-Get the installer from the
+Get it from the
 [Attestory desktop 0.1.0 (preview) release](https://github.com/attestory-hq/attestory/releases/tag/desktop-v0.1.0)
 ([all desktop releases](https://github.com/attestory-hq/attestory/releases?q=desktop&expanded=true)):
 
-- **Windows:** the file ending in `-setup.exe` (or the `.msi`).
-- **macOS:** the `.dmg` (Apple silicon and Intel Macs).
-- **Linux (Debian, Ubuntu):** the `.deb`.
+- **Windows:** `attestory-windows-x64.exe` runs from any folder, with no
+  installer and no admin rights. To install it instead, use the file ending
+  in `-setup.exe` (or the `.msi`).
+- **macOS:** `Attestory-macos-universal.dmg` (Apple silicon and Intel Macs).
+  Drag the app anywhere, such as `~/Applications`; no admin rights needed.
+- **Linux:** `attestory-linux-x64.AppImage` or `attestory-linux-arm64.AppImage`:
+  `chmod +x` it and run it. On Debian and Ubuntu you can install the `.deb` instead.
 
 **These preview builds aren't signed yet**, so your computer warns you the
 first time you open the app:
