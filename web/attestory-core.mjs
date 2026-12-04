@@ -1133,6 +1133,10 @@ function describe(kind, location, data) {
       return ["Formula replaced by a typed value",
         `${upperFirst(where)} used to calculate its value with ${get(before, "formula")}. It now holds the fixed value ${show(after.value, after.value_type)}, so it won't update when its inputs change, even if the number looks right today.`,
         "Put the formula back, or confirm with the workbook's owner that a fixed value is intended."];
+    case "formula_deleted":
+      return ["Formula deleted with its row or column",
+        `${upperFirst(where)} had the formula ${get(before, "formula")} and was removed when its row or column was deleted. Formulas that used it would now show #REF!, and are reported if so.`,
+        "Check the rows or columns were meant to be deleted."];
     case "formula_removed":
       return ["Formula deleted", `${upperFirst(where)} had the formula ${get(before, "formula")}. It is now empty.`,
         "Put the formula back, or confirm the deletion was intended."];
@@ -1822,6 +1826,120 @@ function counterMinus(a, b) {
   return out;
 }
 
+// Port of attestory.core.formulas._edit_tokens / _gaps / _shape / _small_edit /
+// _number_inserted / _swaps_reference_for_number.
+const MAX_ALIGNMENT = 200000;
+
+function editTokens(formula) {
+  if (!formula) return null;
+  let body = formula.startsWith("=") ? formula.slice(1) : formula;
+  if (body.startsWith("{") && body.endsWith("}")) body = body.slice(1, -1);
+  let tokens;
+  try { tokens = tokenize(`=${body}`); } catch (error) {
+    if (error instanceof TokenizerError) return null;
+    throw error;
+  }
+  return tokens.filter((t) => t.type !== T.WSPACE).map((t) => [t.type, t.subtype, t.value.toUpperCase()]);
+}
+
+const sameToken = (a, b) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
+
+function tokenGaps(old, now) {
+  if (old.length * now.length > MAX_ALIGNMENT) return null;
+  const width = now.length + 1;
+  const lengths = new Int32Array((old.length + 1) * width);
+  for (let i = old.length - 1; i >= 0; i--) {
+    for (let j = now.length - 1; j >= 0; j--) {
+      lengths[i * width + j] = sameToken(old[i], now[j])
+        ? lengths[(i + 1) * width + j + 1] + 1
+        : Math.max(lengths[(i + 1) * width + j], lengths[i * width + j + 1]);
+    }
+  }
+  const gaps = [];
+  let i = 0;
+  let j = 0;
+  let gapOld = [];
+  let gapNew = [];
+  while (i < old.length && j < now.length) {
+    if (sameToken(old[i], now[j])) {
+      if (gapOld.length || gapNew.length) { gaps.push([gapOld, gapNew]); gapOld = []; gapNew = []; }
+      i++; j++;
+    } else if (lengths[(i + 1) * width + j] >= lengths[i * width + j + 1]) {
+      gapOld.push(old[i]); i++;
+    } else {
+      gapNew.push(now[j]); j++;
+    }
+  }
+  gapOld.push(...old.slice(i));
+  gapNew.push(...now.slice(j));
+  if (gapOld.length || gapNew.length) gaps.push([gapOld, gapNew]);
+  return gaps;
+}
+
+const shapeOf = (tokens) => tokens.map(([type, sub, value]) =>
+  (type === T.OPERAND && sub === T.RANGE ? [type, sub, "REF"] : [type, sub, value]));
+
+function shapeGaps(oldFormula, newFormula) {
+  const old = editTokens(oldFormula);
+  const now = editTokens(newFormula);
+  if (old === null || now === null) return null;
+  return tokenGaps(shapeOf(old), shapeOf(now));
+}
+
+// A small edit adds at most this many tokens (or half the original's, if more).
+const SMALL_EDIT_TOKENS = 8;
+
+function smallEdit(oldFormula, newFormula, {newReferences = true} = {}) {
+  const old = editTokens(oldFormula);
+  const gaps = shapeGaps(oldFormula, newFormula);
+  if (gaps === null) return false;
+  const added = gaps.reduce((n, [, gapNew]) => n + gapNew.length, 0);
+  // Added cells make it new logic, not a typed adjustment.
+  if (!newReferences && gaps.some(([gapOld, gapNew]) => !gapOld.length
+    && gapNew.some(([type, sub]) => type === T.OPERAND && sub === T.RANGE))) return false;
+  return added <= Math.max(SMALL_EDIT_TOKENS, Math.floor(old.length / 2)) && gaps.every(([gapOld]) =>
+    gapOld.every(([type, sub]) => sub === T.NUMBER || type === T.OP_PRE));
+}
+
+// Port of attestory.core.formulas._wraps.
+function wraps(oldFormula, newFormula) {
+  const gaps = shapeGaps(oldFormula, newFormula);
+  return gaps !== null && gaps.every(([gapOld]) => !gapOld.length);
+}
+
+// x+0, x-0, x*1 and x/1 turn text into a number: not typed adjustments.
+const COERCIONS = new Set(["+|0", "-|0", "*|1", "/|1"]);
+const isCoercion = (gapNew) => gapNew.length === 2 && gapNew[0][0] === T.OP_IN && gapNew[1][0] === T.OPERAND
+  && gapNew[1][1] === T.NUMBER && COERCIONS.has(`${gapNew[0][2]}|${gapNew[1][2]}`);
+
+function insertedNumbers(oldFormula, newFormula) {
+  const gaps = shapeGaps(oldFormula, newFormula);
+  if (gaps === null) return null;
+  return gaps.some(([gapOld, gapNew]) => !gapOld.length && !isCoercion(gapNew)
+    && gapNew.some(([, sub]) => sub === T.NUMBER));
+}
+
+const numberInserted = (oldFormula, newFormula) => Boolean(insertedNumbers(oldFormula, newFormula));
+
+function swapsReferenceForNumber(oldFormula, newFormula, dropped) {
+  const old = editTokens(oldFormula);
+  const now = editTokens(newFormula);
+  if (old === null || now === null) return false;
+  const gaps = tokenGaps(old, now);
+  if (gaps === null) return false;
+  const references = new Set(dropped);
+  // References and the operators between them, swapped for numbers.
+  const out = ([type, sub]) => (type === T.OPERAND && sub === T.RANGE) || type === T.OP_IN || type === T.PAREN;
+  const into = ([type, sub]) => (type === T.OPERAND && sub === T.NUMBER) || type === T.OP_PRE || type === T.OP_POST;
+  const isSwap = ([gapOld, gapNew]) => gapOld.length > 0 && gapNew.length > 0
+    && gapOld.every(out) && gapNew.every(into)
+    && gapOld.some(([type, , value]) => type === T.OPERAND && references.has(value))
+    && gapNew.some(([, sub]) => sub === T.NUMBER);
+  const isMinor = ([gapOld]) => gapOld.every(([type, sub]) => sub === T.NUMBER || type === T.OP_PRE);
+  // The swap must be the edit, not one piece of a rewrite that lines up with it.
+  return gaps.some(isSwap) && gaps.every((gap) => isSwap(gap) || isMinor(gap));
+}
+
 function addedConstants(oldFormula, newFormula) {
   const oldTerms = formulaTerms(oldFormula);
   const newTerms = formulaTerms(newFormula);
@@ -1830,7 +1948,11 @@ function addedConstants(oldFormula, newFormula) {
   const [newReferences, newConstants] = newTerms;
   if (!oldReferences.size) return [];
   for (const [key, n] of oldReferences) if ((newReferences.get(key) || 0) < n) return [];
-  return counterMinus(newConstants, oldConstants);
+  const added = counterMinus(newConstants, oldConstants);
+  // Only a small edit that adds no cells; nor x+0 or x*1, which turns text into a number.
+  if (!added.length || !smallEdit(oldFormula, newFormula, {newReferences: false})) return [];
+  if (added.every((c) => c === "0" || c === "1") && insertedNumbers(oldFormula, newFormula) === false) return [];
+  return added;
 }
 
 // Port of attestory.core.formulas._LIMIT_FUNCTIONS / _lone_number / _limits / added_limits.
@@ -1901,6 +2023,9 @@ function hiddenErrors(oldFormula, newFormula) {
   const oldCalls = callsOf(oldFormula);
   const newCalls = callsOf(newFormula);
   if (oldCalls === null || newCalls === null) return [];
+  // Only a wrap, or an added argument: an IFERROR that comes with a rewrite
+  // is part of a new formula, shown for review.
+  if (!wraps(oldFormula, newFormula)) return [];
   const names = new Set([...ERROR_CATCHERS, "XLOOKUP"]);
   const old = callsByName(oldCalls, names);
   const now = callsByName(newCalls, names);
@@ -1955,7 +2080,10 @@ function approximateLookups(oldFormula, newFormula) {
     before.forEach((args, i) => {
       const was = argumentAt(args, index);
       const isNow = argumentAt(after[i], index);
-      if (exact.has(was) && approximate.has(isNow)) changed.push([name, was, isNow]);
+      // Only when the match type is all that changed.
+      const others = [args, after[i]].map((list) =>
+        Array.from({length: index}, (_, k) => argumentAt(list, k).replaceAll("$", "")).join("\u0000"));
+      if (exact.has(was) && approximate.has(isNow) && others[0] === others[1]) changed.push([name, was, isNow]);
     });
   }
   return changed;
@@ -2003,7 +2131,9 @@ function addedLimits(oldFormula, newFormula) {
   const oldLimits = limitsOf(oldFormula);
   const newLimits = limitsOf(newFormula);
   if (oldLimits === null || newLimits === null) return [];
-  return counterMinus(newLimits, oldLimits).map((key) => key.split("\u0000"));
+  const added = counterMinus(newLimits, oldLimits);
+  if (!added.length || !smallEdit(oldFormula, newFormula, {newReferences: false})) return [];
+  return added.map((key) => key.split("\u0000"));
 }
 
 // Port of attestory.core.formulas.replaced_references.
@@ -2014,6 +2144,10 @@ function replacedReferences(oldFormula, newFormula) {
   const dropped = counterMinus(oldTerms[0], newTerms[0]);
   const added = counterMinus(newTerms[2], oldTerms[2]);
   if (!dropped.length || !added.length) return [[], []];
+  // The number must stand where a dropped reference was, or the formula must
+  // otherwise keep its shape and gain a number.
+  if (!(swapsReferenceForNumber(oldFormula, newFormula, dropped)
+    || (smallEdit(oldFormula, newFormula, {newReferences: false}) && numberInserted(oldFormula, newFormula)))) return [[], []];
   return [dropped, added];
 }
 
@@ -2818,6 +2952,11 @@ function compare(layout, candidate) {
     const now = candidate.cells[location] ?? NO_CELL;
     const where = {before: state(old), after: state(now), moved_from: layout.moved.get(location)};
     if (isFormula(old)) {
+      if (location.endsWith(DELETED_SUFFIX)) {
+        // Deleted with its row or column; formulas that used it show #REF!.
+        findings.push(finding("formula_deleted", location, INFO, where));
+        continue;
+      }
       if (!isFormula(now)) {
         findings.push(finding(now.value_type === "empty" ? "formula_removed" : "formula_replaced", location, BLOCKING, where));
         continue;

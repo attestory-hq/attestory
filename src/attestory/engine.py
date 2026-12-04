@@ -555,6 +555,11 @@ def _diff_with_core(baseline, candidate, stored_cells: set[str]) -> dict:
                         **moved,
                     }
                 )
+        elif kind == "formula_deleted":
+            # Deleted with its row or column: listed with the formula it had.
+            report["value_changes"].append(
+                {"location": location, "old_val": before.get("formula", ""), "new_val": "", **moved}
+            )
         elif kind in {"value_changed", "number_stored_as_text"}:
             change = {"location": location, "old_val": old_val, "new_val": new_val, **moved}
             old_type, new_type = before.get("value_type"), after.get("value_type")
