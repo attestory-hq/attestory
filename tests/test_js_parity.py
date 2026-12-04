@@ -19,6 +19,7 @@ import test_core_layout as layouts
 import test_direct_edits as direct_edits
 import test_errors_and_lookups as masking
 import test_formula_rewrites as rewrites
+import test_resaved_workbooks as resaved
 import test_subtotals as subtotals
 from openpyxl.chart import BarChart, Reference
 from openpyxl.styles import Font
@@ -697,6 +698,7 @@ def _cases(tmp_path: Path) -> list[dict]:
     cases.extend(_subtotal_cases())
     cases.extend(_masking_cases())
     cases.extend(_rewrite_cases())
+    cases.extend(_resaved_cases())
     cases.extend(_inserted_line_cases())
     cases.extend(_layout_cases())
     cases.extend(_input_cases())
@@ -751,6 +753,32 @@ def _reach_cases() -> list[tuple]:
         ("reach_label_edited", book(cells), book({**cells, "A1": "Net revenue"}), None),
         ("reach_input_edited", book(cells), book({**cells, "B1": 120}), None),
         ("reach_name_redirected", book(cells), book(cells, rate="$B$2"), None),
+    ]
+
+
+def _resaved_cases() -> list[tuple]:
+    """Workbooks saved again by another app: links, names, ranges, errors."""
+    book, links, named = layouts._book, resaved._with_links, resaved._named
+    sales, a, b = resaved.SALES, resaved.BOOK_A, resaved.BOOK_B
+    swapped = {"S": {"A1": 1, "A2": 2, "B1": "=[2]Data!A1+[1]Data!A1"}}
+    cells = {"S": {"A1": 1}}
+    deals = {"Deals": {"F6": 1, "F7": 2}, "S": {"B1": "=SUM(Deals!F6:F7)"}}
+    addin = {"S": {"A1": 1, "B1": "=MYADDIN(A1)"}}
+    cancel = {"S": {"N8": 578867.695196627, "U8": -578867.695196626, "V8": "=N8+U8"}}
+    return [
+        ("resaved_links_renumbered", links(book(sales, {"S": {"B1": 3}}), [a, b]),
+         links(book(swapped, {"S": {"B1": 3}}), [b, a]), None),
+        ("resaved_link_repointed", links(book(sales, {"S": {"B1": 3}}), [a, b]),
+         links(book(sales, {"S": {"B1": 3}}), [b, a]), None),
+        ("resaved_names", named(cells, {"Rate": (None, "S!$A$1"), "Yearly": (None, "Rate*12"),
+                                        "Roll": ("S", "Liquids")}),
+         named(cells, {"Rate": (None, "s!$a$1"), "Yearly": (None, "rate*13"),
+                       "Roll": ("S", "S!Liquids")}), None),
+        ("resaved_range_sheet_twice", book(deals, {"S": {"B1": 3}}),
+         book({**deals, "S": {"B1": "=SUM(Deals!F6:Deals!F7)"}}, {"S": {"B1": 3}}), None),
+        ("resaved_error_changed", book(addin, {"S": {"B1": "#VALUE!"}}),
+         book(addin, {"S": {"B1": "#NAME?"}}), None),
+        ("resaved_sum_cancels", book(cancel, {"S": {"V8": 0}}), book(cancel, {"S": {"V8": 0}}), None),
     ]
 
 

@@ -24,6 +24,8 @@ from attestory.core.formulas import (
     formula_kind,
     formula_text,
     has_external_reference,
+    link_name,
+    name_links,
     normalize_formula,
 )
 
@@ -157,10 +159,10 @@ def _worksheets(workbook) -> dict[str, object]:
     return sheets
 
 
-def _describe_name(defined_name) -> dict:
+def _describe_name(defined_name, links: dict[str, str] | None = None) -> dict:
     text = getattr(defined_name, "attr_text", "") or ""
     if EXTERNAL_REFERENCE.search(text):
-        return {"status": "external", "refers_to": text}
+        return {"status": "external", "refers_to": name_links(text, links or {})}
     try:
         cells = []
         for sheet, ref in defined_name.destinations:
@@ -197,6 +199,12 @@ def read_workbook(source: str | Path | bytes | BinaryIO) -> WorkbookSnapshot:
 
     try:
         formula_sheets = _worksheets(formulas)
+        # Each external link's number ([1], [2]...) -> the workbook it points to.
+        links = {
+            str(index): link_name(link.file_link.Target)
+            for index, link in enumerate(getattr(formulas, "_external_links", []) or [], start=1)
+            if getattr(link, "file_link", None) is not None and link.file_link.Target
+        }
         value_sheets = _worksheets(values)
         cells: dict[str, Cell] = {}
         external: set[str] = set()
@@ -219,7 +227,7 @@ def read_workbook(source: str | Path | bytes | BinaryIO) -> WorkbookSnapshot:
                             _value(value_cell) if value_cell else (None, "empty")
                         )
                         kind = formula_kind(raw)
-                        normalized = normalize_formula(text)
+                        normalized = name_links(normalize_formula(text), links)
                         if kind != "normal" and normalized:
                             normalized = f"{{{normalized}}}"
                         if has_external_reference(text):
@@ -236,11 +244,11 @@ def read_workbook(source: str | Path | bytes | BinaryIO) -> WorkbookSnapshot:
                     )
 
         defined_names = {
-            name: _describe_name(item) for name, item in formulas.defined_names.items()
+            name: _describe_name(item, links) for name, item in formulas.defined_names.items()
         }
         for sheet_name, sheet in formula_sheets.items():
             for name, item in (getattr(sheet, "defined_names", {}) or {}).items():
-                defined_names[f"{sheet_name}!{name}"] = _describe_name(item)
+                defined_names[f"{sheet_name}!{name}"] = _describe_name(item, links)
         external.update(
             f"name:{name}"
             for name, info in defined_names.items()

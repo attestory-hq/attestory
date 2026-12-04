@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from urllib.parse import unquote
 
 from openpyxl.formula import Tokenizer
 from openpyxl.formula.tokenizer import TokenizerError
@@ -62,11 +63,67 @@ def _parens_close_in_order(formula: str) -> bool:
     return True
 
 
+# A range written with its sheet on both ends, as Deals!F6:Deals!F8: the same
+# cells as Deals!F6:F8, which is how Excel writes it.
+_SHEET_ON_BOTH_ENDS = re.compile(r":(?:'[^']*'|[^,():'!]*)!")
+
+
+def _range_once(value: str) -> str:
+    """``DEALS!F6:DEALS!F8`` -> ``DEALS!F6:F8``; other ranges unchanged.
+
+    Sheet names can't contain ":", so a range splits into its two ends there.
+    """
+    parts = value.split(":")
+    if len(parts) != 2 or "!" not in parts[0] or "!" not in parts[1]:
+        return value
+    first_sheet, first = parts[0].rsplit("!", 1)
+    second_sheet, second = parts[1].rsplit("!", 1)
+    if first_sheet.upper() != second_sheet.upper():
+        return value
+    return f"{first_sheet}!{first}:{second}"
+
+
+def link_name(target: str) -> str:
+    """A token-safe name for the workbook an external link points to: its file
+    name, upper case, with anything but letters and digits as "_".
+
+    ``../../C:/TEMP/LG&E%20061200v2.xls`` -> ``LG_E_061200V2_XLS``.
+    """
+    name = unquote(target.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1])
+    return re.sub(r"[^A-Z0-9]", "_", name.upper()) or "LINK"
+
+
+_LINK_INDEX = re.compile(r"\[(\d+)\]")
+
+
+def name_links(text: str | None, links: dict[str, str]) -> str | None:
+    """Replace external link numbers ([1], [2]...) with the workbook each one
+    points to, so a workbook that renumbers its links (as other spreadsheet
+    apps do on saving) doesn't read as changed formulas."""
+    if not text or not links or "[" not in text:
+        return text
+    try:
+        tokens = Tokenizer("=" + text).items
+    except TokenizerError:
+        return text
+    named = []
+    for token in tokens:
+        value = token.value
+        if token.type == "OPERAND" and token.subtype == "RANGE":
+            value = _LINK_INDEX.sub(lambda m: f"[{links.get(m.group(1), m.group(1))}]", value)
+        named.append(value)
+    return "".join(named)
+
+
 def normalize_formula(formula: str | None) -> str | None:
     """Normalize formula tokens without changing quoted text or intersections."""
     if not formula or not formula.startswith("="):
         return None
-    if _PLAIN_FORMULA.fullmatch(formula) and _parens_close_in_order(formula):
+    if (
+        _PLAIN_FORMULA.fullmatch(formula)
+        and _parens_close_in_order(formula)
+        and not _SHEET_ON_BOTH_ENDS.search(formula)
+    ):
         return formula[1:].upper()
     return _normalize_tokens(formula)
 
@@ -109,6 +166,8 @@ def _normalize_tokens(formula: str) -> str:
             continue
         if token.type == "OPERAND" and token.subtype == "TEXT":
             normalized.append(token.value)
+        elif token.type == "OPERAND" and token.subtype == "RANGE":
+            normalized.append(_range_once(token.value.upper()))
         else:
             normalized.append(token.value.upper())
     return "".join(normalized)
