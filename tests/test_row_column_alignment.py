@@ -145,14 +145,17 @@ def test_deleted_row_shrinks_ranges_like_excel(tmp_path: Path):
     }
 
 
-def test_deleting_a_row_with_a_formula_still_fails(tmp_path: Path):
+def test_deleting_a_row_with_a_formula_is_listed_not_failed(tmp_path: Path):
+    # Deleting a row is a deliberate edit: its formula goes with it. Anything
+    # that used the formula would show #REF!, a new error that fails.
     before = {"S": {"A1": "a", "B1": 1, "C1": "=B1*2", "A2": "b", "B2": 2, "C2": "=B2*3"}}
     record = _audit(tmp_path, before, {"S": {"A1": "b", "B1": 2, "C1": "=B1*3"}})
 
-    assert record["audit_status"] == "FAIL"
-    assert {f["location"] for f in _findings(record, "missing_formula_cell")} == {
-        "S!C1 (deleted)"
-    }
+    assert record["audit_status"] == "PASS"
+    assert not _findings(record, "missing_formula_cell")
+    deleted = {f["location"]: f for f in _findings(record, "value_change")}
+    assert deleted["S!C1 (deleted)"]["old_val"] == "=B1*2"
+    assert {"S!A1 (deleted)", "S!B1 (deleted)"} <= set(deleted)
 
 
 def test_inserted_column_moves_formulas(tmp_path: Path):

@@ -35,6 +35,7 @@ from openpyxl.utils import get_column_letter
 
 from attestory.core import changelist
 from attestory.core.align import (
+    DELETED_SUFFIX,
     _box,
     _parse_reference,
     _split_operand,
@@ -470,6 +471,11 @@ def _compare(layout: _Layout, candidate: WorkbookSnapshot) -> list[Finding]:
         before, after = _state(old), _state(new)
         where = {"before": before, "after": after, "moved_from": layout.moved.get(location)}
         if old.is_formula:
+            if location.endswith(DELETED_SUFFIX):
+                # Deleted with its row or column; formulas that used it show
+                # #REF! and are reported as new errors.
+                findings.append(_finding("formula_deleted", location, INFO, **where))
+                continue
             if not new.is_formula:
                 kind = "formula_removed" if new.value_type == "empty" else "formula_replaced"
                 findings.append(_finding(kind, location, BLOCKING, **where))
