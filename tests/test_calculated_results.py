@@ -83,13 +83,21 @@ def test_other_formulas_stay_without_a_result():
     }
     _, locations = calculate_missing(read_workbook(script_saved(cells)))
     assert locations == ["Model!E1"]
+    # Unedited, none of them can hold a new error.
     report = audit_files(script_saved(cells), script_saved(cells))
-    assert report.outcome == "INCOMPLETE"
-    not_calculated = next(f for f in report.findings if f.kind == "not_calculated")
+    assert report.outcome == "PASS"
+    untouched = next(f for f in report.findings if f.kind == "not_calculated_untouched")
     # Listed row by row, as they're stored.
-    assert not_calculated.locations == [
+    assert untouched.locations == [
         "Model!C1", "Model!D1", "Model!C2", "Model!D2", "Model!C3"
     ]
+    # B2 changed: the formulas that use it, directly or not, may now be errors.
+    report = audit_files(script_saved(cells), script_saved({**cells, "B2": 6}))
+    assert report.outcome == "INCOMPLETE"
+    not_calculated = next(f for f in report.findings if f.kind == "not_calculated")
+    assert not_calculated.locations == ["Model!C1", "Model!C2", "Model!C3"]
+    untouched = next(f for f in report.findings if f.kind == "not_calculated_untouched")
+    assert untouched.locations == ["Model!D1", "Model!D2"]
 
 
 def test_rules_use_calculated_results():
@@ -129,3 +137,56 @@ def test_receipts_say_which_results_were_calculated(tmp_path: Path, monkeypatch)
     html = (tmp_path / generate_report(tmp_path, "Model.xlsx")["path"]).read_text()
     assert "Calculated by Attestory" in html
     assert "Model!B4: =SUM(B2:B3) = 412000" in html
+
+
+def test_cli_ignores_uncalculated_formulas_the_edit_cannot_reach(tmp_path: Path):
+    # ROUND isn't calculated by Attestory, so C1 and C2 keep no result.
+    cells = {**FORECAST, "A1": "Revenue", "C1": "=ROUND(B2,0)", "C2": "=ROUND(B3,0)"}
+    init_workspace(tmp_path)
+    workbook = tmp_path / "Model.xlsx"
+    workbook.write_bytes(script_saved(cells))
+    commit_file(tmp_path, workbook)
+    # A label change reaches neither formula.
+    workbook.write_bytes(script_saved({**cells, "A1": "Net revenue"}))
+    record = commit_file(tmp_path, workbook)["record"]
+    assert record["audit_status"] == "PASS"
+    assert record["incomplete_findings"] == []
+    # B2 feeds C1, which may now hold an error; C2 still can't.
+    workbook.write_bytes(script_saved({**cells, "A1": "Net revenue", "B2": 260000}))
+    record = commit_file(tmp_path, workbook)["record"]
+    assert record["audit_status"] == "INCOMPLETE"
+    assert [f["location"] for f in record["incomplete_findings"]] == ["Model!C1"]
+
+
+def test_uncalculated_formulas_count_only_where_the_edit_reaches():
+    from openpyxl.workbook.defined_name import DefinedName
+
+    cells = {
+        "A1": "Revenue", "B1": 100, "B2": 200, "B3": 0.1,
+        "C1": "=ROUND(B1,0)",  # uses B1
+        "C2": "=C1*2",  # reaches B1 through C1
+        "C3": "=MEDIAN(B2:B2)",  # uses only B2
+        "C4": "=ROUND(SUM(B:B),0)",  # a whole column
+        "C5": '=INDIRECT("B2")',  # inputs unknown: reached by any edit
+        "C6": "=ROUND(Rate,2)",  # a defined name
+    }
+
+    def book(values, rate="$B$3"):
+        workbook = openpyxl.load_workbook(io.BytesIO(script_saved(values)))
+        workbook.defined_names["Rate"] = DefinedName("Rate", attr_text=f"Model!{rate}")
+        buffer = io.BytesIO()
+        workbook.save(buffer)
+        return buffer.getvalue()
+
+    def reached(candidate):
+        report = audit_files(book(cells), candidate)
+        found = {f.kind: f.locations for f in report.findings}
+        return report.outcome, [ref.split("!")[1] for ref in found.get("not_calculated", [])]
+
+    assert reached(book(cells)) == ("PASS", [])
+    assert reached(book({**cells, "A1": "Net revenue"})) == ("INCOMPLETE", ["C5"])
+    assert reached(book({**cells, "B1": 120})) == ("INCOMPLETE", ["C1", "C2", "C4", "C5"])
+    # The redirected name fails on its own; C6 uses it, so it may now be an error.
+    assert reached(book(cells, rate="$B$2")) == ("FAIL", ["C5", "C6"])
+    # A changed formula is reached even when its inputs aren't.
+    assert reached(book({**cells, "C3": "=MEDIAN(B2:B3)"})) == ("INCOMPLETE", ["C3", "C5"])
