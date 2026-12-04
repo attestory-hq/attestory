@@ -4,7 +4,9 @@ tests/fixtures/corpus/cases.yaml lists must-fail edits (pasted values,
 narrowed ranges, plugs, formulas saved as text, redirected names, rows moved
 by a script, new errors, numbers saved as text, deleted sheets) and must-pass
 edits that resemble them (input changes, rows inserted, deleted or sorted in
-Excel, extended ranges, renamed sheets, ROUND). Each must get its labelled
+Excel, extended ranges, renamed sheets, ROUND), and edits to a small finance
+model (DCF, comps, GAAP bridge) saved by Excel and by a script; the finance
+edits Attestory misses so far are marked known_issue. Each must get its labelled
 outcome and blocking findings from attestory.core, and the browser's
 JavaScript core must produce the same report.
 """
