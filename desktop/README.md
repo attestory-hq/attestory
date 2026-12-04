@@ -26,6 +26,29 @@ and signed installers ([#123](https://github.com/attestory-hq/attestory/issues/1
   own files and its connection to the app process, and the app includes no
   network plugin.
 
+## Download it
+
+Get it from the
+[Attestory desktop 0.1.0 (preview) release](https://github.com/attestory-hq/attestory/releases/tag/desktop-v0.1.0)
+([all desktop releases](https://github.com/attestory-hq/attestory/releases?q=desktop&expanded=true)):
+
+- **Windows:** `attestory-windows-x64.exe` runs from any folder, with no
+  installer and no admin rights. To install it instead, use the file ending
+  in `-setup.exe` (or the `.msi`).
+- **macOS:** `Attestory-macos-universal.dmg` (Apple silicon and Intel Macs).
+  Drag the app anywhere, such as `~/Applications`; no admin rights needed.
+- **Linux:** `attestory-linux-x64.AppImage` or `attestory-linux-arm64.AppImage`:
+  `chmod +x` it and run it. On Debian and Ubuntu you can install the `.deb` instead.
+
+**These preview builds aren't signed yet**, so your computer warns you the
+first time you open the app:
+
+- **Windows:** on "Windows protected your PC", click **More info**, then
+  **Run anyway**.
+- **macOS:** open the app once and close the warning, then go to
+  **System Settings → Privacy & Security**, scroll down and click
+  **Open Anyway**.
+
 ## Build it
 
 You need [Node.js](https://nodejs.org/) 20 or newer, [Rust](https://rustup.rs/)
