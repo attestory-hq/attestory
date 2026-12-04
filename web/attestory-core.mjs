@@ -1135,6 +1135,13 @@ function describe(kind, location, data) {
         `${count} formula${count !== 1 ? "s have" : " has"} no saved result, which happens when a file is saved by a script instead of Excel. Without results, Attestory can't check them for errors or test rules on them.`,
         "Open the workbook in Excel or LibreOffice, save it, and check again."];
     }
+    case "not_calculated_untouched": {
+      const count = data.count ?? 1;
+      const many = count !== 1;
+      return ["Formulas without results, not affected by the edit",
+        `${count} formula${many ? "s have" : " has"} no saved result, which happens when a file is saved by a script instead of Excel. ${many ? "They and the cells they use are" : "It and the cells it uses are"} unchanged since the original, so the edit can't have given ${many ? "them" : "it"} a new error.`,
+        "Nothing to do. To see their results, open the workbook in Excel or LibreOffice and save it."];
+    }
     case "rule_failed":
       return ["Rule not met", `${pyStr(data.rule_label)}: ${pyStr(data.reason)}`,
         "Fix the workbook, or update the rule if the requirement has changed."];
@@ -2378,6 +2385,159 @@ function formulaChange(layout, location, expected, actual, where) {
   return finding("formula_changed", location, REVIEW, where);
 }
 
+// Port of attestory.core.reach.
+const INDIRECT_FUNCTIONS = new Set(["INDIRECT(", "OFFSET("]);
+const INDEXED_CELLS = 64;
+const BLOCK_ROWS = 256;
+const NARROW_COLUMNS = 16;
+const MAX_BUCKETS = 4096;
+
+function splitLocation(location) {
+  const at = location.lastIndexOf("!");
+  const parsed = splitCellId(location.slice(at + 1));
+  return parsed === null ? null : [location.slice(0, at).toUpperCase(), parsed[0], parsed[1]];
+}
+
+function upperNames(snapshot) {
+  return new Map(Object.entries(snapshot.defined_names || {}).map(([k, v]) => [k.toUpperCase(), v]));
+}
+
+function canonical(value) {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${canonical(value[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+function formulaInputs(sheet, formula, sheets, names, changed) {
+  let tokens;
+  try { tokens = tokenize(formula); } catch (error) {
+    if (error instanceof TokenizerError) return null;
+    throw error;
+  }
+  const inputs = [];
+  for (const token of tokens) {
+    if (token.type === T.FUNC && token.subtype === T.OPEN) {
+      const name = token.value.toUpperCase();
+      if (INDIRECT_FUNCTIONS.has(name.startsWith("_XLFN.") ? name.slice(6) : name)) return null;
+      continue;
+    }
+    if (token.type !== T.OPERAND || token.subtype !== T.RANGE) continue;
+    const split = splitOperand(token.value);
+    if (split === null) return null;
+    const [namedSheet, reference] = split;
+    const target = namedSheet ?? sheet;
+    const parsed = parseReference(reference);
+    if (parsed !== null) {
+      if (!sheets.has(target)) return null;
+      const area = box(parsed.length === 2 ? parsed : [parsed[0], parsed[0]]);
+      if (area === null) return null;
+      inputs.push([target, area]);
+      continue;
+    }
+    // A sheet's own name first, then the workbook's, as Excel looks them up.
+    let key = `${target}!${reference}`.toUpperCase();
+    if (!names.has(key) && namedSheet === null) key = reference.toUpperCase();
+    if (!names.has(key) || changed.has(key)) return null;
+    const info = names.get(key);
+    if (!["single", "range"].includes(info.status)) return null;
+    const targets = info.status === "single" ? [info.location] : info.locations;
+    for (const location of targets) {
+      const point = splitLocation(location);
+      if (point === null || !sheets.has(point[0])) return null;
+      inputs.push([point[0], [point[1], point[2], point[1], point[2]]]);
+    }
+  }
+  return inputs;
+}
+
+function reached(baseline, candidate, edited) {
+  const names = upperNames(candidate);
+  const before = upperNames(baseline);
+  const changed = new Set();
+  for (const key of new Set([...before.keys(), ...names.keys()])) {
+    const a = before.get(key);
+    const b = names.get(key);
+    if (a === undefined || b === undefined || canonical(a) !== canonical(b)) changed.add(key);
+  }
+  const result = new Set();
+  if (!edited.length && !changed.size) return result;
+  const sheets = new Set(candidate.sheets.map((name) => name.toUpperCase()));
+  const editedSet = new Set(edited);
+  const frontier = [];
+  const byCell = new Map();
+  // Large ranges: by sheet, column (0 for any column) and row block, or by sheet.
+  const byBlock = new Map();
+  const bySheet = new Map();
+  const reach = (location) => {
+    if (result.has(location)) return;
+    result.add(location);
+    const point = splitLocation(location);
+    if (point !== null) frontier.push(point);
+  };
+  for (const [location, cell] of Object.entries(candidate.cells)) {
+    if (!isFormula(cell) || !cell.formula) continue;
+    const point = splitLocation(location);
+    const inputs = point === null ? null : formulaInputs(point[0], cell.formula, sheets, names, changed);
+    if (inputs === null || editedSet.has(location)) { reach(location); continue; }
+    for (const [sheet, [c1, r1, c2, r2]] of inputs) {
+      if ((c2 - c1 + 1) * (r2 - r1 + 1) <= INDEXED_CELLS) {
+        for (let col = c1; col <= c2; col++) {
+          for (let row = r1; row <= r2; row++) {
+            const key = `${sheet}!${col},${row}`;
+            if (!byCell.has(key)) byCell.set(key, []);
+            byCell.get(key).push(location);
+          }
+        }
+        continue;
+      }
+      const area = [[c1, r1, c2, r2], location];
+      const firstBlock = Math.floor(r1 / BLOCK_ROWS);
+      const lastBlock = Math.floor(r2 / BLOCK_ROWS);
+      const columns = c2 - c1 < NARROW_COLUMNS ? Array.from({length: c2 - c1 + 1}, (_, i) => c1 + i) : [0];
+      if ((lastBlock - firstBlock + 1) * columns.length > MAX_BUCKETS) {
+        if (!bySheet.has(sheet)) bySheet.set(sheet, []);
+        bySheet.get(sheet).push(area);
+        continue;
+      }
+      for (const col of columns) {
+        for (let block = firstBlock; block <= lastBlock; block++) {
+          const key = `${sheet}!${col},${block}`;
+          if (!byBlock.has(key)) byBlock.set(key, []);
+          byBlock.get(key).push(area);
+        }
+      }
+    }
+  }
+  for (const location of edited) {
+    const point = splitLocation(location);
+    if (point !== null) frontier.push(point);
+  }
+  while (frontier.length) {
+    const [sheet, col, row] = frontier.pop();
+    for (const location of byCell.get(`${sheet}!${col},${row}`) ?? []) reach(location);
+    const block = Math.floor(row / BLOCK_ROWS);
+    for (const key of [`${sheet}!${col},${block}`, `${sheet}!0,${block}`]) {
+      const areas = byBlock.get(key);
+      if (!areas || !areas.length) continue;
+      // Drop ranges already reached, so each is checked until it is.
+      const kept = [];
+      for (const area of areas) {
+        const [[c1, r1, c2, r2], location] = area;
+        if (result.has(location)) continue;
+        if (c1 <= col && col <= c2 && r1 <= row && row <= r2) reach(location);
+        else kept.push(area);
+      }
+      byBlock.set(key, kept);
+    }
+    for (const [[c1, r1, c2, r2], location] of bySheet.get(sheet) ?? []) {
+      if (!result.has(location) && c1 <= col && col <= c2 && r1 <= row && row <= r2) reach(location);
+    }
+  }
+  return result;
+}
+
 const locationsOf = (layout, candidate) =>
   [...Object.keys(layout.cells), ...Object.keys(candidate.cells).filter((k) => !(k in layout.cells))];
 const sameValue = (a, b) => a.value_type === b.value_type && a.value === b.value;
@@ -3337,6 +3497,7 @@ export function audit(baseline, candidate, rules = null, {artifact = null, chang
   let groups = [];
   let direct = [];
   let knockOn = [];
+  let reachable = null;
   let requestOutcome;
   if (!baseline) {
     checks.push({id: "baseline", label: "Original available for comparison", status: "incomplete", required: true,
@@ -3360,7 +3521,11 @@ export function audit(baseline, candidate, rules = null, {artifact = null, chang
       required: true, detail: altered.length
         ? `${count(altered.length, "change makes", "changes make")} formulas calculate from different cells or a typed number.` : ""});
     findings.push(...comparison);
-    [direct, knockOn] = edits(layout, candidate).map((list) => list.filter((l) => !onList(state, l)));
+    const allEdits = edits(layout, candidate);
+    // An uncalculated formula the edit can't reach gives the result it gave
+    // before, so it can't hold a new error.
+    reachable = reached(baseline, candidate, [...allEdits[0], ...allEdits[1]]);
+    [direct, knockOn] = allEdits.map((list) => list.filter((l) => !onList(state, l)));
     requestOutcome = requestResults(state, candidate, direct);
     markRequested(comparison, requestOutcome[2]);
     groups = groupsOf(comparison);
@@ -3368,7 +3533,13 @@ export function audit(baseline, candidate, rules = null, {artifact = null, chang
   const errorFindings = errors(layout, candidate);
   findings.push(...errorFindings);
   const newErrors = errorFindings.filter((f) => f.kind === "new_error");
-  const missing = Object.entries(candidate.cells).filter(([, c]) => uncalculated(c)).map(([k]) => k);
+  const missing = [];
+  const untouched = [];
+  for (const [key, cell] of Object.entries(candidate.cells)) {
+    if (!uncalculated(cell)) continue;
+    if (reachable === null || reachable.has(key)) missing.push(key);
+    else untouched.push(key);
+  }
   let status = "passed";
   let detail = "";
   if (newErrors.length) { status = "failed"; detail = `${count(newErrors.length, "new error", "new errors")}.`; }
@@ -3388,6 +3559,7 @@ export function audit(baseline, candidate, rules = null, {artifact = null, chang
       {after: {formula: item.formula, value: item.saved, value_type: "number"}, calculated: item.calculated}));
   }
   if (missing.length) findings.push(finding("not_calculated", missing[0], BLOCKING, {count: missing.length, locations: missing}));
+  if (untouched.length) findings.push(finding("not_calculated_untouched", untouched[0], INFO, {count: untouched.length, locations: untouched}));
 
   const [ruleChecks, ruleFindings] = evaluateRules(rules || {}, candidate, artifact);
   checks.push(...ruleChecks);

@@ -682,6 +682,7 @@ def _cases(tmp_path: Path) -> list[dict]:
              calculated.script_saved({**calculated.FORECAST, "B4": 412000}), None),
         ]
     )
+    cases.extend(_reach_cases())
     cases.extend(_layout_cases())
     cases.extend(_input_cases())
     cases.extend(_replacement_cases())
@@ -711,6 +712,31 @@ def _cases(tmp_path: Path) -> list[dict]:
         Path(entry["edited"]).write_bytes(edited)
         manifest.append(entry)
     return manifest
+
+
+def _reach_cases() -> list[tuple]:
+    """Script-saved workbooks: which uncalculated formulas an edit reaches."""
+    cells = {
+        "A1": "Revenue", "B1": 100, "B2": 200, "B3": 0.1,
+        "C1": "=ROUND(B1,0)",  # uses B1
+        "C2": "=C1*2",  # reaches B1 through C1
+        "C3": "=MEDIAN(B2:B2)",  # uses only B2
+        "C4": "=ROUND(SUM(B:B),0)",  # a whole column
+        "C5": '=INDIRECT("B2")',  # inputs unknown
+        "C6": "=ROUND(Rate,2)",  # a defined name
+    }
+
+    def book(values, rate="$B$3"):
+        workbook = openpyxl.load_workbook(io.BytesIO(calculated.script_saved(values)))
+        workbook.defined_names["Rate"] = DefinedName("Rate", attr_text=f"Model!{rate}")
+        return _save(workbook)
+
+    return [
+        ("reach_nothing_edited", book(cells), book(cells), None),
+        ("reach_label_edited", book(cells), book({**cells, "A1": "Net revenue"}), None),
+        ("reach_input_edited", book(cells), book({**cells, "B1": 120}), None),
+        ("reach_name_redirected", book(cells), book(cells, rate="$B$2"), None),
+    ]
 
 
 def _python(case: dict) -> dict:
