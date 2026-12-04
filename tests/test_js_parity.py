@@ -683,6 +683,13 @@ def _cases(tmp_path: Path) -> list[dict]:
         ]
     )
     cases.extend(_reach_cases())
+    for seed in range(3):
+        # Without 1e17: messages show whole numbers above 2**53 differently.
+        model = calculated._random_model(seed, large=False)
+        cases.append(
+            (f"calculated_random_{seed}", calculated.script_saved(model),
+             calculated.script_saved({**model, "A1": 7, "D20": 0.25}), None)
+        )
     cases.extend(_layout_cases())
     cases.extend(_input_cases())
     cases.extend(_replacement_cases())

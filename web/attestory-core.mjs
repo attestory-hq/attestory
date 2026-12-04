@@ -1868,8 +1868,17 @@ class Skip extends Error {}
 const closeEnough = (a, b) => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
 const isUncalculated = (cell) => cell.formula !== null && cell.formula !== undefined && cell.value_type === "empty";
 
+// A range's numbers added up row by row from its first row: entry i covers
+// rows first..first+i, added one by one from 0 in SUM's order, so a range
+// ending at any of those rows gets exactly the result of adding its cells.
+// Rows are kept only once every cell in them has a value.
+class Stats {
+  constructor(total, count, low, high) { this.total = total; this.count = count; this.low = low; this.high = high; }
+}
+
 class Evaluator {
   constructor(snapshot) {
+    this.running = new Map();
     this.cells = new Map();
     for (const [location, cell] of Object.entries(snapshot.cells)) {
       const at = location.lastIndexOf("!");
@@ -1983,7 +1992,11 @@ class Evaluator {
       if (t.type === T.OPERAND && t.subtype === T.RANGE && following !== null
         && (following.type === T.SEP || following.type === T.FUNC)) {
         this.take();
-        for (const location of this.resolve(t.value)) numbers.push(...this.rangeNumber(location));
+        const area = this.area(t.value);
+        // SUM and AVERAGE add from 0 in order, so only a first argument can
+        // use a running total; MIN and MAX any.
+        if (area !== null && (name === "MIN(" || name === "MAX(" || !numbers.length)) numbers.push(this.stats(...area));
+        else for (const location of this.resolve(t.value)) numbers.push(...this.rangeNumber(location));
       } else {
         numbers.push(this.expression());
       }
@@ -1992,13 +2005,79 @@ class Evaluator {
       throw new Skip();
     }
     if (name === "SUM(" || name === "AVERAGE(") {
-      if (name === "AVERAGE(" && !numbers.length) throw new Skip();
       let total = 0;
-      for (const n of numbers) total += n;
-      return name === "SUM(" ? total : total / numbers.length;
+      let count = 0;
+      for (const n of numbers) {
+        if (n instanceof Stats) { total = n.total; count = n.count; } // always the first
+        else { total += n; count += 1; }
+      }
+      if (name === "SUM(") return total;
+      if (!count) throw new Skip();
+      return total / count;
     }
-    if (!numbers.length) return 0;
-    return name === "MIN(" ? Math.min(...numbers) : Math.max(...numbers);
+    // Math.min and Math.max over all the numbers, as before.
+    const pick = name === "MIN(" ? Math.min : Math.max;
+    let best = null;
+    for (const n of numbers) {
+      if (n instanceof Stats) {
+        if (!n.count) continue;
+        const value = name === "MIN(" ? n.low : n.high;
+        best = best === null ? value : pick(best, value);
+      } else {
+        best = best === null ? n : pick(best, n);
+      }
+    }
+    return best === null ? 0 : best;
+  }
+
+  area(operand) {
+    const split = splitOperand(operand);
+    if (split === null) throw new Skip();
+    const sheet = split[0] || this.ownSheet;
+    if (!this.sheets.has(sheet)) throw new Skip();
+    const parsed = parseReference(split[1]);
+    if (parsed === null) return null;
+    if (parsed[0][0] !== "cell") throw new Skip();
+    const cols = parsed.map(([, m]) => columnIndex(m[2]));
+    const rows = parsed.map(([, m]) => Number(m[4]));
+    const [c0, c1, r0, r1] = [Math.min(...cols), Math.max(...cols), Math.min(...rows), Math.max(...rows)];
+    if ((c1 - c0 + 1) * (r1 - r0 + 1) > MAX_RANGE_CELLS) throw new Skip();
+    const own = splitCellId(this.own.slice(this.own.lastIndexOf("!") + 1));
+    if (sheet === this.ownSheet && c0 <= own[0] && own[0] <= c1 && r0 <= own[1] && own[1] <= r1) throw new Skip();
+    return [sheet, c0, c1, r0, r1];
+  }
+
+  stats(sheet, c0, c1, r0, r1) {
+    const key = `${sheet}!${c0}:${c1}:${r0}`;
+    let running = this.running.get(key);
+    if (running === undefined) { running = {sums: [], counts: [], lows: [], highs: []}; this.running.set(key, running); }
+    const done = r0 + running.sums.length - 1;
+    if (r1 > done) {
+      const last = running.sums.length - 1;
+      let total = last >= 0 ? running.sums[last] : 0;
+      let count = last >= 0 ? running.counts[last] : 0;
+      let low = last >= 0 ? running.lows[last] : null;
+      let high = last >= 0 ? running.highs[last] : null;
+      const letters = [];
+      for (let c = c0; c <= c1; c++) letters.push(columnLetter(c));
+      for (let row = done + 1; row <= r1; row++) {
+        // A cell without a value throws Skip before the row is kept.
+        for (const letter of letters) {
+          for (const n of this.rangeNumber(`${sheet}!${letter}${row}`)) {
+            total += n;
+            count += 1;
+            low = low === null ? n : Math.min(low, n);
+            high = high === null ? n : Math.max(high, n);
+          }
+        }
+        running.sums.push(total);
+        running.counts.push(count);
+        running.lows.push(low);
+        running.highs.push(high);
+      }
+    }
+    const index = r1 - r0;
+    return new Stats(running.sums[index], running.counts[index], running.lows[index], running.highs[index]);
   }
 
   resolve(operand) {
