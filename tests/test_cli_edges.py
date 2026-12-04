@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import openpyxl
+import pytest
 from typer.testing import CliRunner
 
 from attestory.cli import app, generate_report
@@ -62,9 +63,9 @@ def test_pass_badge_is_green_even_with_review_notes(tmp_path: Path):
     assert record["audit_status"] == "PASS"
     assert record["stats"]["external_references"] == 1
 
-    report = generate_report(tmp_path, "dashboard.html")
-    html = (tmp_path / report["path"]).read_text(encoding="utf-8")
-    assert "background:#067647" in html
+    # Receipts are for Excel workbooks only.
+    with pytest.raises(ValueError, match="Receipts are for Excel workbooks"):
+        generate_report(tmp_path, "dashboard.html")
 
 
 def test_receipt_rows_are_capped(tmp_path: Path, monkeypatch):

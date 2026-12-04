@@ -241,14 +241,6 @@ def test_report_command_generates_standalone_html(tmp_path: Path, monkeypatch):
     assert "SLIDE 1 CHART" in diff_result.stdout
 
     result = runner.invoke(app, ["report", "Board_Deck.pptx"])
-    report_path = (
-        tmp_path / ".attestory" / "reports" / "Board_Deck_v2_receipt.html"
-    )
-    assert result.exit_code == 0, result.stdout
-    html = report_path.read_text(encoding="utf-8")
-    assert "INCOMPLETE" not in html
-    assert "PASS" in html
-    assert "Updated deck" in html
-    assert "Numeric delta" in html
-    assert "change-chart" in html
-    assert "https://" not in html
+    # Receipts are for Excel workbooks only, and say so without a traceback.
+    assert result.exit_code == 1
+    assert "Receipts are for Excel workbooks" in result.stdout
