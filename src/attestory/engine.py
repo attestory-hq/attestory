@@ -1015,6 +1015,20 @@ def _commit_file_locked(
     if candidate_core is not None:
         core_report = core_audit(baseline_core, candidate_core, change_list=change_list)
         change_list_report = core_report.change_list
+        if baseline_core is not None:
+            # Only formulas the edit can reach can hold a new error; the core
+            # lists them in its not_calculated finding.
+            reached = {
+                location
+                for finding in core_report.findings
+                if finding.kind == "not_calculated"
+                for location in finding.locations or [finding.location]
+            }
+            unavailable_values = [
+                warning
+                for warning in unavailable_values
+                if warning["location"] in reached
+            ]
         for finding in core_report.findings:
             if finding.severity != "blocking" or finding.kind in _ENGINE_REPORTED:
                 continue

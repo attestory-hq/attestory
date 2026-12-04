@@ -190,7 +190,8 @@ is still your call.
   formulas built on other such formulas; the receipt lists which. For other
   formulas, run `attestory commit --recalculate` (needs LibreOffice) or open
   and save the file in Excel; otherwise the result is INCOMPLETE rather than
-  PASS.
+  PASS when the edit changed one of those formulas or a cell it uses. Formulas
+  the edit didn't reach can't hold a new error, so they don't stop a PASS.
 - Values from other workbooks are listed, not checked.
 - A name used in a rule must refer to a single cell.
 - Sorting rows can be reported as a deleted row and an inserted one, and a

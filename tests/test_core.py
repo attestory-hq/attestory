@@ -147,7 +147,8 @@ def test_formula_change_passes_but_is_flagged_for_review():
 def test_uncalculated_formulas_are_incomplete_with_next_step():
     # ROUND isn't one of the formulas Attestory calculates itself (#75).
     total = "=ROUND(SUM(B2:B3),0)"
-    report = audit_files(_forecast(total), _forecast(total, cached=False))
+    # B2 changed, so B4's result may have changed too.
+    report = audit_files(_forecast(total), _forecast(total, cached=False, b2=210000))
     assert report.outcome == "INCOMPLETE"
     assert "open and save the file in Excel" in report.headline
     finding = next(f for f in report.findings if f.kind == "not_calculated")

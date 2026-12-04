@@ -465,6 +465,19 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
             ),
             "Open the workbook in Excel or LibreOffice, save it, and check again.",
         )
+    if kind == "not_calculated_untouched":
+        count = data.get("count", 1)
+        return (
+            "Formulas without results, not affected by the edit",
+            (
+                f"{count} formula{'s have' if count != 1 else ' has'} no saved result, "
+                "which happens when a file is saved by a script instead of Excel. "
+                f"{'They and the cells they use are' if count != 1 else 'It and the cells it uses are'} "
+                "unchanged since the original, so the edit can't have given "
+                f"{'them' if count != 1 else 'it'} a new error."
+            ),
+            "Nothing to do. To see their results, open the workbook in Excel or LibreOffice and save it.",
+        )
     if kind == "rule_failed":
         return (
             "Rule not met",

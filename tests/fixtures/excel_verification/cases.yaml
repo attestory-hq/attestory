@@ -24,7 +24,10 @@ cases:
       - hardcode_override
 
   - id: missing_formula_cache
-    description: A required numeric assertion depends on an unresolved formula cache.
+    description: >-
+      A required numeric assertion depends on an unresolved formula cache. The
+      formula is unchanged, so its missing result can't hide a new error; the
+      assertion needing it is what makes the audit incomplete.
     baseline: uncached
     candidate: uncached
     rules:
@@ -33,13 +36,13 @@ cases:
           equals: 412000
     expected_outcome: INCOMPLETE
     expected_findings:
-      - formula_cache
+      - numeric_assertion
 
   - id: unresolved_external_reference
     description: >-
       A formula contains an unresolved external workbook reference. The
-      reference is listed but doesn't make the audit incomplete; the formula
-      has no saved result, which does.
+      reference is listed but doesn't make the audit incomplete; the assertion
+      on the formula, which has no saved result, does.
     baseline: external
     candidate: external
     rules:
@@ -48,4 +51,4 @@ cases:
           equals: 412000
     expected_outcome: INCOMPLETE
     expected_findings:
-      - formula_cache
+      - numeric_assertion
