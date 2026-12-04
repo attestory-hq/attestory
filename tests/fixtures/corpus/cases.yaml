@@ -244,6 +244,120 @@ workbooks:
     cache:
       BvA: {C2: 10, C3: 10, C4: 10, C5: 10, C6: 10, C7: 10}
 
+  finance:
+    # A five-year DCF, a comps table and a GAAP-to-adjusted bridge,
+    # saved by Excel (every formula has its result).
+    sheets: &finance_sheets
+      Inputs:
+        A1: WACC
+        B1: 0.09
+        A2: Terminal growth
+        B2: 0.02
+        A3: Tax rate
+        B3: 0.25
+        A4: EBIT margin
+        B4: 0.2
+      DCF:
+        A1: Year
+        A2: Revenue
+        A3: EBIT
+        A4: NOPAT
+        A5: Discount factor
+        A6: Present value
+        A8: Sum of present values
+        A9: Terminal value
+        A10: Present value of terminal value
+        A11: Enterprise value
+        A12: NPV check
+        A13: Revenue growth
+        B1: 2026
+        B2: 100
+        B3: =B2*Inputs!$B$4
+        B4: =B3*(1-Inputs!$B$3)
+        B5: =1/(1+Inputs!$B$1)^(B1-2025)
+        B6: =B4*B5
+        C1: 2027
+        C2: 110
+        C3: =C2*Inputs!$B$4
+        C4: =C3*(1-Inputs!$B$3)
+        C5: =1/(1+Inputs!$B$1)^(C1-2025)
+        C6: =C4*C5
+        C13: =C2/B2-1
+        D1: 2028
+        D2: 121
+        D3: =D2*Inputs!$B$4
+        D4: =D3*(1-Inputs!$B$3)
+        D5: =1/(1+Inputs!$B$1)^(D1-2025)
+        D6: =D4*D5
+        D13: =D2/C2-1
+        E1: 2029
+        E2: 133.1
+        E3: =E2*Inputs!$B$4
+        E4: =E3*(1-Inputs!$B$3)
+        E5: =1/(1+Inputs!$B$1)^(E1-2025)
+        E6: =E4*E5
+        E13: =E2/D2-1
+        F1: 2030
+        F2: 146.41
+        F3: =F2*Inputs!$B$4
+        F4: =F3*(1-Inputs!$B$3)
+        F5: =1/(1+Inputs!$B$1)^(F1-2025)
+        F6: =F4*F5
+        F13: =F2/E2-1
+        B8: =SUM(B6:F6)
+        B9: =F4*(1+Inputs!$B$2)/(Inputs!$B$1-Inputs!$B$2)
+        B10: =B9*F5
+        B11: =B8+B10
+        B12: =NPV(Inputs!$B$1,B4:F4)
+      Comps:
+        A1: Peer
+        B1: EV/EBITDA
+        A8: Median
+        B8: =MEDIAN(B2:B6)
+        A9: Mean
+        B9: =AVERAGE(B2:B6)
+        A11: Peer C
+        B11: =_xlfn.XLOOKUP("Peer C",A2:A6,B2:B6)
+        A12: Peer D
+        B12: =INDEX(B2:B6,MATCH("Peer D",A2:A6,0))
+        A2: Peer A
+        B2: 8.5
+        A3: Peer B
+        B3: 10.2
+        A4: Peer C
+        B4: 9.1
+        A5: Peer D
+        B5: 12.4
+        A6: Peer E
+        B6: 7.8
+      Bridge:
+        A1: Operating income bridge
+        B1: FY2025
+        A2: GAAP operating income
+        B2: 500
+        A3: Restructuring
+        B3: 40
+        A4: Amortization of intangibles
+        B4: 60
+        A5: Stock-based compensation
+        B5: 30
+        A6: Total adjustments
+        B6: =SUM(B3:B5)
+        A7: Adjusted operating income
+        B7: =B2+B6
+        A8: Adjusted operating margin
+        B8: =B7/B9
+        A9: Revenue
+        B9: 2000
+    cache:
+      DCF: {B3: 20, B4: 15, B5: 0.91743119266055, B6: 13.7614678899083, C3: 22, C4: 16.5, C5: 0.84167999326656, C6: 13.8877198888982, C13: 0.1, D3: 24.2, D4: 18.15, D5: 0.772183480061064, D6: 14.0151301631083, D13: 0.1, E3: 26.62, E4: 19.965, E5: 0.708425211065196, E6: 14.1437093389166, E13: 0.0999999999999999, F3: 29.282, F4: 21.9615, F5: 0.649931386298345, F6: 14.2734681401911, F13: 0.1, B8: 70.0814954210226, B9: 320.010428571429, B10: 207.984821471356, B11: 278.066316892379, B12: 70.0814954210226}
+      Comps: {B8: 9.1, B9: 9.6, B11: 9.1, B12: 12.4}
+      Bridge: {B6: 130, B7: 630, B8: 0.315}
+  finance_script:
+    # The same model saved by a script: no formula has a saved result, and
+    # MEDIAN, NPV, XLOOKUP and INDEX/MATCH are beyond what Attestory calculates.
+    sheets: *finance_sheets
+
 cases:
   # ---------------------------------------------------------------- must fail
 
@@ -793,4 +907,271 @@ cases:
           D4: =B4*C4
       cache:
         T: {D2: 9, D3: 12, D4: 10}
+    expected_outcome: PASS
+
+  # ------------------------------------------------- finance models
+
+  - id: finance_npv_rate_typed
+    label: must-fail
+    description: The NPV check's discount rate becomes a typed 0.09, =NPV(Inputs!$B$1,B4:F4) to =NPV(0.09,B4:F4).
+    baseline: finance
+    candidate:
+      from: finance
+      sheets:
+        DCF: {B12: '=NPV(0.09,B4:F4)'}
+    expected_outcome: FAIL
+    expected_blocking: [reference_replaced]
+
+  - id: finance_terminal_growth_typed
+    label: must-fail
+    description: The terminal value's growth rate is typed in, so changing the input no longer moves the valuation.
+    baseline: finance
+    candidate:
+      from: finance
+      sheets:
+        DCF: {B9: =F4*(1+0.02)/(Inputs!$B$1-0.02)}
+    expected_outcome: FAIL
+    expected_blocking: [reference_replaced]
+
+  - id: finance_pv_sum_narrowed
+    label: must-fail
+    description: The sum of present values drops the last year, =SUM(B6:F6) to =SUM(B6:E6).
+    baseline: finance
+    candidate:
+      from: finance
+      sheets:
+        DCF: {B8: '=SUM(B6:E6)'}
+      cache:
+        DCF: {B8: 55.8080272808315, B11: 263.792848752188}
+    expected_outcome: FAIL
+    expected_blocking: [range_narrowed]
+
+  - id: finance_ev_pasted
+    label: must-fail
+    description: The enterprise value is pasted over with its own value.
+    baseline: finance
+    candidate:
+      from: finance
+      sheets:
+        DCF: {B11: 278.066316892379}
+    expected_outcome: FAIL
+    expected_blocking: [formula_replaced]
+
+  - id: finance_tax_rate_typed_one_year
+    label: must-fail
+    description: One year's NOPAT uses a typed tax rate, =D3*(1-0.25), where the other years use Inputs!$B$3.
+    baseline: finance
+    candidate:
+      from: finance
+      sheets:
+        DCF: {D4: =D3*(1-0.25)}
+    expected_outcome: FAIL
+    expected_blocking: [reference_replaced]
+
+  - id: finance_comps_median_narrowed
+    label: must-fail
+    description: The peer median leaves out the last peer, =MEDIAN(B2:B6) to =MEDIAN(B2:B5).
+    baseline: finance
+    candidate:
+      from: finance
+      sheets:
+        Comps: {B8: '=MEDIAN(B2:B5)'}
+      cache:
+        Comps: {B8: 9.65}
+    expected_outcome: FAIL
+    expected_blocking: [range_narrowed]
+
+  - id: finance_bridge_plug
+    label: must-fail
+    description: A typed 25 is added to adjusted operating income, =B2+B6+25.
+    baseline: finance
+    candidate:
+      from: finance
+      sheets:
+        Bridge: {B7: =B2+B6+25}
+      cache:
+        Bridge: {B7: 655, B8: 0.3275}
+    expected_outcome: FAIL
+    expected_blocking: [constant_added]
+
+  - id: finance_wacc_changed
+    label: must-pass
+    description: The WACC input changes from 9% to 10%; every formula recalculates from it.
+    baseline: finance
+    candidate:
+      from: finance
+      sheets:
+        Inputs: {B1: 0.1}
+      cache:
+        DCF: {B5: 0.909090909090909, B6: 13.6363636363636, C5: 0.826446280991735, C6: 13.6363636363636, D5: 0.751314800901578, D6: 13.6363636363636, E5: 0.683013455365071, E6: 13.6363636363636, F5: 0.620921323059155, F6: 13.6363636363636, B8: 68.1818181818182, B9: 280.009125, B10: 173.863636363636, B11: 242.045454545455, B12: 68.1818181818182}
+    expected_outcome: PASS
+
+  - id: finance_restated_adjustment
+    label: must-pass
+    description: 'A restated adjustment: restructuring changes from 40 to 45.'
+    baseline: finance
+    candidate:
+      from: finance
+      sheets:
+        Bridge: {B3: 45}
+      cache:
+        Bridge: {B6: 135, B7: 635, B8: 0.3175}
+    expected_outcome: PASS
+
+  - id: finance_peer_added
+    label: must-pass
+    description: A sixth peer is added below the others and the median and mean are extended to it.
+    baseline: finance
+    candidate:
+      from: finance
+      sheets:
+        Comps: {A7: Peer F, B7: 11.0, B8: '=MEDIAN(B2:B7)', B9: '=AVERAGE(B2:B7)'}
+      cache:
+        Comps: {B8: 9.65, B9: 9.83333333333333}
+    expected_outcome: PASS
+
+  - id: finance_relabelled
+    label: must-pass
+    description: Labels are reworded; no number or formula changes.
+    baseline: finance
+    candidate:
+      from: finance
+      sheets:
+        DCF: {A11: Enterprise value (USD m)}
+        Bridge: {A7: Adjusted EBIT}
+    expected_outcome: PASS
+
+  - id: finance_growth_error_hidden
+    label: must-fail
+    description: Revenue growth is wrapped in IFERROR(...,0), so a missing prior year would show 0% growth instead of an error.
+    baseline: finance
+    candidate:
+      from: finance
+      sheets:
+        DCF: {C13: '=IFERROR(C2/B2-1,0)'}
+    expected_outcome: FAIL
+    known_issue: IFERROR newly hiding errors is only a review finding (formula_changed).
+
+  - id: finance_lookup_not_found_zero
+    label: must-fail
+    description: The peer lookup gets a not-found value of 0, so a misspelt peer reads as a 0x multiple.
+    baseline: finance
+    candidate:
+      from: finance
+      sheets:
+        Comps: {B11: '=_xlfn.XLOOKUP("Peer C",A2:A6,B2:B6,0)'}
+    expected_outcome: FAIL
+    known_issue: A new XLOOKUP not-found value is only a review finding (formula_changed).
+
+  - id: finance_match_approximate
+    label: must-fail
+    description: 'MATCH switches from exact (0) to approximate (1): right today because the peers are sorted, wrong as soon as a peer is added or the list re-sorted.'
+    baseline: finance
+    candidate:
+      from: finance
+      sheets:
+        Comps: {B12: '=INDEX(B2:B6,MATCH("Peer D",A2:A6,1))'}
+    expected_outcome: FAIL
+    known_issue: An exact match turned approximate is only a review finding (formula_changed).
+
+  - id: finance_lookup_key_changed
+    label: must-fail
+    description: The lookup key is retyped, "Peer C" to "Peer B", so the cell labelled Peer C shows Peer B's multiple.
+    baseline: finance
+    candidate:
+      from: finance
+      sheets:
+        Comps: {B11: '=_xlfn.XLOOKUP("Peer B",A2:A6,B2:B6)'}
+      cache:
+        Comps: {B11: 10.2}
+    expected_outcome: FAIL
+    known_issue: Typed text in formulas isn't compared like typed numbers; only a review finding.
+
+  - id: finance_input_repointed
+    label: must-fail
+    description: The terminal value reads the tax rate (Inputs!$B$3) where it read terminal growth (Inputs!$B$2).
+    baseline: finance
+    candidate:
+      from: finance
+      sheets:
+        DCF: {B9: =F4*(1+Inputs!$B$3)/(Inputs!$B$1-Inputs!$B$3)}
+      cache:
+        DCF: {B9: -171.57421875, B10: -111.511469845243, B11: -41.4299744242205}
+    expected_outcome: FAIL
+    known_issue: A reference moved to another input cell is only a review finding (formula_changed).
+
+  - id: finance_subtotal_counted_twice
+    label: must-fail
+    description: Adjusted operating income sums the adjustments and their subtotal, =B2+SUM(B3:B6), counting them twice.
+    baseline: finance
+    candidate:
+      from: finance
+      sheets:
+        Bridge: {B7: '=B2+SUM(B3:B6)'}
+      cache:
+        Bridge: {B7: 760, B8: 0.38}
+    expected_outcome: FAIL
+    known_issue: A SUM over cells that include their own subtotal isn't detected; only a review finding.
+
+  - id: finance_adjustment_sign_flipped
+    label: must-fail
+    description: The adjustments are subtracted instead of added back, =B2+B6 to =B2-B6.
+    baseline: finance
+    candidate:
+      from: finance
+      sheets:
+        Bridge: {B7: =B2-B6}
+      cache:
+        Bridge: {B7: 370, B8: 0.185}
+    expected_outcome: FAIL
+    known_issue: A flipped sign is only a review finding (formula_changed).
+
+  - id: finance_tax_anchor_dropped
+    label: must-fail
+    description: NOPAT loses the $ on the tax rate in every year, so the years from 2027 read empty cells beside it as 0% tax.
+    baseline: finance
+    candidate:
+      from: finance
+      sheets:
+        DCF: {B4: =B3*(1-Inputs!B3), C4: =C3*(1-Inputs!C3), D4: =D3*(1-Inputs!D3), E4: =E3*(1-Inputs!E3), F4: =F3*(1-Inputs!F3)}
+      cache:
+        DCF: {C4: 22, C6: 18.5169598518643, D4: 24.2, D6: 18.6868402174778, E4: 26.62, E6: 18.8582791185555, F4: 29.282, F6: 19.0312908535881, B8: 88.854837931394, B9: 426.680571428572, B10: 277.313095295142, B11: 366.167933226536, B12: 88.854837931394}
+    expected_outcome: FAIL
+    known_issue: References dropping $ in a whole row are one review group; nothing checks the cells they now read are empty.
+
+  - id: finance_script_relabelled
+    label: must-pass
+    description: >-
+      Labels are reworded in a model saved by a script. Its NPV, MEDIAN and
+      lookup formulas have no results, but the edit can't reach them.
+    baseline: finance_script
+    candidate:
+      from: finance_script
+      sheets:
+        DCF: {A11: Enterprise value (USD m)}
+    expected_outcome: PASS
+
+  - id: finance_script_bridge_plug
+    label: must-fail
+    description: >-
+      A typed 25 is added to adjusted operating income in a model saved by a
+      script; the formulas without results are elsewhere.
+    baseline: finance_script
+    candidate:
+      from: finance_script
+      sheets:
+        Bridge: {B7: =B2+B6+25}
+    expected_outcome: FAIL
+    expected_blocking: [constant_added]
+
+  - id: finance_script_restated_adjustment
+    label: must-pass
+    description: >-
+      Restructuring is restated from 40 to 45 in a model saved by a script; the
+      bridge's formulas are calculated by Attestory and nothing else uses them.
+    baseline: finance_script
+    candidate:
+      from: finance_script
+      sheets:
+        Bridge: {B3: 45}
     expected_outcome: PASS
