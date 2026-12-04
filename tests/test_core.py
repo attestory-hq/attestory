@@ -340,3 +340,25 @@ def test_snapshot_and_report_are_json_serializable():
 def test_unreadable_files_raise_a_clear_error():
     with pytest.raises(WorkbookReadError, match="Not a readable .xlsx workbook"):
         read_workbook(b"not a workbook")
+
+
+def test_plain_formulas_normalize_as_their_tokens_do():
+    import random
+
+    from attestory.core.formulas import _normalize_tokens, normalize_formula
+
+    pieces = list("AbcZ019$:!._,+-*/^&=<>%()") + ["SUM(", "Sheet1!", "1E+5", "e-3", "B$2"]
+    rng = random.Random(7)
+    for _ in range(20000):
+        formula = "=" + "".join(rng.choice(pieces) for _ in range(rng.randint(0, 12)))
+        try:
+            expected = _normalize_tokens(formula)
+        except IndexError:
+            # openpyxl's tokenizer fails on ")" with nothing open; so does this.
+            with pytest.raises(IndexError):
+                normalize_formula(formula)
+            continue
+        assert normalize_formula(formula) == expected, formula
+    # Text, spaces and arrays take the token path.
+    assert normalize_formula('=sum(a1:a2) & "x y"') == 'SUM(A1:A2)&"x y"'
+    assert normalize_formula("=sum(a1:b2 b1:b3)") == "SUM(A1:B2 B1:B3)"
