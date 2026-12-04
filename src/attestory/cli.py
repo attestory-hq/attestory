@@ -1,6 +1,7 @@
 import hashlib
 import json
 import zipfile
+from datetime import UTC, datetime
 from html import escape
 from pathlib import Path
 
@@ -27,6 +28,7 @@ from attestory.engine import (
     snapshot_before,
     workspace_status,
 )
+from attestory.receipt_style import receipt_style
 from attestory.signing import (
     generate_signing_keypair,
     load_public_key,
@@ -347,7 +349,10 @@ def lint_command(
         entry = {"file": str(path), **report.to_dict()}
         if html_report is not None:
             target = html_report / f"{path.stem}_lint.html" if len(files) > 1 else html_report
-            target.write_text(lint_html(report, path.name, str(path.resolve())), encoding="utf-8")
+            checked_at = datetime.now(UTC).isoformat(timespec="seconds")
+            target.write_text(
+                lint_html(report, path.name, str(path.resolve()), checked_at), encoding="utf-8"
+            )
             entry["html_report"] = str(target)
         results.append(entry)
         if json_output:
@@ -1191,16 +1196,7 @@ def generate_report(
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Attestory Receipt — {escape(latest["file"])} v{latest["version"]}</title>
 <style>
-:root{{color-scheme:light dark;--bg:#f4f6fa;--card:#fff;--ink:#172033;--muted:#667085;--line:#dce2eb;--accent:#2563eb;}}
-@media(prefers-color-scheme:dark){{:root{{--bg:#111827;--card:#1f2937;--ink:#f3f4f6;--muted:#aab4c4;--line:#374151;--accent:#60a5fa;}}}}
-*{{box-sizing:border-box}}body{{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}}
-main{{max-width:1100px;margin:40px auto;padding:0 24px}}header,.card,.diff{{background:var(--card);border:1px solid var(--line);border-radius:14px}}
-header{{padding:26px;margin-bottom:18px}}h1{{margin:0 0 8px;font-size:25px}}p,.muted{{color:var(--muted)}}.badge{{display:inline-block;padding:6px 12px;border-radius:20px;font-weight:750;background:{"#b42318" if status == "FAIL" else "#ad6b00" if status == "INCOMPLETE" else "#067647"};color:white}}
-.meta{{display:flex;flex-wrap:wrap;gap:12px 24px;margin-top:18px}}.cards{{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:18px 0}}
-.card{{padding:18px}}.card span{{display:block;color:var(--muted);font-size:13px}}.card strong{{font-size:26px}}
-.diff{{overflow:hidden}}table{{border-collapse:collapse;width:100%;font-size:14px}}th,td{{padding:12px 14px;text-align:left;border-bottom:1px solid var(--line);overflow-wrap:anywhere}}
-th{{background:color-mix(in srgb,var(--accent) 10%,var(--card));color:var(--ink)}}tbody tr:nth-child(even){{background:color-mix(in srgb,var(--accent) 4%,var(--card))}}.change-hardcode td:last-child,.change-deletion td:last-child{{color:#b42318;font-weight:700}}.change-formula td:last-child{{color:#b54708;font-weight:700}}.change-value td:last-child,.change-chart td:last-child{{color:#067647;font-weight:700}}.change-text td:last-child,.change-table td:last-child{{color:var(--accent);font-weight:700}}.empty{{text-align:center;color:var(--muted);padding:30px}}.violations{{color:#b42318}}
-@media print{{:root{{color-scheme:light}}body{{background:white}}main{{margin:0 auto}}}}
+{receipt_style(status)}
 </style></head><body><main>
 <header><span class="badge">{status}</span><h1>Attestory Receipt</h1><div>{escape(latest["file"])} · Version {latest["version"]}</div>
 <div class="meta"><span><strong>SHA-256</strong> {escape(latest["sha256"])}</span>

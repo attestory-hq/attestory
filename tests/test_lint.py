@@ -417,7 +417,12 @@ def test_cli_html_receipt_stands_alone(tmp_path, monkeypatch):
     receipt = tmp_path / "receipt.html"
     assert runner.invoke(app, ["lint", str(bad), "--html-report", str(receipt)]).exit_code == 1
     html = receipt.read_text(encoding="utf-8")
-    assert "FAIL • 1 problem" in html and "ERR002 • Model!B5" in html
+    assert '<span class="badge">FAIL</span><h1>Attestory Receipt</h1>' in html
+    assert '<span class="code">ERR002</span> · Model!B5' in html
+    # The same stylesheet as attestory commit's receipt.
+    from attestory.receipt_style import receipt_style
+
+    assert receipt_style("FAIL") in html
     assert "default-src 'none'" in html and "http" not in html.replace("http-equiv", "")
 
     folder = tmp_path / "receipts"
@@ -432,3 +437,103 @@ def test_python_api_lints_a_file(tmp_path):
     report = lint_file(path, select=["ERR002"])
     assert report.outcome == "FAIL" and report.findings[0].code == "ERR002"
     assert lint_file(path.read_bytes(), ignore=["ERR"]).outcome == "PASS"
+
+
+# ------------------------------------------------------------------ in the audit
+
+
+def _pair(before, after):
+    return _snapshot(before), _snapshot(after)
+
+
+def _sales(book, s):
+    _column(s, "A", ["North", "South", "North", "West"])
+    _column(s, "B", [10, 20, 30, 40])
+    s["D2"] = '=SUMIFS(B2:B5,A2:A5,"North")'
+
+
+def test_audit_fails_an_edit_that_introduces_a_lint_problem():
+    from attestory.core import audit
+
+    def broken(book, s):
+        _sales(book, s)
+        s["D2"] = '=SUMIFS(B3:B6,A2:A5,"North")'
+
+    report = audit(*_pair(_sales, broken))
+    mistakes = [f for f in report.findings if f.code]
+    assert [(f.code, f.kind, f.severity) for f in mistakes] == [("ERR001", "ranges_misaligned", "blocking")]
+    check = next(c for c in report.checks if c.id == "no_new_formula_mistakes")
+    assert check.status == "failed" and check.detail == "1 formula has a mistake the original didn't."
+    assert report.outcome == "FAIL"
+
+
+def test_audit_lists_lint_problems_the_original_had_without_failing():
+    from attestory.core import audit
+
+    def broken(book, s):
+        _sales(book, s)
+        s["D2"] = '=SUMIFS(B3:B6,A2:A5,"North")'
+
+    def broken_and_edited(book, s):
+        broken(book, s)
+        s["B2"] = 15  # an ordinary edit elsewhere
+
+    report = audit(*_pair(broken, broken_and_edited))
+    (mistake,) = [f for f in report.findings if f.code]
+    assert mistake.severity == "info" and mistake.explanation.endswith("The original workbook already had this.")
+    assert next(c for c in report.checks if c.id == "no_new_formula_mistakes").status == "passed"
+    assert report.outcome == "PASS"
+
+
+def test_audit_matches_problems_with_the_original_after_inserted_rows():
+    from attestory.core import audit
+
+    def broken(book, s):
+        s["A1"] = "Region"
+        _sales(book, s)
+        s["D2"] = '=SUMIFS(B3:B6,A2:A5,"North")'
+
+    def row_inserted(book, s):
+        # A row inserted above the data: everything moved down one row.
+        s["A1"] = "Region"
+        _column(s, "A", ["North", "South", "North", "West"], start=3)
+        _column(s, "B", [10, 20, 30, 40], start=3)
+        s["D3"] = '=SUMIFS(B4:B7,A3:A6,"North")'
+
+    report = audit(*_pair(broken, row_inserted))
+    mistakes = [f for f in report.findings if f.code]
+    assert [(f.location, f.severity) for f in mistakes] == [("Model!D3", "info")]
+
+
+def test_commit_reports_the_new_lint_problem(tmp_path, monkeypatch):
+    from attestory.engine import commit_file, init_workspace
+
+    monkeypatch.chdir(tmp_path)
+    init_workspace(tmp_path)
+    path = _save_book(tmp_path / "Sales.xlsx", _sales)
+    commit_file(tmp_path, path, message="first")
+
+    def broken(book, s):
+        _sales(book, s)
+        s["D2"] = '=SUMIFS(B3:B6,A2:A5,"North")'
+
+    _save_book(path, broken)
+    record = commit_file(tmp_path, path, message="edit")["record"]
+    violation = next(v for v in record["rule_violations"] if v.get("code") == "ERR001")
+    assert violation["rule"] == "ranges_misaligned" and violation["location"] == "Model!D2"
+    assert violation["actual"] == '=SUMIFS(B3:B6,A2:A5,"North")'
+    assert record["audit_status"] == "FAIL"
+
+
+def test_audit_doesnt_list_a_number_replaced_by_text_twice():
+    from attestory.core import audit
+
+    def numbers(book, s):
+        _column(s, "B", [1, 2, 3, 4, 5, 6])
+
+    def one_as_text(book, s):
+        _column(s, "B", [1, 2, "3", 4, 5, 6])
+
+    report = audit(*_pair(numbers, one_as_text))
+    kinds = [f.kind for f in report.findings if f.location == "Model!B4"]
+    assert kinds == ["number_stored_as_text"]
