@@ -113,6 +113,12 @@ class Finding:
     group: str | None = None
     # request_done_wrong, request_not_done: the request's ID in the change list.
     request: str | None = None
+    # Findings from attestory.core.lint: the rule's code (ERR001, ...), the
+    # function concerned (SUMIFS, VLOOKUP, ...) and a short detail
+    # ("start 1 row apart", "ascending").
+    code: str | None = None
+    function: str | None = None
+    detail: str | None = None
 
 
 @dataclass
@@ -222,6 +228,8 @@ def _finding(kind: str, location: str, severity: str, **data) -> Finding:
         calculated=data.get("calculated"),
         sheet=data.get("sheet"),
         request=data.get("request"),
+        function=data.get("function"),
+        detail=data.get("detail"),
     )
 
 
@@ -778,7 +786,9 @@ def _covers(formula: str, sheet: str, position: tuple[int, int]) -> bool:
     return False
 
 
-def _neighbour_patterns(grid, sheet: str, position: tuple[int, int], formula: str) -> list:
+def _neighbour_patterns(
+    grid, sheet: str, position: tuple[int, int], formula: str, forms: dict | None = None
+) -> list:
     """(pattern, neighbour positions) for each axis whose neighbours agree.
 
     Along each axis the neighbours are up to two formula cells on each side,
@@ -799,7 +809,7 @@ def _neighbour_patterns(grid, sheet: str, position: tuple[int, int], formula: st
                 at = (col + step[0] * distance, row + step[1] * distance)
                 if at not in grid:
                     break
-                cells.append((at, relative_form(grid[at].normalized_formula, *at, absolute=True)))
+                cells.append((at, _form_at(grid, at, forms)))
             return cells
 
         before, after = line(back), line(ahead)
@@ -815,10 +825,29 @@ def _neighbour_patterns(grid, sheet: str, position: tuple[int, int], formula: st
     return found
 
 
-def _inconsistency(grid, sheet: str, position: tuple[int, int], cell: Cell):
-    """The first axis pattern the cell doesn't follow, if it follows none."""
-    found = _neighbour_patterns(grid, sheet, position, cell.normalized_formula)
-    own = relative_form(cell.normalized_formula, *position, absolute=True)
+def _form_at(grid, at: tuple[int, int], forms: dict | None) -> str:
+    """The position-independent form of the formula at ``at``, cached in ``forms``."""
+    if forms is not None and at in forms:
+        return forms[at]
+    form = relative_form(grid[at].normalized_formula, *at, absolute=True)
+    if forms is not None:
+        forms[at] = form
+    return form
+
+
+def _inconsistency(
+    grid, sheet: str, position: tuple[int, int], cell: Cell, forms: dict | None = None
+):
+    """The first axis pattern the cell doesn't follow, if it follows none.
+
+    ``forms`` caches each position's form across calls on the same grid.
+    """
+    found = _neighbour_patterns(grid, sheet, position, cell.normalized_formula, forms)
+    own = (
+        _form_at(grid, position, forms)
+        if grid.get(position) is cell
+        else relative_form(cell.normalized_formula, *position, absolute=True)
+    )
     if not found or any(pattern == own for pattern, _ in found):
         return None
     return found[0]
@@ -1253,6 +1282,58 @@ def _double_counts(layout: _Layout | None, candidate: WorkbookSnapshot) -> list[
     return findings
 
 
+# attestory.core.lint rules the audit runs too: those its own checks don't
+# already cover (errors, subtotals and neighbour patterns are checked above).
+AUDIT_LINT_RULES = ("ERR001", "ERR005", "STR002")
+_ALREADY_THERE = " The original workbook already had this."
+
+
+def _lint_findings(
+    layout: _Layout | None, candidate: WorkbookSnapshot, reported: list[Finding]
+) -> list[Finding]:
+    """Lint findings on the edited workbook, as part of the audit.
+
+    A finding the original (as aligned with the edit) didn't have keeps its
+    severity; one it had becomes information, so mistakes made before the
+    edit never fail it. Without an original, every finding is new, as for
+    subtotals counted twice. Cells the audit already reported as numbers
+    replaced by text aren't listed again.
+    """
+    from attestory.core.lint import lint
+
+    as_text = {f.location for f in reported if f.kind == "number_stored_as_text"}
+    found = []
+    for finding in lint(candidate, select=list(AUDIT_LINT_RULES)).findings:
+        if finding.kind == "numbers_stored_as_text" and as_text & set(finding.locations or []):
+            kept = [location for location in finding.locations if location not in as_text]
+            if not kept:
+                continue
+            code, finding = finding.code, _finding(
+                "numbers_stored_as_text", kept[0], finding.severity,
+                after=_state(candidate.cells[kept[0]]), locations=kept,
+            )
+            finding.code = code
+        found.append(finding)
+    if layout is None or not found:
+        return found
+    aligned = {
+        location: replace(cell, formula=f"={cell.normalized_formula}")
+        if cell.is_formula and cell.normalized_formula
+        else cell
+        for location, cell in layout.cells.items()
+        if not location.endswith(DELETED_SUFFIX)
+    }
+    earlier = {
+        (f.code, f.location)
+        for f in lint(replace(candidate, cells=aligned), select=list(AUDIT_LINT_RULES)).findings
+    }
+    for finding in found:
+        if (finding.code, finding.location) in earlier:
+            finding.severity = INFO
+            finding.explanation += _ALREADY_THERE
+    return found
+
+
 def missing_sheets(
     baseline: WorkbookSnapshot | None, candidate: WorkbookSnapshot
 ) -> list[Finding]:
@@ -1584,6 +1665,22 @@ def audit(
                 f"{_count(len(counted_twice), 'total adds', 'totals add')} up a subtotal "
                 "and the cells it already adds up."
                 if counted_twice
+                else ""
+            ),
+        )
+    )
+    mistakes = _lint_findings(layout, candidate, findings)
+    findings.extend(mistakes)
+    new_mistakes = [f for f in mistakes if f.severity == BLOCKING]
+    checks.append(
+        Check(
+            "no_new_formula_mistakes",
+            "No new formula mistakes (ranges that don't line up, lookups on unsorted data)",
+            "failed" if new_mistakes else "passed",
+            detail=(
+                f"{_count(len(new_mistakes), 'formula has', 'formulas have')} a mistake the "
+                "original didn't."
+                if new_mistakes
                 else ""
             ),
         )
