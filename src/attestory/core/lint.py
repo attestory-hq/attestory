@@ -1,0 +1,612 @@
+"""Check one workbook on its own: mistakes that need no original to spot.
+
+``audit`` compares an edited workbook with its original. ``lint`` reads a
+single workbook and reports formulas that are wrong however they got there,
+in the same plain language and report format. Each rule has a code:
+
+- ERR001 ranges in a conditional sum or lookup that don't line up;
+- ERR002 a total that adds up a subtotal and the cells it already adds up;
+- ERR003 a typed number in a formula next to cell references (off by default);
+- ERR004 a dynamic array blocked by other cells (#SPILL!);
+- ERR005 an approximate lookup on data that isn't sorted;
+- ERR006 a cell showing another Excel error (#REF!, #DIV/0!, ...);
+- STR001 a formula that breaks the pattern of its row or column;
+- STR002 numbers stored as text in a column of numbers;
+- PERF001 volatile functions (INDIRECT, OFFSET, NOW, ...) (off by default).
+
+Rules are chosen like Ruff's: ``select`` and ``ignore`` take codes or
+prefixes ("ERR", "STR001", "ALL"). The rules reuse the audit's own analysis
+(subtotals, neighbour patterns, match modes), so a finding means the same
+thing in both.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import dataclass
+
+from openpyxl.formula.translate import Translator, TranslatorError
+from openpyxl.utils import get_column_letter
+
+from attestory.core.align import _box, _parse_reference, _split_operand, split_cell_id
+from attestory.core.audit import (
+    BLOCKING,
+    INFO,
+    REVIEW,
+    AuditReport,
+    Check,
+    Finding,
+    _as_written,
+    _cells_text,
+    _finding,
+    _formula_grid,
+    _inconsistency,
+    _state,
+)
+from attestory.core.formulas import (
+    _argument,
+    _calls,
+    normalize_formula,
+    replaced_references,
+)
+from attestory.core.subtotals import _tokens, double_counted
+from attestory.core.values import looks_numeric
+from attestory.core.workbook import Cell, WorkbookSnapshot
+
+
+@dataclass(frozen=True)
+class Rule:
+    code: str
+    label: str
+    # Off unless selected: useful, but too common in sound models to report by default.
+    default: bool = True
+
+
+RULES = (
+    Rule("ERR001", "Ranges in conditional sums and lookups line up"),
+    Rule("ERR002", "Totals don't count a subtotal twice"),
+    Rule("ERR003", "No typed numbers next to cell references in formulas", default=False),
+    Rule("ERR004", "Dynamic arrays aren't blocked (#SPILL!)"),
+    Rule("ERR005", "Approximate lookups use sorted data"),
+    Rule("ERR006", "No cells show Excel errors"),
+    Rule("STR001", "Formulas follow the pattern of their row or column"),
+    Rule("STR002", "Columns of numbers hold no numbers stored as text"),
+    Rule("PERF001", "No volatile functions", default=False),
+)
+RULE_CODES = tuple(rule.code for rule in RULES)
+
+# Numbers too common in formulas to mean a hidden assumption: units,
+# percentages, months, days and thousands.
+_ORDINARY_NUMBERS = {"0", "1", "-1", "2", "12", "100", "365", "1000", "1000000"}
+VOLATILE = ("INDIRECT", "OFFSET", "NOW", "TODAY", "RAND", "RANDBETWEEN")
+
+
+class UnknownRuleError(ValueError):
+    """A selected or ignored code matches no rule."""
+
+
+def _matches(code: str, pattern: str) -> bool:
+    return pattern == "ALL" or code.startswith(pattern)
+
+
+def selected_rules(select=None, ignore=None) -> list[str]:
+    """Rule codes to run: the default rules, or those ``select`` names, minus ``ignore``."""
+    patterns = [p.strip().upper() for p in (select or []) + (ignore or []) if p.strip()]
+    for pattern in patterns:
+        if not any(_matches(code, pattern) for code in RULE_CODES):
+            raise UnknownRuleError(f"No rule matches {pattern!r}. Rules: {', '.join(RULE_CODES)}.")
+    chosen = (
+        [code for code in RULE_CODES if any(_matches(code, p.strip().upper()) for p in select)]
+        if select
+        else [rule.code for rule in RULES if rule.default]
+    )
+    return [
+        code for code in chosen
+        if not any(_matches(code, p.strip().upper()) for p in ignore or [] if p.strip())
+    ]
+
+
+# ------------------------------------------------------------------ helpers
+
+
+def _area(operand: str, own_sheet: str, snapshot: WorkbookSnapshot):
+    """(sheet as named in the workbook, (col1, row1, col2, row2)) of a plain range or cell."""
+    split = _split_operand(operand)
+    if split is None:
+        return None
+    sheet, reference = split
+    parsed = _parse_reference(reference)
+    if parsed is None:
+        return None
+    box = _box(parsed if len(parsed) == 2 else parsed * 2)
+    if box is None:
+        return None
+    name = own_sheet
+    if sheet is not None:
+        name = next((s for s in snapshot.sheets if s.upper() == sheet), None)
+        if name is None:
+            return None
+    return name, box
+
+
+def _sheet_cells(snapshot: WorkbookSnapshot) -> dict[str, dict[tuple[int, int], Cell]]:
+    grid: dict[str, dict[tuple[int, int], Cell]] = defaultdict(dict)
+    for location, cell in snapshot.cells.items():
+        sheet, _, ref = location.rpartition("!")
+        position = split_cell_id(ref)
+        if position:
+            grid[sheet][position] = cell
+    return grid
+
+
+def _location(sheet: str, position: tuple[int, int]) -> str:
+    return f"{sheet}!{get_column_letter(position[0])}{position[1]}"
+
+
+def _formulas(snapshot: WorkbookSnapshot):
+    for location, cell in snapshot.cells.items():
+        if cell.formula:
+            yield location, location.rpartition("!")[0], cell
+
+
+class _Parsed:
+    """Each formula's function calls and tokens, worked out once per lint."""
+
+    def __init__(self):
+        self._calls: dict[str, list] = {}
+        self._tokens: dict[str, list] = {}
+
+    def calls(self, formula: str) -> list:
+        if formula not in self._calls:
+            self._calls[formula] = _calls(formula) or []
+        return self._calls[formula]
+
+    def tokens(self, formula: str) -> list:
+        if formula not in self._tokens:
+            self._tokens[formula] = _tokens(formula) or []
+        return self._tokens[formula]
+
+
+# ------------------------------------------------------------------ ERR001
+
+# For each function: which arguments are ranges that must line up.
+def _paired_ranges(name: str, arguments: list[str]) -> list[str]:
+    if name in {"SUMIFS", "AVERAGEIFS", "MAXIFS", "MINIFS"}:
+        return [arguments[0], *arguments[1::2]] if arguments else []
+    if name == "COUNTIFS":
+        return arguments[0::2]
+    if name in {"SUMIF", "AVERAGEIF"} and len(arguments) >= 3 and arguments[2]:
+        return [arguments[0], arguments[2]]
+    return []
+
+
+def _orientation(box) -> str | None:
+    width, height = box[2] - box[0] + 1, box[3] - box[1] + 1
+    if width == 1 and height > 1:
+        return "column"
+    if height == 1 and width > 1:
+        return "row"
+    if width > 1 and height > 1:
+        return "block"
+    return None
+
+
+def _misalignment(areas) -> tuple[str, str, str] | None:
+    """The first pair of ranges that don't start on the same row (or column).
+
+    Ranges of different sizes that start together still pair the right cells
+    (SUMIF resizes its sum range; MATCH's positions still match INDEX's), so
+    only an offset is reported.
+    """
+    (first_text, (_, first)), rest = areas[0], areas[1:]
+    shape = _orientation(first)
+    if shape is None:
+        return None
+    for text, (_, box) in rest:
+        if _orientation(box) != shape:
+            continue
+        if shape in {"column", "block"} and box[1] != first[1]:
+            rows = abs(box[1] - first[1])
+            return first_text, text, f"start {rows} row{'s' if rows != 1 else ''} apart"
+        if shape == "row" and box[0] != first[0]:
+            cols = abs(box[0] - first[0])
+            return first_text, text, f"start {cols} column{'s' if cols != 1 else ''} apart"
+    return None
+
+
+def _match_inside(argument: str, parsed: _Parsed) -> list[str] | None:
+    """MATCH's arguments when an argument is exactly a MATCH call."""
+    text = argument.strip().upper().removeprefix("_XLFN.")
+    if not (text.startswith("MATCH(") and text.endswith(")")):
+        return None
+    calls = parsed.calls("=" + argument.strip())
+    # Calls are listed as they close, so the outermost comes last.
+    return calls[-1][1] if calls and calls[-1][0] == "MATCH" else None
+
+
+def _misaligned_ranges(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Finding]:
+    findings = []
+    for location, sheet, cell in _formulas(snapshot):
+        for name, arguments in parsed.calls(cell.formula):
+            groups = []
+            ranges = _paired_ranges(name, arguments)
+            if ranges:
+                groups.append((name, ranges))
+            if name == "INDEX" and len(arguments) >= 2:
+                # INDEX(C2:C50, MATCH(k, A2:A50, 0)): the two ranges are read row by row.
+                for index in (1, 2):
+                    match = _match_inside(arguments[index], parsed) if index < len(arguments) else None
+                    if match and len(match) >= 2:
+                        groups.append(("INDEX/MATCH", [arguments[0], match[1]]))
+            for function, texts in groups:
+                areas = [(t, _area(t, sheet, snapshot)) for t in texts]
+                if any(area is None for _, area in areas):
+                    continue  # names, expressions, other workbooks: can't tell
+                if function == "INDEX/MATCH" and _orientation(areas[0][1][1]) == "block":
+                    continue  # a table read by row and column
+                problem = _misalignment(areas)
+                if problem:
+                    first, other, how = problem
+                    findings.append(
+                        _finding(
+                            "ranges_misaligned", location, BLOCKING, after=_state(cell),
+                            range=first, references=[other], function=function, detail=how,
+                        )
+                    )
+                    break
+    return findings
+
+
+# ------------------------------------------------------------------ ERR002
+
+
+def _subtotals_counted_twice(snapshot: WorkbookSnapshot) -> list[Finding]:
+    counted = double_counted({loc: cell.formula for loc, _, cell in _formulas(snapshot)})
+    return [
+        _finding(
+            "subtotal_counted_twice", location, BLOCKING,
+            after=_state(snapshot.cells[location]), range=pairs[0][0],
+            locations=list(dict.fromkeys(subtotal for _, subtotal in pairs)),
+        )
+        for location, pairs in counted.items()
+    ]
+
+
+# ------------------------------------------------------------------ ERR003
+
+
+def _typed_numbers(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Finding]:
+    findings = []
+    for location, _, cell in _formulas(snapshot):
+        tokens = parsed.tokens(cell.formula)
+        if not tokens:
+            continue
+        if not any(t.type == "OPERAND" and t.subtype == "RANGE" for t in tokens):
+            continue  # =1+2 is a calculation, not an assumption hidden in a model
+        numbers = []
+        for i, token in enumerate(tokens):
+            if token.type != "OPERAND" or token.subtype != "NUMBER":
+                continue
+            # Only numbers in arithmetic: not ROUND(x,2), VLOOKUP(...,3,FALSE)
+            # or DATE(2026,1,1), whose numbers are settings, not assumptions.
+            near = [tokens[j] for j in (i - 1, i + 1) if 0 <= j < len(tokens)]
+            if not any(t.type == "OPERATOR-INFIX" and t.value in "+-*/^" for t in near):
+                continue
+            value = token.value
+            if i > 0 and tokens[i - 1].type == "OPERATOR-PREFIX" and tokens[i - 1].value == "-":
+                value = "-" + value
+            if value.lstrip("+") not in _ORDINARY_NUMBERS:
+                numbers.append(value)
+        if numbers:
+            findings.append(
+                _finding("number_in_formula", location, REVIEW, after=_state(cell), constants=numbers)
+            )
+    return findings
+
+
+# ------------------------------------------------------------------ ERR004 / ERR006
+
+
+def _spills(snapshot: WorkbookSnapshot) -> list[Finding]:
+    return [
+        _finding("spill_blocked", location, BLOCKING, after=_state(cell))
+        for location, cell in snapshot.cells.items()
+        if cell.value_type == "error" and cell.value == "#SPILL!"
+    ]
+
+
+def _errors(snapshot: WorkbookSnapshot) -> list[Finding]:
+    """Cells showing an Excel error, one finding per sheet and error.
+
+    #N/A is often a deliberate "not found", so it is worth a look rather than
+    a problem; any other error is a problem.
+    """
+    by_error: dict[tuple[str, str], list[str]] = defaultdict(list)
+    for location, cell in snapshot.cells.items():
+        if cell.value_type == "error" and cell.value != "#SPILL!":
+            by_error[(location.rpartition("!")[0], str(cell.value))].append(location)
+    return [
+        _finding(
+            "error_shown", locations[0], REVIEW if error == "#N/A" else BLOCKING,
+            after=_state(snapshot.cells[locations[0]]), locations=locations, sheet=sheet,
+        )
+        for (sheet, error), locations in by_error.items()
+    ]
+
+
+# ------------------------------------------------------------------ ERR005
+
+# Function: (argument holding the data, argument holding the match mode,
+# modes meaning "approximate, needs ascending data", "... descending").
+_APPROXIMATE = {
+    "VLOOKUP": (1, 3, {"", "TRUE", "1"}, set()),
+    "HLOOKUP": (1, 3, {"", "TRUE", "1"}, set()),
+    "MATCH": (1, 2, {"", "1"}, {"-1"}),
+    "LOOKUP": (1, None, {""}, set()),
+}
+
+
+def _order_key(cell: Cell):
+    """Excel's sort order for lookups: numbers, then text (ignoring case), then TRUE/FALSE."""
+    if cell.value_type in {"number", "date"}:
+        value = cell.value
+        if cell.value_type == "date" and hasattr(value, "toordinal"):
+            value = value.toordinal()
+        return (0, value)
+    if cell.value_type == "text":
+        return (1, str(cell.value).lower())
+    if cell.value_type == "bool":
+        return (2, bool(cell.value))
+    return None
+
+
+def _line(cells: dict, axis: str, fixed: int, start: int, end: int) -> list:
+    """(position, sort key) of the filled cells of one column or row, in order."""
+    if axis == "column":
+        found = sorted((pos for pos in cells if pos[0] == fixed and start <= pos[1] <= end), key=lambda p: p[1])
+    else:
+        found = sorted(pos for pos in cells if pos[1] == fixed and start <= pos[0] <= end)
+    keyed = [(pos, _order_key(cells[pos])) for pos in found]
+    return [(pos, key) for pos, key in keyed if key is not None]
+
+
+def _out_of_order(values: list, descending: bool) -> int | None:
+    """Index of the first value out of order, or None when sorted."""
+    for i in range(1, len(values)):
+        before, now = values[i - 1], values[i]
+        try:
+            wrong = now > before if descending else now < before
+        except TypeError:
+            return i
+        if wrong:
+            return i
+    return None
+
+
+def _approximate_lookups(snapshot: WorkbookSnapshot, grid, parsed: _Parsed) -> list[Finding]:
+    findings = []
+    lines: dict[tuple, list] = {}
+    for location, sheet, cell in _formulas(snapshot):
+        for name, arguments in parsed.calls(cell.formula):
+            if name not in _APPROXIMATE:
+                continue
+            data, mode_at, ascending, descending = _APPROXIMATE[name]
+            if mode_at is not None and mode_at < len(arguments) and not arguments[mode_at].strip():
+                continue  # MATCH(k,A2:A9,) or VLOOKUP(k,T,2,): an empty argument is 0, exact
+            mode = _argument(arguments, mode_at) if mode_at is not None else ""
+            if mode not in ascending | descending or data >= len(arguments):
+                continue
+            area = _area(arguments[data], sheet, snapshot)
+            if area is None:
+                continue
+            data_sheet, (c1, r1, c2, r2) = area
+            # VLOOKUP searches the first column, HLOOKUP the first row.
+            if name == "VLOOKUP" or (name in {"MATCH", "LOOKUP"} and c1 == c2):
+                key = (data_sheet, "column", c1, r1, r2)
+            elif name == "HLOOKUP" or (name in {"MATCH", "LOOKUP"} and r1 == r2):
+                key = (data_sheet, "row", r1, c1, c2)
+            else:
+                continue
+            if key not in lines:
+                lines[key] = _line(grid.get(data_sheet, {}), *key[1:])
+            keyed = lines[key]
+            wrong = _out_of_order([key for _, key in keyed], mode in descending)
+            if wrong is None:
+                continue
+            findings.append(
+                _finding(
+                    "lookup_on_unsorted_data", location, BLOCKING, after=_state(cell),
+                    range=arguments[data],
+                    locations=[_location(data_sheet, keyed[wrong - 1][0]), _location(data_sheet, keyed[wrong][0])],
+                    function=name, detail="descending" if mode in descending else "ascending",
+                )
+            )
+            break
+    return findings
+
+
+# ------------------------------------------------------------------ STR001
+
+
+def _broken_patterns(snapshot: WorkbookSnapshot) -> list[Finding]:
+    """Formulas that break the pattern of their row or column.
+
+    Not reported: a cell that matches a neighbour across the other way (a
+    column of a table whose columns differ by design), and one whose
+    neighbours' pattern can't be written at its place.
+    """
+    grid = _formula_grid(snapshot.cells)
+    forms: dict[str, dict] = defaultdict(dict)
+    findings = []
+    for location, sheet, cell in _formulas(snapshot):
+        position = split_cell_id(location.rpartition("!")[2])
+        if position is None or not cell.normalized_formula:
+            continue
+        cells, cache = grid.get(sheet, {}), forms[sheet]
+        mismatch = _inconsistency(cells, sheet, position, cell, cache)
+        if mismatch is None:
+            continue
+        _, neighbours = mismatch
+        across = [(0, -1), (0, 1)] if neighbours[0][1] == position[1] else [(-1, 0), (1, 0)]
+        own = cache.get(position)
+        if any(
+            (at := (position[0] + dc, position[1] + dr)) in cells and _form_of(cells, at, cache) == own
+            for dc, dr in across
+        ):
+            continue
+        nearest = min(neighbours, key=lambda at: abs(at[0] - position[0]) + abs(at[1] - position[1]))
+        source = snapshot.cells[_location(sheet, nearest)]
+        try:
+            expected = Translator(
+                source.formula, origin=f"{get_column_letter(nearest[0])}{nearest[1]}"
+            ).translate_formula(location.rpartition("!")[2])
+        except (TranslatorError, ValueError):
+            continue
+        if "#REF!" in expected.upper() or normalize_formula(expected) == cell.normalized_formula:
+            continue
+        dropped, numbers = replaced_references(normalize_formula(expected), cell.normalized_formula)
+        findings.append(
+            _finding(
+                "inconsistent_with_neighbours", location, BLOCKING if dropped else REVIEW,
+                after=_state(cell), expected=expected, range=_cells_text(neighbours),
+                references=_as_written(dropped, expected) if dropped else None,
+                constants=numbers or None,
+            )
+        )
+    return findings
+
+
+def _form_of(cells, at, cache):
+    from attestory.core.audit import _form_at
+
+    return _form_at(cells, at, cache)
+
+
+# ------------------------------------------------------------------ STR002
+
+
+def _text_numbers(snapshot: WorkbookSnapshot, grid) -> list[Finding]:
+    """Typed text that reads as a number, in a column that is mostly numbers.
+
+    Such a cell drops out of SUM and most arithmetic without an error. Text
+    with a leading zero ("00123") is an identifier, not a number, and isn't
+    reported; neither are columns with fewer than three numbers.
+    """
+    findings = []
+    for sheet, cells in grid.items():
+        columns: dict[int, list] = defaultdict(list)
+        for position, cell in cells.items():
+            columns[position[0]].append((position, cell))
+        for _, column in sorted(columns.items()):
+            numbers = sum(1 for _, c in column if c.value_type == "number")
+            texts = [
+                position for position, c in column
+                if not c.formula and c.value_type == "text" and looks_numeric(c.value)
+                and not (str(c.value).strip().startswith("0") and len(str(c.value).strip()) > 1
+                         and str(c.value).strip()[1:2].isdigit())
+            ]
+            if texts and numbers >= 3 and numbers >= 2 * len(texts):
+                texts.sort(key=lambda p: p[1])
+                first = snapshot.cells[_location(sheet, texts[0])]
+                findings.append(
+                    _finding(
+                        "numbers_stored_as_text", _location(sheet, texts[0]), REVIEW,
+                        after=_state(first), locations=[_location(sheet, p) for p in texts],
+                    )
+                )
+    return findings
+
+
+# ------------------------------------------------------------------ PERF001
+
+
+def _volatile(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Finding]:
+    by_function: dict[tuple[str, str], list[str]] = defaultdict(list)
+    for location, sheet, cell in _formulas(snapshot):
+        names = {name for name, _ in parsed.calls(cell.formula)}
+        for name in VOLATILE:
+            if name in names:
+                by_function[(sheet, name)].append(location)
+    findings = []
+    for (sheet, name), locations in by_function.items():
+        findings.append(
+            _finding(
+                "volatile_function", locations[0], INFO if name in {"NOW", "TODAY"} else REVIEW,
+                after=_state(snapshot.cells[locations[0]]), locations=locations, function=name,
+                sheet=sheet,
+            )
+        )
+    return findings
+
+
+# ------------------------------------------------------------------ lint
+
+
+def _headline(findings: list[Finding], rules: int) -> str:
+    blocking = sum(1 for f in findings if f.severity == BLOCKING)
+    review = sum(1 for f in findings if f.severity == REVIEW)
+    if blocking:
+        return f"{blocking} problem{'s' if blocking != 1 else ''} found. Review {'them' if blocking != 1 else 'it'} before sharing this workbook."
+    if review:
+        return f"No problems found; {review} thing{'s' if review != 1 else ''} worth a look."
+    return f"No problems found by the {rules} rules that ran."
+
+
+def lint(snapshot: WorkbookSnapshot, select=None, ignore=None) -> AuditReport:
+    """Check one workbook with the selected rules (see ``selected_rules``)."""
+    codes = selected_rules(select, ignore)
+    grid = _sheet_cells(snapshot) if {"ERR005", "STR002"} & set(codes) else {}
+    parsed = _Parsed()
+    runners = {
+        "ERR001": lambda: _misaligned_ranges(snapshot, parsed),
+        "ERR002": lambda: _subtotals_counted_twice(snapshot),
+        "ERR003": lambda: _typed_numbers(snapshot, parsed),
+        "ERR004": lambda: _spills(snapshot),
+        "ERR005": lambda: _approximate_lookups(snapshot, grid, parsed),
+        "ERR006": lambda: _errors(snapshot),
+        "STR001": lambda: _broken_patterns(snapshot),
+        "STR002": lambda: _text_numbers(snapshot, grid),
+        "PERF001": lambda: _volatile(snapshot, parsed),
+    }
+    labels = {rule.code: rule.label for rule in RULES}
+    findings: list[Finding] = []
+    checks: list[Check] = []
+    for code in codes:
+        found = runners[code]()
+        for finding in found:
+            finding.code = code
+        findings.extend(found)
+        failed = any(f.severity == BLOCKING for f in found)
+        checks.append(
+            Check(
+                code, labels[code], "failed" if failed else "passed",
+                required=code.startswith("ERR"),
+                detail=f"{len(found)} finding{'s' if len(found) != 1 else ''}" if found else "",
+            )
+        )
+    order = {code: i for i, code in enumerate(RULE_CODES)}
+    rank = {BLOCKING: 0, REVIEW: 1, INFO: 2}
+    findings.sort(key=lambda f: (rank[f.severity], order[f.code], _sort_location(f.location, snapshot)))
+    not_inspected = [*snapshot.uninspected]
+    if snapshot.external_references:
+        not_inspected.append("values that come from other workbooks")
+    not_inspected.append("whether formulas are financially correct; only the rules listed ran")
+    return AuditReport(
+        outcome="FAIL" if any(c.status == "failed" and c.required for c in checks) else "PASS",
+        headline=_headline(findings, len(codes)),
+        baseline_sha256=None,
+        candidate_sha256=snapshot.sha256,
+        findings=findings,
+        checks=checks,
+        not_inspected=not_inspected,
+    )
+
+
+def _sort_location(location: str, snapshot: WorkbookSnapshot) -> tuple:
+    sheet, _, ref = location.rpartition("!")
+    position = split_cell_id(ref) or (0, 0)
+    index = snapshot.sheets.index(sheet) if sheet in snapshot.sheets else len(snapshot.sheets)
+    return index, position[1], position[0]
+
+
+__all__ = ["RULES", "RULE_CODES", "Rule", "UnknownRuleError", "lint", "selected_rules"]
