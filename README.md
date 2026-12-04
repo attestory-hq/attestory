@@ -92,6 +92,7 @@ Each of these passes a glance at the numbers. Each fails the audit.
 | Input swapped for its value | `=D3*(1+Inputs!$B$3)` became `=D3*(1+0.15)` | FAIL |
 | Floor or cap added | `=SUM(D2:D13)` became `=MAX(SUM(D2:D13),20000)` | FAIL |
 | Range narrowed | `=SUM(GL!C:C)` became `=SUM(GL!C2:C50)` | FAIL |
+| Subtotal counted twice | `=B2+B6` became `=B2+SUM(B3:B6)`, where B6 already adds up B3:B5 | FAIL |
 | Rows inserted by a script, formulas left behind | the total still reads the row that moved | FAIL |
 | Name pointed elsewhere, or deleted while in use | `TaxRate` moved from B1 to B2 | FAIL |
 | Inputs changed without recalculating | the saved total no longer matches its inputs | FAIL |
