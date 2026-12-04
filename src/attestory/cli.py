@@ -28,7 +28,6 @@ from attestory.engine import (
     snapshot_before,
     workspace_status,
 )
-from attestory.receipt_style import receipt_style
 from attestory.signing import (
     generate_signing_keypair,
     load_public_key,
@@ -311,12 +310,8 @@ def lint_command(
     """
     from attestory.core import read_workbook
     from attestory.core.lint import UnknownRuleError, lint
-    from attestory.lint_report import (
-        SettingsError,
-        find_settings,
-        lint_html,
-        split_codes,
-    )
+    from attestory.core.receipt import receipt_page
+    from attestory.lint_report import SettingsError, find_settings, split_codes
 
     try:
         settings_file, settings = find_settings(Path.cwd())
@@ -335,7 +330,9 @@ def lint_command(
     failed = unreadable = False
     for path in files:
         try:
-            report = lint(read_workbook(path), chosen_select, chosen_ignore)
+            snapshot = read_workbook(path)
+            report = lint(snapshot, chosen_select, chosen_ignore)
+            formulas = sum(1 for cell in snapshot.cells.values() if cell.formula)
         except AUDIT_ERRORS as error:
             unreadable = True
             results.append({"file": str(path), "error": str(error)})
@@ -349,9 +346,16 @@ def lint_command(
         entry = {"file": str(path), **report.to_dict()}
         if html_report is not None:
             target = html_report / f"{path.stem}_lint.html" if len(files) > 1 else html_report
-            checked_at = datetime.now(UTC).isoformat(timespec="seconds")
+            # The one receipt (attestory.core.receipt), as commit and the browser make.
             target.write_text(
-                lint_html(report, path.name, str(path.resolve()), checked_at), encoding="utf-8"
+                receipt_page(report, {
+                    "name": path.name,
+                    "path": str(path.resolve()),
+                    "checked_at": datetime.now(UTC).isoformat(timespec="seconds"),
+                    "compared_with": "nothing (checked on its own)",
+                    "formulas": formulas,
+                }),
+                encoding="utf-8",
             )
             entry["html_report"] = str(target)
         results.append(entry)
@@ -937,6 +941,84 @@ def _change_list_html(change_list: dict | None) -> str:
     )
 
 
+def _core_receipt(
+    stored: dict,
+    latest: dict,
+    baseline: dict | None,
+    manifest: dict,
+    verification: dict,
+    status: str,
+    violations: list[dict],
+    incomplete_findings: list[dict],
+) -> str:
+    """commit's receipt: the core's report, plus what only the engine checks
+    (rules.yaml, recalculation), with the recorded outcome."""
+    from attestory.core.receipt import receipt_page
+
+    report = dict(stored["report"])
+    extra = []
+    for violation in violations:
+        if violation.get("source") == "core":
+            continue  # already in the core's report
+        rule = violation.get("rule", "rule")
+        extra.append({
+            "kind": "rule_failed",
+            "location": violation.get("location") or "",
+            "severity": "blocking",
+            "title": f"Rule broken: {rule}",
+            "explanation": violation.get("description")
+            or f"Expected {violation.get('expected')}, found {violation.get('actual')}.",
+            "next_step": "Fix the cell, or change the rule in .attestory/rules.yaml if it no longer applies.",
+        })
+    core_kinds = {f["kind"] for f in report["findings"]}
+    for finding in incomplete_findings:
+        if finding.get("rule") == "missing_baseline" and "no_baseline" in core_kinds:
+            continue  # the core's "No original to compare with" says it
+        extra.append({
+            "kind": "rule_not_checked",
+            "location": finding.get("location") or "",
+            "severity": "review",
+            "title": f"Not checked: {finding.get('rule', 'check')}",
+            "explanation": finding.get("reason") or "This check couldn't run.",
+            "next_step": "See why it couldn't run, and check it by hand if it matters.",
+        })
+    report["findings"] = extra + list(report["findings"])
+    if status and (status != report["outcome"] or (extra and status == "FAIL")):
+        blocking = sum(1 for f in report["findings"] if f["severity"] == "blocking")
+        report["outcome"] = status
+        report["passed"] = status == "PASS"
+        report["headline"] = (
+            f"{blocking} problem{'s' if blocking != 1 else ''} found. Review "
+            f"{'them' if blocking != 1 else 'it'} before sharing this workbook."
+            if status == "FAIL"
+            else "Not every check could run."
+            if status == "INCOMPLETE"
+            else report["headline"]
+        )
+    signature = "VALID" if verification["signature_valid"] else "INVALID"
+    match = verification["workbook_match"]
+    details = [
+        ["Version", str(latest["version"])],
+        ["Commit note", latest.get("message") or ""],
+        ["Audit ID", manifest.get("audit_id") or "unavailable (legacy history)"],
+        ["Becomes baseline", "yes" if is_baseline_eligible(latest) else "no"],
+        ["Signature", f"{signature} ({verification['key_status']})"],
+        ["Workbook match", "MATCH" if match is True else "MISMATCH" if match is False else "NOT CHECKED"],
+        ["Recorded audit outcome", status or ""],
+        ["Engine version", manifest.get("engine_version") or "unavailable"],
+        ["Evaluated ruleset digest", manifest.get("evaluated_ruleset_digest") or "unavailable"],
+        ["Baseline SHA-256", manifest.get("baseline_sha256") or "not available"],
+    ]
+    return receipt_page(report, {
+        "name": Path(latest["file"]).name,
+        "path": latest["file"],
+        "checked_at": latest.get("timestamp"),
+        "compared_with": f"version {baseline['version']}" if baseline is not None else "nothing (first version)",
+        "formulas": stored.get("formulas"),
+        "details": details,
+    })
+
+
 def generate_report(
     root: Path,
     filename: str,
@@ -1196,7 +1278,16 @@ def generate_report(
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Attestory Receipt — {escape(latest["file"])} v{latest["version"]}</title>
 <style>
-{receipt_style(status)}
+:root{{color-scheme:light dark;--bg:#f4f6fa;--card:#fff;--ink:#172033;--muted:#667085;--line:#dce2eb;--accent:#2563eb;}}
+@media(prefers-color-scheme:dark){{:root{{--bg:#111827;--card:#1f2937;--ink:#f3f4f6;--muted:#aab4c4;--line:#374151;--accent:#60a5fa;}}}}
+*{{box-sizing:border-box}}body{{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}}
+main{{max-width:1100px;margin:40px auto;padding:0 24px}}header,.card,.diff{{background:var(--card);border:1px solid var(--line);border-radius:14px}}
+header{{padding:26px;margin-bottom:18px}}h1{{margin:0 0 8px;font-size:25px}}p,.muted{{color:var(--muted)}}.badge{{display:inline-block;padding:6px 12px;border-radius:20px;font-weight:750;background:{"#b42318" if status == "FAIL" else "#ad6b00" if status == "INCOMPLETE" else "#067647"};color:white}}
+.meta{{display:flex;flex-wrap:wrap;gap:12px 24px;margin-top:18px}}.cards{{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:18px 0}}
+.card{{padding:18px}}.card span{{display:block;color:var(--muted);font-size:13px}}.card strong{{font-size:26px}}
+.diff{{overflow:hidden}}table{{border-collapse:collapse;width:100%;font-size:14px}}th,td{{padding:12px 14px;text-align:left;border-bottom:1px solid var(--line);overflow-wrap:anywhere}}
+th{{background:color-mix(in srgb,var(--accent) 10%,var(--card));color:var(--ink)}}tbody tr:nth-child(even){{background:color-mix(in srgb,var(--accent) 4%,var(--card))}}.change-hardcode td:last-child,.change-deletion td:last-child{{color:#b42318;font-weight:700}}.change-formula td:last-child{{color:#b54708;font-weight:700}}.change-value td:last-child,.change-chart td:last-child{{color:#067647;font-weight:700}}.change-text td:last-child,.change-table td:last-child{{color:var(--accent);font-weight:700}}.empty{{text-align:center;color:var(--muted);padding:30px}}.violations{{color:#b42318}}
+@media print{{:root{{color-scheme:light}}body{{background:white}}main{{margin:0 auto}}}}
 </style></head><body><main>
 <header><span class="badge">{status}</span><h1>Attestory Receipt</h1><div>{escape(latest["file"])} · Version {latest["version"]}</div>
 <div class="meta"><span><strong>SHA-256</strong> {escape(latest["sha256"])}</span>
@@ -1232,6 +1323,13 @@ def generate_report(
 <section class="diff"><table><thead><tr><th>Element</th><th>Previous</th><th>Current</th><th>Numeric delta</th><th>Change type</th></tr></thead>
 <tbody>{row_html}</tbody></table></section>
 </main></body></html>"""
+    core_path = latest.get("core_report")
+    if core_path and (root / core_path).is_file():
+        # The one receipt (attestory.core.receipt), drawn from the core's report.
+        html = _core_receipt(
+            json.loads((root / core_path).read_text(encoding="utf-8")),
+            latest, baseline, manifest, verification, status, violations, incomplete_findings,
+        )
     reports_dir = root / ATTESTORY_DIR / "reports"
     reports_dir.mkdir(parents=True, exist_ok=True)
     report_stem = Path(latest["file"]).stem.replace(" ", "_")

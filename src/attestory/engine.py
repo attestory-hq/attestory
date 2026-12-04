@@ -1031,11 +1031,18 @@ def _commit_file_locked(
     )
     legacy_baseline = baseline_commit is not None and baseline_core is None
     core_failed = False
+    # The core's report, kept with the snapshot: the receipt is drawn from it
+    # (attestory.core.receipt, the same receipt as the browser and desktop app).
+    core_record = None
     change_list_report = None
     if change_list is not None and candidate_core is None:
         raise ValueError("A change list can only be checked for an .xlsx workbook.")
     if candidate_core is not None:
         core_report = core_audit(baseline_core, candidate_core, change_list=change_list)
+        core_record = {
+            "report": core_report.to_dict(),
+            "formulas": sum(1 for cell in candidate_core.cells.values() if cell.formula),
+        }
         change_list_report = core_report.change_list
         if baseline_core is not None:
             # Only formulas the edit can reach can hold a new error; the core
@@ -1061,6 +1068,7 @@ def _commit_file_locked(
             if finding.kind in _SHOWN_AS_CHANGES:
                 continue
             violation = _core_violation(finding)
+            violation["source"] = "core"
             rule_violations.append(violation)
             required_checks.append({
                 "check": violation["rule"],
@@ -1344,6 +1352,10 @@ def _commit_file_locked(
         audit_manifest,
         private_key,
     )
+    core_report_path = None
+    if core_record is not None:
+        core_report_path = curr_pq.with_name(curr_pq.stem + ".audit.json")
+        core_report_path.write_text(json.dumps(core_record, default=str), encoding="utf-8")
     record = {
         "version": next_ver,
         "file": target_key,
@@ -1357,6 +1369,7 @@ def _commit_file_locked(
         "rule_violations": rule_violations,
         "incomplete_findings": incomplete_findings,
         "audit_status": audit_status,
+        "core_report": str(core_report_path.relative_to(root)) if core_report_path else None,
         "baseline_eligible": baseline_eligible,
         "baseline_version": baseline_commit.get("version") if baseline_commit else None,
         "baseline_audit_id": (
