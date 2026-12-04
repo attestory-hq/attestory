@@ -1,0 +1,123 @@
+"""The browser's JavaScript core must lint workbooks exactly like
+attestory.core.lint: same findings, wording, checks and report shape."""
+
+import io
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import openpyxl
+import pytest
+import test_lint as cases
+
+from attestory.core import read_workbook
+from attestory.core.lint import lint
+
+ROOT = Path(__file__).resolve().parents[1]
+DRIVER = ROOT / "tests" / "js" / "parity_driver.mjs"
+pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+
+
+def _book(build) -> bytes:
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = "Model"
+    build(book, sheet)
+    buffer = io.BytesIO()
+    book.save(buffer)
+    return buffer.getvalue()
+
+
+def _errors(book, s):
+    """Error values as Excel saves them (openpyxl stores the text as an error)."""
+    s["A1"], s["A2"], s["A3"], s["A4"] = "#DIV/0!", "#SPILL!", "#DIV/0!", "#N/A"
+    s["B1"] = "=A1*2"
+    other = book.create_sheet("Other")
+    other["C3"] = "#REF!"
+
+
+def _recorded_builds() -> dict:
+    """Every workbook test_lint.py's tests build, recorded while running them."""
+    import inspect
+
+    builds = {}
+    original = cases._snapshot
+
+    def recording(build):
+        builds[f"{current}_{len([k for k in builds if k.startswith(current)])}"] = build
+        return original(build)
+
+    cases._snapshot = recording
+    try:
+        for name, test in sorted(vars(cases).items()):
+            if name.startswith("test_") and callable(test) and not inspect.signature(test).parameters:
+                current = name.removeprefix("test_")
+                test()
+    finally:
+        cases._snapshot = original
+    return builds
+
+
+def _cases(tmp_path: Path) -> list[dict]:
+    builds = _recorded_builds()
+    builds["errors"] = _errors
+    builds["double_count"] = cases._double_count
+    builds["clean"] = cases._clean
+    options = [{"select": ["ALL"]}, {}, {"select": ["ERR", "STR001"], "ignore": ["ERR006"]}]
+    out = []
+    for name, build in sorted(builds.items()):
+        path = tmp_path / f"{name}.xlsx"
+        path.write_bytes(_book(build))
+        for index, option in enumerate(options):
+            out.append({"id": f"{name}#{index}", "edited": str(path), "lint": option})
+    return out
+
+
+@pytest.fixture(scope="module")
+def results(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp("lint-parity")
+    manifest = {"cases": _cases(tmp_path)}
+    (tmp_path / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    run = subprocess.run(
+        ["node", str(DRIVER), str(tmp_path / "manifest.json"), str(tmp_path / "js.json")],
+        capture_output=True, text=True, check=False,
+    )
+    assert run.returncode == 0, run.stderr
+    javascript = json.loads((tmp_path / "js.json").read_text(encoding="utf-8"))
+    out = []
+    for case in manifest["cases"]:
+        snapshot = read_workbook(case["edited"])
+        report = lint(snapshot, case["lint"].get("select"), case["lint"].get("ignore"))
+        out.append((case, {"edited": snapshot.to_dict(), "report": report.to_dict()}, javascript[case["id"]]))
+    return out
+
+
+def test_cases_cover_every_rule(results):
+    codes = {f["code"] for _, python, _ in results for f in python["report"]["findings"]}
+    assert codes == set(cases.RULE_CODES)
+    assert len(results) >= 30
+
+
+def test_javascript_lints_like_python(results):
+    from test_js_parity import _first_difference
+
+    differences = []
+    for case, python, javascript in results:
+        if "error" in javascript:
+            differences.append(f"{case['id']}: JavaScript failed: {javascript['error']}")
+            continue
+        found = _first_difference(python, javascript)
+        if found:
+            differences.append(f"{case['id']}: {found}")
+    assert not differences, "\n".join(differences)
+
+
+def test_unknown_rule_fails_in_both(tmp_path):
+    path = tmp_path / "clean.xlsx"
+    path.write_bytes(_book(cases._clean))
+    manifest = tmp_path / "m.json"
+    manifest.write_text(json.dumps({"cases": [{"id": "x", "edited": str(path), "lint": {"select": ["NOPE"]}}]}))
+    subprocess.run(["node", str(DRIVER), str(manifest), str(tmp_path / "o.json")], check=True)
+    result = json.loads((tmp_path / "o.json").read_text())["x"]
+    assert result["error"] == "UnknownRuleError: No rule matches 'NOPE'. Rules: ERR001, ERR002, ERR003, ERR004, ERR005, ERR006, STR001, STR002, PERF001."

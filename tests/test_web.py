@@ -103,3 +103,11 @@ def test_engine_runs_in_a_real_browser(page: str, tmp_path: Path):
     assert "couldn't" not in re.search(
         r'id="error"[^>]*>(.*?)</div>', dom, re.DOTALL
     ).group(1)
+
+
+def test_one_workbook_alone_is_linted(page: str):
+    """With only the edited file, the page checks it on its own (attestory lint)."""
+    script = _module_script(page)
+    assert "export function lint(" not in script and "function lint(" in script
+    assert "alone ? await lintFile(editedBytes)" in script
+    assert "Check this workbook" in script

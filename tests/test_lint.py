@@ -216,6 +216,18 @@ def test_err005_approximate_lookup_only_flagged_on_unsorted_data():
     assert "F2 comes before F3" in report.findings[0].explanation
 
 
+def test_err005_dates_sort_with_numbers():
+    import datetime as dt
+
+    def build(book, s):
+        _column(s, "A", [dt.date(2026, 1, 1), 46100, dt.datetime(2026, 6, 1, 12, 0)])
+        _column(s, "B", [dt.date(2026, 6, 1), dt.date(2026, 1, 1)])
+        s["C2"] = "=MATCH(46000,A2:A4)"  # 46023, 46100, 46174.5: ascending
+        s["C3"] = "=MATCH(46000,B2:B3)"  # descending dates: unsorted
+
+    assert _found(build, "ERR005") == [("ERR005", "lookup_on_unsorted_data", "Model!C3")]
+
+
 def test_err005_text_order_ignores_case_and_numbers_come_first():
     def build(book, s):
         _column(s, "A", [1, 5, "apple", "Banana", "cherry", True])
