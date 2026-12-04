@@ -898,12 +898,34 @@ def _neighbour_findings(
     return added
 
 
-def _name_target(info: dict) -> tuple:
+def _name_target(info: dict, key: str = "") -> tuple:
+    # Sheet names are the same in any case, as Excel treats them.
     if info.get("status") == "single":
-        return ("cells", (info["location"],))
+        return ("cells", (_fold_sheet(info["location"]),))
     if info.get("status") == "range":
-        return ("cells", tuple(sorted(info["locations"])))
-    return (info.get("status"), info.get("refers_to"))
+        return ("cells", tuple(sorted(_fold_sheet(location) for location in info["locations"])))
+    return (info.get("status"), _definition(info.get("refers_to"), key))
+
+
+def _fold_sheet(location: str) -> str:
+    sheet, bang, ref = location.rpartition("!")
+    return f"{sheet.upper()}{bang}{ref}"
+
+
+def _definition(text: str | None, key: str) -> str | None:
+    """A name's definition as written, compared without case and, for a name
+    that belongs to a sheet, without that sheet's own prefix: other spreadsheet
+    apps rewrite ``$AJ$1`` as ``$aj$1`` and ``RollLiquids`` as
+    ``RHO_DRIFT!RollLiquids`` when they save."""
+    if not text:
+        return text
+    normalized = normalize_formula("=" + text) or text.upper()
+    sheet, bang, _ = key.rpartition("!")
+    if bang:
+        quoted = sheet.replace("'", "''")
+        for prefix in (f"{sheet}!", f"'{quoted}'!"):
+            normalized = normalized.removeprefix(prefix.upper())
+    return normalized
 
 
 def _moved_location(location: str, layout: _Layout) -> str | None:
@@ -997,7 +1019,7 @@ def _name_changes(layout: _Layout, candidate: WorkbookSnapshot) -> list[Finding]
                 if old["status"] == "single"
                 else {"status": "range", "locations": sorted(set(moved))}
             )
-        if _name_target(expected) == _name_target(new):
+        if _name_target(expected, new_key) == _name_target(new, new_key):
             continue
         findings.append(
             _finding(
@@ -1126,9 +1148,9 @@ def _errors(layout: _Layout | None, candidate: WorkbookSnapshot) -> list[Finding
         if cell.value_type != "error":
             continue
         old = layout.cells.get(location) if layout else None
-        existing = (
-            old is not None and old.value_type == "error" and old.value == cell.value
-        )
+        # A cell that already showed an error isn't a new one, even if the
+        # error changed (as #VALUE! to #NAME? in an app without an add-in).
+        existing = old is not None and old.value_type == "error"
         findings.append(
             _finding(
                 "existing_error" if existing else "new_error",
