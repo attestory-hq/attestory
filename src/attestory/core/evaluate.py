@@ -37,8 +37,14 @@ def _cell_position(ref: str) -> tuple[int, int]:
     return column_index_from_string(letters), int(ref[len(letters):])
 
 
+# A saved result within a millionth of the calculated one isn't out of date:
+# inputs saved to 15 digits can leave a sum that should cancel to 0 at 1e-9.
+_ABSOLUTE_TOLERANCE = 1e-6
+
+
 def _close(first: float, second: float) -> bool:
-    return abs(first - second) <= 1e-9 * max(1.0, abs(first), abs(second))
+    difference = abs(first - second)
+    return difference <= max(1e-9 * max(1.0, abs(first), abs(second)), _ABSOLUTE_TOLERANCE)
 
 
 class _Running:

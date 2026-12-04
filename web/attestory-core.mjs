@@ -184,6 +184,45 @@ export function tokenize(formula) {
 // spaces, arrays, brackets or error codes normalize to their uppercase.
 const PLAIN_FORMULA = /^=[A-Za-z0-9$:!._,+\-*/^&=<>%()]*$/;
 
+// Port of attestory.core.formulas._SHEET_ON_BOTH_ENDS / _range_once / link_name / name_links.
+const SHEET_ON_BOTH_ENDS = /:(?:'[^']*'|[^,():'!]*)!/;
+
+function rangeOnce(value) {
+  const parts = value.split(":");
+  if (parts.length !== 2 || !parts[0].includes("!") || !parts[1].includes("!")) return value;
+  const a = parts[0].lastIndexOf("!");
+  const b = parts[1].lastIndexOf("!");
+  if (parts[0].slice(0, a).toUpperCase() !== parts[1].slice(0, b).toUpperCase()) return value;
+  return `${parts[0]}:${parts[1].slice(b + 1)}`;
+}
+
+function linkName(target) {
+  let name = target.replaceAll("\\", "/").replace(/\/+$/, "");
+  name = name.slice(name.lastIndexOf("/") + 1);
+  name = pyUnquote(name);
+  return name.toUpperCase().replace(/[^A-Z0-9]/g, "_") || "LINK";
+}
+
+/** urllib.parse.unquote: %XX escapes as UTF-8; malformed ones are kept. */
+function pyUnquote(text) {
+  return text.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
+    const bytes = new Uint8Array(run.length / 3);
+    for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(run.slice(i * 3 + 1, i * 3 + 3), 16);
+    return new TextDecoder("utf-8", {fatal: false}).decode(bytes);
+  });
+}
+
+function nameLinks(text, links) {
+  if (!text || !links || !links.size || !text.includes("[")) return text;
+  let tokens;
+  try { tokens = tokenize(`=${text}`); } catch (error) {
+    if (error instanceof TokenizerError) return text;
+    throw error;
+  }
+  return tokens.map((t) => (t.type === T.OPERAND && t.subtype === T.RANGE
+    ? t.value.replace(/\[(\d+)\]/g, (m, n) => `[${links.get(n) ?? n}]`) : t.value)).join("");
+}
+
 function parensCloseInOrder(formula) {
   let depth = 0;
   for (const char of formula) {
@@ -195,7 +234,9 @@ function parensCloseInOrder(formula) {
 
 export function normalizeFormula(formula) {
   if (!formula || typeof formula !== "string" || !formula.startsWith("=")) return null;
-  if (PLAIN_FORMULA.test(formula) && parensCloseInOrder(formula)) return formula.slice(1).toUpperCase();
+  if (PLAIN_FORMULA.test(formula) && parensCloseInOrder(formula) && !SHEET_ON_BOTH_ENDS.test(formula)) {
+    return formula.slice(1).toUpperCase();
+  }
   let tokens;
   try { tokens = tokenize(formula); } catch (error) {
     if (error instanceof TokenizerError) return formula;
@@ -212,7 +253,9 @@ export function normalizeFormula(formula) {
       if (previous && following && isRangeEnd(previous, "before") && isRangeEnd(following, "after")) out.push(" ");
       return;
     }
-    out.push(t.type === T.OPERAND && t.subtype === T.TEXT ? t.value : t.value.toUpperCase());
+    if (t.type === T.OPERAND && t.subtype === T.TEXT) out.push(t.value);
+    else if (t.type === T.OPERAND && t.subtype === T.RANGE) out.push(rangeOnce(t.value.toUpperCase()));
+    else out.push(t.value.toUpperCase());
   });
   return out.join("");
 }
@@ -548,8 +591,8 @@ function rangeCells(sheet, ref) {
   return out;
 }
 
-function describeName(text) {
-  if (EXTERNAL_REFERENCE.test(text)) return {status: "external", refers_to: text};
+function describeName(text, links = new Map()) {
+  if (EXTERNAL_REFERENCE.test(text)) return {status: "external", refers_to: nameLinks(text, links)};
   let cells = [];
   try {
     const tokens = tokenize(`=${text}`);
@@ -701,6 +744,19 @@ export async function readWorkbook(input) {
   const bookRels = await rels(bookPart);
   const byType = (suffix) => [...bookRels.values()].find((r) => r.type.endsWith(suffix));
 
+  // Each external link's number ([1], [2]...) -> the workbook it points to, as
+  // openpyxl reads it: the first relationship of each link part, in order.
+  const links = new Map();
+  const references = children(child(workbook, "externalReferences") || {children: []}, "externalReference");
+  for (let index = 0; index < references.length; index++) {
+    const rel = bookRels.get(attr(references[index], "id"));
+    if (!rel) continue;
+    const slash = rel.target.lastIndexOf("/");
+    const doc = await xml(`${rel.target.slice(0, slash + 1)}_rels/${rel.target.slice(slash + 1)}.rels`);
+    const first = doc ? children(doc.children[0] || doc, "Relationship")[0] : undefined;
+    if (first && first.attrs.Target) links.set(String(index + 1), linkName(first.attrs.Target));
+  }
+
   const strings = [];
   const sst = byType("/sharedStrings") && await xml(byType("/sharedStrings").target);
   if (sst) for (const si of children(sst.children[0], "si")) strings.push(textContent(si).replaceAll("x005F_", ""));
@@ -744,7 +800,7 @@ export async function readWorkbook(input) {
       let normalized = null;
       if (cell.formula !== null) {
         [value, valueType] = cell.stored ? classify(cell.stored) : [null, "empty"];
-        normalized = normalizeFormula(cell.formula);
+        normalized = nameLinks(normalizeFormula(cell.formula), links);
         if (cell.kind !== "normal" && normalized) normalized = `{${normalized}}`;
         if (hasExternalReference(cell.formula)) external.add(key);
       } else {
@@ -767,11 +823,11 @@ export async function readWorkbook(input) {
     const text = d.text;
     if (d.attrs.localSheetId === undefined) {
       if (["_xlnm.Print_Titles", "_xlnm.Print_Area", "_xlnm._FilterDatabase"].includes(name)) continue;
-      definedNames[name] = describeName(text);
+      definedNames[name] = describeName(text, links);
     } else {
       const sheet = allSheets[Number(d.attrs.localSheetId)];
       if (!sheet || !order.has(sheet.name) || RESERVED_NAME.test(name)) continue;
-      definedNames[`${sheet.name}!${name}`] = describeName(text);
+      definedNames[`${sheet.name}!${name}`] = describeName(text, links);
     }
   }
   for (const [name, info] of Object.entries(definedNames)) if (info.status === "external") external.add(`name:${name}`);
@@ -1148,10 +1204,14 @@ function describe(kind, location, data) {
       return [`New ${get(after, "value")} error`,
         `${upperFirst(where)} now shows ${get(after, "value")}${after.formula ? ` (formula ${after.formula})` : ""}. It didn't before the edit.`,
         "Fix the formula or the cells it refers to."];
-    case "existing_error":
+    case "existing_error": {
+      const was = before.value;
+      const already = was === undefined || was === null || was === after.value
+        ? "It already did before the edit" : `It showed ${pyStr(was)} before the edit`;
       return [`Existing ${get(after, "value")} error`,
-        `${upperFirst(where)} shows ${get(after, "value")}. It already did before the edit, so the edit didn't cause it.`,
+        `${upperFirst(where)} shows ${get(after, "value")}. ${already}, so the edit didn't cause it.`,
         "No action needed for this check; fix it if the error isn't intended."];
+    }
     case "missing_sheet":
     case "existing_missing_sheet": {
       const sheet = data.sheet;
@@ -2170,7 +2230,10 @@ function replacedReferences(oldFormula, newFormula) {
 const MAX_RANGE_CELLS = 10000;
 const EVAL_FUNCTIONS = new Set(["SUM(", "MIN(", "MAX(", "AVERAGE("]);
 class Skip extends Error {}
-const closeEnough = (a, b) => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
+// A saved result within a millionth of the calculated one isn't out of date:
+// inputs saved to 15 digits can leave a sum that should cancel to 0 at 1e-9.
+const ABSOLUTE_TOLERANCE = 1e-6;
+const closeEnough = (a, b) => Math.abs(a - b) <= Math.max(1e-9 * Math.max(1, Math.abs(a), Math.abs(b)), ABSOLUTE_TOLERANCE);
 const isUncalculated = (cell) => cell.formula !== null && cell.formula !== undefined && cell.value_type === "empty";
 
 // A range's numbers added up row by row from its first row: entry i covers
@@ -2644,10 +2707,31 @@ function layoutOf(baseline, candidate) {
   return {cells, moved, findings, original, adjusted, names, renames, alignments};
 }
 
-function nameTarget(info) {
-  if (info.status === "single") return JSON.stringify(["cells", [info.location]]);
-  if (info.status === "range") return JSON.stringify(["cells", [...info.locations].sort(compareCodePoints)]);
-  return JSON.stringify([info.status ?? null, info.refers_to ?? null]);
+// Sheet names are the same in any case, as Excel treats them.
+const foldSheet = (location) => {
+  const at = location.lastIndexOf("!");
+  return at < 0 ? location : `${location.slice(0, at).toUpperCase()}${location.slice(at)}`;
+};
+
+function nameTarget(info, key = "") {
+  if (info.status === "single") return JSON.stringify(["cells", [foldSheet(info.location)]]);
+  if (info.status === "range") return JSON.stringify(["cells", info.locations.map(foldSheet).sort(compareCodePoints)]);
+  return JSON.stringify([info.status ?? null, nameDefinition(info.refers_to ?? null, key)]);
+}
+
+// Port of attestory.core.audit._definition: without case and the name's own sheet.
+function nameDefinition(text, key) {
+  if (!text) return text;
+  let normalized = normalizeFormula(`=${text}`) || text.toUpperCase();
+  const bang = key.lastIndexOf("!");
+  if (bang >= 0) {
+    const sheet = key.slice(0, bang);
+    for (const prefix of [`${sheet}!`, `'${sheet.replaceAll("'", "''")}'!`]) {
+      const upper = prefix.toUpperCase();
+      if (normalized.startsWith(upper)) normalized = normalized.slice(upper.length);
+    }
+  }
+  return normalized;
 }
 
 function movedLocation(location, layout) {
@@ -2724,7 +2808,7 @@ function nameChanges(layout, candidate) {
       expected = old.status === "single" ? {status: "single", location: moved[0]}
         : {status: "range", locations: [...new Set(moved)].sort(compareCodePoints)};
     }
-    if (nameTarget(expected) === nameTarget(now)) continue;
+    if (nameTarget(expected, newKey) === nameTarget(now, newKey)) continue;
     findings.push(finding("name_redirected", newKey, BLOCKING,
       {before: {refers_to: nameText(expected)}, after: {refers_to: nameText(now)}, count: nameUses(newKey, candidate)}));
   }
@@ -3318,7 +3402,8 @@ function errors(layout, candidate) {
   for (const [location, cell] of Object.entries(candidate.cells)) {
     if (cell.value_type !== "error") continue;
     const old = layout ? layout.cells[location] : undefined;
-    const existing = old !== undefined && old.value_type === "error" && old.value === cell.value;
+    // Already an error, even if a different one (as #VALUE! to #NAME?).
+    const existing = old !== undefined && old.value_type === "error";
     const data = {after: state(cell)};
     if (old) data.before = state(old);
     out.push(finding(existing ? "existing_error" : "new_error", location, existing ? INFO : BLOCKING, data));

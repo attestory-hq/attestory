@@ -10,7 +10,7 @@ formula errors against a saved baseline.
 | Check | Result |
 |---|---|
 | Formula remains a formula | `FAIL` for a hardcoded replacement or missing formula |
-| Formula changed | Included as a formula-edit finding |
+| Formula changed | Included as a formula-edit finding. A range written with its sheet on both ends (`Deals!F6:Deals!F8`) is the same as `Deals!F6:F8` |
 | Formula cleared or removed | `FAIL` |
 | Formula not updated after cells moved | `FAIL` when a formula keeps its exact text although the rows, columns or sheet it refers to moved (for example after openpyxl's `insert_rows`, which doesn't adjust formulas) |
 | Range narrowed | `FAIL` when a formula's only change is a range that now covers fewer cells, such as `=SUM(B2:B13)` to `=SUM(B2:B12)` |
@@ -28,10 +28,10 @@ formula errors against a saved baseline.
 | Total leaves out inserted lines | `FAIL` (`total_misses_inserted`) when lines holding values are inserted between a range and the formula that adds it up, and the range wasn't extended: a Software line inserted at row 9 above `B10: =SUM(B6:B8)` |
 | Renamed sheet | One finding; its cells are compared with the renamed sheet |
 | Formula turned into text | `FAIL`: text such as `=D13/D2-1` is plain text, not the formula it reads like; only cells the file stores as formulas count as formulas |
-| Name points to different cells | `FAIL` (`name_redirected`) when a defined name refers to different cells, after accounting for moved cells and renamed sheets, whether or not formulas use it |
+| Name points to different cells | `FAIL` (`name_redirected`) when a defined name refers to different cells, after accounting for moved cells and renamed sheets, whether or not formulas use it. Sheet names and definitions are compared without case, and a sheet's own name without its sheet prefix, as other spreadsheet apps rewrite them on saving |
 | Name deleted | `FAIL` (`name_removed`) when a deleted name is still used by formulas; an information finding when nothing uses it |
 | Name added | Information finding (`name_added`) |
-| Saved result out of date | `FAIL` when a formula's saved result doesn't match the saved values it's calculated from, as when inputs are edited without recalculating. Only formulas built from numbers, cell references, `+ - * / ^ %` and `SUM`, `MIN`, `MAX`, `AVERAGE` are recomputed; others are skipped. `--recalculate` checks every formula when LibreOffice is installed |
+| Saved result out of date | `FAIL` when a formula's saved result doesn't match the saved values it's calculated from, as when inputs are edited without recalculating. Only formulas built from numbers, cell references, `+ - * / ^ %` and `SUM`, `MIN`, `MAX`, `AVERAGE` are recomputed; others are skipped. `--recalculate` checks every formula when LibreOffice is installed. A difference under a millionth doesn't count: inputs saved to 15 digits can leave a sum that should be 0 at 1e-9 |
 | Requested changes (change list) | When the workbook has a change list sheet ([CHANGE_LIST.md](CHANGE_LIST.md)) or one is given with `--requests`: each new request is done, done wrong (`FAIL`), not done or unverified, and direct edits no request covers are listed. The change list sheet itself is never compared |
 | Numeric assertion | `PASS` when executed and satisfied; `FAIL` on mismatch; `INCOMPLETE` when the value or cache is unavailable |
 | Named range | Supported for a workbook- or sheet-scoped name that refers to a single cell |
@@ -39,8 +39,8 @@ formula errors against a saved baseline.
 | Results not saved in the file | Files saved by scripts store formulas without results. Formulas built from numbers, cell references, `+ - * / ^ %` and `SUM`, `MIN`, `MAX`, `AVERAGE` (and formulas built on those) get the result Excel would calculate, so checks and rules can use it; the receipt lists them under "Calculated by Attestory". A division by zero, a circular reference or any other function leaves the result missing. The check is `INCOMPLETE` only when the edit can reach such a formula: the formula changed, or a cell it uses changed, directly or through other formulas. A formula using `INDIRECT`, `OFFSET`, a table, another workbook or a name that changed counts as reached by any edit. Formulas the edit can't reach give the result they gave before, so they can't hold a new error; they're listed as an information finding (`not_calculated_untouched`) |
 | LibreOffice recalculation | Forces a full recalculation of a temporary copy, so stale and missing caches are replaced; failures make value-dependent checks `INCOMPLETE` |
 | Functions LibreOffice can't evaluate | A formula that returns `#NAME?` only after recalculation (for example XLOOKUP before LibreOffice 24.8) is `INCOMPLETE`, not a workbook error |
-| External reference | Listed when detectable; it does not prove the external workbook is valid |
-| Excel formula error | Reported, for example `#REF!`, `#DIV/0!`, `#SPILL!`, or `#CALC!` |
+| External reference | Listed when detectable; it does not prove the external workbook is valid. Formulas are compared by the workbook each link points to, so an app that renumbers links (`[4]` to `[3]`) on saving changes nothing; a link pointed at another workbook is a formula change |
+| Excel formula error | Reported, for example `#REF!`, `#DIV/0!`, `#SPILL!`, or `#CALC!`. An error is new only where the original showed none: a cell whose error changed (`#VALUE!` to `#NAME?`, as in an app without an add-in) is an existing error |
 | Formula uses a sheet that doesn't exist | `FAIL` (`missing_sheet`) when a formula refers to a worksheet the workbook doesn't have, as when a script deletes or renames a sheet without updating the formulas that use it; the finding names the cell, its formula and the sheet. Quoted (`'Q4 Plan'!B4`) and 3D (`Jan:Dec!B4`) references are checked; references to other workbooks and text inside string literals are not. An information finding (`existing_missing_sheet`) when the original already had the same broken reference |
 
 ## Baselines

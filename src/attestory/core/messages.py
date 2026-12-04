@@ -499,11 +499,17 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
             f"Restore the {sheet} sheet, or point the formula at the cells it should use.",
         )
     if kind == "existing_error":
+        was = before.get("value")
+        already = (
+            "It already did before the edit"
+            if was in (None, after.get("value"))
+            else f"It showed {was} before the edit"
+        )
         return (
             f"Existing {after.get('value')} error",
             (
-                f"{_upper_first(where)} shows {after.get('value')}. It already did "
-                "before the edit, so the edit didn't cause it."
+                f"{_upper_first(where)} shows {after.get('value')}. {already}, so "
+                "the edit didn't cause it."
             ),
             "No action needed for this check; fix it if the error isn't intended.",
         )
