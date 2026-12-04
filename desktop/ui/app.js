@@ -43,7 +43,7 @@ async function check() {
     const edited = await readBytes(chosen.edited);
     const {report, facts} = await checkWorkbooks(original, edited, {artifact: fileName(chosen.edited)});
     $("receipt").innerHTML = receiptHtml(report, facts);
-    $("status").textContent = chosen.original ? "Done." : "Done. Without the original, changes couldn't be compared.";
+    $("status").textContent = chosen.original ? "Done." : "Done. Checked on its own for formula mistakes; choose the original too to see what an edit changed.";
   } catch (error) {
     $("status").textContent = `Couldn't check the workbook: ${error.message ?? error}`;
   }
