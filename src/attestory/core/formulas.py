@@ -187,6 +187,200 @@ def _formula_terms(formula: str | None) -> tuple[Counter, Counter, Counter] | No
     return references, constants, numbers
 
 
+# Formulas longer than this (in tokens, old times new) aren't aligned: an edit
+# between them counts as a rewrite.
+_MAX_ALIGNMENT = 200_000
+# A small edit adds at most this many tokens (or half the original's, if more):
+# IFERROR(..., 0) adds four, +5000 two.
+_SMALL_EDIT_TOKENS = 8
+
+
+def _edit_tokens(formula: str | None) -> list[tuple[str, str, str]] | None:
+    """A formula's tokens as (type, subtype, upper-case value), for aligning edits."""
+    if not formula:
+        return None
+    body = formula.removeprefix("=")
+    if body.startswith("{") and body.endswith("}"):
+        body = body[1:-1]
+    try:
+        tokens = Tokenizer("=" + body).items
+    except TokenizerError:
+        return None
+    return [(t.type, t.subtype, t.value.upper()) for t in tokens if t.type != "WHITE-SPACE"]
+
+
+def _gaps(old: list, new: list) -> list[tuple[list, list]] | None:
+    """The parts of two token lists that a longest common subsequence leaves
+    unmatched, in order: (old tokens, new tokens) for each gap between matches.
+
+    None when the formulas are too long to align.
+    """
+    if len(old) * len(new) > _MAX_ALIGNMENT:
+        return None
+    # lengths[i][j]: length of the longest common subsequence of old[i:] and new[j:].
+    lengths = [[0] * (len(new) + 1) for _ in range(len(old) + 1)]
+    for i in range(len(old) - 1, -1, -1):
+        for j in range(len(new) - 1, -1, -1):
+            lengths[i][j] = (
+                lengths[i + 1][j + 1] + 1
+                if old[i] == new[j]
+                else max(lengths[i + 1][j], lengths[i][j + 1])
+            )
+    gaps = []
+    i = j = 0
+    gap_old: list = []
+    gap_new: list = []
+    while i < len(old) and j < len(new):
+        if old[i] == new[j]:
+            if gap_old or gap_new:
+                gaps.append((gap_old, gap_new))
+                gap_old, gap_new = [], []
+            i += 1
+            j += 1
+        elif lengths[i + 1][j] >= lengths[i][j + 1]:
+            gap_old.append(old[i])
+            i += 1
+        else:
+            gap_new.append(new[j])
+            j += 1
+    gap_old.extend(old[i:])
+    gap_new.extend(new[j:])
+    if gap_old or gap_new:
+        gaps.append((gap_old, gap_new))
+    return gaps
+
+
+def _shape(tokens: list[tuple[str, str, str]]) -> list[tuple[str, str, str]]:
+    """Tokens with every reference made alike, so a moved or extended range
+    doesn't count as a change of shape."""
+    return [
+        (kind, sub, "REF") if kind == "OPERAND" and sub == "RANGE" else (kind, sub, value)
+        for kind, sub, value in tokens
+    ]
+
+
+def _small_edit(
+    old_formula: str | None, new_formula: str | None, *, new_references: bool = True
+) -> bool:
+    """Whether a changed formula kept its shape: references may differ, and
+    the edit only added tokens or replaced numbers with others.
+
+    ``=SUM(B2:B10)`` -> ``=SUM(B2:B11)+5000``, ``=A1/B1`` ->
+    ``=IFERROR(A1/B1,0)`` and ``=B4+1`` -> ``=B4+2`` are small edits; a
+    rewrite such as ``=VLOOKUP(A7,A1:A5,6,FALSE)`` -> ``=INDEX(B:B,MATCH(A7,
+    A:A,0))`` is not. Checks that read typed numbers or error handlers into
+    an edit only apply to small edits: in a rewrite, they can't tell what
+    replaced what.
+    """
+    old, new = _edit_tokens(old_formula), _edit_tokens(new_formula)
+    if old is None or new is None:
+        return False
+    gaps = _gaps(_shape(old), _shape(new))
+    if gaps is None:
+        return False
+    # A wrap, a typed adjustment or an added argument adds a few tokens; a
+    # rewrite adds many.
+    added = sum(len(gap_new) for _, gap_new in gaps)
+    if not new_references and any(
+        kind == "OPERAND" and sub == "RANGE" for gap_old, gap_new in gaps if not gap_old
+        for kind, sub, _ in gap_new
+    ):
+        # Added cells make it new logic, not a typed adjustment.
+        return False
+    return added <= max(_SMALL_EDIT_TOKENS, len(old) // 2) and all(
+        all(sub == "NUMBER" or kind == "OPERATOR-PREFIX" for kind, sub, _ in gap_old)
+        for gap_old, _ in gaps
+    )
+
+
+def _wraps(old_formula: str | None, new_formula: str | None) -> bool:
+    """Whether the edit only added around and inside the original formula,
+    which is still there intact (references aside), as in ``=A1/B1`` ->
+    ``=IFERROR(A1/B1,VLOOKUP(A1,T,2,FALSE))``."""
+    old, new = _edit_tokens(old_formula), _edit_tokens(new_formula)
+    if old is None or new is None:
+        return False
+    gaps = _gaps(_shape(old), _shape(new))
+    return gaps is not None and all(not gap_old for gap_old, _ in gaps)
+
+
+# x+0, x-0, x*1 and x/1 turn text that looks like a number into a number,
+# without changing the value: they aren't typed adjustments.
+_COERCIONS = {
+    (("OPERATOR-INFIX", "", "+"), ("OPERAND", "NUMBER", "0")),
+    (("OPERATOR-INFIX", "", "-"), ("OPERAND", "NUMBER", "0")),
+    (("OPERATOR-INFIX", "", "*"), ("OPERAND", "NUMBER", "1")),
+    (("OPERATOR-INFIX", "", "/"), ("OPERAND", "NUMBER", "1")),
+}
+
+
+def _inserted_numbers(old_formula: str | None, new_formula: str | None) -> bool | None:
+    """Whether the edit added numbers where there were none, other than to
+    turn text into numbers (x+0, x*1). None when the formulas can't be aligned."""
+    old, new = _edit_tokens(old_formula), _edit_tokens(new_formula)
+    if old is None or new is None:
+        return None
+    gaps = _gaps(_shape(old), _shape(new))
+    if gaps is None:
+        return None
+    return any(
+        not gap_old
+        and tuple(gap_new) not in _COERCIONS
+        and any(sub == "NUMBER" for _, sub, _ in gap_new)
+        for gap_old, gap_new in gaps
+    )
+
+
+def _number_inserted(old_formula: str | None, new_formula: str | None) -> bool:
+    """Whether the edit added a number where there was nothing, as the 100 in
+    ``=SUM(B2:B3)`` -> ``=SUM(B2:B4)+100`` (not a number changed into another)."""
+    return bool(_inserted_numbers(old_formula, new_formula))
+
+
+def _swaps_reference_for_number(old_formula, new_formula, dropped: list[str]) -> bool:
+    """Whether a dropped reference's place in the formula now holds a number,
+    as in ``=D3*(1+Inputs!$B$3)`` -> ``=D3*(1+0.15)``."""
+    old, new = _edit_tokens(old_formula), _edit_tokens(new_formula)
+    if old is None or new is None:
+        return False
+    gaps = _gaps(old, new)
+    if gaps is None:
+        return False
+    references = set(dropped)
+
+    def swapped_out(token) -> bool:  # references and the operators between them
+        kind, sub, _ = token
+        return (kind == "OPERAND" and sub == "RANGE") or kind == "OPERATOR-INFIX" or (
+            kind == "PAREN"
+        )
+
+    def swapped_in(token) -> bool:  # numbers, with their sign or percent
+        kind, sub, _ = token
+        return (kind == "OPERAND" and sub == "NUMBER") or kind in {
+            "OPERATOR-PREFIX",
+            "OPERATOR-POSTFIX",
+        }
+
+    def is_swap(gap_old, gap_new) -> bool:
+        return bool(
+            gap_old
+            and gap_new
+            and all(swapped_out(token) for token in gap_old)
+            and all(swapped_in(token) for token in gap_new)
+            and any(kind == "OPERAND" and value in references for kind, _, value in gap_old)
+            and any(sub == "NUMBER" for _, sub, _ in gap_new)
+        )
+
+    def is_minor(gap_old, gap_new) -> bool:  # a number changed, or tokens added
+        return all(sub == "NUMBER" or kind == "OPERATOR-PREFIX" for kind, sub, _ in gap_old)
+
+    # The swap must be the edit, not one piece of a rewrite that happens to
+    # line up with it.
+    return any(is_swap(*gap) for gap in gaps) and all(
+        is_swap(*gap) or is_minor(*gap) for gap in gaps
+    )
+
+
 def added_constants(old_formula: str | None, new_formula: str | None) -> list[str]:
     """Constants added to a formula that still uses all of its references.
 
@@ -202,7 +396,14 @@ def added_constants(old_formula: str | None, new_formula: str | None) -> list[st
     new_references, new_constants, _ = new_terms
     if not old_references or old_references - new_references:
         return []
-    return list((new_constants - old_constants).elements())
+    added = list((new_constants - old_constants).elements())
+    # Only a small edit that adds no cells: a rewrite, or new logic, isn't a
+    # typed adjustment; nor is x+0 or x*1, which turns text into a number.
+    if not added or not _small_edit(old_formula, new_formula, new_references=False):
+        return []
+    if set(added) <= {"0", "1"} and _inserted_numbers(old_formula, new_formula) is False:
+        return []
+    return added
 
 
 _LIMIT_FUNCTIONS = {"MAX", "MIN"}
@@ -274,7 +475,8 @@ def added_limits(old_formula: str | None, new_formula: str | None) -> list[tuple
     old_limits, new_limits = _limits(old_formula), _limits(new_formula)
     if old_limits is None or new_limits is None:
         return []
-    return list((new_limits - old_limits).elements())
+    added = list((new_limits - old_limits).elements())
+    return added if added and _small_edit(old_formula, new_formula, new_references=False) else []
 
 
 def _calls(formula: str | None) -> list[tuple[str, list[str]]] | None:
@@ -345,6 +547,10 @@ def hidden_errors(old_formula: str | None, new_formula: str | None) -> list[tupl
     old_calls, new_calls = _calls(old_formula), _calls(new_formula)
     if old_calls is None or new_calls is None:
         return []
+    # Only a wrap, or an added argument: an IFERROR that comes with a rewrite
+    # is part of a new formula, shown for review.
+    if not _wraps(old_formula, new_formula):
+        return []
     old = _by_name(old_calls, _ERROR_CATCHERS | {"XLOOKUP"})
     new = _by_name(new_calls, _ERROR_CATCHERS | {"XLOOKUP"})
     hidden = []
@@ -398,7 +604,13 @@ def approximate_lookups(
             continue
         for before, after in zip(before_calls, after_calls, strict=True):
             was, now = _argument(before, index), _argument(after, index)
-            if was in exact and now in approximate:
+            # Only when the match type is all that changed: a lookup rewritten
+            # another way is shown for review.
+            others = [
+                [_argument(arguments, i).replace("$", "") for i in range(index)]
+                for arguments in (before, after)
+            ]
+            if was in exact and now in approximate and others[0] == others[1]:
                 changed.append((name, was, now))
     return changed
 
@@ -424,6 +636,17 @@ def replaced_references(
     dropped = list((old_references - new_references).elements())
     added = list((new_numbers - old_numbers).elements())
     if not dropped or not added:
+        return [], []
+    # The number must stand where a dropped reference was, or the formula must
+    # otherwise keep its shape: a rewrite that drops one reference and gains
+    # an unrelated number isn't this.
+    if not (
+        _swaps_reference_for_number(old_formula, new_formula, dropped)
+        or (
+            _small_edit(old_formula, new_formula, new_references=False)
+            and _number_inserted(old_formula, new_formula)
+        )
+    ):
         return [], []
     return dropped, added
 

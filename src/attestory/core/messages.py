@@ -434,6 +434,16 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
                 "value is intended."
             ),
         )
+    if kind == "formula_deleted":
+        return (
+            "Formula deleted with its row or column",
+            (
+                f"{_upper_first(where)} had the formula {before.get('formula')} and was "
+                "removed when its row or column was deleted. Formulas that used it would "
+                "now show #REF!, and are reported if so."
+            ),
+            "Check the rows or columns were meant to be deleted.",
+        )
     if kind == "formula_removed":
         return (
             "Formula deleted",
