@@ -16,6 +16,7 @@ import pytest
 import test_calculated_results as calculated
 import test_change_list as change_lists
 import test_direct_edits as direct_edits
+import test_subtotals as subtotals
 from openpyxl.chart import BarChart, Reference
 from openpyxl.styles import Font
 from openpyxl.workbook.defined_name import DefinedName
@@ -683,6 +684,7 @@ def _cases(tmp_path: Path) -> list[dict]:
         ]
     )
     cases.extend(_reach_cases())
+    cases.extend(_subtotal_cases())
     cases.extend(_layout_cases())
     cases.extend(_input_cases())
     cases.extend(_replacement_cases())
@@ -736,6 +738,25 @@ def _reach_cases() -> list[tuple]:
         ("reach_label_edited", book(cells), book({**cells, "A1": "Net revenue"}), None),
         ("reach_input_edited", book(cells), book({**cells, "B1": 120}), None),
         ("reach_name_redirected", book(cells), book(cells, rate="$B$2"), None),
+    ]
+
+
+def _subtotal_cases() -> list[tuple]:
+    """Totals that count a subtotal and the cells it adds up."""
+    costs, book = subtotals.COSTS, subtotals.workbook
+    lines = {**costs, "B5": 0, "B8": 0, "B10": "=SUM(B2:B8)"}
+    summed = {**costs, "B5": "=SUBTOTAL(9,B2:B4)", "B8": "=SUBTOTAL(109,B6:B7)"}
+    return [
+        ("subtotal_new_total", book(costs), book({**costs, "D10": "=SUM(B:B)"}), None),
+        ("subtotal_total_changed", book(costs), book({**costs, "B10": "=SUM(B2:B5)+B8"}), None),
+        ("subtotal_added_inside", book(lines), book({**lines, "B5": "=SUM(B2:B4)"}), None),
+        ("subtotal_existing", book({**costs, "B10": "=SUM(B2:B8)"}),
+         book({**costs, "B10": "=SUM(B2:B8)", "B2": 120}), None),
+        ("subtotal_many", book({f"B{r}": (f"=SUM(B{r - 2}:B{r - 1})" if r % 3 == 1 else r) for r in range(2, 17)}),
+         book({**{f"B{r}": (f"=SUM(B{r - 2}:B{r - 1})" if r % 3 == 1 else r) for r in range(2, 17)},
+               "D1": "=SUM(B2:B16)"}), None),
+        ("subtotal_of_subtotals", book(summed),
+         book({**summed, "B10": "=SUBTOTAL(9,B2:B8)", "D10": "=SUM(B2:B8)"}), None),
     ]
 
 
@@ -813,7 +834,8 @@ def test_corpus_covers_the_interesting_outcomes(results):
         "constant_added", "number_stored_as_text", "existing_error",
         "references_not_updated", "range_narrowed", "sheet_renamed",
         "name_redirected", "name_removed", "name_added", "result_out_of_date",
-        "reference_replaced", "limit_added",
+        "reference_replaced", "limit_added", "subtotal_counted_twice",
+        "existing_subtotal_counted_twice",
     } <= kinds
     assert any("moved_from" in f for _, p, _ in results for f in p["report"]["findings"])
 

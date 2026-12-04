@@ -778,6 +778,7 @@ _CHECK_REASONS = {
     "missing_sheet": "A formula refers to a sheet that doesn't exist.",
     "references_not_updated": "A formula still points at cells that moved.",
     "range_narrowed": "A formula's range lost cells.",
+    "subtotal_counted_twice": "A total adds up a subtotal and the cells it already adds up.",
     "reference_replaced": "A formula's cell reference was replaced by a typed number.",
     "limit_added": "A formula was given a typed floor or cap with MAX or MIN.",
     "formula_constant_added": "A typed number was added to a formula.",

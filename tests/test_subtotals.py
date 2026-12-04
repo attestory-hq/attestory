@@ -1,0 +1,179 @@
+"""Totals that count a subtotal and the cells it adds up (subtotal_counted_twice)."""
+
+import io
+
+import openpyxl
+import pytest
+
+from attestory.core import audit_files
+from attestory.core.subtotals import double_counted, summed_ranges
+
+# A block of costs with a subtotal, then more lines; B12 is the grand total.
+COSTS = {
+    "A2": "Rent", "B2": 100,
+    "A3": "Salaries", "B3": 400,
+    "A4": "Software", "B4": 50,
+    "A5": "Operating costs", "B5": "=SUM(B2:B4)",
+    "A6": "Interest", "B6": 30,
+    "A7": "Tax", "B7": 70,
+    "A8": "Financing costs", "B8": "=SUM(B6:B7)",
+    "A10": "Total costs", "B10": "=B5+B8",
+}
+
+
+def workbook(cells: dict) -> bytes:
+    """A one-sheet workbook saved by a script; Attestory calculates the SUMs."""
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = "Costs"
+    for ref, value in cells.items():
+        sheet[ref] = value
+    buffer = io.BytesIO()
+    book.save(buffer)
+    return buffer.getvalue()
+
+
+def doubled(report) -> list[tuple[str, str, list[str]]]:
+    return [
+        (f.kind, f.location, f.locations)
+        for f in report.findings
+        if f.kind.endswith("subtotal_counted_twice")
+    ]
+
+
+@pytest.mark.parametrize(
+    "total, subtotals",
+    [
+        # The whole block, lines and subtotals.
+        ("=SUM(B2:B8)", ["Costs!B5", "Costs!B8"]),
+        # A whole column, written outside it.
+        ("=SUM(B:B)", ["Costs!B5", "Costs!B8"]),
+        # A subtotal and its lines as separate arguments are not matched
+        # (each range on its own must hold the subtotal and its lines).
+        ("=B5+SUM(B2:B4)", None),
+        # Lines and one subtotal.
+        ("=SUM(B2:B5)+B8", ["Costs!B5"]),
+        # Financing lines and their subtotal, with an empty row.
+        ("=SUM(B6:B9)", ["Costs!B8"]),
+        ("=SUBTOTAL(9,B2:B8)", ["Costs!B5", "Costs!B8"]),
+    ],
+)
+def test_a_new_total_over_subtotals_fails(total, subtotals):
+    report = audit_files(workbook(COSTS), workbook({**COSTS, "D10": total}))
+    if subtotals is None:
+        assert doubled(report) == []
+        return
+    assert report.outcome == "FAIL"
+    assert doubled(report) == [("subtotal_counted_twice", "Costs!D10", subtotals)]
+    finding = next(f for f in report.findings if f.kind == "subtotal_counted_twice")
+    assert finding.title == "Subtotal counted twice"
+    listed = " and ".join(ref.split("!")[1] for ref in subtotals)
+    plural = "s" if len(subtotals) > 1 else ""
+    assert f"includes the subtotal{plural} in {listed} as well as" in finding.explanation
+    assert next(c for c in report.checks if c.id == "totals_count_once").status == "failed"
+
+
+def test_a_total_changed_to_cover_its_subtotals_fails():
+    report = audit_files(workbook(COSTS), workbook({**COSTS, "B10": "=SUM(B2:B8)"}))
+    assert report.outcome == "FAIL"
+    assert doubled(report) == [
+        ("subtotal_counted_twice", "Costs!B10", ["Costs!B5", "Costs!B8"])
+    ]
+
+
+def test_a_subtotal_added_inside_an_existing_total_fails():
+    # The total stays =SUM(B2:B8), but row 5 becomes a subtotal of rows 2-4.
+    lines = {**COSTS, "B5": 0, "B8": 0, "B10": "=SUM(B2:B8)"}
+    report = audit_files(workbook(lines), workbook({**lines, "B5": "=SUM(B2:B4)"}))
+    assert report.outcome == "FAIL"
+    assert doubled(report) == [("subtotal_counted_twice", "Costs!B10", ["Costs!B5"])]
+
+
+def test_an_existing_double_count_is_information():
+    original = {**COSTS, "B10": "=SUM(B2:B8)"}
+    report = audit_files(workbook(original), workbook({**original, "B2": 120}))
+    assert report.outcome == "PASS"
+    assert doubled(report) == [
+        ("existing_subtotal_counted_twice", "Costs!B10", ["Costs!B5", "Costs!B8"])
+    ]
+    assert report.findings[-1].title == "Subtotal already counted twice"
+
+
+@pytest.mark.parametrize(
+    "total",
+    [
+        "=B5+B8",  # only the subtotals
+        "=SUM(B5,B8)",
+        "=SUM(B2:B4)+SUM(B6:B7)",  # only the lines
+        "=SUM(B3:B5)",  # holds the subtotal B5 but only part of its lines
+        "=SUM(C2:C8)",  # another column
+        "=AVERAGE(B2:B8)",  # not a sum
+    ],
+)
+def test_totals_that_count_each_line_once_pass(total):
+    report = audit_files(workbook(COSTS), workbook({**COSTS, "D10": total}))
+    assert doubled(report) == []
+    assert report.outcome == "PASS"
+
+
+def test_subtotal_over_subtotals_is_not_double_counting():
+    # SUBTOTAL skips other SUBTOTAL results.
+    cells = {
+        **COSTS,
+        "B5": "=SUBTOTAL(9,B2:B4)",
+        "B8": "=SUBTOTAL(109,B6:B7)",
+    }
+    report = audit_files(workbook(cells), workbook({**cells, "B10": "=SUBTOTAL(9,B2:B8)"}))
+    assert doubled(report) == []
+    # SUM doesn't skip them.
+    report = audit_files(workbook(cells), workbook({**cells, "B10": "=SUM(B2:B8)"}))
+    assert doubled(report) == [
+        ("subtotal_counted_twice", "Costs!B10", ["Costs!B5", "Costs!B8"])
+    ]
+
+
+def test_summed_ranges_reads_only_whole_range_arguments():
+    assert [r[3] for r in summed_ranges("=SUM(B2:B9,C2:C9)+SUM(D1)", "S")] == [
+        "B2:B9", "C2:C9", "D1"
+    ]
+    assert summed_ranges("=SUM(B2:B9*C2:C9)", "S") == []
+    assert summed_ranges("=SUBTOTAL(1,B2:B9)", "S") == []  # an average
+    assert summed_ranges("=SUM(IF(B2:B9>0,B2:B9))", "S") == []
+    assert [r[1] for r in summed_ranges("=SUM('Q4 Plan'!B2:B9)", "S")] == ["Q4 PLAN"]
+
+
+def test_other_sheets_and_large_ranges():
+    formulas = {
+        "Data!B2": "=SUM(B3:B4)",
+        "Data!Z9": "=SUM(Z1:Z8)",
+        "Summary!A1": "=SUM(Data!A1:BZ100)",  # wider than the column scan
+        "Summary!A2": "=SUM(Data!B5:B9)",  # misses B2's lines
+    }
+    assert double_counted(formulas) == {
+        "Summary!A1": [("Data!A1:BZ100", "Data!B2"), ("Data!A1:BZ100", "Data!Z9")]
+    }
+
+
+def test_cli_fails_a_total_that_counts_subtotals_twice(tmp_path):
+    from attestory.engine import commit_file, init_workspace
+
+    init_workspace(tmp_path)
+    path = tmp_path / "Costs.xlsx"
+    path.write_bytes(workbook(COSTS))
+    commit_file(tmp_path, path)
+    path.write_bytes(workbook({**COSTS, "B10": "=SUM(B2:B8)"}))
+    record = commit_file(tmp_path, path)["record"]
+    assert record["audit_status"] == "FAIL"
+    violations = [v for v in record["rule_violations"] if v["rule"] == "subtotal_counted_twice"]
+    assert [v["location"] for v in violations] == ["Costs!B10"]
+
+
+def test_many_subtotals_are_summarised_in_the_explanation():
+    cells = {}
+    for block in range(5):  # five blocks of two lines and a subtotal
+        top = 2 + block * 3
+        cells.update({f"B{top}": 1, f"B{top + 1}": 2, f"B{top + 2}": f"=SUM(B{top}:B{top + 1})"})
+    report = audit_files(workbook(cells), workbook({**cells, "D1": "=SUM(B2:B16)"}))
+    finding = next(f for f in report.findings if f.kind == "subtotal_counted_twice")
+    assert len(finding.locations) == 5
+    assert "the subtotals in B4, B7, B10 and 2 more as well as" in finding.explanation
