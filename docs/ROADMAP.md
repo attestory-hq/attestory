@@ -23,6 +23,9 @@ are tracked in [#118](https://github.com/attestory-hq/attestory/issues/118).
 Built with Tauri on the same JavaScript checks as the browser checker, so no
 Python is needed on the user's computer.
 
+Items 1 to 3 are built and in preview in [`desktop/`](../desktop/README.md);
+downloads come with the app's first release.
+
 1. App on the JavaScript checks, with a menu bar or tray icon ([#119](https://github.com/attestory-hq/attestory/issues/119)).
 2. Check tracked folders on save, with AutoSave-aware waiting and automatic
    baselines; a failed check never becomes the baseline ([#120](https://github.com/attestory-hq/attestory/issues/120)).

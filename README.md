@@ -171,10 +171,11 @@ Agents that edit files on disk, such as Claude Code, can run `attestory
 commit` after each edit. See
 [Using Attestory with AI tools](https://github.com/attestory-hq/attestory/blob/main/docs/AI_TOOLS.md).
 
-**Will it check every save automatically?** Not yet for most people:
-`attestory watch` does it from the command line. A desktop app that checks
-every save in the folders you choose, with no Python needed, is next on the
-[roadmap](https://github.com/attestory-hq/attestory/blob/main/docs/ROADMAP.md).
+**Will it check every save automatically?** Yes, with the desktop app in
+[`desktop/`](desktop/README.md): it checks every save in the folders you
+choose, with no Python and nothing to install, and shows the result in the
+menu bar or system tray. Downloads come with its first release; until then
+it builds from source. `attestory watch` does the same from the command line.
 
 **What if the change was intended?** Read the finding, then accept it:
 `attestory approve Model.xlsx` makes that version the new reference
