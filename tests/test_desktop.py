@@ -30,9 +30,16 @@ def test_the_core_is_never_committed_as_a_copy():
 
 
 def test_the_window_imports_only_the_synced_core():
-    app = (DESKTOP / "ui" / "app.js").read_text(encoding="utf-8")
-    imports = re.findall(r'^import .* from "([^"]+)";', app, re.MULTILINE)
-    assert imports == ["./vendor/attestory-core.mjs"]
+    """The window's scripts import nothing but each other and the synced core."""
+    ui = DESKTOP / "ui"
+    for script in sorted(ui.glob("*.js")):
+        imports = re.findall(r'^import .* from "([^"]+)";', script.read_text(encoding="utf-8"), re.MULTILINE)
+        for target in imports:
+            assert target == "./vendor/attestory-core.mjs" or (
+                target.startswith("./") and "/" not in target[2:] and (ui / target[2:]).is_file()
+            ), f"{script.name} imports {target}"
+    app = (ui / "app.js").read_text(encoding="utf-8")
+    assert "./receipt.js" in app
 
 
 def test_the_app_has_no_network_access():
