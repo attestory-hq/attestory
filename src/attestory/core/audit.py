@@ -395,11 +395,12 @@ def _layout(baseline: WorkbookSnapshot, candidate: WorkbookSnapshot) -> _Layout:
         if position and row["val_str"]:
             values[(row["sheet_name"].upper(), *position)] = row["val_str"]
     for item in ranges_not_extended(new_rows, alignments, values):
+        between = item["between"]
         findings.append(
             _finding(
-                "range_not_extended",
+                "total_misses_inserted" if between else "range_not_extended",
                 item["location"],
-                REVIEW,
+                BLOCKING if between else REVIEW,
                 range=item["range"],
                 inserted=item["inserted"],
                 after={"formula": item["formula"]},
@@ -1454,6 +1455,20 @@ def audit(
                     f"{_count(len(altered), 'change makes', 'changes make')} formulas "
                     "calculate from different cells or a typed number."
                     if altered
+                    else ""
+                ),
+            )
+        )
+        missed = [f for f in comparison if f.kind == "total_misses_inserted"]
+        checks.append(
+            Check(
+                "totals_include_new_lines",
+                "Totals include the lines inserted into them",
+                "failed" if missed else "passed",
+                detail=(
+                    f"{_count(len(missed), 'total leaves', 'totals leave')} out lines "
+                    "inserted between its range and itself."
+                    if missed
                     else ""
                 ),
             )
