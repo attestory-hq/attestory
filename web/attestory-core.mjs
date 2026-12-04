@@ -1044,6 +1044,10 @@ function describe(kind, location, data) {
       return ["Subtotal counted twice", `${explanation} The total comes out higher than the items it lists.`,
         "Leave the subtotal rows out of the range, or add up only the subtotals."];
     }
+    case "total_misses_inserted":
+      return ["Total leaves out inserted lines",
+        `${upperFirst(where)} uses ${pyStr(data.range)}, but the cells inserted at ${pyStr(data.inserted)}, between that range and the formula, hold values it doesn't include. A line added to a list without extending its total quietly drops out of the total.`,
+        "Extend the range to include the inserted lines, or confirm they should be left out."];
     case "range_not_extended":
       return ["Range may leave out inserted cells",
         `${upperFirst(where)} uses ${pyStr(data.range)}, which ends next to the cells inserted at ${pyStr(data.inserted)}. Those cells hold values the range doesn't include, so a total or lookup may be missing them.`,
@@ -1753,17 +1757,26 @@ function rangesNotExtended(newRows, alignments, newValues) {
         for (let c = c0; c <= c1; c++) for (let r = r0; r <= r1; r++) if (newValues.get(`${key}|${c}|${r}`)) return true;
         return false;
       };
-      for (const [start, end] of insertedRows.get(key) || []) {
+      // Where the formula is, when the range is on its own sheet.
+      const here = key === own ? splitCellId(record.cell_id || "") : null;
+      // Only a range that runs down rows can miss inserted rows, and only one
+      // that runs across columns can miss inserted columns.
+      for (const [start, end] of rows[1] > rows[0] ? insertedRows.get(key) || [] : []) {
         if ((rows[1] === start - 1 || rows[0] === end + 1) && hasData(cols[0], cols[1], start, end) && !seen.has(text)) {
           seen.add(text);
-          findings.push({location: `${record.sheet_name}!${record.cell_id}`, formula: record.formula || "", range: text, inserted: `${start}:${end}`});
+          const between = here !== null && cols[0] <= here[0] && here[0] <= cols[1]
+            && ((rows[1] === start - 1 && here[1] > end) || (rows[0] === end + 1 && here[1] < start));
+          findings.push({location: `${record.sheet_name}!${record.cell_id}`, formula: record.formula || "", range: text,
+            inserted: `${start}:${end}`, between});
         }
       }
-      for (const [start, end] of insertedCols.get(key) || []) {
+      for (const [start, end] of cols[1] > cols[0] ? insertedCols.get(key) || [] : []) {
         if ((cols[1] === start - 1 || cols[0] === end + 1) && hasData(start, end, rows[0], rows[1]) && !seen.has(text)) {
           seen.add(text);
+          const between = here !== null && rows[0] <= here[1] && here[1] <= rows[1]
+            && ((cols[1] === start - 1 && here[0] > end) || (cols[0] === end + 1 && here[0] < start));
           findings.push({location: `${record.sheet_name}!${record.cell_id}`, formula: record.formula || "", range: text,
-            inserted: `${columnLetter(start)}:${columnLetter(end)}`});
+            inserted: `${columnLetter(start)}:${columnLetter(end)}`, between});
         }
       }
       return null;
@@ -2625,8 +2638,8 @@ function layoutOf(baseline, candidate) {
     if (position && row.val_str) values.set(`${row.sheet_name.toUpperCase()}|${position[0]}|${position[1]}`, row.val_str);
   }
   for (const item of rangesNotExtended(newRows, alignments, values)) {
-    findings.push(finding("range_not_extended", item.location, REVIEW,
-      {range: item.range, inserted: item.inserted, after: {formula: item.formula}}));
+    findings.push(finding(item.between ? "total_misses_inserted" : "range_not_extended", item.location,
+      item.between ? BLOCKING : REVIEW, {range: item.range, inserted: item.inserted, after: {formula: item.formula}}));
   }
   return {cells, moved, findings, original, adjusted, names, renames, alignments};
 }
@@ -4075,6 +4088,10 @@ export function audit(baseline, candidate, rules = null, {artifact = null, chang
     checks.push({id: "formula_inputs_kept", label: "Formulas still use the cells they did", status: altered.length ? "failed" : "passed",
       required: true, detail: altered.length
         ? `${count(altered.length, "change makes", "changes make")} formulas calculate from different cells or a typed number.` : ""});
+    const missed = comparison.filter((f) => f.kind === "total_misses_inserted");
+    checks.push({id: "totals_include_new_lines", label: "Totals include the lines inserted into them",
+      status: missed.length ? "failed" : "passed", required: true, detail: missed.length
+        ? `${count(missed.length, "total leaves", "totals leave")} out lines inserted between its range and itself.` : ""});
     const masked = comparison.filter((f) => f.kind === "error_hidden" || f.kind === "lookup_made_approximate");
     checks.push({id: "errors_and_lookups_kept", label: "Errors aren't hidden and lookups stay exact",
       status: masked.length ? "failed" : "passed", required: true, detail: masked.length

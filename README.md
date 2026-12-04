@@ -95,6 +95,7 @@ Each of these passes a glance at the numbers. Each fails the audit.
 | Error hidden | `=C2/B2-1` became `=IFERROR(C2/B2-1,0)`, or an `XLOOKUP` gained a not-found value | FAIL |
 | Lookup made approximate | `MATCH(key,A2:A9,0)` became `MATCH(key,A2:A9,1)`, or `VLOOKUP`'s `FALSE` was dropped | FAIL |
 | Subtotal counted twice | `=B2+B6` became `=B2+SUM(B3:B6)`, where B6 already adds up B3:B5 | FAIL |
+| Line inserted above a total that wasn't extended | Software added at row 9, the total still `=SUM(B6:B8)` | FAIL |
 | Rows inserted by a script, formulas left behind | the total still reads the row that moved | FAIL |
 | Name pointed elsewhere, or deleted while in use | `TaxRate` moved from B1 to B2 | FAIL |
 | Inputs changed without recalculating | the saved total no longer matches its inputs | FAIL |

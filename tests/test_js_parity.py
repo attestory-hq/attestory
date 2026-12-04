@@ -15,6 +15,7 @@ import openpyxl
 import pytest
 import test_calculated_results as calculated
 import test_change_list as change_lists
+import test_core_layout as layouts
 import test_direct_edits as direct_edits
 import test_errors_and_lookups as masking
 import test_formula_rewrites as rewrites
@@ -696,6 +697,7 @@ def _cases(tmp_path: Path) -> list[dict]:
     cases.extend(_subtotal_cases())
     cases.extend(_masking_cases())
     cases.extend(_rewrite_cases())
+    cases.extend(_inserted_line_cases())
     cases.extend(_layout_cases())
     cases.extend(_input_cases())
     cases.extend(_replacement_cases())
@@ -774,6 +776,27 @@ def _rewrite_cases() -> list[tuple]:
     cases.append(("rewrite_deleted_row", rewrites._book(before, {"S": {"C1": 2, "C2": 6}}),
                   rewrites._book(after, {"S": {"C1": 6}}), None))
     return cases
+
+
+def _inserted_line_cases() -> list[tuple]:
+    """Totals and other ranges next to inserted rows."""
+    book = layouts._book
+    base, base_cache = layouts.BASE, layouts.BASE_CACHE
+    missed, missed_cache = layouts._with_east(total="=SUM(B2:B3)", total_value=412000)
+    elsewhere, elsewhere_cache = layouts._with_east()
+    elsewhere["Summary"].update({"A2": "First two", "B2": "=SUM(Revenue!B2:B3)"})
+    elsewhere_cache["Summary"]["B2"] = 412000
+    base_elsewhere = {**base, "Summary": {**base["Summary"], "A2": "First two",
+                                          "B2": "=SUM(Revenue!B2:B3)"}}
+    cache_elsewhere = {**base_cache, "Summary": {**base_cache["Summary"], "B2": 412000}}
+    return [
+        ("inserted_total_missed", book(base, base_cache), book(missed, missed_cache), None),
+        ("inserted_range_elsewhere", book(base_elsewhere, cache_elsewhere),
+         book(elsewhere, elsewhere_cache), None),
+        ("inserted_beside_row_totals",
+         book(layouts.ROW_TOTALS_BEFORE, layouts.ROW_TOTALS_BEFORE_CACHE),
+         book(layouts.ROW_TOTALS_AFTER, layouts.ROW_TOTALS_AFTER_CACHE), None),
+    ]
 
 
 def _masking_cases() -> list[tuple]:
@@ -894,6 +917,7 @@ def test_corpus_covers_the_interesting_outcomes(results):
         "reference_replaced", "limit_added", "subtotal_counted_twice",
         "existing_subtotal_counted_twice", "error_hidden", "lookup_made_approximate",
         "formula_deleted",
+        "total_misses_inserted",
     } <= kinds
     assert any("moved_from" in f for _, p, _ in results for f in p["report"]["findings"])
 

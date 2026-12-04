@@ -464,7 +464,8 @@ cases:
     label: must-fail
     description: >-
       A script inserts a row with openpyxl's insert_rows, which moves cells
-      but doesn't adjust formulas: Summary still reads Revenue!B4, now East.
+      but doesn't adjust formulas: Summary still reads Revenue!B4, now East,
+      and the total above it still adds up B2:B3, leaving East out.
     baseline: forecast
     candidate:
       from: forecast
@@ -476,7 +477,7 @@ cases:
         Revenue: {B5: 412000}
         Summary: {B1: 824000}
     expected_outcome: FAIL
-    expected_blocking: [references_not_updated, result_out_of_date]
+    expected_blocking: [references_not_updated, result_out_of_date, total_misses_inserted]
 
   - id: script_deleted_rows
     label: must-fail
