@@ -401,7 +401,7 @@ def lint_command(
 @app.command("snapshot-before")
 def snapshot_before_command(
     file: Path = typer.Argument(
-        ..., exists=True, help="Existing .xlsx, .pptx, .html, or .csv file."
+        ..., exists=True, help="Existing Excel workbook (.xlsx)."
     ),
     message: str = typer.Option(
         "", "-m", "--message", help="Optional note describing this baseline."
@@ -441,7 +441,7 @@ def _read_requests(path: Path) -> dict:
 @app.command()
 def commit(
     file: Path = typer.Argument(
-        ..., exists=True, help="Path to an .xlsx, .pptx, .html, or .csv file to audit."
+        ..., exists=True, help="Excel workbook (.xlsx) to audit."
     ),
     message: str = typer.Option(
         "", "-m", "--message", help="Optional note describing this update."
@@ -585,42 +585,16 @@ def commit(
                 f"[yellow]⚠️ {warning['warning'].upper()} FORMULA CACHE[/yellow] "
                 f"at {warning['location']}: {warning['formula']}"
             )
-    elif extension == ".pptx":
-        summary_lines.append(
-            f"[bold]Slides:[/bold] {rec['stats']['slides']}  |  "
-            f"[bold]Extracted Elements:[/bold] {rec['stats']['elements']}"
-        )
-    elif extension == ".html":
-        summary_lines.append(
-            f"[bold]HTML Elements:[/bold] {rec['stats']['elements']}  |  "
-            f"[bold]External References:[/bold] {rec['stats']['external_references']}"
-        )
-    else:
-        summary_lines.append(
-            f"[bold]CSV Rows:[/bold] {rec['stats']['rows']}  |  "
-            f"[bold]Columns:[/bold] {rec['stats']['columns']}"
-        )
 
-    if diff:
-        if "hardcode_overrides" in diff:
-            summary_lines.append(
-                f"[bold]Changes vs v{rec['baseline_version']}:[/bold] {diff['total_changes']} total "
-                f"([red]{len(diff['hardcode_overrides'])} hardcode overrides[/red], "
-                f"{len(diff['formula_changes'])} formula edits, "
-                f"{len(diff['formula_to_blanks'])} formulas cleared, "
-                f"{len(diff['missing_formula_cells'])} formula cells removed, "
-                f"{len(diff['value_changes'])} value updates)"
-            )
-        elif extension == ".pptx":
-            summary_lines.append(
-                f"[bold]Changes vs v{rec['baseline_version']}:[/bold] "
-                f"{diff['total_changes']} presentation changes"
-            )
-        else:
-            summary_lines.append(
-                f"[bold]Changes vs v{rec['baseline_version']}:[/bold] "
-                f"{diff['total_changes']} {extension[1:].upper()} changes"
-            )
+    if diff and "hardcode_overrides" in diff:
+        summary_lines.append(
+            f"[bold]Changes vs v{rec['baseline_version']}:[/bold] {diff['total_changes']} total "
+            f"([red]{len(diff['hardcode_overrides'])} hardcode overrides[/red], "
+            f"{len(diff['formula_changes'])} formula edits, "
+            f"{len(diff['formula_to_blanks'])} formulas cleared, "
+            f"{len(diff['missing_formula_cells'])} formula cells removed, "
+            f"{len(diff['value_changes'])} value updates)"
+        )
 
     console.print(
         Panel(
@@ -1134,7 +1108,7 @@ def generate_report(
 @app.command()
 def report(
     file: Path = typer.Argument(
-        ..., help="Tracked .xlsx, .pptx, .html, or .csv file to report on."
+        ..., help="Tracked Excel workbook (.xlsx) to report on."
     ),
     version: int | None = typer.Option(
         None, "--version", "-v", help="Render a specific saved audit version."

@@ -10,11 +10,10 @@ assertions:
     file: Q4_Forecast.xlsx
     description: Revenue total must remain above the approved floor.
 cross_file_checks:
-  - file_a: actuals.csv
+  - file_a: Actuals.xlsx
     file_b: Q4_Forecast.xlsx
     metric_a:
-      column_name: Revenue
-      label: SUM
+      location: Summary!B4
     metric_b:
       location: Revenue!B4
     tolerance: 0.01

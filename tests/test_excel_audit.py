@@ -733,7 +733,7 @@ def test_unsupported_cross_file_check_is_incomplete(tmp_path: Path, monkeypatch)
 
     assert payload["status"] == "INCOMPLETE"
     assert any(
-        "Unsupported cross-file metric format: legacy.xls" in item["reason"]
+        "Cross-file checks compare Excel workbooks (.xlsx): legacy.xls isn't one." in item["reason"]
         for item in payload["incomplete_findings"]
     )
 
@@ -746,22 +746,25 @@ def test_failed_check_keeps_incomplete_findings_across_interfaces(
     (tmp_path / ".attestory" / "rules.yaml").write_text(
         "cross_file_checks:\n"
         "  - file_a: Model.xlsx\n"
-        "    file_b: actuals.csv\n"
+        "    file_b: actuals.xlsx\n"
         "    metric_a: {location: Revenue!B4}\n"
-        "    metric_b: {column_name: Revenue, label: SUM}\n"
+        "    metric_b: {location: Revenue!B4}\n"
         "  - file_a: Model.xlsx\n"
-        "    file_b: missing.csv\n"
+        "    file_b: missing.xlsx\n"
         "    metric_a: {location: Revenue!B4}\n"
-        "    metric_b: {column_name: Revenue, label: SUM}\n",
+        "    metric_b: {location: Revenue!B4}\n",
         encoding="utf-8",
     )
-    (tmp_path / "actuals.csv").write_text("Revenue\n100\n", encoding="utf-8")
+    actuals = openpyxl.Workbook()
+    actuals.active.title = "Revenue"
+    actuals.active["B4"] = 100
+    actuals.save(tmp_path / "actuals.xlsx")
     workbook = tmp_path / "Model.xlsx"
     wb = openpyxl.Workbook()
     wb.active.title = "Revenue"
     wb.active["B4"] = 412
     wb.save(workbook)
-    commit_file(tmp_path, tmp_path / "actuals.csv")
+    commit_file(tmp_path, tmp_path / "actuals.xlsx")
 
     cli_result = runner.invoke(app, ["commit", "Model.xlsx", "--json"])
     cli_payload = __import__("json").loads(cli_result.stdout)
