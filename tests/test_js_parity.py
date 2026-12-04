@@ -18,6 +18,7 @@ import test_change_list as change_lists
 import test_core_layout as layouts
 import test_direct_edits as direct_edits
 import test_errors_and_lookups as masking
+import test_formula_rewrites as rewrites
 import test_subtotals as subtotals
 from openpyxl.chart import BarChart, Reference
 from openpyxl.styles import Font
@@ -695,6 +696,7 @@ def _cases(tmp_path: Path) -> list[dict]:
         )
     cases.extend(_subtotal_cases())
     cases.extend(_masking_cases())
+    cases.extend(_rewrite_cases())
     cases.extend(_inserted_line_cases())
     cases.extend(_layout_cases())
     cases.extend(_input_cases())
@@ -750,6 +752,30 @@ def _reach_cases() -> list[tuple]:
         ("reach_input_edited", book(cells), book({**cells, "B1": 120}), None),
         ("reach_name_redirected", book(cells), book(cells, rate="$B$2"), None),
     ]
+
+
+def _rewrite_cases() -> list[tuple]:
+    """Full rewrites (review) and small edits (blocking), and a deleted row."""
+    def book(formula):
+        workbook = openpyxl.Workbook()
+        model = workbook.active
+        model.title = "Model"
+        for row in range(1, 31):
+            for col in "ABCDEF":
+                model[f"{col}{row}"] = row
+        model["Z1"] = formula
+        for name in ("Inputs", "Params"):
+            workbook.create_sheet(name)["B3"] = 0.1
+        return _save(workbook)
+
+    pairs = [(old, new) for old, new in rewrites.REWRITES]
+    pairs += [(old, new) for old, new, _, _ in rewrites.SMALL_EDITS]
+    cases = [(f"rewrite_{index}", book(old), book(new), None) for index, (old, new) in enumerate(pairs)]
+    before = {"S": {"A1": "a", "B1": 1, "C1": "=B1*2", "A2": "b", "B2": 2, "C2": "=B2*3"}}
+    after = {"S": {"A1": "b", "B1": 2, "C1": "=B1*3"}}
+    cases.append(("rewrite_deleted_row", rewrites._book(before, {"S": {"C1": 2, "C2": 6}}),
+                  rewrites._book(after, {"S": {"C1": 6}}), None))
+    return cases
 
 
 def _inserted_line_cases() -> list[tuple]:
@@ -890,6 +916,7 @@ def test_corpus_covers_the_interesting_outcomes(results):
         "name_redirected", "name_removed", "name_added", "result_out_of_date",
         "reference_replaced", "limit_added", "subtotal_counted_twice",
         "existing_subtotal_counted_twice", "error_hidden", "lookup_made_approximate",
+        "formula_deleted",
         "total_misses_inserted",
     } <= kinds
     assert any("moved_from" in f for _, p, _ in results for f in p["report"]["findings"])

@@ -877,10 +877,6 @@ cases:
     description: >-
       The first three order lines are sorted by quantity in Excel, so line a
       moves from the first row to the last.
-    known_issue: >-
-      The row alignment reads the move as row 2 deleted and row 4 inserted, so
-      the moved line's formula is reported as formula_removed and the edit
-      fails (attestory.core.align and its JS port don't recognise moved rows).
     baseline:
       from: orders
       sheets:
