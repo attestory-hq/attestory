@@ -205,7 +205,7 @@ def test_formula_cleared_to_blank_is_reported_and_fails_audit(
     )
     assert report_payload["status"] == "FAIL"
     assert report_payload["formula_to_blanks"] == payload["formula_to_blanks"]
-    assert "Formula cleared" in receipt
+    assert "Formula deleted" in receipt
 
 
 def test_missing_formula_cell_is_reported_separately(tmp_path: Path):
@@ -393,8 +393,8 @@ def test_uncached_formula_is_flagged_in_commit_and_html_receipt(
         encoding="utf-8"
     )
     assert "INCOMPLETE" in html
-    assert "No prior snapshot exists" in html
-    assert "UNCACHED FORMULA CACHE" in html
+    assert "No original to compare with" in html
+    assert "Formulas without calculated results" in html
 
 
 def test_recalculate_detects_stale_cached_formula_values(tmp_path: Path, monkeypatch):
@@ -564,7 +564,7 @@ def test_first_excel_capture_status_matches_cli_and_receipt(
     assert "No prior snapshot exists" in commit_payload["incomplete_findings"][0]["reason"]
     assert report_payload["status"] == commit_payload["status"]
     assert report_payload["incomplete_findings"] == commit_payload["incomplete_findings"]
-    assert "INCOMPLETE" in html and "No prior snapshot exists" in html
+    assert "INCOMPLETE" in html and "No original to compare with" in html
 
 
 def test_signed_manifest_verifier_separates_signature_workbook_and_outcome(
@@ -675,7 +675,7 @@ def test_historical_receipt_is_immutable_across_workbook_and_rule_changes(
     historical_html = (
         tmp_path / ".attestory" / "reports" / "Model_v1_receipt.html"
     ).read_text(encoding="utf-8")
-    assert "missing_baseline" in historical_html
+    assert "No original to compare with" in historical_html
     assert first_record["audit_id"] in historical_html
 
 
@@ -781,7 +781,7 @@ def test_failed_check_keeps_incomplete_findings_across_interfaces(
     assert api_result.incomplete_findings
     assert report_payload["status"] == "FAIL"
     assert report_payload["incomplete_findings"]
-    assert "FAIL" in receipt and "Incomplete checks" in receipt
+    assert "FAIL" in receipt and "Not checked: " in receipt
 
 
 def test_labeled_excel_verification_corpus(tmp_path: Path, monkeypatch):

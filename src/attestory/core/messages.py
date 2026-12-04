@@ -453,6 +453,128 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
             ),
             "Put the formula back, or confirm the deletion was intended.",
         )
+    if kind == "ranges_misaligned":
+        function, other, how = data.get("function"), (data.get("references") or [""])[0], data.get("detail")
+        if function == "INDEX/MATCH":
+            role = (
+                f"INDEX returns from {data.get('range')} the position MATCH finds in {other}"
+            )
+        else:
+            role = f"{function} pairs {data.get('range')} with {other} cell by cell"
+        return (
+            f"{function} ranges don't line up",
+            (
+                f"{_upper_first(where)} has the formula {after.get('formula')}. {role}, but "
+                f"the two {how}, so each value is matched with the wrong row. Excel shows "
+                "no error; the result is just wrong."
+            ),
+            "Make the ranges start and end on the same rows (or columns).",
+        )
+    if kind == "number_in_formula":
+        numbers = data.get("constants") or []
+        many = len(numbers) != 1
+        return (
+            "Typed number in a formula",
+            (
+                f"{_upper_first(where)} has the formula {after.get('formula')}, with the "
+                f"typed number{'s' if many else ''} {', '.join(numbers)} next to cell "
+                f"references. An assumption typed into a formula is easy to miss and isn't "
+                "updated when the inputs are."
+            ),
+            f"Put {'these numbers' if many else 'the number'} in an input cell and refer to it, or confirm {'they are' if many else 'it is'} fixed.",
+        )
+    if kind == "spill_blocked":
+        return (
+            "Dynamic array blocked (#SPILL!)",
+            (
+                f"{_upper_first(where)} has the formula {after.get('formula')}, whose results "
+                "need more cells than are free: other cells are in the way, so it shows "
+                "#SPILL! instead of its results."
+            ),
+            "Clear the cells below or beside it, or move the formula.",
+        )
+    if kind == "error_shown":
+        error = after.get("value")
+        cells = [split_sheet(item)[1] for item in data.get("locations") or [location]]
+        count = len(cells)
+        listed = ", ".join(cells[:5]) + (f" and {count - 5} more" if count > 5 else "")
+        if count == 1:
+            shown = (
+                f"{_upper_first(where)} shows {error}"
+                + (f" (formula {after.get('formula')})" if after.get("formula") else "")
+            )
+        else:
+            shown = f"{count} cells on the {data.get('sheet')} sheet show {error} ({listed})"
+        if error == "#N/A":
+            return (
+                f"{error} error" if count == 1 else f"{count} {error} errors",
+                (
+                    f"{shown}. #N/A usually means a lookup found nothing: fine when that's "
+                    "expected, but formulas that use these cells show #N/A too."
+                ),
+                "Check the lookups should find nothing here, or wrap them in IFNA with a clear value.",
+            )
+        return (
+            f"{error} error" if count == 1 else f"{count} {error} errors",
+            (
+                f"{shown}. Formulas that use {'this cell' if count == 1 else 'these cells'} "
+                "show an error too, or skip them."
+            ),
+            "Fix the formula or the cells it refers to.",
+        )
+    if kind == "lookup_on_unsorted_data":
+        function, order = data.get("function"), data.get("detail")
+        first, second = [split_sheet(item)[1] for item in (data.get("locations") or ["", ""])[:2]]
+        return (
+            "Approximate lookup on unsorted data",
+            (
+                f"{_upper_first(where)} has the formula {after.get('formula')}. This "
+                f"{function} matches approximately, which only works when "
+                f"{data.get('range')} is sorted in {order} order, and it isn't ({first} "
+                f"comes before {second}). It can return a value from the wrong row "
+                "without any error."
+            ),
+            (
+                "Use an exact match (FALSE or 0 as the last argument), or sort the data "
+                "if a nearest match is intended, as for rate brackets."
+            ),
+        )
+    if kind == "numbers_stored_as_text":
+        cells = [split_sheet(item)[1] for item in data.get("locations") or []]
+        listed = ", ".join(cells[:5]) + (f" and {len(cells) - 5} more" if len(cells) > 5 else "")
+        many = len(cells) != 1
+        return (
+            "Numbers stored as text",
+            (
+                f"On the {split_sheet(location)[0]} sheet, "
+                f"{listed} {'hold' if many else 'holds'} text that looks like a number, in a "
+                "column of numbers. SUM and most formulas skip text, so "
+                f"{'these amounts are' if many else 'this amount is'} left out without an error."
+            ),
+            f"Convert {'them' if many else 'it'} to numbers.",
+        )
+    if kind == "volatile_function":
+        function = data.get("function")
+        cells = [split_sheet(item)[1] for item in data.get("locations") or []]
+        count = len(cells)
+        listed = ", ".join(cells[:5]) + (f" and {count - 5} more" if count > 5 else "")
+        why = (
+            "changes every time the workbook recalculates, so the saved results depend on when it was opened"
+            if function in {"NOW", "TODAY", "RAND", "RANDBETWEEN"}
+            else "makes Excel recalculate on every change and hides which cells a formula uses"
+        )
+        return (
+            f"Volatile function {function}",
+            (
+                f"{count} formula{'s' if count != 1 else ''} on the {data.get('sheet')} sheet "
+                f"use{'' if count != 1 else 's'} {function} ({listed}). {function} {why}."
+            ),
+            (
+                "Use INDEX or a direct reference instead."
+                if function in {"INDIRECT", "OFFSET"}
+                else "Put it in one input cell that other formulas refer to, or type the value."
+            ),
+        )
     if kind == "new_error":
         return (
             f"New {after.get('value')} error",

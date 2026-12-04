@@ -1,6 +1,7 @@
 import hashlib
 import json
 import zipfile
+from datetime import UTC, datetime
 from html import escape
 from pathlib import Path
 
@@ -9,6 +10,7 @@ import typer
 from openpyxl.utils.exceptions import InvalidFileException
 from rich.console import Console
 from rich.markup import escape as escape_markup
+from rich.padding import Padding
 from rich.panel import Panel
 from rich.table import Table
 
@@ -276,6 +278,124 @@ def status(
             f"[{status_style}]{entry['status']}[/{status_style}]",
         )
     Console(width=140).print(table)
+
+
+@app.command("lint")
+def lint_command(
+    files: list[Path] = typer.Argument(..., help="Workbooks (.xlsx or .xlsm) to check."),
+    json_output: bool = typer.Option(
+        False, "--json", help="Output the reports as machine-readable JSON."
+    ),
+    select: str | None = typer.Option(
+        None,
+        "--select",
+        help="Rules to run: codes or prefixes, comma-separated (ERR001,STR or ALL).",
+    ),
+    ignore: str | None = typer.Option(
+        None, "--ignore", help="Rules to skip: codes or prefixes, comma-separated."
+    ),
+    html_report: Path | None = typer.Option(
+        None,
+        "--html-report",
+        help="Write an HTML receipt: to this file for one workbook, into this folder for several.",
+    ),
+):
+    """Check workbooks on their own for formula mistakes (no original needed).
+
+    Rules: ERR001 ranges that don't line up, ERR002 subtotals counted twice,
+    ERR003 typed numbers in formulas (off by default), ERR004 #SPILL!, ERR005
+    approximate lookups on unsorted data, ERR006 Excel errors, STR001 formulas
+    that break their row's pattern, STR002 numbers stored as text, PERF001
+    volatile functions (off by default). Exits 1 when a workbook fails.
+    """
+    from attestory.core import read_workbook
+    from attestory.core.lint import UnknownRuleError, lint
+    from attestory.core.receipt import receipt_page
+    from attestory.lint_report import SettingsError, find_settings, split_codes
+
+    try:
+        settings_file, settings = find_settings(Path.cwd())
+        chosen_select = split_codes(select) if select is not None else settings["select"]
+        chosen_ignore = split_codes(ignore) if ignore is not None else settings["ignore"]
+        from attestory.core.lint import selected_rules
+
+        selected_rules(chosen_select, chosen_ignore)
+    except (SettingsError, UnknownRuleError) as error:
+        console.print(f"[bold red]{escape_markup(str(error))}[/bold red]")
+        raise typer.Exit(2) from error
+    if html_report is not None and len(files) > 1:
+        html_report.mkdir(parents=True, exist_ok=True)
+
+    results = []
+    failed = unreadable = False
+    for path in files:
+        try:
+            snapshot = read_workbook(path)
+            report = lint(snapshot, chosen_select, chosen_ignore)
+            formulas = sum(1 for cell in snapshot.cells.values() if cell.formula)
+        except AUDIT_ERRORS as error:
+            unreadable = True
+            results.append({"file": str(path), "error": str(error)})
+            if not json_output:
+                console.print(
+                    f"[bold red]{escape_markup(str(path))}: couldn't read the workbook: "
+                    f"{escape_markup(str(error))}[/bold red]"
+                )
+            continue
+        failed = failed or report.outcome == "FAIL"
+        entry = {"file": str(path), **report.to_dict()}
+        if html_report is not None:
+            target = html_report / f"{path.stem}_lint.html" if len(files) > 1 else html_report
+            # The one receipt (attestory.core.receipt), as commit and the browser make.
+            target.write_text(
+                receipt_page(report, {
+                    "name": path.name,
+                    "path": str(path.resolve()),
+                    "checked_at": datetime.now(UTC).isoformat(timespec="seconds"),
+                    "compared_with": "nothing (checked on its own)",
+                    "formulas": formulas,
+                }),
+                encoding="utf-8",
+            )
+            entry["html_report"] = str(target)
+        results.append(entry)
+        if json_output:
+            continue
+        colour = "red" if report.outcome == "FAIL" else "green"
+        console.print(
+            f"[bold {colour}]{report.outcome}[/bold {colour}] {escape_markup(str(path))}: "
+            f"{escape_markup(report.headline)}"
+        )
+        for finding in report.findings:
+            mark = {"blocking": "red", "review": "yellow"}.get(finding.severity, "dim")
+            console.print(
+                f"  [{mark}]{finding.code}[/{mark}] {escape_markup(finding.location)}  "
+                f"[bold]{escape_markup(finding.title)}[/bold]"
+            )
+            console.print(
+                Padding(escape_markup(finding.explanation), (0, 0, 0, 6)), highlight=False
+            )
+            console.print(
+                Padding(f"[dim]What to do: {escape_markup(finding.next_step)}[/dim]", (0, 0, 0, 6))
+            )
+        if "html_report" in entry:
+            console.print(f"  Receipt: {escape_markup(entry['html_report'])}")
+    if json_output:
+        typer.echo(
+            json.dumps(
+                {
+                    "settings": str(settings_file) if settings_file else None,
+                    "results": results,
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+                default=str,
+            )
+        )
+    if unreadable:
+        raise typer.Exit(2)
+    if failed:
+        raise typer.Exit(1)
 
 
 @app.command("snapshot-before")
@@ -821,6 +941,84 @@ def _change_list_html(change_list: dict | None) -> str:
     )
 
 
+def _core_receipt(
+    stored: dict,
+    latest: dict,
+    baseline: dict | None,
+    manifest: dict,
+    verification: dict,
+    status: str,
+    violations: list[dict],
+    incomplete_findings: list[dict],
+) -> str:
+    """commit's receipt: the core's report, plus what only the engine checks
+    (rules.yaml, recalculation), with the recorded outcome."""
+    from attestory.core.receipt import receipt_page
+
+    report = dict(stored["report"])
+    extra = []
+    for violation in violations:
+        if violation.get("source") == "core":
+            continue  # already in the core's report
+        rule = violation.get("rule", "rule")
+        extra.append({
+            "kind": "rule_failed",
+            "location": violation.get("location") or "",
+            "severity": "blocking",
+            "title": f"Rule broken: {rule}",
+            "explanation": violation.get("description")
+            or f"Expected {violation.get('expected')}, found {violation.get('actual')}.",
+            "next_step": "Fix the cell, or change the rule in .attestory/rules.yaml if it no longer applies.",
+        })
+    core_kinds = {f["kind"] for f in report["findings"]}
+    for finding in incomplete_findings:
+        if finding.get("rule") == "missing_baseline" and "no_baseline" in core_kinds:
+            continue  # the core's "No original to compare with" says it
+        extra.append({
+            "kind": "rule_not_checked",
+            "location": finding.get("location") or "",
+            "severity": "review",
+            "title": f"Not checked: {finding.get('rule', 'check')}",
+            "explanation": finding.get("reason") or "This check couldn't run.",
+            "next_step": "See why it couldn't run, and check it by hand if it matters.",
+        })
+    report["findings"] = extra + list(report["findings"])
+    if status and (status != report["outcome"] or (extra and status == "FAIL")):
+        blocking = sum(1 for f in report["findings"] if f["severity"] == "blocking")
+        report["outcome"] = status
+        report["passed"] = status == "PASS"
+        report["headline"] = (
+            f"{blocking} problem{'s' if blocking != 1 else ''} found. Review "
+            f"{'them' if blocking != 1 else 'it'} before sharing this workbook."
+            if status == "FAIL"
+            else "Not every check could run."
+            if status == "INCOMPLETE"
+            else report["headline"]
+        )
+    signature = "VALID" if verification["signature_valid"] else "INVALID"
+    match = verification["workbook_match"]
+    details = [
+        ["Version", str(latest["version"])],
+        ["Commit note", latest.get("message") or ""],
+        ["Audit ID", manifest.get("audit_id") or "unavailable (legacy history)"],
+        ["Becomes baseline", "yes" if is_baseline_eligible(latest) else "no"],
+        ["Signature", f"{signature} ({verification['key_status']})"],
+        ["Workbook match", "MATCH" if match is True else "MISMATCH" if match is False else "NOT CHECKED"],
+        ["Recorded audit outcome", status or ""],
+        ["Engine version", manifest.get("engine_version") or "unavailable"],
+        ["Evaluated ruleset digest", manifest.get("evaluated_ruleset_digest") or "unavailable"],
+        ["Baseline SHA-256", manifest.get("baseline_sha256") or "not available"],
+    ]
+    return receipt_page(report, {
+        "name": Path(latest["file"]).name,
+        "path": latest["file"],
+        "checked_at": latest.get("timestamp"),
+        "compared_with": f"version {baseline['version']}" if baseline is not None else "nothing (first version)",
+        "formulas": stored.get("formulas"),
+        "details": details,
+    })
+
+
 def generate_report(
     root: Path,
     filename: str,
@@ -1125,6 +1323,13 @@ th{{background:color-mix(in srgb,var(--accent) 10%,var(--card));color:var(--ink)
 <section class="diff"><table><thead><tr><th>Element</th><th>Previous</th><th>Current</th><th>Numeric delta</th><th>Change type</th></tr></thead>
 <tbody>{row_html}</tbody></table></section>
 </main></body></html>"""
+    core_path = latest.get("core_report")
+    if core_path and (root / core_path).is_file():
+        # The one receipt (attestory.core.receipt), drawn from the core's report.
+        html = _core_receipt(
+            json.loads((root / core_path).read_text(encoding="utf-8")),
+            latest, baseline, manifest, verification, status, violations, incomplete_findings,
+        )
     reports_dir = root / ATTESTORY_DIR / "reports"
     reports_dir.mkdir(parents=True, exist_ok=True)
     report_stem = Path(latest["file"]).stem.replace(" ", "_")

@@ -68,9 +68,10 @@ Model.xlsx` once to record the original, again after each edit.
 ### No install: check two files in your browser
 
 The repository includes a one-page checker: drop in the workbook before and
-after the edit, and read the result in plain words. It runs the same checks
-as the default audit inside the page, so the files never leave your
-computer. Its public address isn't live yet. Until it is, build the page
+after the edit, and read the result in plain words. Drop just one workbook
+to run the [lint rules](#check-one-workbook-on-its-own) on it instead. It
+runs the same checks as the default audit inside the page, so the files never
+leave your computer. Its public address isn't live yet. Until it is, build the page
 once from a copy of the repository, then open it from your disk:
 
 ```sh
@@ -95,6 +96,8 @@ Each of these passes a glance at the numbers. Each fails the audit.
 | Error hidden | `=C2/B2-1` became `=IFERROR(C2/B2-1,0)`, or an `XLOOKUP` gained a not-found value | FAIL |
 | Lookup made approximate | `MATCH(key,A2:A9,0)` became `MATCH(key,A2:A9,1)`, or `VLOOKUP`'s `FALSE` was dropped | FAIL |
 | Subtotal counted twice | `=B2+B6` became `=B2+SUM(B3:B6)`, where B6 already adds up B3:B5 | FAIL |
+| Ranges that no longer line up | `=SUMIFS(C2:C99,A2:A99,"North")` became `=SUMIFS(C3:C100,A2:A99,"North")` | FAIL |
+| Approximate lookup on data that isn't sorted | rows reordered under `=VLOOKUP(key,A2:C40,3)` | FAIL |
 | Line inserted above a total that wasn't extended | Software added at row 9, the total still `=SUM(B6:B8)` | FAIL |
 | Rows inserted by a script, formulas left behind | the total still reads the row that moved | FAIL |
 | Name pointed elsewhere, or deleted while in use | `TaxRate` moved from B1 to B2 | FAIL |
@@ -134,6 +137,46 @@ fails the check. A [skill for Claude for Excel](https://github.com/attestory-hq/
 makes the AI write the list before editing and stay within it (being
 tested). Scripts and agents can pass the same list as YAML:
 `attestory commit Model.xlsx --requests requests.yaml`.
+
+## Check one workbook on its own
+
+`attestory lint` needs no original: it reads a single workbook and finds
+formulas that are wrong however they got there. The browser checker does the
+same when you drop just one file.
+
+```sh
+attestory lint Model.xlsx
+```
+
+```text
+FAIL Model.xlsx: 2 problems found. Review them before sharing this workbook.
+  ERR001 Summary!D4  SUMIFS ranges don't line up
+      Cell D4 on the Summary sheet has the formula =SUMIFS(Data!C3:C500,Data!A2:A499,B4).
+      SUMIFS pairs Data!C3:C500 with Data!A2:A499 cell by cell, but the two start 1 row
+      apart, so each value is matched with the wrong row. Excel shows no error; the
+      result is just wrong.
+      What to do: Make the ranges start and end on the same rows (or columns).
+  ERR005 Pricing!F9  Approximate lookup on unsorted data
+      ...
+```
+
+| Code | Finds | By default |
+|---|---|---|
+| ERR001 | Conditional sums and INDEX/MATCH whose ranges start on different rows | on |
+| ERR002 | A total that adds up a subtotal and the cells it already adds up | on |
+| ERR003 | A typed number next to cell references, such as `=B4*1.05` | off |
+| ERR004 | A dynamic array blocked by other cells (`#SPILL!`) | on |
+| ERR005 | An approximate lookup on data that isn't sorted | on |
+| ERR006 | Cells showing Excel errors (`#REF!`, `#DIV/0!`, ...) | on |
+| STR001 | A formula that breaks the pattern of its row or column | on |
+| STR002 | Numbers stored as text in a column of numbers | on |
+| PERF001 | Volatile functions (`INDIRECT`, `OFFSET`, `NOW`, ...) | off |
+
+Choose rules with `--select ERR,STR001` or `--ignore STR002`, or in
+`.attestory.toml` (`[lint]`) or `pyproject.toml` (`[tool.attestory.lint]`).
+`--json` prints the reports for agents and scripts, and `--html-report`
+writes a receipt. It exits 1 when a workbook fails. Each rule, what it
+leaves alone and why, is in [Lint rules](https://github.com/attestory-hq/attestory/blob/main/docs/LINT.md).
 
 ## Why you can trust the result
 
