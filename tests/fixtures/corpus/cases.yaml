@@ -1111,7 +1111,7 @@ cases:
       cache:
         Bridge: {B7: 760, B8: 0.38}
     expected_outcome: FAIL
-    known_issue: A SUM over cells that include their own subtotal isn't detected; only a review finding.
+    expected_blocking: [subtotal_counted_twice]
 
   - id: finance_adjustment_sign_flipped
     label: must-fail

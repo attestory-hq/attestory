@@ -192,6 +192,31 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
             ),
             "Restore the full range, or confirm the cells left out should be excluded.",
         )
+    if kind in {"subtotal_counted_twice", "existing_subtotal_counted_twice"}:
+        subtotals = [split_sheet(item)[1] for item in data.get("locations") or []]
+        many = len(subtotals) != 1
+        if len(subtotals) > 4:
+            listed = ", ".join(subtotals[:3]) + f" and {len(subtotals) - 3} more"
+        elif many:
+            listed = ", ".join(subtotals[:-1]) + f" and {subtotals[-1]}"
+        else:
+            listed = subtotals[0]
+        explanation = (
+            f"{_upper_first(where)} adds up {data.get('range')}, which includes the "
+            f"subtotal{'s' if many else ''} in {listed} as well as the cells "
+            f"{'they add' if many else 'it adds'} up, so those amounts are counted twice."
+        )
+        if kind == "existing_subtotal_counted_twice":
+            return (
+                "Subtotal already counted twice",
+                explanation + " The original workbook already did this.",
+                "Check the total is meant to include the subtotal.",
+            )
+        return (
+            "Subtotal counted twice",
+            explanation + " The total comes out higher than the items it lists.",
+            "Leave the subtotal rows out of the range, or add up only the subtotals.",
+        )
     if kind == "range_not_extended":
         return (
             "Range may leave out inserted cells",
