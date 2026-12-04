@@ -135,6 +135,45 @@ makes the AI write the list before editing and stay within it (being
 tested). Scripts and agents can pass the same list as YAML:
 `attestory commit Model.xlsx --requests requests.yaml`.
 
+## Check one workbook on its own
+
+`attestory lint` needs no original: it reads a single workbook and finds
+formulas that are wrong however they got there.
+
+```sh
+attestory lint Model.xlsx
+```
+
+```text
+FAIL Model.xlsx: 2 problems found. Review them before sharing this workbook.
+  ERR001 Summary!D4  SUMIFS ranges don't line up
+      Cell D4 on the Summary sheet has the formula =SUMIFS(Data!C3:C500,Data!A2:A499,B4).
+      SUMIFS pairs Data!C3:C500 with Data!A2:A499 cell by cell, but the two start 1 row
+      apart, so each value is matched with the wrong row. Excel shows no error; the
+      result is just wrong.
+      What to do: Make the ranges start and end on the same rows (or columns).
+  ERR005 Pricing!F9  Approximate lookup on unsorted data
+      ...
+```
+
+| Code | Finds | By default |
+|---|---|---|
+| ERR001 | Conditional sums and INDEX/MATCH whose ranges start on different rows | on |
+| ERR002 | A total that adds up a subtotal and the cells it already adds up | on |
+| ERR003 | A typed number next to cell references, such as `=B4*1.05` | off |
+| ERR004 | A dynamic array blocked by other cells (`#SPILL!`) | on |
+| ERR005 | An approximate lookup on data that isn't sorted | on |
+| ERR006 | Cells showing Excel errors (`#REF!`, `#DIV/0!`, ...) | on |
+| STR001 | A formula that breaks the pattern of its row or column | on |
+| STR002 | Numbers stored as text in a column of numbers | on |
+| PERF001 | Volatile functions (`INDIRECT`, `OFFSET`, `NOW`, ...) | off |
+
+Choose rules with `--select ERR,STR001` or `--ignore STR002`, or in
+`.attestory.toml` (`[lint]`) or `pyproject.toml` (`[tool.attestory.lint]`).
+`--json` prints the reports for agents and scripts, and `--html-report`
+writes a receipt. It exits 1 when a workbook fails. Each rule, what it
+leaves alone and why, is in [Lint rules](https://github.com/attestory-hq/attestory/blob/main/docs/LINT.md).
+
 ## Why you can trust the result
 
 - **Your workbook stays on your machine.** The command line, the Python

@@ -1,0 +1,422 @@
+"""attestory.core.lint: each rule finds its mistake, and stays quiet on the
+look-alikes that are fine in a sound model."""
+
+import io
+import json
+
+import openpyxl
+import pytest
+from openpyxl.worksheet.formula import ArrayFormula
+from typer.testing import CliRunner
+
+from attestory.cli import app
+from attestory.core import read_workbook
+from attestory.core.lint import RULE_CODES, UnknownRuleError, lint, selected_rules
+
+
+def _snapshot(build):
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = "Model"
+    build(book, sheet)
+    buffer = io.BytesIO()
+    book.save(buffer)
+    return read_workbook(buffer.getvalue())
+
+
+def _found(build, code, **options):
+    report = lint(_snapshot(build), select=[code], **options)
+    return [(f.code, f.kind, f.location) for f in report.findings]
+
+
+def _column(sheet, col, values, start=2):
+    for i, value in enumerate(values):
+        sheet[f"{col}{start + i}"] = value
+
+
+# ------------------------------------------------------------------ selection
+
+
+def test_default_rules_leave_out_the_noisy_ones():
+    assert selected_rules() == ["ERR001", "ERR002", "ERR004", "ERR005", "ERR006", "STR001", "STR002"]
+    assert selected_rules(select=["ALL"]) == list(RULE_CODES)
+    assert selected_rules(select=["ERR"], ignore=["ERR003", "err006"]) == [
+        "ERR001", "ERR002", "ERR004", "ERR005"
+    ]
+    assert selected_rules(ignore=["STR"]) == ["ERR001", "ERR002", "ERR004", "ERR005", "ERR006"]
+    with pytest.raises(UnknownRuleError):
+        selected_rules(select=["XYZ9"])
+
+
+def test_a_sound_workbook_passes_every_rule():
+    def build(book, s):
+        s["A1"], s["B1"], s["C1"] = "Region", "Q1", "Q2"
+        _column(s, "A", ["North", "South", "West"])
+        _column(s, "B", [100, 200, 300])
+        _column(s, "C", ["=B2*(1+Inputs!$B$1)", "=B3*(1+Inputs!$B$1)", "=B4*(1+Inputs!$B$1)"])
+        s["B5"], s["C5"] = "=SUM(B2:B4)", "=SUM(C2:C4)"
+        s["E2"] = '=SUMIFS(B2:B4,A2:A4,"North")'
+        s["E3"] = "=INDEX(C2:C4,MATCH(\"West\",A2:A4,0))"
+        s["E4"] = "=VLOOKUP(\"South\",A2:C4,2,FALSE)"
+        inputs = book.create_sheet("Inputs")
+        inputs["A1"], inputs["B1"] = "Growth", 0.05
+
+    report = lint(_snapshot(build), select=["ALL"], ignore=["PERF001"])
+    assert report.findings == []
+    assert report.outcome == "PASS"
+    assert report.headline == "No problems found by the 8 rules that ran."
+    assert report.baseline_sha256 is None
+
+
+# ------------------------------------------------------------------ ERR001
+
+
+def test_err001_conditional_sum_ranges_that_start_on_different_rows():
+    def build(book, s):
+        _column(s, "A", ["a", "b", "c", "d"])
+        _column(s, "B", [1, 2, 3, 4])
+        s["D2"] = '=SUMIFS(B3:B5,A2:A4,"a")'  # same size, one row apart: wrong, silently
+        s["D3"] = '=SUMIF(A2:A5,"a",B3:B6)'  # offset by a row
+        s["D8"] = '=SUMIF(A2:A5,"a",B2:B4)'  # SUMIF resizes from B2: still lined up
+        s["D4"] = '=COUNTIFS(A2:A5,"a",B2:B5,">1")'  # fine
+        s["D5"] = '=SUMIFS(B2:B5,A2:A5,"a",A2:A5,"<>b")'  # fine
+        s["D6"] = '=SUMIF(A2:A5,"a")'  # no sum range: fine
+        s["D7"] = '=SUMIFS(Data,A2:A5,"a")'  # a name: can't tell, skipped
+
+    found = _found(build, "ERR001")
+    assert found == [("ERR001", "ranges_misaligned", "Model!D2"), ("ERR001", "ranges_misaligned", "Model!D3")]
+    report = lint(_snapshot(build), select=["ERR001"])
+    first = report.findings[0]
+    assert first.function == "SUMIFS" and first.detail == "start 1 row apart"
+    assert "B3:B5 with A2:A4" in first.explanation and report.outcome == "FAIL"
+
+
+def test_err001_index_match_over_ranges_that_dont_line_up():
+    def build(book, s):
+        _column(s, "A", ["a", "b", "c"])
+        _column(s, "B", [1, 2, 3])
+        s["D2"] = '=INDEX(B3:B5,MATCH("a",A2:A4,0))'
+        s["D3"] = '=INDEX(B2:B4,MATCH("a",A2:A4,0))'  # fine
+        s["D4"] = '=INDEX(A2:B4,MATCH("a",A2:A4,0),2)'  # a table: fine
+        s["D5"] = '=INDEX(B2:B4,MATCH("a",A2:A4,0)+1)'  # not exactly MATCH: skipped
+
+    assert _found(build, "ERR001") == [("ERR001", "ranges_misaligned", "Model!D2")]
+
+
+# ------------------------------------------------------------------ ERR002
+
+
+def test_err002_total_that_adds_a_subtotal_twice():
+    def build(book, s):
+        _column(s, "B", [10, 20, "=SUM(B2:B3)", 30, 40, "=SUM(B5:B6)"])
+        s["B8"] = "=SUM(B2:B7)"  # adds both subtotals and their items
+        s["C8"] = "=B4+B7"  # fine
+        s["D8"] = "=SUBTOTAL(9,B2:B7)"  # skips SUBTOTALs, but these are SUMs: counted twice
+        _column(s, "F", [10, 20, "=SUBTOTAL(9,F2:F3)", 30])
+        s["F8"] = "=SUBTOTAL(9,F2:F5)"  # SUBTOTAL over SUBTOTALs: fine
+
+    assert _found(build, "ERR002") == [
+        ("ERR002", "subtotal_counted_twice", "Model!B8"),
+        ("ERR002", "subtotal_counted_twice", "Model!D8"),
+    ]
+
+
+# ------------------------------------------------------------------ ERR003
+
+
+def test_err003_typed_assumptions_only_in_arithmetic():
+    def build(book, s):
+        s["B2"] = 100
+        s["C2"] = "=B2*1.05"  # a growth rate typed into the formula
+        s["C3"] = "=B2/1000"  # units: ordinary
+        s["C4"] = "=ROUND(B2*12,2)"  # months and decimals: ordinary
+        s["C5"] = '=VLOOKUP(B2,A1:D9,3,FALSE)'  # a column number, not an assumption
+        s["C6"] = "=DATE(2026,1,1)"  # no cell reference
+        s["C7"] = "=B2-0.21*B2"
+
+    assert _found(build, "ERR003") == [
+        ("ERR003", "number_in_formula", "Model!C2"),
+        ("ERR003", "number_in_formula", "Model!C7"),
+    ]
+    assert "ERR003" not in selected_rules()
+
+
+# ------------------------------------------------------------------ ERR004 and ERR006
+
+
+def _with_errors(book, s):
+    s["A1"] = "=B1/C1"
+    s["A2"] = "=SORT(B2:B5)"
+    s["A3"] = 5
+
+
+def _cache(snapshot, values):
+    """openpyxl saves no results; set them as Excel would have saved them."""
+    from dataclasses import replace
+
+    cells = dict(snapshot.cells)
+    for location, value in values.items():
+        cells[location] = replace(cells[location], value=value, value_type="error")
+    return replace(snapshot, cells=cells)
+
+
+def test_err004_spill_and_err006_other_errors_are_separate():
+    def build(book, s):
+        _with_errors(book, s)
+        for row in (4, 5, 6):
+            s[f"A{row}"] = f"=1/B{row}"
+        s["A7"] = '=VLOOKUP("x",B1:C3,2,FALSE)'
+
+    snapshot = _cache(
+        _snapshot(build),
+        {"Model!A1": "#DIV/0!", "Model!A2": "#SPILL!", "Model!A4": "#DIV/0!",
+         "Model!A5": "#DIV/0!", "Model!A6": "#DIV/0!", "Model!A7": "#N/A"},
+    )
+    report = lint(snapshot, select=["ERR004", "ERR006"])
+    assert [(f.code, f.kind, f.location, f.severity) for f in report.findings] == [
+        ("ERR004", "spill_blocked", "Model!A2", "blocking"),
+        ("ERR006", "error_shown", "Model!A1", "blocking"),
+        ("ERR006", "error_shown", "Model!A7", "review"),  # #N/A: often a deliberate "not found"
+    ]
+    assert report.findings[0].title == "Dynamic array blocked (#SPILL!)"
+    grouped = report.findings[1]
+    assert grouped.title == "4 #DIV/0! errors"
+    assert grouped.locations == ["Model!A1", "Model!A4", "Model!A5", "Model!A6"]
+    assert grouped.explanation.startswith("4 cells on the Model sheet show #DIV/0! (A1, A4, A5, A6)")
+
+
+# ------------------------------------------------------------------ ERR005
+
+
+def test_err005_approximate_lookup_only_flagged_on_unsorted_data():
+    def build(book, s):
+        # A sorted bracket table: approximate VLOOKUP is right here.
+        _column(s, "A", [0, 10000, 40000, 90000])
+        _column(s, "B", [0.1, 0.2, 0.3, 0.4])
+        s["D2"] = "=VLOOKUP(55000,A2:B5,2)"
+        s["D3"] = "=VLOOKUP(55000,A2:B5,2,TRUE)"
+        # The same lookup on unsorted names: silently wrong.
+        _column(s, "F", ["West", "North", "South"])
+        _column(s, "G", [1, 2, 3])
+        s["D4"] = '=VLOOKUP("North",F2:G4,2)'
+        s["D5"] = '=VLOOKUP("North",F2:G4,2,FALSE)'  # exact: fine
+        s["D6"] = '=MATCH("North",F2:F4)'
+        s["D7"] = '=MATCH(1,G2:G4,-1)'  # descending expected; G is ascending
+        s["D8"] = '=MATCH("North",F2:F4,0)'  # exact: fine
+        s["D9"] = '=MATCH("North",F2:F4,)'  # an empty match type is 0: exact
+        s["D10"] = '=VLOOKUP("North",F2:G4,2,)'  # likewise FALSE
+
+    found = _found(build, "ERR005")
+    assert found == [
+        ("ERR005", "lookup_on_unsorted_data", "Model!D4"),
+        ("ERR005", "lookup_on_unsorted_data", "Model!D6"),
+        ("ERR005", "lookup_on_unsorted_data", "Model!D7"),
+    ]
+    report = lint(_snapshot(build), select=["ERR005"])
+    assert "F2 comes before F3" in report.findings[0].explanation
+
+
+def test_err005_text_order_ignores_case_and_numbers_come_first():
+    def build(book, s):
+        _column(s, "A", [1, 5, "apple", "Banana", "cherry", True])
+        s["C2"] = "=MATCH(3,A2:A7)"
+
+    assert _found(build, "ERR005") == []
+
+
+# ------------------------------------------------------------------ STR001
+
+
+def test_str001_formula_that_breaks_its_row_pattern():
+    def build(book, s):
+        s["B1"] = 0.05
+        s["B3"] = 100
+        for col in "CDEFG":
+            prev = chr(ord(col) - 1)
+            s[f"{col}3"] = f"={prev}3*(1+$B$1)"
+        s["E3"] = "=D3*1.05"  # the slip
+
+    found = _found(build, "STR001")
+    assert found == [("STR001", "inconsistent_with_neighbours", "Model!E3")]
+    report = lint(_snapshot(build), select=["STR001"])
+    assert report.findings[0].expected == "=D3*(1+$B$1)"
+    # Not a plain swap of $B$1 for a number, so worth a look rather than blocking,
+    # as in the audit.
+    assert report.findings[0].severity == "review"
+
+
+def test_str001_quiet_on_totals_first_cells_and_table_columns():
+    def build(book, s):
+        _column(s, "B", [1, 2, 3])
+        _column(s, "C", ["=B2*2", "=B3*2", "=B4*2"])
+        s["C5"] = "=SUM(C2:C4)"  # a total under a column of formulas
+        s["D2"] = "=C2"  # starts a new block
+        # A table: two columns fetch fields, the next computes from them. Each
+        # column is consistent top to bottom, so none is out of line.
+        for row in (8, 9, 10):
+            s[f"F{row}"] = f"=Data!A{row}"
+            s[f"G{row}"] = f"=Data!B{row}"
+            s[f"H{row}"] = f"=LEFT(G{row},1)"
+        book.create_sheet("Data")
+
+    assert _found(build, "STR001") == []
+
+
+# ------------------------------------------------------------------ STR002
+
+
+def test_str002_numbers_stored_as_text_in_a_column_of_numbers():
+    def build(book, s):
+        _column(s, "B", [100, 200, "300", 400, "1,250", 500, 600])
+        _column(s, "C", ["00123", "00456", 7, 8, 9])  # identifiers with leading zeros
+        _column(s, "D", ["12", "13", 1, 2])  # mostly text: not a column of numbers
+        s["E2"] = '=TEXT(B2,"0")'  # a formula's text result isn't typed
+
+    report = lint(_snapshot(build), select=["STR002"])
+    assert [(f.kind, f.location, f.locations) for f in report.findings] == [
+        ("numbers_stored_as_text", "Model!B4", ["Model!B4", "Model!B6"])
+    ]
+    assert report.findings[0].explanation.startswith("On the Model sheet, B4, B6 hold text")
+    assert report.outcome == "PASS"  # worth a look, not a failure
+
+
+# ------------------------------------------------------------------ PERF001
+
+
+def test_perf001_volatile_functions_grouped_per_sheet():
+    def build(book, s):
+        s["A1"] = '=INDIRECT("B"&2)'
+        s["A2"] = "=OFFSET(B1,1,0)"
+        s["A3"] = '=INDIRECT("B"&3)'
+        s["A4"] = "=TODAY()"
+        s["A5"] = "=SUM(B1:B4)"
+
+    report = lint(_snapshot(build), select=["PERF001"])
+    assert [(f.function, f.locations, f.severity) for f in report.findings] == [
+        ("INDIRECT", ["Model!A1", "Model!A3"], "review"),
+        ("OFFSET", ["Model!A2"], "review"),
+        ("TODAY", ["Model!A4"], "info"),
+    ]
+    assert report.outcome == "PASS"
+
+
+# ------------------------------------------------------------------ report
+
+
+def test_report_has_a_check_per_rule_and_plain_language():
+    def build(book, s):
+        _column(s, "B", [10, 20, "=SUM(B2:B3)"])
+        s["B5"] = "=SUM(B2:B4)"
+        s["C2"] = ArrayFormula("C2:C3", "=B2:B3*2")
+
+    report = lint(_snapshot(build))
+    assert [c.id for c in report.checks] == selected_rules()
+    failed = [c for c in report.checks if c.status == "failed"]
+    assert [c.id for c in failed] == ["ERR002"] and failed[0].detail == "1 finding"
+    assert report.headline == "1 problem found. Review it before sharing this workbook."
+    data = report.to_dict()
+    assert data["findings"][0]["code"] == "ERR002"
+    assert "only the rules listed ran" in data["not_inspected"][-1]
+
+
+# ------------------------------------------------------------------ attestory lint
+
+runner = CliRunner()
+
+
+def _save_book(path, build):
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = "Model"
+    build(book, sheet)
+    book.save(path)
+    return path
+
+
+def _double_count(book, s):
+    _column(s, "B", [10, 20, "=SUM(B2:B3)"])
+    s["B5"] = "=SUM(B2:B4)"
+    s["C2"] = "=B2*1.05"
+
+
+def _clean(book, s):
+    _column(s, "B", [10, 20, "=SUM(B2:B3)"])
+
+
+def test_cli_exit_codes_text_and_json(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    bad = _save_book(tmp_path / "Bad.xlsx", _double_count)
+    good = _save_book(tmp_path / "Good.xlsx", _clean)
+
+    result = runner.invoke(app, ["lint", str(good)])
+    assert result.exit_code == 0 and "PASS" in result.output
+
+    result = runner.invoke(app, ["lint", str(bad), str(good)])
+    assert result.exit_code == 1
+    assert "ERR002 Model!B5" in result.output and "Subtotal counted twice" in result.output
+
+    result = runner.invoke(app, ["lint", str(bad), "--json", "--select", "ERR003"])
+    assert result.exit_code == 0  # a typed number is worth a look, never a failure
+    data = json.loads(result.output)
+    (only,) = data["results"]
+    assert only["outcome"] == "PASS"
+    assert [(f["code"], f["location"]) for f in only["findings"]] == [("ERR003", "Model!C2")]
+
+    result = runner.invoke(app, ["lint", str(bad), "--ignore", "ERR002"])
+    assert result.exit_code == 0
+
+    result = runner.invoke(app, ["lint", str(bad), "--select", "NOPE"])
+    assert result.exit_code == 2 and "No rule matches 'NOPE'" in result.output
+
+    (tmp_path / "broken.xlsx").write_bytes(b"not a workbook")
+    result = runner.invoke(app, ["lint", str(tmp_path / "broken.xlsx")])
+    assert result.exit_code == 2 and "couldn't read the workbook" in result.output
+
+
+def test_cli_reads_settings_from_the_nearest_file(tmp_path, monkeypatch):
+    bad = _save_book(tmp_path / "Bad.xlsx", _double_count)
+    project = tmp_path / "project" / "sub"
+    project.mkdir(parents=True)
+    (tmp_path / "project" / "pyproject.toml").write_text(
+        '[tool.attestory.lint]\nignore = ["ERR002"]\n', encoding="utf-8"
+    )
+    monkeypatch.chdir(project)
+    result = runner.invoke(app, ["lint", str(bad), "--json"])
+    assert result.exit_code == 0
+    data = json.loads(result.output)
+    assert data["settings"].endswith("pyproject.toml")
+    assert "ERR002" not in [c["id"] for c in data["results"][0]["checks"]]
+
+    # .attestory.toml in the same folder wins, and the command line wins over both.
+    (tmp_path / "project" / ".attestory.toml").write_text('[lint]\nselect = ["ERR003"]\n', encoding="utf-8")
+    data = json.loads(runner.invoke(app, ["lint", str(bad), "--json"]).output)
+    assert [c["id"] for c in data["results"][0]["checks"]] == ["ERR003"]
+    assert runner.invoke(app, ["lint", str(bad), "--select", "ERR002"]).exit_code == 1
+
+    (tmp_path / "project" / ".attestory.toml").write_text("[lint]\nselect = 3\n", encoding="utf-8")
+    result = runner.invoke(app, ["lint", str(bad)])
+    assert result.exit_code == 2 and "must be a list of rule codes" in result.output
+
+
+def test_cli_html_receipt_stands_alone(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    bad = _save_book(tmp_path / "Bad.xlsx", _double_count)
+    good = _save_book(tmp_path / "Good.xlsx", _clean)
+    receipt = tmp_path / "receipt.html"
+    assert runner.invoke(app, ["lint", str(bad), "--html-report", str(receipt)]).exit_code == 1
+    html = receipt.read_text(encoding="utf-8")
+    assert "FAIL • 1 problem" in html and "ERR002 • Model!B5" in html
+    assert "default-src 'none'" in html and "http" not in html.replace("http-equiv", "")
+
+    folder = tmp_path / "receipts"
+    runner.invoke(app, ["lint", str(bad), str(good), "--html-report", str(folder)])
+    assert sorted(p.name for p in folder.iterdir()) == ["Bad_lint.html", "Good_lint.html"]
+
+
+def test_python_api_lints_a_file(tmp_path):
+    from attestory.core import lint_file
+
+    path = _save_book(tmp_path / "Bad.xlsx", _double_count)
+    report = lint_file(path, select=["ERR002"])
+    assert report.outcome == "FAIL" and report.findings[0].code == "ERR002"
+    assert lint_file(path.read_bytes(), ignore=["ERR"]).outcome == "PASS"

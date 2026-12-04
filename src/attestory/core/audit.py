@@ -113,6 +113,12 @@ class Finding:
     group: str | None = None
     # request_done_wrong, request_not_done: the request's ID in the change list.
     request: str | None = None
+    # Findings from attestory.core.lint: the rule's code (ERR001, ...), the
+    # function concerned (SUMIFS, VLOOKUP, ...) and a short detail
+    # ("start 1 row apart", "ascending").
+    code: str | None = None
+    function: str | None = None
+    detail: str | None = None
 
 
 @dataclass
@@ -222,6 +228,8 @@ def _finding(kind: str, location: str, severity: str, **data) -> Finding:
         calculated=data.get("calculated"),
         sheet=data.get("sheet"),
         request=data.get("request"),
+        function=data.get("function"),
+        detail=data.get("detail"),
     )
 
 
@@ -778,7 +786,9 @@ def _covers(formula: str, sheet: str, position: tuple[int, int]) -> bool:
     return False
 
 
-def _neighbour_patterns(grid, sheet: str, position: tuple[int, int], formula: str) -> list:
+def _neighbour_patterns(
+    grid, sheet: str, position: tuple[int, int], formula: str, forms: dict | None = None
+) -> list:
     """(pattern, neighbour positions) for each axis whose neighbours agree.
 
     Along each axis the neighbours are up to two formula cells on each side,
@@ -799,7 +809,7 @@ def _neighbour_patterns(grid, sheet: str, position: tuple[int, int], formula: st
                 at = (col + step[0] * distance, row + step[1] * distance)
                 if at not in grid:
                     break
-                cells.append((at, relative_form(grid[at].normalized_formula, *at, absolute=True)))
+                cells.append((at, _form_at(grid, at, forms)))
             return cells
 
         before, after = line(back), line(ahead)
@@ -815,10 +825,29 @@ def _neighbour_patterns(grid, sheet: str, position: tuple[int, int], formula: st
     return found
 
 
-def _inconsistency(grid, sheet: str, position: tuple[int, int], cell: Cell):
-    """The first axis pattern the cell doesn't follow, if it follows none."""
-    found = _neighbour_patterns(grid, sheet, position, cell.normalized_formula)
-    own = relative_form(cell.normalized_formula, *position, absolute=True)
+def _form_at(grid, at: tuple[int, int], forms: dict | None) -> str:
+    """The position-independent form of the formula at ``at``, cached in ``forms``."""
+    if forms is not None and at in forms:
+        return forms[at]
+    form = relative_form(grid[at].normalized_formula, *at, absolute=True)
+    if forms is not None:
+        forms[at] = form
+    return form
+
+
+def _inconsistency(
+    grid, sheet: str, position: tuple[int, int], cell: Cell, forms: dict | None = None
+):
+    """The first axis pattern the cell doesn't follow, if it follows none.
+
+    ``forms`` caches each position's form across calls on the same grid.
+    """
+    found = _neighbour_patterns(grid, sheet, position, cell.normalized_formula, forms)
+    own = (
+        _form_at(grid, position, forms)
+        if grid.get(position) is cell
+        else relative_form(cell.normalized_formula, *position, absolute=True)
+    )
     if not found or any(pattern == own for pattern, _ in found):
         return None
     return found[0]
