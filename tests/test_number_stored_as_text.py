@@ -129,7 +129,7 @@ def test_receipt_and_cli_diff_show_the_retyped_cell(tmp_path: Path, monkeypatch)
     _audit(tmp_path, {"b2": 200000}, {"b2": "200000"})
     report = generate_report(tmp_path, "Model.xlsx")
     html = (tmp_path / report["path"]).read_text(encoding="utf-8")
-    assert "Number stored as text" in html
+    assert "Number replaced by text" in html
 
     monkeypatch.chdir(tmp_path)
     result = runner.invoke(app, ["diff", "Model.xlsx"])

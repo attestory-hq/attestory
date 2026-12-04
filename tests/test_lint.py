@@ -417,12 +417,10 @@ def test_cli_html_receipt_stands_alone(tmp_path, monkeypatch):
     receipt = tmp_path / "receipt.html"
     assert runner.invoke(app, ["lint", str(bad), "--html-report", str(receipt)]).exit_code == 1
     html = receipt.read_text(encoding="utf-8")
-    assert '<span class="badge">FAIL</span><h1>Attestory Receipt</h1>' in html
-    assert '<span class="code">ERR002</span> · Model!B5' in html
-    # The same stylesheet as attestory commit's receipt.
-    from attestory.receipt_style import receipt_style
-
-    assert receipt_style("FAIL") in html
+    # The one receipt, as commit and the browser make it.
+    assert "<h1>Audit receipt</h1>" in html and "FAIL • 1 issue found" in html
+    assert "Subtotal counted twice <span class=\"where\">• ERR002 • Model!B5</span>" in html
+    assert "Compared with nothing (checked on its own)" in html
     assert "default-src 'none'" in html and "http" not in html.replace("http-equiv", "")
 
     folder = tmp_path / "receipts"

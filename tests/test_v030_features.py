@@ -193,9 +193,11 @@ def test_demo_creates_warning_violation_and_receipt(tmp_path: Path):
     assert receipt_path.is_file()
     receipt = receipt_path.read_text(encoding="utf-8")
     assert "FAIL" in receipt
-    assert "<td>Revenue!B4</td><td>=SUM(B2:B3)</td><td>412000</td>" in receipt
+    assert "Formula replaced by a typed value <span class=\"where\">• Revenue!B4</span>" in receipt
+    assert "<span>Before</span><code>=SUM(B2:B3)</code>" in receipt
+    assert "<span>After</span><code>412,000</code> (typed number)" in receipt
     assert "must_be_formula" in receipt
-    assert "Required formula check failed." in receipt
+    assert "Rule broken: must_be_formula" in receipt and "Revenue!B4 must remain a formula." in receipt
     changelog = (demo_dir / ".attestory" / "changelog.md").read_text(encoding="utf-8")
     assert "HARDCODE OVERRIDE" in changelog
     assert "RULE VIOLATION" in changelog

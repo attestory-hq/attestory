@@ -4840,3 +4840,231 @@ function lintFindings(layout, candidate, reported) {
   }
   return found;
 }
+
+// ---------------------------------------------------------------- receipt
+// The one receipt every check produces (attestory commit and lint, the
+// browser checker, the desktop app): static HTML that loads nothing.
+// attestory.core.receipt is a port kept identical by tests/test_js_receipt_parity.py.
+//
+// meta: {name, path, checked_at, compared_with, formulas, duration_ms, details}
+// (all optional but name); details is a list of [label, value] pairs, such as
+// commit's version, baseline and signature.
+
+const RECEIPT_MARK = {done: "✓", done_wrong: "✗", not_done: "✗", unverified: "–",
+  passed: "✓", failed: "✗", incomplete: "–", not_applicable: "–"};
+const RECEIPT_RESULT = {done: "Done", done_wrong: "Done wrong", not_done: "Not done", unverified: "Unverified"};
+const RECEIPT_LABEL = {passed: "Passed", failed: "Failed", incomplete: "Not checked", not_applicable: "Not applicable"};
+const RECEIPT_LIMIT = 100;
+
+export const RECEIPT_CSS = `
+.receipt{--ink:#111318;--muted:#5f6570;--line:#e3e5e8;--pass:#12804a;--fail:#c33b17;--warn:#8a5a00;--card:#fff;color:var(--ink)}
+.receipt .lead{font-size:17px;font-weight:600;margin:0 0 6px}
+.receipt .pill{display:inline-block;font-size:14px;font-weight:700;padding:4px 12px;border-radius:999px;color:#fff;white-space:nowrap}
+.receipt .pill.PASS{background:var(--pass)}.receipt .pill.FAIL{background:var(--fail)}.receipt .pill.INCOMPLETE{background:#b07800}
+.receipt .where{color:var(--muted);font-size:13px}
+.receipt .stats{display:flex;flex-wrap:wrap;margin:14px 0;background:var(--card);border:1px solid var(--line);border-radius:8px}
+.receipt .stat{flex:1 1 160px;display:flex;gap:8px;align-items:center;padding:10px 14px;border-right:1px solid var(--line)}
+.receipt .stat:last-child{border-right:0}
+.receipt .stat .icon{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:6px;background:#fbf3c4;font-size:13px;font-weight:700}
+.receipt .card{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--warn);border-radius:8px;padding:12px 16px;margin:12px 0}
+.receipt .card.blocking{border-left-color:var(--fail)}
+.receipt .card h4{margin:0 0 8px;font-size:14px;text-transform:uppercase;letter-spacing:.02em}
+.receipt .card h4 .where{text-transform:none;letter-spacing:0;font-size:14px;color:var(--ink)}
+.receipt .card p{margin:8px 0 0}.receipt .card .next{color:var(--muted)}
+.receipt .compare{display:grid;grid-template-columns:1fr auto 1fr;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.receipt .compare>div{padding:8px 12px;overflow-wrap:anywhere}
+.receipt .compare span{display:block;font-size:13px;color:var(--muted)}
+.receipt .compare .before{background:#effaf2}.receipt .compare .before code{color:var(--pass)}
+.receipt .compare .after{background:#fdf0ec}.receipt .compare .after code{color:var(--fail)}
+.receipt .compare .vs{align-self:center;color:var(--muted);background:#fff;padding:0 4px}
+.receipt code{font:600 14px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace}
+.receipt .empty{color:var(--muted);font-style:italic}
+.receipt .panel{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 16px;margin:12px 0}
+.receipt .panel summary{font-weight:700;cursor:pointer}
+.receipt ul.rows{list-style:none;padding:0;margin:8px 0 0}
+.receipt ul.rows li{display:flex;gap:10px;padding:6px 0;border-top:1px solid var(--line)}
+.receipt ul.rows li .grow{flex:1;overflow-wrap:anywhere}
+.receipt .mark{width:1.2em;font-weight:800;text-align:center;color:var(--muted)}
+.receipt .mark.done,.receipt .mark.passed{color:var(--pass)}
+.receipt .mark.done_wrong,.receipt .mark.not_done,.receipt .mark.failed{color:var(--fail)}
+.receipt .st{font-size:12px;font-weight:600;color:var(--muted)}
+.receipt .st.done,.receipt .st.passed{color:var(--pass)}.receipt .st.failed,.receipt .st.done_wrong{color:var(--fail)}
+.receipt .st.not_done,.receipt .st.incomplete{color:var(--warn)}
+.receipt dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 16px;margin:8px 0 0}
+.receipt dt{color:var(--muted)}.receipt dd{margin:0;overflow-wrap:anywhere}
+`;
+
+const RECEIPT_PAGE_CSS = `
+body{margin:0;font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;color:#111318;background:#fbfaee}
+.top{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;padding:14px 28px;background:#fff;border-bottom:1px solid #e3e5e8}
+.brand{display:flex;gap:8px;align-items:center;font-size:20px;font-weight:800;padding-right:18px;border-right:1px solid #e3e5e8}
+.top h1{margin:0;font-size:20px}
+.top .file{font-weight:600;overflow-wrap:anywhere}
+.top .hash{font:12px ui-monospace,Consolas,monospace;color:#fff;background:#3a3f47;padding:4px 10px;border-radius:999px}
+.top .local{margin-left:auto;color:#5f6570;font-size:14px}
+main .lead .pill{display:none}
+main{max-width:940px;margin:0 auto;padding:18px 24px 40px}
+.meta{color:#5f6570;font-size:13px;margin:0 0 12px;overflow-wrap:anywhere}
+footer{padding:16px;text-align:center;font-size:13px;color:#5f6570;border-top:1px solid #e3e5e8;background:#fff}
+@media print{.receipt details{display:block}}
+`;
+
+const RECEIPT_LOGO = '<svg width="26" height="26" viewBox="0 0 64 64" aria-hidden="true" fill="none" stroke="#e04a24" stroke-width="5">'
+  + '<rect x="6" y="6" width="51" height="51" rx="3"/><path d="M28 6v51M43 6v51M6 27h51M6 42h51"/>'
+  + '<path d="M11 22.5 17 10l6 12.5M13.4 18h7.2" stroke-width="4"/></svg>';
+
+const receiptEsc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) =>
+  ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const receiptPlural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+function receiptIssues(report) {
+  const n = report.findings.filter((f) => f.severity === BLOCKING || f.severity === REVIEW).length;
+  return report.outcome === "FAIL" ? Math.max(1, n) : n;
+}
+
+function receiptPill(report) {
+  const n = receiptIssues(report);
+  if (report.outcome === "PASS") return `PASS • ${receiptPlural(n, "issue", "issues")}`;
+  if (report.outcome === "FAIL") return `FAIL • ${receiptPlural(n, "issue", "issues")} found`;
+  return "NOT FULLY CHECKED";
+}
+
+function receiptSide(side) {
+  if (!side) return '<span class="empty">empty</span>';
+  if (side.formula) return `<code>${receiptEsc(side.formula)}</code>`;
+  if (side.value_type === "number") return `<code>${receiptEsc(show(side.value, "number"))}</code> (typed number)`;
+  if (side.value_type === "text") return `<code>${receiptEsc(side.value)}</code> (text)`;
+  if (side.value_type === "empty") return '<span class="empty">empty</span>';
+  return `<code>${receiptEsc(show(side.value, side.value_type))}</code>`;
+}
+
+function receiptCompare(f) {
+  // Findings about one version (lint, errors) show the cell as it is.
+  if (!f.before) return f.after && f.after.formula ? `<p><code>${receiptEsc(f.after.formula)}</code></p>` : "";
+  return `<div class="compare"><div class="before"><span>Before</span>${receiptSide(f.before)}</div>`
+    + `<div class="vs">vs</div><div class="after"><span>After</span>${receiptSide(f.after)}</div></div>`;
+}
+
+function receiptCard(f) {
+  const moved = f.moved_from ? ` (was ${splitSheet(f.moved_from)[1]})` : "";
+  const where = (f.code ? `${f.code} • ` : "") + (f.count ? `${f.count} cells from ${f.location}` : f.location + moved);
+  return `<article class="card ${receiptEsc(f.severity)}"><h4>${receiptEsc(f.title)} <span class="where">• ${receiptEsc(where)}</span></h4>`
+    + (f.count ? "" : receiptCompare(f)) + `<p>${receiptEsc(f.explanation)}</p>`
+    + (f.next_step ? `<p class="next">What to do: ${receiptEsc(f.next_step)}</p>` : "") + "</article>";
+}
+
+function receiptLine(f) {
+  return `<li><span class="grow"><b>${receiptEsc(f.title)}</b> <span class="where">${receiptEsc(f.code ? `${f.code} • ${f.location}` : f.location)}</span>`
+    + `<br>${receiptEsc(f.explanation)}</span></li>`;
+}
+
+// Findings of a group of identical changes are shown once, as the group.
+function receiptCollapse(items, groups) {
+  const byId = new Map((groups || []).map((g) => [g.id, g]));
+  const seen = new Set();
+  const out = [];
+  for (const f of items) {
+    const g = f.group && f.severity !== BLOCKING ? byId.get(f.group) : undefined;
+    if (g === undefined) out.push(f);
+    else if (!seen.has(g.id)) { seen.add(g.id); out.push(g); }
+  }
+  return out;
+}
+
+function receiptMore(items, render) {
+  return items.slice(0, RECEIPT_LIMIT).map(render).join("")
+    + (items.length > RECEIPT_LIMIT ? `<p class="where">And ${items.length - RECEIPT_LIMIT} more.</p>` : "");
+}
+
+function receiptPanel(title, inner, open = false) {
+  return `<details class="panel"${open ? " open" : ""}><summary>${receiptEsc(title)}</summary>${inner}</details>`;
+}
+
+function receiptStats(report, meta) {
+  const tiles = [];
+  const tile = (icon, n, one, many) => tiles.push(
+    `<div class="stat"><span class="icon">${icon}</span><span><b>${n}</b> ${receiptEsc(n === 1 ? one : many)}</span></div>`);
+  if (report.baseline_sha256) {
+    tile("✎", (report.direct_edits || []).length, "direct edit", "direct edits");
+    tile("↳", (report.knock_on_changes || []).length, "knock-on change", "knock-on changes");
+  } else {
+    tile("!", report.findings.filter((f) => f.severity === BLOCKING).length, "problem", "problems");
+    tile("?", report.findings.filter((f) => f.severity === REVIEW).length, "thing worth a look", "things worth a look");
+  }
+  if (meta.formulas !== undefined && meta.formulas !== null) tile("ƒx", meta.formulas, "formula in the workbook", "formulas in the workbook");
+  const list = report.change_list;
+  const current = list && list.status === "found" ? (list.requests || []).filter((r) => r.current) : [];
+  if (current.length) {
+    const done = current.filter((r) => r.result === "done").length;
+    tiles.push(`<div class="stat"><span class="icon">✓</span><span><b>${done}</b> of <b>${current.length}</b> requests done</span></div>`);
+  }
+  return `<div class="stats">${tiles.join("")}</div>`;
+}
+
+function receiptChangeList(list) {
+  if (!list) return "";
+  if (list.status !== "found") return receiptPanel("Requested changes", `<p>${receiptEsc(list.reason)}</p>`);
+  const rows = (list.requests || []).filter((r) => r.current).map((r) => {
+    const detail = r.checks.filter((c) => c.result !== "passed" && c.detail).map((c) => c.detail).join(" ");
+    return `<li><span class="mark ${receiptEsc(r.result)}">${RECEIPT_MARK[r.result] || "–"}</span>`
+      + `<span class="grow">${receiptEsc(r.id)}. ${receiptEsc(r.request)} <span class="st ${receiptEsc(r.result)}">${receiptEsc(RECEIPT_RESULT[r.result] || r.result)}</span>`
+      + (detail ? `<br><span class="where">${receiptEsc(detail)}</span>` : "") + "</span></li>";
+  }).join("");
+  const unrequested = list.unrequested && list.unrequested.length
+    ? `<p><b>Edited without a request:</b> ${receiptEsc(list.unrequested.slice(0, 20).join(", "))}</p>` : "";
+  return receiptPanel("Requested changes (AI change list)",
+    `<p>${receiptEsc(list.summary || list.reason)}</p><ul class="rows">${rows}</ul>${unrequested}`, true);
+}
+
+/** The receipt's body, for a page or a window: everything inside <div class="receipt">. */
+export function receiptBody(report, meta = {}) {
+  const f = report.findings;
+  const knockOn = new Set(report.knock_on_changes || []);
+  const result = (x) => x.kind === "value_changed" && knockOn.has(x.location);
+  const info = f.filter((x) => x.severity === INFO);
+  const blocking = f.filter((x) => x.severity === BLOCKING);
+  const review = receiptCollapse(f.filter((x) => x.severity === REVIEW), report.groups);
+  const other = receiptCollapse(info.filter((x) => !result(x)), report.groups);
+  const results = info.filter(result);
+  const checks = report.checks.map((c) => `<li><span class="mark ${receiptEsc(c.status)}">${RECEIPT_MARK[c.status] || "–"}</span>`
+    + `<span class="grow">${receiptEsc(c.label)} <span class="st ${receiptEsc(c.status)}">${receiptEsc(RECEIPT_LABEL[c.status] || c.status)}</span>`
+    + (c.detail ? `<br><span class="where">${receiptEsc(c.detail)}</span>` : "") + "</span></li>").join("");
+  const calculated = report.calculated_results || [];
+  const details = (meta.details || []).map(([label, value]) => `<dt>${receiptEsc(label)}</dt><dd>${receiptEsc(value)}</dd>`).join("");
+  return '<div class="receipt">'
+    + `<p class="lead"><span class="pill ${receiptEsc(report.outcome)}">${receiptEsc(receiptPill(report))}</span> ${receiptEsc(report.headline)}</p>`
+    + (report.edit_summary ? `<p class="where">${receiptEsc(report.edit_summary)}</p>` : "")
+    + receiptStats(report, meta)
+    + receiptMore(blocking, receiptCard)
+    + receiptMore(review, receiptCard)
+    + receiptChangeList(report.change_list)
+    + (other.length ? receiptPanel(`${report.baseline_sha256 ? "Other changes" : "Notes"} (${other.length})`, `<ul class="rows">${receiptMore(other, receiptLine)}</ul>`) : "")
+    + (results.length ? receiptPanel(`Values changed as a result (${results.length})`, `<ul class="rows">${receiptMore(results, receiptLine)}</ul>`) : "")
+    + receiptPanel(`What was checked (${report.checks.length})`, `<ul class="rows">${checks}</ul>`)
+    + (calculated.length ? receiptPanel(`Calculated by Attestory (${calculated.length})`,
+      `<p class="where">${receiptPlural(calculated.length, "formula result wasn't", "formula results weren't")} saved in the file, so Attestory calculated ${calculated.length === 1 ? "it" : "them"} from the saved values.</p>`
+      + `<ul>${calculated.slice(0, RECEIPT_LIMIT).map((l) => `<li>${receiptEsc(l)}</li>`).join("")}</ul>`) : "")
+    + receiptPanel("Not checked", `<ul>${report.not_inspected.map((t) => `<li>${receiptEsc(t)}</li>`).join("")}</ul>`)
+    + (details ? receiptPanel("Audit details", `<dl>${details}</dl>`) : "")
+    + "</div>";
+}
+
+/** The standalone receipt page. It loads nothing. */
+export function receiptPage(report, meta = {}) {
+  const sha = report.candidate_sha256 || "";
+  const lines = [meta.path, meta.checked_at ? `Checked ${meta.checked_at}` : null,
+    meta.compared_with ? `Compared with ${meta.compared_with}` : null, sha ? `SHA-256 of the checked file: ${sha}` : null]
+    .filter((x) => x);
+  return '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+    + `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">`
+    + '<meta name="viewport" content="width=device-width, initial-scale=1">'
+    + `<title>${receiptEsc(report.outcome)}: ${receiptEsc(meta.name)} (Attestory receipt)</title><style>${RECEIPT_PAGE_CSS}${RECEIPT_CSS}</style></head><body>`
+    + `<header class="top"><span class="brand">${RECEIPT_LOGO}Attestory</span><h1>Audit receipt</h1>`
+    + `<span class="receipt"><span class="pill ${receiptEsc(report.outcome)}">${receiptEsc(receiptPill(report))}</span></span>`
+    + `<span class="file">${receiptEsc(meta.name)}</span>`
+    + (sha ? `<span class="hash" title="SHA-256: ${receiptEsc(sha)}">sha256 ${receiptEsc(sha.slice(0, 4))}…${receiptEsc(sha.slice(-4))}</span>` : "")
+    + `<span class="local">Checked on this computer${meta.duration_ms ? ` in ${meta.duration_ms} ms` : ""}</span></header>`
+    + `<main>${lines.length ? `<p class="meta">${lines.map(receiptEsc).join("<br>")}</p>` : ""}${receiptBody(report, meta)}</main>`
+    + "<footer>Checked on this computer by Attestory • Nothing was uploaded • Keep this receipt with the exact file whose SHA-256 is shown above</footer>"
+    + "</body></html>";
+}

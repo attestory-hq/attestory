@@ -93,7 +93,7 @@ def test_engine_runs_in_a_real_browser(page: str, tmp_path: Path):
         check=False,
     )
     dom = result.stdout
-    assert 'class="stamp FAIL"' in dom, dom[-2000:]
+    assert 'class="pill FAIL"' in dom, dom[-2000:]
     assert "Formula replaced by a typed value" in dom
     assert (
         "Cell B4 on the Revenue sheet used to calculate its value with =SUM(B2:B3)"

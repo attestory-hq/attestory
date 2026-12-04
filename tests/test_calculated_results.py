@@ -136,7 +136,7 @@ def test_receipts_say_which_results_were_calculated(tmp_path: Path, monkeypatch)
     assert "Calculated: 1 formula result not saved in the file" in result.output
     html = (tmp_path / generate_report(tmp_path, "Model.xlsx")["path"]).read_text()
     assert "Calculated by Attestory" in html
-    assert "Model!B4: =SUM(B2:B3) = 412000" in html
+    assert "<li>Model!B4</li>" in html
 
 
 def test_cli_ignores_uncalculated_formulas_the_edit_cannot_reach(tmp_path: Path):
