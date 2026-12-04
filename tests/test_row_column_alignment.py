@@ -96,16 +96,17 @@ def test_hardcoded_total_after_an_inserted_row_still_fails_at_the_right_cell(
     assert hardcode["old_formula"] == "=SUM(B2:B3)"
 
 
-def test_total_that_skips_the_inserted_row_is_flagged(tmp_path: Path):
+def test_total_that_skips_the_inserted_row_fails(tmp_path: Path):
     # The common scripted edit: openpyxl's insert_rows doesn't adjust formulas,
-    # so the total keeps summing B2:B3 and leaves East out.
+    # so the total keeps summing B2:B3 and leaves East, inserted above it, out.
     record = _audit(tmp_path, BASE, _with_east_row(total="=SUM(B2:B3)"))
 
-    [finding] = _findings(record, "range_not_extended")
-    assert finding["location"] == "Revenue!B5"
-    assert finding["range"] == "B2:B3"
-    assert finding["inserted"] == "4:4"
-    assert "doesn't include" in finding["reason"]
+    assert record["audit_status"] == "FAIL"
+    [violation] = [v for v in record["rule_violations"] if v["rule"] == "total_misses_inserted"]
+    assert violation["location"] == "Revenue!B5"
+    assert violation["expected"] == "a range that includes the inserted 4:4"
+    assert violation["actual"] == "B2:B3 (=SUM(B2:B3))"
+    assert "doesn't include" in violation["description"]
     assert not _findings(record, "hardcode_override")
 
 
