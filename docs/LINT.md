@@ -13,6 +13,11 @@ attestory lint Model.xlsx --json            # for agents and scripts
 attestory lint Model.xlsx --html-report receipt.html
 ```
 
+No terminal? Drop a single workbook on the
+[browser checker](https://github.com/attestory-hq/attestory#no-install-check-two-files-in-your-browser): with no
+original to compare, it runs these rules instead, in the page, with the same
+results (the browser and Python engines are tested against each other).
+
 A workbook **fails** when an `ERR` rule finds a problem; the command then
 exits 1 (2 when a workbook can't be read or a rule code is unknown).
 `STR` and `PERF` findings are worth a look and never fail.

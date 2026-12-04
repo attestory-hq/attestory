@@ -68,9 +68,10 @@ Model.xlsx` once to record the original, again after each edit.
 ### No install: check two files in your browser
 
 The repository includes a one-page checker: drop in the workbook before and
-after the edit, and read the result in plain words. It runs the same checks
-as the default audit inside the page, so the files never leave your
-computer. Its public address isn't live yet. Until it is, build the page
+after the edit, and read the result in plain words. Drop just one workbook
+to run the [lint rules](#check-one-workbook-on-its-own) on it instead. It
+runs the same checks as the default audit inside the page, so the files never
+leave your computer. Its public address isn't live yet. Until it is, build the page
 once from a copy of the repository, then open it from your disk:
 
 ```sh
@@ -138,7 +139,8 @@ tested). Scripts and agents can pass the same list as YAML:
 ## Check one workbook on its own
 
 `attestory lint` needs no original: it reads a single workbook and finds
-formulas that are wrong however they got there.
+formulas that are wrong however they got there. The browser checker does the
+same when you drop just one file.
 
 ```sh
 attestory lint Model.xlsx
