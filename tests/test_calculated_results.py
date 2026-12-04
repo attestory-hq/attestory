@@ -190,3 +190,56 @@ def test_uncalculated_formulas_count_only_where_the_edit_reaches():
     assert reached(book(cells, rate="$B$2")) == ("FAIL", ["C5", "C6"])
     # A changed formula is reached even when its inputs aren't.
     assert reached(book({**cells, "C3": "=MEDIAN(B2:B3)"})) == ("INCOMPLETE", ["C3", "C5"])
+
+
+def _random_model(seed: int, *, large: bool = True) -> dict[str, object]:
+    """Numbers (with -0.0 and fractions), text, logical values and blanks in
+    A:D, and SUM/AVERAGE/MIN/MAX formulas over ranges of them in E:H,
+    some reading other formulas, some growing like running totals."""
+    import random
+
+    rng = random.Random(seed)
+    cells: dict[str, object] = {}
+    for row in range(1, 41):
+        for col in "ABCD":
+            pick = rng.random()
+            if pick < 0.6:
+                numbers = [0.1, 0.2, 0.7, -0.0, 0.0, 3, -2.5, 1e-17, 1e17 if large else 1e9]
+                cells[f"{col}{row}"] = rng.choice(numbers)
+            elif pick < 0.7:
+                cells[f"{col}{row}"] = "n/a"
+            elif pick < 0.75:
+                cells[f"{col}{row}"] = True
+    for row in range(1, 41):
+        for col in "EFGH":
+            function = rng.choice(["SUM", "AVERAGE", "MIN", "MAX"])
+            first = rng.randint(1, row)
+            left, right = sorted(rng.sample("ABCDE" if col != "E" else "ABCD", 2))
+            ranges = [f"${left}${first}:{right}{row}"]
+            if rng.random() < 0.3:
+                ranges.append(f"A{rng.randint(1, 40)}:B{rng.randint(1, 40)}")
+            if rng.random() < 0.2:
+                ranges.insert(0, str(rng.choice([1, -0.0, 0.3])))
+            cells[f"{col}{row}"] = f"={function}({','.join(ranges)})"
+    return cells
+
+
+def test_running_totals_give_exactly_the_cell_by_cell_results(monkeypatch):
+    from attestory.core import evaluate
+
+    for seed in range(12):
+        snapshot = read_workbook(script_saved(_random_model(seed)))
+        fast, fast_locations = calculate_missing(snapshot)
+        stale_fast = evaluate.stale_results(fast)
+        with monkeypatch.context() as patch:
+            # Without running totals: every range is read cell by cell.
+            patch.setattr(evaluate._Evaluator, "area", lambda self, operand: None)
+            slow, slow_locations = calculate_missing(snapshot)
+            stale_slow = evaluate.stale_results(fast)
+        assert fast_locations == slow_locations, seed
+        assert fast_locations, seed
+        for location in fast_locations:
+            assert repr(fast.cells[location].value) == repr(slow.cells[location].value), (
+                seed, location, snapshot.cells[location].formula,
+            )
+        assert stale_fast == stale_slow, seed
