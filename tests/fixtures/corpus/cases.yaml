@@ -1050,7 +1050,7 @@ cases:
       sheets:
         DCF: {C13: '=IFERROR(C2/B2-1,0)'}
     expected_outcome: FAIL
-    known_issue: IFERROR newly hiding errors is only a review finding (formula_changed).
+    expected_blocking: [error_hidden]
 
   - id: finance_lookup_not_found_zero
     label: must-fail
@@ -1061,7 +1061,7 @@ cases:
       sheets:
         Comps: {B11: '=_xlfn.XLOOKUP("Peer C",A2:A6,B2:B6,0)'}
     expected_outcome: FAIL
-    known_issue: A new XLOOKUP not-found value is only a review finding (formula_changed).
+    expected_blocking: [error_hidden]
 
   - id: finance_match_approximate
     label: must-fail
@@ -1072,7 +1072,7 @@ cases:
       sheets:
         Comps: {B12: '=INDEX(B2:B6,MATCH("Peer D",A2:A6,1))'}
     expected_outcome: FAIL
-    known_issue: An exact match turned approximate is only a review finding (formula_changed).
+    expected_blocking: [lookup_made_approximate]
 
   - id: finance_lookup_key_changed
     label: must-fail

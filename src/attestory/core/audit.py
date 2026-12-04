@@ -53,6 +53,8 @@ from attestory.core.evaluate import calculate_missing, stale_results
 from attestory.core.formulas import (
     added_constants,
     added_limits,
+    approximate_lookups,
+    hidden_errors,
     normalize_formula,
     replaced_references,
     sheet_references,
@@ -1033,6 +1035,19 @@ def _formula_change(
             expected=layout.adjusted[location],
             **where,
         )
+    hidden = hidden_errors(expected, actual)
+    if hidden:
+        return _finding(
+            "error_hidden",
+            location,
+            BLOCKING,
+            constants=[fallback for _, fallback in hidden],
+            hidden=hidden,
+            **where,
+        )
+    lookups = approximate_lookups(expected, actual)
+    if lookups:
+        return _finding("lookup_made_approximate", location, BLOCKING, lookups=lookups, **where)
     constants = added_constants(expected, actual)
     if constants:
         return _finding("constant_added", location, BLOCKING, constants=constants, **where)
@@ -1439,6 +1454,20 @@ def audit(
                     f"{_count(len(altered), 'change makes', 'changes make')} formulas "
                     "calculate from different cells or a typed number."
                     if altered
+                    else ""
+                ),
+            )
+        )
+        masked = [f for f in comparison if f.kind in {"error_hidden", "lookup_made_approximate"}]
+        checks.append(
+            Check(
+                "errors_and_lookups_kept",
+                "Errors aren't hidden and lookups stay exact",
+                "failed" if masked else "passed",
+                detail=(
+                    f"{_count(len(masked), 'formula hides', 'formulas hide')} errors or "
+                    "match lookups approximately."
+                    if masked
                     else ""
                 ),
             )

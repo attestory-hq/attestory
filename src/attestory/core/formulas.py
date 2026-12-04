@@ -277,6 +277,132 @@ def added_limits(old_formula: str | None, new_formula: str | None) -> list[tuple
     return list((new_limits - old_limits).elements())
 
 
+def _calls(formula: str | None) -> list[tuple[str, list[str]]] | None:
+    """Each function call in a formula: (name, arguments as written).
+
+    Names are upper case without Excel's ``_xlfn.`` prefix; an omitted
+    argument is "". Calls are listed as they close, inner ones first.
+    """
+    if not formula:
+        return None
+    body = formula.removeprefix("=")
+    if body.startswith("{") and body.endswith("}"):
+        body = body[1:-1]
+    try:
+        tokens = [t for t in Tokenizer("=" + body).items if t.type != "WHITE-SPACE"]
+    except TokenizerError:
+        return None
+    calls = []
+    stack: list[tuple[str | None, list[list[str]]]] = []
+    for token in tokens:
+        if token.subtype == "OPEN":
+            if stack:
+                stack[-1][1][-1].append(token.value)
+            name = (
+                token.value[:-1].upper().removeprefix("_XLFN.").removeprefix("_XLWS.")
+                if token.type == "FUNC"
+                else None
+            )
+            stack.append((name, [[]]))
+        elif token.subtype == "CLOSE" and stack:
+            name, arguments = stack.pop()
+            written = ["".join(argument) for argument in arguments]
+            if stack:
+                # The opener is already there: add the call's arguments.
+                stack[-1][1][-1].append(",".join(written) + token.value)
+            if name is not None:
+                calls.append((name, written))
+        elif token.type == "SEP" and token.subtype == "ARG" and stack:
+            stack[-1][1].append([])
+        elif stack:
+            stack[-1][1][-1].append(token.value)
+    return calls
+
+
+def _by_name(calls: list[tuple[str, list[str]]], names: set[str]) -> dict[str, list[list[str]]]:
+    found: dict[str, list[list[str]]] = {}
+    for name, arguments in calls:
+        if name in names:
+            found.setdefault(name, []).append(arguments)
+    return found
+
+
+def _argument(arguments: list[str], index: int) -> str:
+    return arguments[index].upper() if index < len(arguments) else ""
+
+
+_ERROR_CATCHERS = {"IFERROR", "IFNA"}
+
+
+def hidden_errors(old_formula: str | None, new_formula: str | None) -> list[tuple[str, str]]:
+    """Ways a changed formula newly turns errors into a value.
+
+    ``=C2/B2-1`` -> ``=IFERROR(C2/B2-1,0)`` returns ``[("IFERROR", "0")]``:
+    a division by zero or a broken input now shows 0 instead of an error.
+    IFERROR and IFNA calls the formula gained count, and so does a not-found
+    value given to an XLOOKUP that had none (``("XLOOKUP", "0")``).
+    """
+    old_calls, new_calls = _calls(old_formula), _calls(new_formula)
+    if old_calls is None or new_calls is None:
+        return []
+    old = _by_name(old_calls, _ERROR_CATCHERS | {"XLOOKUP"})
+    new = _by_name(new_calls, _ERROR_CATCHERS | {"XLOOKUP"})
+    hidden = []
+    for name in sorted(_ERROR_CATCHERS):
+        before = Counter(_argument(arguments, 1) for arguments in old.get(name, []))
+        after = Counter(_argument(arguments, 1) for arguments in new.get(name, []))
+        extra = sum(after.values()) - sum(before.values())
+        if extra > 0:
+            gained = list((after - before).elements()) or list(after.elements())
+            hidden.extend((name, fallback) for fallback in gained[:extra])
+    old_lookups, new_lookups = old.get("XLOOKUP", []), new.get("XLOOKUP", [])
+    if len(old_lookups) == len(new_lookups):
+        for before, after in zip(old_lookups, new_lookups, strict=True):
+            if not _argument(before, 3) and _argument(after, 3):
+                hidden.append(("XLOOKUP", after[3]))
+    return hidden
+
+
+# For each lookup function: the argument that says how to match, the values
+# meaning an exact match (including "" for omitted), and those meaning an
+# approximate one.
+_MATCH_MODES = {
+    "MATCH": (2, {"0"}, {"", "1", "-1"}),
+    "VLOOKUP": (3, {"FALSE", "0"}, {"", "TRUE", "1"}),
+    "HLOOKUP": (3, {"FALSE", "0"}, {"", "TRUE", "1"}),
+    "XLOOKUP": (4, {"", "0"}, {"1", "-1"}),
+    "XMATCH": (2, {"", "0"}, {"1", "-1"}),
+}
+
+
+def approximate_lookups(
+    old_formula: str | None, new_formula: str | None
+) -> list[tuple[str, str, str]]:
+    """Lookups a changed formula switched from an exact to an approximate match.
+
+    ``MATCH(k,A2:A9,0)`` -> ``MATCH(k,A2:A9,1)`` returns
+    ``[("MATCH", "0", "1")]``; an omitted argument is "". An approximate
+    match returns the nearest value when the key is missing, and wrong
+    results unless the data is sorted. Calls are compared in order, only
+    when the formula has as many calls of that function as before.
+    """
+    old_calls, new_calls = _calls(old_formula), _calls(new_formula)
+    if old_calls is None or new_calls is None:
+        return []
+    old = _by_name(old_calls, set(_MATCH_MODES))
+    new = _by_name(new_calls, set(_MATCH_MODES))
+    changed = []
+    for name, (index, exact, approximate) in _MATCH_MODES.items():
+        before_calls, after_calls = old.get(name, []), new.get(name, [])
+        if len(before_calls) != len(after_calls):
+            continue
+        for before, after in zip(before_calls, after_calls, strict=True):
+            was, now = _argument(before, index), _argument(after, index)
+            if was in exact and now in approximate:
+                changed.append((name, was, now))
+    return changed
+
+
 def replaced_references(
     old_formula: str | None, new_formula: str | None
 ) -> tuple[list[str], list[str]]:
