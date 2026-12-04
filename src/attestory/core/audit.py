@@ -60,6 +60,7 @@ from attestory.core.formulas import (
 from attestory.core.locations import resolve
 from attestory.core.messages import describe, place
 from attestory.core.reach import reached
+from attestory.core.subtotals import double_counted
 from attestory.core.values import looks_numeric
 from attestory.core.workbook import Cell, WorkbookSnapshot
 
@@ -1160,6 +1161,54 @@ def _missing_sheets(
     return findings
 
 
+def _double_counts(layout: _Layout | None, candidate: WorkbookSnapshot) -> list[Finding]:
+    """Totals that add up a subtotal and the cells it already adds up.
+
+    ``subtotal_counted_twice`` (blocking) for each total and subtotal the
+    edit brought together; ``existing_subtotal_counted_twice`` when the
+    original's formula at that place already counted the same subtotal twice.
+    """
+    current = double_counted(
+        {location: cell.formula for location, cell in candidate.cells.items() if cell.formula}
+    )
+    if not current:
+        return []
+    earlier = (
+        double_counted(
+            {
+                location: f"={cell.normalized_formula}"
+                for location, cell in layout.cells.items()
+                if cell.is_formula and cell.normalized_formula
+            }
+        )
+        if layout
+        else {}
+    )
+    findings = []
+    for location, pairs in current.items():
+        before = {subtotal for _, subtotal in earlier.get(location, [])}
+        new = [(text, subtotal) for text, subtotal in pairs if subtotal not in before]
+        old = [(text, subtotal) for text, subtotal in pairs if subtotal in before]
+        for kind, severity, items in (
+            ("subtotal_counted_twice", BLOCKING, new),
+            ("existing_subtotal_counted_twice", INFO, old),
+        ):
+            if not items:
+                continue
+            subtotals = list(dict.fromkeys(subtotal for _, subtotal in items))
+            findings.append(
+                _finding(
+                    kind,
+                    location,
+                    severity,
+                    after=_state(candidate.cells[location]),
+                    range=items[0][0],
+                    locations=subtotals,
+                )
+            )
+    return findings
+
+
 def missing_sheets(
     baseline: WorkbookSnapshot | None, candidate: WorkbookSnapshot
 ) -> list[Finding]:
@@ -1447,6 +1496,22 @@ def audit(
                 f"{_count(len(broken_references), 'formula refers', 'formulas refer')} "
                 "to a sheet that doesn't exist."
                 if broken_references
+                else ""
+            ),
+        )
+    )
+    doubled = _double_counts(layout, candidate)
+    findings.extend(doubled)
+    counted_twice = [f for f in doubled if f.kind == "subtotal_counted_twice"]
+    checks.append(
+        Check(
+            "totals_count_once",
+            "Totals don't count subtotals twice",
+            "failed" if counted_twice else "passed",
+            detail=(
+                f"{_count(len(counted_twice), 'total adds', 'totals add')} up a subtotal "
+                "and the cells it already adds up."
+                if counted_twice
                 else ""
             ),
         )
