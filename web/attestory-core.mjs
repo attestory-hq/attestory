@@ -180,8 +180,22 @@ export function tokenize(formula) {
 }
 
 /** Port of attestory.core.formulas.normalize_formula. */
+// Port of attestory.core.formulas._PLAIN_FORMULA: formulas without text,
+// spaces, arrays, brackets or error codes normalize to their uppercase.
+const PLAIN_FORMULA = /^=[A-Za-z0-9$:!._,+\-*/^&=<>%()]*$/;
+
+function parensCloseInOrder(formula) {
+  let depth = 0;
+  for (const char of formula) {
+    if (char === "(") depth += 1;
+    else if (char === ")" && --depth < 0) return false;
+  }
+  return true;
+}
+
 export function normalizeFormula(formula) {
   if (!formula || typeof formula !== "string" || !formula.startsWith("=")) return null;
+  if (PLAIN_FORMULA.test(formula) && parensCloseInOrder(formula)) return formula.slice(1).toUpperCase();
   let tokens;
   try { tokens = tokenize(formula); } catch (error) {
     if (error instanceof TokenizerError) return formula;
@@ -206,6 +220,8 @@ export function normalizeFormula(formula) {
 export const EXTERNAL_REFERENCE = /\[[^[\]]+\][^![\]]*!/;
 
 export function hasExternalReference(formula) {
+  // Every external reference has a "[": skip tokenizing most formulas.
+  if (!formula.includes("[")) return false;
   let operands;
   try {
     operands = tokenize(formula).filter((t) => t.type === T.OPERAND && t.subtype === T.RANGE).map((t) => t.value);

@@ -44,10 +44,34 @@ def formula_kind(raw: object) -> str:
     return "normal"
 
 
+# Formulas made only of these characters have no text, spaces, arrays,
+# brackets or error codes, so tokenizing them can't fail and gives back their
+# characters: normalizing is uppercasing.
+_PLAIN_FORMULA = re.compile(r"=[A-Za-z0-9$:!._,+\-*/^&=<>%()]*")
+
+
+def _parens_close_in_order(formula: str) -> bool:
+    depth = 0
+    for char in formula:
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth < 0:
+                return False
+    return True
+
+
 def normalize_formula(formula: str | None) -> str | None:
     """Normalize formula tokens without changing quoted text or intersections."""
     if not formula or not formula.startswith("="):
         return None
+    if _PLAIN_FORMULA.fullmatch(formula) and _parens_close_in_order(formula):
+        return formula[1:].upper()
+    return _normalize_tokens(formula)
+
+
+def _normalize_tokens(formula: str) -> str:
     try:
         tokens = Tokenizer(formula).items
     except TokenizerError:
@@ -92,6 +116,9 @@ def normalize_formula(formula: str | None) -> str | None:
 
 def has_external_reference(formula: str) -> bool:
     """Return whether a formula refers to another workbook."""
+    # Every external reference has a "[": skip tokenizing most formulas.
+    if "[" not in formula:
+        return False
     try:
         operands = [
             token.value
