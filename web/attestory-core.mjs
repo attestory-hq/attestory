@@ -4297,6 +4297,13 @@ export function audit(baseline, candidate, rules = null, {artifact = null, chang
   checks.push({id: "totals_count_once", label: "Totals don't count subtotals twice", status: countedTwice ? "failed" : "passed",
     required: true, detail: countedTwice
       ? `${count(countedTwice, "total adds", "totals add")} up a subtotal and the cells it already adds up.` : ""});
+  const mistakes = lintFindings(layout, candidate, findings);
+  findings.push(...mistakes);
+  const newMistakes = mistakes.filter((f) => f.severity === BLOCKING).length;
+  checks.push({id: "no_new_formula_mistakes",
+    label: "No new formula mistakes (ranges that don't line up, lookups on unsorted data)",
+    status: newMistakes ? "failed" : "passed", required: true,
+    detail: newMistakes ? `${count(newMistakes, "formula has", "formulas have")} a mistake the original didn't.` : ""});
   const stale = staleResults(candidate);
   checks.push({id: "results_current", label: "Saved results match their inputs", status: stale.length ? "failed" : "passed",
     required: true, detail: stale.length ? `${count(stale.length, "formula has", "formulas have")} an out-of-date saved result.` : ""});
@@ -4797,4 +4804,39 @@ export function lint(snapshot, select = null, ignore = null) {
 /** Read one workbook and lint it. */
 export async function lintFile(bytes, select = null, ignore = null) {
   return lint(await readWorkbook(bytes), select, ignore);
+}
+
+// Port of attestory.core.audit._lint_findings: the lint rules the audit's own
+// checks don't cover, run on the edited workbook; findings the original (as
+// aligned with the edit) already had become information.
+const AUDIT_LINT_RULES = ["ERR001", "ERR005", "STR002"];
+
+function lintFindings(layout, candidate, reported) {
+  const asText = new Set(reported.filter((f) => f.kind === "number_stored_as_text").map((f) => f.location));
+  const found = [];
+  for (let f of lint(candidate, AUDIT_LINT_RULES).findings) {
+    if (f.kind === "numbers_stored_as_text" && (f.locations || []).some((l) => asText.has(l))) {
+      const kept = f.locations.filter((l) => !asText.has(l));
+      if (!kept.length) continue;
+      const code = f.code;
+      f = finding("numbers_stored_as_text", kept[0], f.severity, {after: state(candidate.cells[kept[0]]), locations: kept});
+      f.code = code;
+    }
+    found.push(f);
+  }
+  if (layout === null || !found.length) return found;
+  const aligned = {};
+  for (const [location, cell] of Object.entries(layout.cells)) {
+    if (location.endsWith(DELETED_SUFFIX)) continue;
+    aligned[location] = isFormula(cell) && cell.normalized_formula ? {...cell, formula: `=${cell.normalized_formula}`} : cell;
+  }
+  const earlier = new Set(lint({...candidate, cells: aligned}, AUDIT_LINT_RULES).findings
+    .map((f) => JSON.stringify([f.code, f.location])));
+  for (const f of found) {
+    if (earlier.has(JSON.stringify([f.code, f.location]))) {
+      f.severity = INFO;
+      f.explanation += " The original workbook already had this.";
+    }
+  }
+  return found;
 }

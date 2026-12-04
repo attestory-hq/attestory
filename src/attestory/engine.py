@@ -830,17 +830,27 @@ def _core_violation(finding) -> dict:
         actual = f"{finding.range} ({after.get('formula')})"
     elif rule in {"inconsistent_with_neighbours", "references_not_updated"}:
         expected, actual = finding.expected or "", after.get("formula", "")
+    elif rule == "ranges_misaligned":
+        expected = f"{finding.range} and {(finding.references or [''])[0]} starting on the same row"
+        actual = after.get("formula", "")
+    elif rule == "lookup_on_unsorted_data":
+        expected = f"{finding.range} sorted in {finding.detail} order, or an exact match"
+        actual = after.get("formula", "")
     elif before.get("formula") or after.get("formula"):
         expected, actual = before.get("formula", ""), after.get("formula", "")
     else:
         expected, actual = _core_value(before), _core_value(after)
-    return {
+    violation = {
         "rule": rule,
         "location": finding.location,
         "expected": expected,
         "actual": actual,
         "description": description,
     }
+    if finding.code:
+        # A lint rule's code (docs/LINT.md), as attestory lint reports it.
+        violation["code"] = finding.code
+    return violation
 
 
 def commit_file(

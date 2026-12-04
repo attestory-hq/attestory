@@ -119,6 +119,17 @@ from Excel's precedent tracing and from reviewers; `NOW`, `TODAY` and `RAND`
 make the saved results depend on when the file was opened. One finding per
 sheet and function.
 
+## In edit checks
+
+`attestory commit`, the desktop app and the browser checker (with two files)
+run ERR001, ERR005 and STR002 as part of the edit check, on the same receipt:
+the other rules repeat checks the edit check already makes (new errors,
+subtotals counted twice, formulas that break their neighbours' pattern). A
+problem the edit introduced counts like any other finding, so a new ERR001
+or ERR005 fails the check. One the original already had is listed as
+information ("The original workbook already had this.") and never fails it.
+Moved rows and renamed sheets are taken into account when comparing.
+
 ## What lint doesn't do
 
 - It doesn't fix the workbook. Each finding says what to change; none of
