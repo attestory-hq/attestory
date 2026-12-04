@@ -59,6 +59,7 @@ from attestory.core.formulas import (
 )
 from attestory.core.locations import resolve
 from attestory.core.messages import describe, place
+from attestory.core.reach import reached
 from attestory.core.values import looks_numeric
 from attestory.core.workbook import Cell, WorkbookSnapshot
 
@@ -1394,22 +1395,33 @@ def audit(
             )
         )
         findings.extend(comparison)
+        all_edits = _edits(layout, candidate)
+        # An uncalculated formula the edit can't reach gives the result it
+        # gave before, so it can't hold a new error.
+        reachable = reached(baseline, candidate, all_edits[0] + all_edits[1])
         direct, knock_on = (
             [location for location in edits if not requests.on_list(location)]
-            for edits in _edits(layout, candidate)
+            for edits in all_edits
         )
         request_outcome = requests.evaluate(candidate, direct)
         _mark_requested(comparison, request_outcome[2])
         groups = groups_of(comparison)
     if baseline is None:
         groups = []
+        reachable = None
         direct, knock_on = [], []
         request_outcome = requests.evaluate(candidate, None)
 
     errors = _errors(layout, candidate)
     findings.extend(errors)
     new_errors = [f for f in errors if f.kind == "new_error"]
-    uncalculated = [key for key, cell in candidate.cells.items() if cell.uncalculated]
+    uncalculated, untouched = [], []
+    for key, cell in candidate.cells.items():
+        if cell.uncalculated:
+            if reachable is None or key in reachable:
+                uncalculated.append(key)
+            else:
+                untouched.append(key)
     if new_errors:
         status, detail = (
             "failed",
@@ -1471,6 +1483,16 @@ def audit(
                 BLOCKING,
                 count=len(uncalculated),
                 locations=uncalculated,
+            )
+        )
+    if untouched:
+        findings.append(
+            _finding(
+                "not_calculated_untouched",
+                untouched[0],
+                INFO,
+                count=len(untouched),
+                locations=untouched,
             )
         )
 

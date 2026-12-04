@@ -820,14 +820,16 @@ def test_labeled_excel_verification_corpus(tmp_path: Path, monkeypatch):
             assert record["outcome"] == "FAIL"
             assert "hardcode_override" in finding_kinds
         elif "missing_formula_cache" == case["id"]:
+            # The formula is unchanged, so its missing result can't hide a new
+            # error; the assertion that needs the result can't run.
             assert record["outcome"] == "INCOMPLETE"
-            assert "formula_cache" in finding_rules
+            assert finding_rules == {"numeric_assertion"}
         elif "unresolved_external_reference" == case["id"]:
             # Listed in the stats, as the core lists it under "not inspected";
-            # the missing saved result is what makes the audit incomplete.
+            # the assertion on the formula without a saved result is what
+            # makes the audit incomplete.
             assert record["outcome"] == "INCOMPLETE"
-            assert "external_reference" not in finding_rules
-            assert "formula_cache" in finding_rules
+            assert finding_rules == {"numeric_assertion"}
             assert record["stats"]["external_references"] == 1
         elif "row_insertion_named_range" == case["id"]:
             # The inserted row moves the total; it isn't a hardcode. But
