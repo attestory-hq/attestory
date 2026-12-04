@@ -1091,6 +1091,25 @@ function describe(kind, location, data) {
         `${upperFirst(where)} has the formula ${get(after, "formula")}, but its neighbours ${pyStr(data.range)} follow a pattern that would read ${pyStr(data.expected)} here.${typed} A cell that breaks the pattern of its row or column is a common slip when a model is extended.`,
         `Change it to ${pyStr(data.expected)}, or confirm it should differ from its neighbours.`];
     }
+    case "error_hidden": {
+      const clauses = (data.hidden || []).map(([fn, fallback]) => {
+        // IFERROR(x,) shows 0; IFERROR(x,"") an empty cell.
+        const shown = fallback === "" ? "0" : fallback === '""' ? "an empty cell" : fallback;
+        if (fn === "XLOOKUP") return `XLOOKUP now returns ${shown} when it finds no match, instead of #N/A`;
+        if (fn === "IFNA") return `IFNA(..., ${fallback}) now shows ${shown} instead of #N/A`;
+        return `IFERROR(..., ${fallback}) now shows ${shown} instead of any error`;
+      });
+      return ["Error hidden",
+        `${upperFirst(where)} changed from ${get(before, "formula")} to ${get(after, "formula")}. ${upperFirst(clauses.join(" and "))}, so a missing key, a broken input or a division by zero would look like a real result.`,
+        "Remove it and fix what causes the error, or confirm the replacement value is intended."];
+    }
+    case "lookup_made_approximate": {
+      const clauses = (data.lookups || []).map(([fn, was, now]) =>
+        `${fn}'s match type changed from ${was || "omitted"} (exact) to ${now || "omitted"} (approximate)`);
+      return ["Lookup changed to an approximate match",
+        `${upperFirst(where)} changed from ${get(before, "formula")} to ${get(after, "formula")}. ${upperFirst(clauses.join(" and "))}: when the key isn't there it returns the nearest value instead of an error, and it gives wrong results unless the data is sorted.`,
+        "Restore the exact match, or confirm the data is sorted and an approximate match is intended."];
+    }
     case "limit_added": {
       const clauses = (data.limits || []).map(([fn, number]) =>
         `${fn}(..., ${number}) keeps it from going ${fn === "MAX" ? "below" : "above"} ${number}`).join(" and ");
@@ -1833,6 +1852,115 @@ function loneNumber(tokens) {
 }
 
 // Keys are `${function}\u0000${number}`, in the order they're found.
+// Port of attestory.core.formulas._calls / hidden_errors / approximate_lookups.
+function callsOf(formula) {
+  if (!formula) return null;
+  let body = formula.startsWith("=") ? formula.slice(1) : formula;
+  if (body.startsWith("{") && body.endsWith("}")) body = body.slice(1, -1);
+  let tokens;
+  try { tokens = tokenize(`=${body}`).filter((t) => t.type !== T.WSPACE); } catch (error) {
+    if (error instanceof TokenizerError) return null;
+    throw error;
+  }
+  const calls = [];
+  const stack = [];
+  const strip = (name) => name.replace(/^_XLFN\./, "").replace(/^_XLWS\./, "");
+  for (const t of tokens) {
+    if (t.subtype === T.OPEN) {
+      if (stack.length) stack[stack.length - 1].args.at(-1).push(t.value);
+      stack.push({name: t.type === T.FUNC ? strip(t.value.slice(0, -1).toUpperCase()) : null, args: [[]]});
+    } else if (t.subtype === T.CLOSE && stack.length) {
+      const {name, args} = stack.pop();
+      const written = args.map((arg) => arg.join(""));
+      // The opener is already there: add the call's arguments.
+      if (stack.length) stack[stack.length - 1].args.at(-1).push(written.join(",") + t.value);
+      if (name !== null) calls.push([name, written]);
+    } else if (t.type === T.SEP && t.subtype === T.ARG && stack.length) {
+      stack[stack.length - 1].args.push([]);
+    } else if (stack.length) {
+      stack[stack.length - 1].args.at(-1).push(t.value);
+    }
+  }
+  return calls;
+}
+
+function callsByName(calls, names) {
+  const found = new Map();
+  for (const [name, args] of calls) {
+    if (!names.has(name)) continue;
+    if (!found.has(name)) found.set(name, []);
+    found.get(name).push(args);
+  }
+  return found;
+}
+
+const argumentAt = (args, index) => (index < args.length ? args[index].toUpperCase() : "");
+const ERROR_CATCHERS = ["IFERROR", "IFNA"];
+
+function hiddenErrors(oldFormula, newFormula) {
+  const oldCalls = callsOf(oldFormula);
+  const newCalls = callsOf(newFormula);
+  if (oldCalls === null || newCalls === null) return [];
+  const names = new Set([...ERROR_CATCHERS, "XLOOKUP"]);
+  const old = callsByName(oldCalls, names);
+  const now = callsByName(newCalls, names);
+  const hidden = [];
+  const tally = (list) => {
+    const counts = new Map();
+    for (const args of list) { const key = argumentAt(args, 1); counts.set(key, (counts.get(key) || 0) + 1); }
+    return counts;
+  };
+  for (const name of ERROR_CATCHERS) {
+    const before = tally(old.get(name) || []);
+    const after = tally(now.get(name) || []);
+    const extra = (now.get(name) || []).length - (old.get(name) || []).length;
+    if (extra <= 0) continue;
+    // Counter(after) - Counter(before), in after's order; else all of after.
+    let gained = [];
+    for (const [key, n] of after) for (let i = 0; i < n - (before.get(key) || 0); i++) gained.push(key);
+    if (!gained.length) for (const [key, n] of after) for (let i = 0; i < n; i++) gained.push(key);
+    for (const fallback of gained.slice(0, extra)) hidden.push([name, fallback]);
+  }
+  const oldLookups = old.get("XLOOKUP") || [];
+  const newLookups = now.get("XLOOKUP") || [];
+  if (oldLookups.length === newLookups.length) {
+    oldLookups.forEach((before, index) => {
+      const after = newLookups[index];
+      if (!argumentAt(before, 3) && argumentAt(after, 3)) hidden.push(["XLOOKUP", after[3]]);
+    });
+  }
+  return hidden;
+}
+
+const MATCH_MODES = [
+  ["MATCH", 2, new Set(["0"]), new Set(["", "1", "-1"])],
+  ["VLOOKUP", 3, new Set(["FALSE", "0"]), new Set(["", "TRUE", "1"])],
+  ["HLOOKUP", 3, new Set(["FALSE", "0"]), new Set(["", "TRUE", "1"])],
+  ["XLOOKUP", 4, new Set(["", "0"]), new Set(["1", "-1"])],
+  ["XMATCH", 2, new Set(["", "0"]), new Set(["1", "-1"])],
+];
+
+function approximateLookups(oldFormula, newFormula) {
+  const oldCalls = callsOf(oldFormula);
+  const newCalls = callsOf(newFormula);
+  if (oldCalls === null || newCalls === null) return [];
+  const names = new Set(MATCH_MODES.map(([name]) => name));
+  const old = callsByName(oldCalls, names);
+  const now = callsByName(newCalls, names);
+  const changed = [];
+  for (const [name, index, exact, approximate] of MATCH_MODES) {
+    const before = old.get(name) || [];
+    const after = now.get(name) || [];
+    if (before.length !== after.length) continue;
+    before.forEach((args, i) => {
+      const was = argumentAt(args, index);
+      const isNow = argumentAt(after[i], index);
+      if (exact.has(was) && approximate.has(isNow)) changed.push([name, was, isNow]);
+    });
+  }
+  return changed;
+}
+
 function limitsOf(formula) {
   let body = formula.startsWith("=") ? formula.slice(1) : formula;
   if (body.startsWith("{") && body.endsWith("}")) body = body.slice(1, -1);
@@ -2476,6 +2604,12 @@ function formulaChange(layout, location, expected, actual, where) {
   if (actual === layout.original.get(location)) {
     return finding("references_not_updated", location, BLOCKING, {...where, expected: layout.adjusted.get(location)});
   }
+  const hidden = hiddenErrors(expected, actual);
+  if (hidden.length) {
+    return finding("error_hidden", location, BLOCKING, {...where, constants: hidden.map(([, fallback]) => fallback), hidden});
+  }
+  const lookups = approximateLookups(expected, actual);
+  if (lookups.length) return finding("lookup_made_approximate", location, BLOCKING, {...where, lookups});
   const constants = addedConstants(expected, actual);
   if (constants.length) return finding("constant_added", location, BLOCKING, {...where, constants});
   const limits = addedLimits(expected, actual);
@@ -3802,6 +3936,10 @@ export function audit(baseline, candidate, rules = null, {artifact = null, chang
     checks.push({id: "formula_inputs_kept", label: "Formulas still use the cells they did", status: altered.length ? "failed" : "passed",
       required: true, detail: altered.length
         ? `${count(altered.length, "change makes", "changes make")} formulas calculate from different cells or a typed number.` : ""});
+    const masked = comparison.filter((f) => f.kind === "error_hidden" || f.kind === "lookup_made_approximate");
+    checks.push({id: "errors_and_lookups_kept", label: "Errors aren't hidden and lookups stay exact",
+      status: masked.length ? "failed" : "passed", required: true, detail: masked.length
+        ? `${count(masked.length, "formula hides", "formulas hide")} errors or match lookups approximately.` : ""});
     findings.push(...comparison);
     const allEdits = edits(layout, candidate);
     // An uncalculated formula the edit can't reach gives the result it gave
