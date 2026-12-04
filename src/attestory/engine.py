@@ -779,6 +779,8 @@ _CHECK_REASONS = {
     "references_not_updated": "A formula still points at cells that moved.",
     "range_narrowed": "A formula's range lost cells.",
     "subtotal_counted_twice": "A total adds up a subtotal and the cells it already adds up.",
+    "error_hidden": "A formula now shows a value where it would show an error.",
+    "lookup_made_approximate": "A lookup changed from an exact to an approximate match.",
     "reference_replaced": "A formula's cell reference was replaced by a typed number.",
     "limit_added": "A formula was given a typed floor or cap with MAX or MIN.",
     "formula_constant_added": "A typed number was added to a formula.",

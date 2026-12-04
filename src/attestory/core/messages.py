@@ -317,6 +317,48 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
                 "its neighbours."
             ),
         )
+    if kind == "error_hidden":
+        clauses = []
+        for function, fallback in data.get("hidden") or []:
+            # IFERROR(x,) shows 0; IFERROR(x,"") an empty cell.
+            shown = "0" if fallback == "" else "an empty cell" if fallback == '""' else fallback
+            if function == "XLOOKUP":
+                clauses.append(
+                    f"XLOOKUP now returns {shown} when it finds no match, instead of #N/A"
+                )
+            elif function == "IFNA":
+                clauses.append(f"IFNA(..., {fallback}) now shows {shown} instead of #N/A")
+            else:
+                clauses.append(f"IFERROR(..., {fallback}) now shows {shown} instead of any error")
+        return (
+            "Error hidden",
+            (
+                f"{_upper_first(where)} changed from {before.get('formula')} to "
+                f"{after.get('formula')}. {_upper_first(' and '.join(clauses))}, so a "
+                "missing key, a broken input or a division by zero would look like a "
+                "real result."
+            ),
+            "Remove it and fix what causes the error, or confirm the replacement value is intended.",
+        )
+    if kind == "lookup_made_approximate":
+        clauses = []
+        for function, was, now in data.get("lookups") or []:
+            was_text = was or "omitted"
+            now_text = now or "omitted"
+            clauses.append(
+                f"{function}'s match type changed from {was_text} (exact) to "
+                f"{now_text} (approximate)"
+            )
+        return (
+            "Lookup changed to an approximate match",
+            (
+                f"{_upper_first(where)} changed from {before.get('formula')} to "
+                f"{after.get('formula')}. {_upper_first(' and '.join(clauses))}: when "
+                "the key isn't there it returns the nearest value instead of an error, "
+                "and it gives wrong results unless the data is sorted."
+            ),
+            "Restore the exact match, or confirm the data is sorted and an approximate match is intended.",
+        )
     if kind == "limit_added":
         limits = data.get("limits") or []
         clauses = " and ".join(
