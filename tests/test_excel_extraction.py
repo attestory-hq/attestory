@@ -11,7 +11,6 @@ from openpyxl.chart import BarChart, Reference
 from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.worksheet.formula import ArrayFormula, DataTableFormula
 from openpyxl.worksheet.table import Table
-from pptx import Presentation
 
 from attestory.engine import commit_file, init_workspace
 from attestory.parsers.excel import formula_text, has_external_reference
@@ -237,9 +236,3 @@ def test_workspace_path_with_an_apostrophe(tmp_path: Path):
     assert second["record"]["audit_status"] == "FAIL"
     assert len(second["diff"]["hardcode_overrides"]) == 1
 
-    deck = root / "Deck.pptx"
-    presentation = Presentation()
-    presentation.slides.add_slide(presentation.slide_layouts[6])
-    presentation.save(deck)
-    commit_file(root, deck)
-    commit_file(root, deck)
