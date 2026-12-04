@@ -631,7 +631,12 @@ def ranges_not_extended(
             cols = sorted(column_index_from_string(m.group(2)) for _, m in parsed)
             rows = sorted(int(m.group(4)) for _, m in parsed)
             text = ":".join(m.group(0) for _, m in parsed)
-            for start, end in inserted_rows.get(key, []):
+            # Where the formula is, when the range is on its own sheet.
+            here = split_cell_id(record.get("cell_id") or "") if key == own else None
+            # Only a range that runs down rows can miss inserted rows, and only
+            # one that runs across columns can miss inserted columns: a row
+            # total such as SUM(B8:M8) beside an inserted row 9 can't.
+            for start, end in inserted_rows.get(key, []) if rows[1] > rows[0] else []:
                 if rows[1] == start - 1 or rows[0] == end + 1:
                     has_data = any(
                         new_values.get((key, c, r))
@@ -640,8 +645,16 @@ def ranges_not_extended(
                     )
                     if has_data and text not in seen:
                         seen.add(text)
-                        findings.append(_range_finding(record, text, "rows", start, end, str))
-            for start, end in inserted_cols.get(key, []):
+                        # The inserted rows lie between the range and the
+                        # formula, as a new line above its total.
+                        between = here is not None and cols[0] <= here[0] <= cols[1] and (
+                            (rows[1] == start - 1 and here[1] > end)
+                            or (rows[0] == end + 1 and here[1] < start)
+                        )
+                        findings.append(
+                            _range_finding(record, text, "rows", start, end, str, between)
+                        )
+            for start, end in inserted_cols.get(key, []) if cols[1] > cols[0] else []:
                 if cols[1] == start - 1 or cols[0] == end + 1:
                     has_data = any(
                         new_values.get((key, c, r))
@@ -650,8 +663,14 @@ def ranges_not_extended(
                     )
                     if has_data and text not in seen:
                         seen.add(text)
+                        between = here is not None and rows[0] <= here[1] <= rows[1] and (
+                            (cols[1] == start - 1 and here[0] > end)
+                            or (cols[0] == end + 1 and here[0] < start)
+                        )
                         findings.append(
-                            _range_finding(record, text, "columns", start, end, get_column_letter)
+                            _range_finding(
+                                record, text, "columns", start, end, get_column_letter, between
+                            )
                         )
             return
 
@@ -659,9 +678,10 @@ def ranges_not_extended(
     return findings
 
 
-def _range_finding(record, text, axis, start, end, render) -> dict:
+def _range_finding(record, text, axis, start, end, render, between=False) -> dict:
     span = f"{render(start)}:{render(end)}"
     return {
+        "between": between,
         "location": f"{record['sheet_name']}!{record['cell_id']}",
         "formula": record.get("formula", ""),
         "range": text,
