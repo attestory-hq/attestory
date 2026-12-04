@@ -20,6 +20,29 @@ changed, what broke, and whether the AI did what you asked. The check runs on
 your computer, with fixed rules and no AI. See
 [how it fits with Copilot, Claude for Excel and other tools](https://github.com/attestory-hq/attestory/blob/main/docs/AI_TOOLS.md).
 
+## Download the desktop app
+
+A preview of the Attestory desktop app is ready to install; no Python needed.
+Today it compares two workbooks you choose and lists the workbooks in the
+folders you track. Checking every save automatically is coming next.
+
+Download it from the
+[Attestory desktop 0.1.0 (preview) release](https://github.com/attestory-hq/attestory/releases/tag/desktop-v0.1.0)
+([all desktop releases](https://github.com/attestory-hq/attestory/releases?q=desktop&expanded=true)):
+
+- **Windows:** the file ending in `-setup.exe` (or the `.msi`).
+- **macOS:** the `.dmg` (Apple silicon and Intel Macs).
+- **Linux (Debian, Ubuntu):** the `.deb`.
+
+**These preview builds aren't signed yet**, so your computer warns you the
+first time you open the app:
+
+- **Windows:** on "Windows protected your PC", click **More info**, then
+  **Run anyway**.
+- **macOS:** open the app once and close the warning, then go to
+  **System Settings → Privacy & Security**, scroll down and click
+  **Open Anyway**.
+
 ## See exactly what changed
 
 | | `Revenue!B4` |
