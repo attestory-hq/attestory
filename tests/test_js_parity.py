@@ -16,6 +16,7 @@ import pytest
 import test_calculated_results as calculated
 import test_change_list as change_lists
 import test_direct_edits as direct_edits
+import test_errors_and_lookups as masking
 import test_subtotals as subtotals
 from openpyxl.chart import BarChart, Reference
 from openpyxl.styles import Font
@@ -692,6 +693,7 @@ def _cases(tmp_path: Path) -> list[dict]:
              calculated.script_saved({**model, "A1": 7, "D20": 0.25}), None)
         )
     cases.extend(_subtotal_cases())
+    cases.extend(_masking_cases())
     cases.extend(_layout_cases())
     cases.extend(_input_cases())
     cases.extend(_replacement_cases())
@@ -745,6 +747,28 @@ def _reach_cases() -> list[tuple]:
         ("reach_label_edited", book(cells), book({**cells, "A1": "Net revenue"}), None),
         ("reach_input_edited", book(cells), book({**cells, "B1": 120}), None),
         ("reach_name_redirected", book(cells), book(cells, rate="$B$2"), None),
+    ]
+
+
+def _masking_cases() -> list[tuple]:
+    """Formulas changed to hide errors or to match lookups approximately."""
+    base, book = masking.BASE, masking._book
+    edits = {
+        "masking_iferror": {"C2": "=IFERROR(B3/B2-1,0)"},
+        "masking_ifna_text": {"C2": '=_xlfn.IFNA(B3/B2-1,"n/a")'},
+        "masking_two": {"C2": "=IFERROR(B3/B2-1,0)+IFERROR(B2/B3,)"},
+        "masking_match_approximate": {"C3": '=INDEX(B2:B3,MATCH("South",A2:A3,1))'},
+        "masking_both": {
+            "C2": '=IFERROR(B3/B2-1,"")',
+            "C3": '=INDEX(B2:B3,MATCH("South",A2:A3))',
+            "D2": '=_xlfn.XLOOKUP("North",A2:A3,B2:B3,,-1)',
+        },
+    }
+    with_lookup = {**base, "D2": '=_xlfn.XLOOKUP("North",A2:A3,B2:B3)'}
+    return [(name, book(with_lookup), book({**with_lookup, **cells}), None)
+            for name, cells in edits.items()] + [
+        ("masking_xlookup_not_found", book(with_lookup),
+         book({**with_lookup, "D2": '=_xlfn.XLOOKUP("North",A2:A3,B2:B3,0)'}), None),
     ]
 
 
@@ -842,7 +866,7 @@ def test_corpus_covers_the_interesting_outcomes(results):
         "references_not_updated", "range_narrowed", "sheet_renamed",
         "name_redirected", "name_removed", "name_added", "result_out_of_date",
         "reference_replaced", "limit_added", "subtotal_counted_twice",
-        "existing_subtotal_counted_twice",
+        "existing_subtotal_counted_twice", "error_hidden", "lookup_made_approximate",
     } <= kinds
     assert any("moved_from" in f for _, p, _ in results for f in p["report"]["findings"])
 
