@@ -1,18 +1,23 @@
 // The desktop app's window. The checks are web/attestory-core.mjs, copied in
 // unchanged at build time (scripts/sync-core.mjs): the same checks, and the
 // same report, as the browser checker.
-import {auditFiles} from "./vendor/attestory-core.mjs";
+import {checkWorkbooks, firstProblem, issueCount, receiptDocument, receiptHtml, RECEIPT_CSS, summaryLine} from "./receipt.js";
 
 const {invoke} = window.__TAURI__.core;
 const {open} = window.__TAURI__.dialog;
 const $ = (id) => document.getElementById(id);
+const {listen} = window.__TAURI__.event;
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) =>
   ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 const fileName = (path) => path.split(/[\\/]/).pop();
 
+// The receipt's styles come from receipt.js, as in the standalone page. A
+// constructed style sheet is allowed by the window's content security policy.
+const receiptStyles = new CSSStyleSheet();
+receiptStyles.replaceSync(RECEIPT_CSS);
+document.adoptedStyleSheets = [...document.adoptedStyleSheets, receiptStyles];
+
 const chosen = {original: null, edited: null};
-const LABEL = {passed: "Passed", failed: "Failed", incomplete: "Not checked", not_applicable: "Not applicable"};
-const RESULT = {done: "Done", done_wrong: "Done wrong", not_done: "Not done", unverified: "Unverified"};
 
 function choose(role, path) {
   chosen[role] = path;
@@ -36,62 +41,79 @@ async function check() {
   try {
     const original = chosen.original ? await readBytes(chosen.original) : null;
     const edited = await readBytes(chosen.edited);
-    const report = await auditFiles(original, edited, null, {artifact: fileName(chosen.edited)});
-    $("receipt").innerHTML = receiptHtml(report);
+    const {report, facts} = await checkWorkbooks(original, edited, {artifact: fileName(chosen.edited)});
+    $("receipt").innerHTML = receiptHtml(report, facts);
     $("status").textContent = chosen.original ? "Done." : "Done. Without the original, changes couldn't be compared.";
   } catch (error) {
     $("status").textContent = `Couldn't check the workbook: ${error.message ?? error}`;
   }
 }
 
-// ------------------------------------------------------------------ receipt
+// ------------------------------------------------------------------ watching
+// The app side watches tracked folders and asks for a check once a
+// workbook's saves have stopped. Checks run here one at a time.
 
-function findingHtml(f) {
-  return `<div class="finding"><b>${esc(f.title)}</b> <span class="where">${esc(f.location)}</span>` +
-    `<div>${esc(f.explanation)}</div>${f.next_step ? `<div class="where">What to do: ${esc(f.next_step)}</div>` : ""}</div>`;
+const when = (ms) => new Date(ms).toLocaleString([], {dateStyle: "medium", timeStyle: "short"});
+const started = new Set();
+let queue = Promise.resolve();
+
+function enqueue(request) {
+  if (started.has(request.id)) return;
+  started.add(request.id);
+  queue = queue.then(() => checkSave(request)).catch(() => {});
 }
 
-function findingsHtml(title, items, open) {
-  if (!items.length) return "";
-  const body = items.slice(0, 100).map(findingHtml).join("") +
-    (items.length > 100 ? `<p class="muted">And ${items.length - 100} more.</p>` : "");
-  return open ? `<h3>${esc(title)}</h3>${body}` : `<details><summary>${esc(title)} (${items.length})</summary>${body}</details>`;
+async function checkSave({id, path, name}) {
+  const checkedLabel = when(Date.now());
+  try {
+    const original = new Uint8Array(await invoke("check_bytes", {id, which: "original"}));
+    const edited = new Uint8Array(await invoke("check_bytes", {id, which: "edited"}));
+    const status = await invoke("watch_status");
+    const entry = status.workbooks.find((w) => w.path === path);
+    const {report, facts} = await checkWorkbooks(original, edited, {artifact: name});
+    const receipt = receiptDocument(report, facts, {name, path, checkedAt: checkedLabel,
+      baselineAt: entry ? `approved or first seen ${when(entry.baseline_ms)}` : "first seen"});
+    await invoke("finish_check", {id, outcome: report.outcome, headline: report.headline,
+      summary: summaryLine(report, facts), notice: firstProblem(report), issues: issueCount(report), receipt, checkedLabel});
+  } catch (error) {
+    await invoke("finish_check", {id, outcome: "ERROR", summary: null, notice: null, issues: 0, receipt: null, checkedLabel,
+      headline: `Couldn't read the workbook: ${error.message ?? error}`}).catch(() => {});
+  }
 }
 
-function changeListHtml(list) {
-  if (!list) return "";
-  if (list.status !== "found") return `<h3>Requested changes</h3><p>${esc(list.reason)}</p>`;
-  const rows = (list.requests || []).filter((r) => r.current).map((r) => {
-    const detail = r.checks.filter((c) => c.result !== "passed" && c.detail).map((c) => c.detail).join(" ");
-    return `<li><span class="st ${esc(r.result)}">${esc(RESULT[r.result] || r.result)}</span>` +
-      `<span class="grow">${esc(r.id)}. ${esc(r.request)}${detail ? ` <span class="where">${esc(detail)}</span>` : ""}</span></li>`;
+const OUTCOME = {PASS: "Passed", FAIL: "Needs a look", INCOMPLETE: "Not fully checked", ERROR: "Couldn't check"};
+
+async function renderWatch() {
+  const status = await invoke("watch_status");
+  $("watching").checked = status.watching;
+  if (document.activeElement !== $("quiet")) $("quiet").value = status.quiet_seconds;
+  const rows = status.workbooks.map((w, i) => {
+    const last = w.last;
+    const checking = status.checking.includes(w.path);
+    const state = checking ? `<span class="st incomplete">Checking…</span>`
+      : !last ? `<span class="st not_applicable">Baseline</span>`
+      : last.approved ? `<span class="st passed">Approved</span>`
+      : `<span class="st ${last.outcome === "PASS" ? "passed" : "failed"}">${esc(OUTCOME[last.outcome] || last.outcome)}</span>`;
+    const detail = last ? `${esc(last.headline)} <span class="where">${esc(last.checked_label)}</span>`
+      : `<span class="where">Baseline from ${esc(when(w.baseline_ms))}. Saves are compared with it.</span>`;
+    return `<li>${state}<span class="grow"><b>${esc(w.name)}</b><br>${detail}</span>` +
+      (last && last.receipt ? `<button type="button" data-receipt="${i}">Receipt</button>` : "") +
+      (w.needs_attention ? `<button type="button" data-approve="${i}" title="Make this saved version the new baseline">Approve</button>` : "") +
+      `</li>`;
   }).join("");
-  const unrequested = list.unrequested && list.unrequested.length
-    ? `<p><b>Edited without a request:</b> ${esc(list.unrequested.slice(0, 20).join(", "))}</p>` : "";
-  return `<h3>Requested changes</h3><p>${esc(list.summary || list.reason)}</p><ul class="rows">${rows}</ul>${unrequested}`;
+  $("watched").innerHTML = rows || `<li class="muted">${status.watching ? "Add a folder to start." : "Paused."}</li>`;
+  for (const button of $("watched").querySelectorAll("[data-receipt]")) {
+    const w = status.workbooks[Number(button.dataset.receipt)];
+    button.addEventListener("click", () => invoke("open_receipt", {path: w.path}).catch(showError));
+  }
+  for (const button of $("watched").querySelectorAll("[data-approve]")) {
+    const w = status.workbooks[Number(button.dataset.approve)];
+    button.addEventListener("click", () => invoke("approve", {path: w.path}).catch(showError));
+  }
 }
 
-function receiptHtml(report) {
-  const f = report.findings;
-  const knockOn = new Set(report.knock_on_changes || []);
-  const result = (x) => x.kind === "value_changed" && knockOn.has(x.location);
-  const info = f.filter((x) => x.severity === "info");
-  const checks = report.checks.map((c) =>
-    `<li><span class="st ${esc(c.status)}">${esc(LABEL[c.status] || c.status)}</span>` +
-    `<span class="grow">${esc(c.label)}${c.detail ? ` <span class="where">${esc(c.detail)}</span>` : ""}</span></li>`).join("");
-  const calculated = report.calculated_results || [];
-  return `<div><span class="stamp ${esc(report.outcome)}">${esc(report.outcome)}</span>` +
-    `<span class="headline">${esc(report.headline)}</span></div>` +
-    (report.edit_summary ? `<p>${esc(report.edit_summary)}</p>` : "") +
-    changeListHtml(report.change_list) +
-    findingsHtml("Needs attention", f.filter((x) => x.severity === "blocking"), true) +
-    findingsHtml("Worth a look", f.filter((x) => x.severity === "review"), true) +
-    findingsHtml("Other changes", info.filter((x) => !result(x)), false) +
-    findingsHtml("Values changed as a result", info.filter(result), false) +
-    `<h3>What was checked</h3><ul class="rows">${checks}</ul>` +
-    (calculated.length ? `<p class="muted">${calculated.length} formula result(s) weren't saved in the file, so Attestory calculated them from the saved values.</p>` : "") +
-    `<h3>Not checked</h3><ul>${report.not_inspected.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` +
-    `<p class="muted">Edited file SHA-256: ${esc(report.candidate_sha256)}</p>`;
+function showError(error) {
+  $("watch-status").textContent = String(error);
 }
 
 // ------------------------------------------------------------------ folders
@@ -136,4 +158,13 @@ $("pick-original").addEventListener("click", () => pick("original"));
 $("pick-edited").addEventListener("click", () => pick("edited"));
 $("check").addEventListener("click", check);
 $("add-folder").addEventListener("click", addFolder);
+$("watching").addEventListener("change", (e) => invoke("set_watching", {watching: e.target.checked}).catch(showError));
+$("quiet").addEventListener("change", (e) => {
+  const seconds = Math.round(Number(e.target.value));
+  if (seconds >= 2 && seconds <= 600) invoke("set_quiet_seconds", {seconds}).catch(showError);
+});
 refresh().catch((error) => { $("status").textContent = String(error); });
+await listen("status-changed", () => { renderWatch().catch(showError); refresh().catch(() => {}); });
+await listen("check-requested", (event) => enqueue(event.payload));
+for (const request of await invoke("pending_checks")) enqueue(request);
+renderWatch().catch(showError);

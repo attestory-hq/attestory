@@ -1,6 +1,8 @@
 # Builds the desktop app (desktop/) on Windows, macOS and Linux and runs its
 # Rust tests. Unsigned builds, kept as workflow artifacts; signed installers
-# and releases come with #123.
+# come with #123. Besides the installers, each build keeps a portable file that
+# runs without installing or admin rights: the Windows .exe, the universal
+# macOS .dmg (Apple silicon and Intel) and a Linux AppImage per architecture.
 name: Desktop app
 
 on:
@@ -28,13 +30,27 @@ jobs:
         include:
           - os: windows-latest
             bundles: msi,nsis
+            target_dir: target/release
+            # The app's executable runs on its own (it uses WebView2, part of Windows 10 and 11).
+            portable: attestory-desktop.exe=attestory-windows-x64.exe
           - os: macos-latest
             bundles: app,dmg
+            args: --target universal-apple-darwin
+            rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
+            target_dir: target/universal-apple-darwin/release
+            portable: bundle/dmg/*.dmg=Attestory-macos-universal.dmg
           - os: ubuntu-24.04
-            bundles: deb
+            bundles: deb,appimage
+            target_dir: target/release
+            portable: bundle/appimage/*.AppImage=attestory-linux-x64.AppImage
+          - os: ubuntu-24.04-arm
+            bundles: deb,appimage
+            target_dir: target/release
+            portable: bundle/appimage/*.AppImage=attestory-linux-arm64.AppImage
     runs-on: ${{ matrix.os }}
     defaults:
       run:
+        shell: bash
         working-directory: desktop
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -42,6 +58,8 @@ jobs:
         with:
           node-version: 22
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: ${{ matrix.rust_targets }}
       - name: Install Linux libraries
         if: runner.os == 'Linux'
         run: |
@@ -54,9 +72,28 @@ jobs:
         run: cargo test
         working-directory: desktop/src-tauri
       - name: Build
-        run: npx tauri build --bundles ${{ matrix.bundles }}
+        run: npx tauri build --bundles ${{ matrix.bundles }} ${{ matrix.args }}
+      - name: Collect the portable file
+        working-directory: desktop/src-tauri/${{ matrix.target_dir }}
+        env:
+          PORTABLE: ${{ matrix.portable }}
+        run: |
+          shopt -s nullglob
+          source="${PORTABLE%%=*}"
+          name="${PORTABLE#*=}"
+          matches=($source)
+          if [ ${#matches[@]} -ne 1 ]; then
+            echo "::error::Expected one file matching $source, found ${#matches[@]}."
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/portable"
+          cp "${matches[0]}" "$RUNNER_TEMP/portable/$name"
+          chmod +x "$RUNNER_TEMP/portable/$name"
+          ls -l "$RUNNER_TEMP/portable"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: attestory-desktop-${{ runner.os }}
-          path: desktop/src-tauri/target/release/bundle/
+          name: attestory-desktop-${{ matrix.os }}
+          path: |
+            desktop/src-tauri/${{ matrix.target_dir }}/bundle/
+            ${{ runner.temp }}/portable/
           if-no-files-found: error
