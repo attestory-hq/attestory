@@ -6,6 +6,7 @@ it matters, and what to do next.
 
 from __future__ import annotations
 
+from attestory.core.formulas import _formula_terms
 from attestory.core.locations import split_sheet
 
 
@@ -642,7 +643,7 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
                 f"{_upper_first(where)} changed from {before.get('formula')} to "
                 f"{after.get('formula')}."
             ),
-            "Check that the new formula covers the right cells and is intended.",
+            _formula_changed_next_step(before.get("formula"), after.get("formula")),
         )
     if kind == "formula_added":
         return (
@@ -769,3 +770,11 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
             "Check the original and the edited workbook together.",
         )
     return (kind.replace("_", " ").capitalize(), str(data.get("reason", "")), "")
+
+
+def _formula_changed_next_step(old: str | None, new: str | None) -> str:
+    """Ask about the cells only when the formula uses other cells than before."""
+    old_terms, new_terms = _formula_terms(old), _formula_terms(new)
+    if old_terms is not None and new_terms is not None and old_terms[0] == new_terms[0]:
+        return "The formula uses the same cells as before: check that the rest of the change is intended."
+    return "Check that the new formula covers the right cells and is intended."

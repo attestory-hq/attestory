@@ -41,7 +41,7 @@ installers ([#123](https://github.com/attestory-hq/attestory/issues/123)) come n
   | Red-orange grid, dot | A save needs a look; it isn't the baseline until approved |
 
   Hovering shows the status, workbook and time, for example
-  `Attestory — PASS (0 issues) • Q4_Forecast.xlsx • 4 Dec 2026, 14:02`.
+  `Attestory — PASS • Q4_Forecast.xlsx • 4 Dec 2026, 14:02`.
   Clicking the icon opens a small summary with the receipt; right-clicking
   opens the menu: *Open Latest Audit Receipt*, *Approve Current Version*,
   *Pause Watching*, *Quit*. Linux tray icons only have the menu. A failed
