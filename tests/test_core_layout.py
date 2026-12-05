@@ -42,7 +42,8 @@ def _set_cache(data: bytes, sheet_index: int, ref: str, value: object) -> bytes:
                 else:
                     error = ' t="e"' if isinstance(value, str) and value.startswith("#") else ""
                 text, count = re.subn(
-                    rf'<c r="{ref}"([^>]*)>(<f[^>]*>.*?</f>)(<v>.*?</v>)?</c>',
+                    # An empty result is written <v></v> or <v />, depending on whether lxml is installed.
+                    rf'<c r="{ref}"([^>]*)>(<f[^>]*>.*?</f>)(<v>.*?</v>|<v\s*/>)?</c>',
                     lambda m, e=error, v=value: f'<c r="{ref}"{m.group(1)}{e}>{m.group(2)}<v>{v}</v></c>',
                     contents.decode("utf-8"),
                 )
