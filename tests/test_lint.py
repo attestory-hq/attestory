@@ -70,7 +70,7 @@ def test_a_sound_workbook_passes_every_rule():
     report = lint(_snapshot(build), select=["ALL"], ignore=["PERF001", "CALC001"])
     assert report.findings == []
     assert report.outcome == "PASS"
-    assert report.headline == "No problems found by the 10 rules that ran."
+    assert report.headline == "No problems found by the 12 rules that ran."
     assert report.baseline_sha256 is None
 
 
@@ -648,3 +648,53 @@ def test_sheet_names_typed_in_indirect_are_worth_a_look():
         "2 formulas on the Front sheet read the Data and Q1 Plan sheets through INDIRECT"
     )
     assert report.outcome == "PASS"
+
+
+# ------------------------------------------------------------------ PERF002
+
+
+def test_whole_columns_in_array_calculations_are_reported_off_by_default():
+    def build(book, s):
+        _column(s, "A", ["x", "y"])
+        _column(s, "C", [1, 2])
+        s["E1"] = '=SUMPRODUCT((A:A="x")*C:C)'
+        s["E2"] = "=SUMPRODUCT(A2:A3,C2:C3)"  # bounded ranges: fine
+        s["E3"] = '=SUMIFS(C:C,A:A,"x")+VLOOKUP("x",A:C,3,FALSE)'  # these stop at the used rows
+        s["E4"] = ArrayFormula("E4", '=SUM(IF(A:A="x",$3:$3))')
+        # Whole lines given to INDEX, lookups and ROW in an array formula are cheap.
+        s["E5"] = ArrayFormula("E5", '=INDEX(C:C,SMALL(IF(A2:A3="x",ROW($1:$10)),1))')
+        s["E6"] = ArrayFormula("E6", '=SUM(VLOOKUP(A2:A3,A:C,3,FALSE))')
+
+    assert "PERF002" not in selected_rules()
+    report = lint(_snapshot(build), select=["PERF002"])
+    [finding] = report.findings
+    assert (finding.severity, finding.locations, finding.references) == (
+        "review", ["Model!E1", "Model!E4"], ["A:A", "C:C", "$3:$3"]
+    )
+    assert "Excel works through every row of a whole column" in finding.explanation
+
+
+# ------------------------------------------------------------------ COMP001
+
+
+def test_functions_older_excel_lacks_are_reported_off_by_default():
+    def build(book, s):
+        _column(s, "A", [1, 2])
+        s["B1"] = "=_xlfn.XLOOKUP(1,A2:A3,A2:A3)"
+        s["B2"] = "=_xlfn.LET(x,1,_xlfn.VSTACK(x,2))"
+        s["B3"] = "=IFERROR(VLOOKUP(1,A2:A3,1,FALSE),0)"  # in every Excel
+        book.create_sheet("Other")["A1"] = "=_xlfn._xlws.FILTER(Model!A2:A3,Model!A2:A3>1)"
+
+    assert "COMP001" not in selected_rules()
+    report = lint(_snapshot(build), select=["COMP001"])
+    found = [(f.location, f.references, f.explanation.split(". ")[0]) for f in report.findings]
+    assert found == [
+        ("Model!B1", ["XLOOKUP", "VSTACK", "LET"], (
+            "2 formulas on the Model sheet use XLOOKUP, VSTACK and LET (B1, B2), which need Excel 2024 "
+            "or Microsoft 365"
+        )),
+        ("Other!A1", ["FILTER"], (
+            "Cell A1 on the Other sheet uses FILTER (=_xlfn._xlws.FILTER(Model!A2:A3,Model!A2:A3>1)), "
+            "which needs Excel 2021 or Microsoft 365"
+        )),
+    ]

@@ -27,6 +27,7 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass
 
+from openpyxl.formula.tokenizer import TokenizerError
 from openpyxl.formula.translate import Translator, TranslatorError
 from openpyxl.utils import get_column_letter
 
@@ -46,12 +47,13 @@ from attestory.core.audit import (
     _inconsistency,
     _state,
 )
-from attestory.core.cycles import circular
+from attestory.core.cycles import POSITION_ONLY, circular
 from attestory.core.formulas import (
     _argument,
     _calls,
     normalize_formula,
     replaced_references,
+    tokens_of,
 )
 from attestory.core.subtotals import _tokens, double_counted
 from attestory.core.values import looks_numeric
@@ -77,8 +79,10 @@ RULES = (
     Rule("STR001", "Formulas follow the pattern of their row or column"),
     Rule("STR002", "Columns of numbers hold no numbers stored as text"),
     Rule("PERF001", "No volatile functions", default=False),
+    Rule("PERF002", "Array calculations don't run over whole columns", default=False),
     Rule("REF001", "Sheet names aren't typed as text in INDIRECT"),
     Rule("CALC001", "Formulas have saved results"),
+    Rule("COMP001", "Functions work in Excel 2019 and earlier", default=False),
 )
 RULE_CODES = tuple(rule.code for rule in RULES)
 
@@ -87,13 +91,33 @@ RULE_CODES = tuple(rule.code for rule in RULES)
 _ORDINARY_NUMBERS = {"0", "1", "-1", "2", "12", "100", "365", "1000", "1000000"}
 VOLATILE = ("INDIRECT", "OFFSET", "NOW", "TODAY", "RAND", "RANDBETWEEN")
 
+# Functions older Excel versions don't have (they show #NAME?), by the first
+# version that has them.
+RECENT_FUNCTIONS = {
+    **dict.fromkeys(
+        ("XLOOKUP", "XMATCH", "FILTER", "SORT", "SORTBY", "UNIQUE", "SEQUENCE", "RANDARRAY", "LET"),
+        "Excel 2021",
+    ),
+    **dict.fromkeys(
+        ("LAMBDA", "MAP", "REDUCE", "SCAN", "MAKEARRAY", "BYROW", "BYCOL", "ISOMITTED", "TEXTSPLIT",
+         "TEXTBEFORE", "TEXTAFTER", "VSTACK", "HSTACK", "TAKE", "DROP", "CHOOSECOLS", "CHOOSEROWS",
+         "TOCOL", "TOROW", "WRAPROWS", "WRAPCOLS", "EXPAND", "ARRAYTOTEXT", "VALUETOTEXT", "IMAGE"),
+        "Excel 2024",
+    ),
+    **dict.fromkeys(
+        ("GROUPBY", "PIVOTBY", "PERCENTOF", "REGEXTEST", "REGEXEXTRACT", "REGEXREPLACE", "TRIMRANGE"),
+        "Microsoft 365",
+    ),
+}
+_VERSIONS = ("Excel 2021", "Excel 2024", "Microsoft 365")
+
 
 # Every function a rule finds through _Parsed.calls: ERR001's paired ranges
 # and INDEX/MATCH, ERR005's lookups, PERF001's volatile functions. A rule
 # that looks for another function must add it here.
 _CALLED = frozenset(
     {"SUMIFS", "AVERAGEIFS", "MAXIFS", "MINIFS", "COUNTIFS", "SUMIF", "AVERAGEIF", "INDEX", "MATCH",
-     "VLOOKUP", "HLOOKUP", "LOOKUP", *VOLATILE}
+     "VLOOKUP", "HLOOKUP", "LOOKUP", "SUMPRODUCT", *VOLATILE, *RECENT_FUNCTIONS}
 )
 
 
@@ -613,6 +637,108 @@ def _volatile(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Finding]:
     return findings
 
 
+# ------------------------------------------------------------------ PERF002
+
+
+# Functions that handle a whole column given to them as an argument without
+# working through every row: lookups and conditional sums stop at the last
+# used row, INDEX returns one cell, ROW and COLUMN only use positions.
+_WHOLE_LINES_FINE = frozenset(
+    f"{name}(" for name in (
+        "INDEX", "MATCH", "XMATCH", "VLOOKUP", "HLOOKUP", "LOOKUP", "XLOOKUP", "SUMIF", "SUMIFS",
+        "COUNTIF", "COUNTIFS", "AVERAGEIF", "AVERAGEIFS", "MAXIFS", "MINIFS", "SUM", "COUNT",
+        "COUNTA", "MIN", "MAX", "AVERAGE",
+    )
+) | POSITION_ONLY
+
+
+def _whole_line_operands(text: str) -> list[str]:
+    """Whole columns or rows (A:A, $3:$3, Data!B:C) a formula calculates over:
+    not those given whole to a function in _WHOLE_LINES_FINE (INDEX(A:A,5))."""
+    try:
+        tokens = [t for t in tokens_of("=" + text.removeprefix("=")) if t.type != "WHITE-SPACE"]
+    except TokenizerError:
+        return []
+    found = []
+    calls: list[str | None] = []  # the enclosing functions, innermost last
+    for index, token in enumerate(tokens):
+        if token.subtype == "OPEN" and token.type in {"FUNC", "PAREN"}:
+            calls.append(token.value.upper().removeprefix("_XLFN.").removeprefix("_XLWS.") if token.type == "FUNC" else None)
+            continue
+        if token.subtype == "CLOSE" and token.type in {"FUNC", "PAREN"}:
+            if calls:
+                calls.pop()
+            continue
+        if token.type != "OPERAND" or token.subtype != "RANGE":
+            continue
+        split = _split_operand(token.value)
+        parsed = _parse_reference(split[1]) if split else None
+        if not parsed or parsed[0][0] not in {"col", "row"} or token.value in found:
+            continue
+        before = tokens[index - 1] if index else None
+        after = tokens[index + 1] if index + 1 < len(tokens) else None
+        whole = (
+            before is not None and (before.subtype == "OPEN" and before.type == "FUNC" or before.type == "SEP")
+            and after is not None and (after.subtype == "CLOSE" and after.type == "FUNC" or after.type == "SEP")
+        )
+        if whole and calls and calls[-1] in _WHOLE_LINES_FINE:
+            continue
+        found.append(token.value)
+    return found
+
+
+def _whole_lines(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Finding]:
+    """SUMPRODUCT and array formulas over whole columns or rows, one finding
+    per sheet: Excel works through every row. SUMIFS, VLOOKUP and MATCH stop
+    at the last used row, so they aren't reported."""
+    by_sheet: dict[str, tuple[list[str], list[str]]] = {}
+    for location, sheet, cell in _formulas(snapshot):
+        if cell.formula_kind == "array":
+            texts = [cell.formula]
+        else:
+            texts = [a for name, arguments in parsed.calls(cell.formula) if name == "SUMPRODUCT" for a in arguments]
+        found = [operand for text in texts for operand in _whole_line_operands(text)]
+        if found:
+            locations, ranges = by_sheet.setdefault(sheet, ([], []))
+            locations.append(location)
+            ranges += [r for r in found if r not in ranges]
+    return [
+        _finding(
+            "whole_line_in_array", locations[0], REVIEW,
+            after=_state(snapshot.cells[locations[0]]), locations=locations, references=ranges,
+            sheet=sheet,
+        )
+        for sheet, (locations, ranges) in by_sheet.items()
+    ]
+
+
+# ------------------------------------------------------------------ COMP001
+
+
+def _recent_functions(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Finding]:
+    """Functions Excel 2019 and earlier don't have, one finding per sheet."""
+    by_sheet: dict[str, tuple[list[str], list[str]]] = {}
+    for location, sheet, cell in _formulas(snapshot):
+        used = [name for name, _ in parsed.calls(cell.formula) if name in RECENT_FUNCTIONS]
+        if used:
+            locations, functions = by_sheet.setdefault(sheet, ([], []))
+            locations.append(location)
+            for name in used:
+                if name not in functions:
+                    functions.append(name)
+    findings = []
+    for sheet, (locations, functions) in by_sheet.items():
+        newest = max((RECENT_FUNCTIONS[name] for name in functions), key=_VERSIONS.index)
+        findings.append(
+            _finding(
+                "recent_function", locations[0], REVIEW,
+                after=_state(snapshot.cells[locations[0]]), locations=locations,
+                references=functions, sheet=sheet, version=newest,
+            )
+        )
+    return findings
+
+
 # ------------------------------------------------------------------ REF001
 
 # Text in a formula, and a sheet name before "!" in it: 'Q1 Data'! or Data!.
@@ -691,6 +817,8 @@ def lint(snapshot: WorkbookSnapshot, select=None, ignore=None) -> AuditReport:
         "ERR007": lambda: _circular(snapshot),
         "REF001": lambda: _sheets_in_text(snapshot, parsed),
         "CALC001": lambda: _not_saved(snapshot),
+        "PERF002": lambda: _whole_lines(snapshot, parsed),
+        "COMP001": lambda: _recent_functions(snapshot, parsed),
     }
     labels = {rule.code: rule.label for rule in RULES}
     findings: list[Finding] = []
