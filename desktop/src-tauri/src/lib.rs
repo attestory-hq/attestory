@@ -4,7 +4,13 @@
 //! same file the browser checker runs. This side only does what a web page
 //! can't: keep the app's settings in its private storage, list the workbooks
 //! in tracked folders, read a workbook the user chose, and live in the tray.
+//! Watching tracked folders and checking each save is in `checker.rs`, with
+//! the timing in `watch.rs` and baselines in `store.rs`.
 //! Nothing here uses the network.
+
+mod checker;
+pub mod store;
+pub mod watch;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,12 +18,15 @@ use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Response;
-use tauri::menu::{Menu, MenuItem};
+use tauri::image::Image;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, WindowEvent};
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+
+use checker::{Checker, Msg, TrayItems};
 
 /// Workbooks larger than this aren't read.
-const MAX_WORKBOOK_BYTES: u64 = 200 * 1024 * 1024;
+pub const MAX_WORKBOOK_BYTES: u64 = 200 * 1024 * 1024;
 /// How deep and how many workbooks a folder scan goes.
 const MAX_SCAN_DEPTH: usize = 8;
 const MAX_SCAN_WORKBOOKS: usize = 2_000;
@@ -26,6 +35,23 @@ const MAX_SCAN_WORKBOOKS: usize = 2_000;
 pub struct Settings {
     #[serde(default)]
     pub folders: Vec<Folder>,
+    /// "Pause Watching" in the tray: no folder is watched.
+    #[serde(default)]
+    pub paused_all: bool,
+    /// How long saves must stop before a workbook is checked (default 30 s).
+    #[serde(default)]
+    pub quiet_seconds: Option<u64>,
+}
+
+impl Settings {
+    pub fn watching(&self) -> bool {
+        !self.paused_all
+    }
+
+    /// The quiet period, between 2 seconds and 10 minutes.
+    pub fn quiet(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(self.quiet_seconds.unwrap_or(30).clamp(2, 600))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -47,7 +73,7 @@ pub struct Workbook {
 // ------------------------------------------------------------------ settings
 
 /// Settings live in the app's private data folder, never in tracked folders.
-fn settings_path(app: &AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn settings_path(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     Ok(dir.join("settings.json"))
 }
@@ -89,7 +115,7 @@ pub fn with_paused(mut settings: Settings, path: &str, paused: bool) -> Settings
     settings
 }
 
-fn update(app: &AppHandle, change: impl FnOnce(Settings) -> Settings) -> Result<Settings, String> {
+pub(crate) fn update(app: &AppHandle, change: impl FnOnce(Settings) -> Settings) -> Result<Settings, String> {
     let path = settings_path(app)?;
     let settings = change(load_settings(&path));
     save_settings(&path, &settings)?;
@@ -170,17 +196,23 @@ fn add_folder(app: AppHandle, path: String) -> Result<Settings, String> {
     if !Path::new(&path).is_dir() {
         return Err("That isn't a folder.".into());
     }
-    update(&app, |s| with_folder(s, &path))
+    let settings = update(&app, |s| with_folder(s, &path))?;
+    app.state::<Checker>().send(Msg::Settings);
+    Ok(settings)
 }
 
 #[tauri::command]
 fn remove_folder(app: AppHandle, path: String) -> Result<Settings, String> {
-    update(&app, |s| without_folder(s, &path))
+    let settings = update(&app, |s| without_folder(s, &path))?;
+    app.state::<Checker>().send(Msg::Settings);
+    Ok(settings)
 }
 
 #[tauri::command]
 fn set_paused(app: AppHandle, path: String, paused: bool) -> Result<Settings, String> {
-    update(&app, |s| with_paused(s, &path, paused))
+    let settings = update(&app, |s| with_paused(s, &path, paused))?;
+    app.state::<Checker>().send(Msg::Settings);
+    Ok(settings)
 }
 
 #[tauri::command]
@@ -194,7 +226,7 @@ fn read_workbook(path: String) -> Result<Response, String> {
     read_workbook_file(Path::new(&path)).map(Response::new)
 }
 
-fn show_main_window(app: &AppHandle) {
+pub(crate) fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();
@@ -202,52 +234,122 @@ fn show_main_window(app: &AppHandle) {
     }
 }
 
+/// Whether the tray icon was created. Without one (some Linux desktops),
+/// closing the window quits instead of hiding the app where no one can reach it.
+struct HasTray(bool);
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // Launching Attestory again shows the running app instead of a second watcher.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main_window(app)))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             get_settings,
             add_folder,
             remove_folder,
             set_paused,
             list_workbooks,
-            read_workbook
+            read_workbook,
+            checker::pending_checks,
+            checker::check_bytes,
+            checker::finish_check,
+            checker::watch_status,
+            checker::approve,
+            checker::open_receipt,
+            checker::set_watching,
+            checker::set_quiet_seconds,
+            checker::tray_summary,
+            checker::tray_action
         ])
         .setup(|app| {
+            app.manage(Checker::new(app.handle())?);
+            WebviewWindowBuilder::new(app, "popover", WebviewUrl::App("popover.html".into()))
+                .title("Attestory")
+                .inner_size(360.0, 214.0)
+                .resizable(false)
+                .decorations(false)
+                .always_on_top(true)
+                .skip_taskbar(true)
+                .visible(false)
+                .build()?;
             let open = MenuItem::with_id(app, "open", "Open Attestory", true, None::<&str>)?;
+            let receipt = MenuItem::with_id(app, "receipt", "Open Latest Audit Receipt", false, None::<&str>)?;
+            let approve = MenuItem::with_id(app, "approve", "Approve Current Version", false, None::<&str>)?;
+            let pause = MenuItem::with_id(app, "pause", "Pause Watching", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit Attestory", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open, &quit])?;
-            let mut tray = TrayIconBuilder::with_id("main")
+            let separator = PredefinedMenuItem::separator(app)?;
+            let menu = Menu::with_items(app, &[&open, &receipt, &approve, &separator, &pause, &quit])?;
+            let tray = TrayIconBuilder::with_id("main")
                 .tooltip("Attestory")
+                .icon(Image::from_bytes(include_bytes!("../icons/tray/idle.png"))?)
                 .menu(&menu)
                 .show_menu_on_left_click(false)
-                .on_menu_event(|app, event| match event.id.as_ref() {
-                    "open" => show_main_window(app),
-                    "quit" => app.exit(0),
-                    _ => {}
+                .on_menu_event(|app, event| {
+                    let result = match event.id.as_ref() {
+                        "open" => {
+                            show_main_window(app);
+                            Ok(())
+                        }
+                        "receipt" => checker::open_latest_receipt(app),
+                        "approve" => checker::approve_latest(app),
+                        "pause" => checker::toggle_watching(app),
+                        "quit" => {
+                            app.exit(0);
+                            Ok(())
+                        }
+                        _ => Ok(()),
+                    };
+                    if let Err(error) = result {
+                        use tauri_plugin_notification::NotificationExt;
+                        let _ = app.notification().builder().title("Attestory").body(error).show();
+                    }
                 })
+                // Left-click shows the status popover; right-click the menu.
+                // (Linux tray icons only have the menu.)
                 .on_tray_icon_event(|tray, event| {
                     if let TrayIconEvent::Click {
                         button: MouseButton::Left,
                         button_state: MouseButtonState::Up,
+                        rect,
                         ..
                     } = event
                     {
-                        show_main_window(tray.app_handle());
+                        let app = tray.app_handle();
+                        let scale = app
+                            .get_webview_window("popover")
+                            .and_then(|w| w.scale_factor().ok())
+                            .unwrap_or(1.0);
+                        let position = rect.position.to_physical::<f64>(scale);
+                        let size = rect.size.to_physical::<f64>(scale);
+                        checker::toggle_popover(app, (position.x, position.y, size.width, size.height));
                     }
-                });
-            if let Some(icon) = app.default_window_icon() {
-                tray = tray.icon(icon.clone());
+                })
+                .build(app);
+            if let Err(error) = &tray {
+                eprintln!("Attestory: no tray icon ({error}); closing the window will quit.");
             }
-            tray.build(app)?;
+            app.manage(HasTray(tray.is_ok()));
+            app.manage(TrayItems { receipt, approve, pause });
+            checker::start(app.handle());
             Ok(())
         })
         // Closing the window keeps Attestory running in the tray / menu bar.
         .on_window_event(|window, event| {
+            // The popover closes when you click anywhere else.
+            if window.label() == "popover" {
+                if let WindowEvent::Focused(false) = event {
+                    let _ = window.hide();
+                }
+                return;
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
-                let _ = window.hide();
-                api.prevent_close();
+                if window.app_handle().state::<HasTray>().0 {
+                    let _ = window.hide();
+                    api.prevent_close();
+                }
             }
         })
         .run(tauri::generate_context!())
