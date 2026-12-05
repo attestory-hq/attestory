@@ -1,0 +1,123 @@
+# Lint rules
+
+`attestory lint` checks one workbook on its own, with no original to compare
+against. Each rule looks for a mistake that leaves no error in Excel: the
+workbook opens, the numbers look plausible, and they are wrong. Findings use
+the same plain-language format as `attestory commit`.
+
+```sh
+attestory lint Model.xlsx                   # default rules
+attestory lint *.xlsx --select ALL          # every rule
+attestory lint Model.xlsx --select ERR --ignore ERR006
+attestory lint Model.xlsx --json            # for agents and scripts
+attestory lint Model.xlsx --html-report receipt.html
+```
+
+A workbook **fails** when an `ERR` rule finds a problem; the command then
+exits 1 (2 when a workbook can't be read or a rule code is unknown).
+`STR` and `PERF` findings are worth a look and never fail.
+
+## Settings
+
+The nearest `.attestory.toml` or `pyproject.toml`, in the current folder or
+above it, can choose the rules. The command line wins over the file.
+
+```toml
+# .attestory.toml
+[lint]
+select = ["ERR", "STR"]   # codes or prefixes; "ALL" for every rule
+ignore = ["ERR006"]
+```
+
+```toml
+# pyproject.toml
+[tool.attestory.lint]
+ignore = ["STR002"]
+```
+
+## Rules
+
+### ERR001: ranges that don't line up
+
+`SUMIFS`, `COUNTIFS`, `AVERAGEIFS`, `MAXIFS`, `MINIFS`, `SUMIF` and
+`AVERAGEIF` pair their ranges cell by cell, and `INDEX(range, MATCH(key,
+other, 0))` returns from `range` the position found in `other`. When the
+ranges start on different rows (or, for ranges across a row, different
+columns), every value is matched with the wrong row, and Excel shows no error.
+
+    =SUMIFS(C3:C100, A2:A99, "North")       flagged: start 1 row apart
+    =INDEX(B3:B50, MATCH(k, A2:A49, 0))     flagged
+    =SUMIF(A2:A100, "North", B2:B90)        not flagged: SUMIF resizes from B2
+
+Ranges of different sizes that start together still pair the right cells, so
+they aren't reported. Names, whole expressions and other workbooks are
+skipped, since their cells can't be told from the formula.
+
+### ERR002: a subtotal counted twice
+
+A total whose range includes a subtotal and the cells that subtotal already
+adds up, such as `=SUM(B2:B10)` over items in B2:B4 and B6:B9 with subtotals
+in B5 and B10. `SUBTOTAL(9, ...)` over `SUBTOTAL`s is fine: it skips them.
+
+### ERR003: a typed number in a formula (off by default)
+
+A number in arithmetic next to cell references, such as `=B4*1.05` or
+`=C9-0.21*C9`: an assumption that is easy to miss and isn't updated with the
+inputs. Numbers that are settings rather than assumptions aren't reported
+(`ROUND(x, 2)`, `VLOOKUP(..., 3, FALSE)`, `DATE(2026, 1, 1)`), nor are 0, 1,
+-1, 2, 12, 100, 365, 1000 and 1000000. It is off by default because sound
+models use typed numbers too; select it to review them.
+
+### ERR004: a dynamic array blocked (#SPILL!)
+
+A formula such as `=FILTER(...)` or `=SORT(...)` whose results need cells
+that hold something else, saved showing `#SPILL!`.
+
+### ERR005: an approximate lookup on unsorted data
+
+`VLOOKUP` and `HLOOKUP` without `FALSE`, `MATCH` without `0`, and `LOOKUP`
+match approximately: they return the nearest value, which is only right when
+the data is sorted (ascending; descending for `MATCH(..., -1)`). An
+approximate lookup on sorted data, such as a table of tax or discount
+brackets, is how they're meant to be used and isn't reported. One on unsorted
+data returns values from the wrong row without an error. An empty argument
+(`MATCH(k, A2:A9,)`) means 0, an exact match.
+
+### ERR006: Excel errors
+
+Cells showing `#REF!`, `#DIV/0!`, `#VALUE!`, `#NAME?`, `#NUM!`, `#NULL!` or
+`#N/A`, one finding per sheet and error. `#N/A` usually means a lookup found
+nothing, which can be intended, so it is worth a look rather than a problem.
+
+### STR001: a formula that breaks its row's pattern
+
+The same check `attestory commit` runs on edited cells, applied to every
+formula: a cell whose formula differs from the pattern its neighbours share,
+such as `=D3*1.05` among `=C3*(1+$B$1)`, `=E3*(1+$B$1)`. A cell that dropped
+an input its neighbours use is reported as worth a look, and the finding
+shows the formula the pattern would give. Not reported: the first cell of a
+series, totals whose range includes the cells before them, and cells that
+match their neighbours the other way (a column in a table whose columns
+differ by design).
+
+### STR002: numbers stored as text
+
+Typed text that reads as a number (`"1,250"`, `"300"`) in a column that is
+mostly numbers. `SUM` and most formulas skip text, so the amount is left out.
+Text with a leading zero (`"00123"`) is an identifier and isn't reported.
+
+### PERF001: volatile functions (off by default)
+
+`INDIRECT`, `OFFSET`, `NOW`, `TODAY`, `RAND` and `RANDBETWEEN` recalculate
+on every change. `INDIRECT` and `OFFSET` also hide which cells a formula uses
+from Excel's precedent tracing and from reviewers; `NOW`, `TODAY` and `RAND`
+make the saved results depend on when the file was opened. One finding per
+sheet and function.
+
+## What lint doesn't do
+
+- It doesn't fix the workbook. Each finding says what to change; none of
+  these fixes is safe to apply blindly (an exact match breaks a bracket
+  lookup; converting text to numbers changes totals).
+- It doesn't check that formulas are financially right, only the patterns
+  above. Compare versions with `attestory commit` to see what an edit changed.
