@@ -33,8 +33,8 @@ from openpyxl.utils import get_column_letter
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from attestory.core import audit, read_workbook  # noqa: E402
-from attestory.core.lint import lint  # noqa: E402
+from attestory.core import audit, read_workbook
+from attestory.core.lint import lint
 
 JS = """
 import {readFileSync} from "node:fs";
@@ -90,7 +90,8 @@ def python_steps(original: Path, edited: Path) -> dict:
         read = (time.perf_counter() - t) / 2
         peak = tracemalloc.get_traced_memory()[1] if traced else 0
         steps = {"read": (read, peak)}
-        for name, step in (("lint", lambda: lint(after)), ("audit", lambda: audit(before, after))):
+        steps_to_run = (("lint", lambda a=after: lint(a)), ("audit", lambda b=before, a=after: audit(b, a)))
+        for name, step in steps_to_run:
             if traced:
                 tracemalloc.reset_peak()
             t = time.perf_counter()
