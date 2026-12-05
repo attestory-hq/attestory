@@ -12,6 +12,8 @@ commit's version, baseline and signature).
 
 from __future__ import annotations
 
+import re
+
 from attestory.core.audit import AuditReport
 from attestory.core.locations import split_sheet
 from attestory.core.messages import show
@@ -96,7 +98,8 @@ def _issues(report: dict) -> int:
 def _pill(report: dict) -> str:
     n = _issues(report)
     if report["outcome"] == "PASS":
-        return f"PASS • {_plural(n, 'issue', 'issues')}"
+        # A pass with things to review isn't a pass with issues.
+        return f"PASS • {n} to review" if n else "PASS"
     if report["outcome"] == "FAIL":
         return f"FAIL • {_plural(n, 'issue', 'issues')} found"
     return "NOT FULLY CHECKED"
@@ -107,6 +110,8 @@ def _side(side: dict | None) -> str:
         return '<span class="empty">empty</span>'
     if side.get("formula"):
         return f"<code>{_esc(side['formula'])}</code>"
+    if side.get("refers_to"):
+        return f"<code>{_esc(side['refers_to'])}</code>"
     kind = side.get("value_type")
     if kind == "number":
         return f"<code>{_esc(show(side.get('value'), 'number'))}</code> (typed number)"
@@ -160,6 +165,55 @@ def _collapse(items: list[dict], groups: list[dict]) -> list[dict]:
         elif g["id"] not in seen:
             seen.add(g["id"])
             out.append(g)
+    return out
+
+
+_WORKBOOK = re.compile(r"\[([^\]]+)\]")
+_NAMES_SHOWN = 20
+
+
+def _swap(f: dict) -> tuple[str, str] | None:
+    """The two workbooks, when a name now points to the same cells in another one."""
+    before = (f.get("before") or {}).get("refers_to") or ""
+    after = (f.get("after") or {}).get("refers_to") or ""
+    old, new = set(_WORKBOOK.findall(before)), set(_WORKBOOK.findall(after))
+    if f["kind"] != "name_redirected" or len(old) != 1 or len(new) != 1 or old == new:
+        return None
+    swap = (old.pop(), new.pop())
+    return swap if before.replace(f"[{swap[0]}]", f"[{swap[1]}]") == after else None
+
+
+def _relinked(items: list[dict]) -> list[dict]:
+    """Names moved together from one linked workbook to another: one card for them all."""
+    swaps: dict[tuple[str, str], list[str]] = {}
+    for f in items:
+        if (swap := _swap(f)) is not None:
+            swaps.setdefault(swap, []).append(f["location"])
+    out, seen = [], set()
+    for f in items:
+        swap = _swap(f)
+        if swap is None or len(swaps[swap]) < 2:
+            out.append(f)
+        elif swap not in seen:
+            seen.add(swap)
+            names = swaps[swap]
+            shown = ", ".join(names[:_NAMES_SHOWN]) + (
+                f" and {len(names) - _NAMES_SHOWN} more" if len(names) > _NAMES_SHOWN else ""
+            )
+            old, new = swap
+            out.append(
+                {
+                    "severity": f["severity"],
+                    "title": "Names point to another workbook",
+                    "location": f"{len(names)} names",
+                    "explanation": (
+                        f"{len(names)} names referred to cells in the linked workbook {old} and now "
+                        f"refer to the same cells in {new}: {shown}. Anything that uses them, "
+                        f"such as formulas, charts or data validation, now reads {new}."
+                    ),
+                    "next_step": f"Point them back to {old}, or confirm the change is intended.",
+                }
+            )
     return out
 
 
@@ -243,8 +297,8 @@ def receipt_body(report, meta: dict | None = None) -> str:
         return x["kind"] == "value_changed" and x["location"] in knock_on
 
     info = [x for x in findings if x["severity"] == "info"]
-    blocking = [x for x in findings if x["severity"] == "blocking"]
-    review = _collapse([x for x in findings if x["severity"] == "review"], report.get("groups"))
+    blocking = _relinked([x for x in findings if x["severity"] == "blocking"])
+    review = _relinked(_collapse([x for x in findings if x["severity"] == "review"], report.get("groups")))
     other = _collapse([x for x in info if not result(x)], report.get("groups"))
     results = [x for x in info if result(x)]
     checks = "".join(

@@ -187,8 +187,32 @@ const PLAIN_FORMULA = /^=[A-Za-z0-9$:!._,+\-*/^&=<>%()]*$/;
 // Port of attestory.core.formulas._SHEET_ON_BOTH_ENDS / _range_once / link_name / name_links.
 const SHEET_ON_BOTH_ENDS = /:(?:'[^']*'|[^,():'!]*)!/;
 
+// Port of attestory.core.formulas._RANGE_CHAIN / _chain_bounds (CELL_PART is below).
+const RANGE_CHAIN = /[A-Za-z0-9$]:\$?[A-Za-z]{1,3}\$?\d+:/;
+
+function columnNumber(letters) {
+  let number = 0;
+  for (const letter of letters) number = number * 26 + letter.charCodeAt(0) - 64;
+  return number;
+}
+
+function chainBounds(value) {
+  const bang = value.lastIndexOf("!");
+  const sheet = bang < 0 ? "" : value.slice(0, bang + 1);
+  const parts = value.slice(bang + 1).split(":").map((part) => CELL_PART.exec(part));
+  if (parts.length < 3 || !parts.every(Boolean) || sheet.slice(0, -1).includes("!")) return value;
+  // min/max keep the first of equal parts, as Python's do.
+  const pick = (key, better) => parts.reduce((best, m) => (better(key(m), key(best)) ? m : best));
+  const col = (m) => columnNumber(m[2]);
+  const row = (m) => Number(m[4]);
+  const left = pick(col, (a, b) => a < b), right = pick(col, (a, b) => a > b);
+  const top = pick(row, (a, b) => a < b), bottom = pick(row, (a, b) => a > b);
+  return `${sheet}${left[1]}${left[2]}${top[3]}${top[4]}:${right[1]}${right[2]}${bottom[3]}${bottom[4]}`;
+}
+
 function rangeOnce(value) {
   const parts = value.split(":");
+  if (parts.length > 2) return chainBounds(value);
   if (parts.length !== 2 || !parts[0].includes("!") || !parts[1].includes("!")) return value;
   const a = parts[0].lastIndexOf("!");
   const b = parts[1].lastIndexOf("!");
@@ -234,7 +258,8 @@ function parensCloseInOrder(formula) {
 
 export function normalizeFormula(formula) {
   if (!formula || typeof formula !== "string" || !formula.startsWith("=")) return null;
-  if (PLAIN_FORMULA.test(formula) && parensCloseInOrder(formula) && !SHEET_ON_BOTH_ENDS.test(formula)) {
+  if (PLAIN_FORMULA.test(formula) && parensCloseInOrder(formula) && !SHEET_ON_BOTH_ENDS.test(formula)
+      && !RANGE_CHAIN.test(formula)) {
     return formula.slice(1).toUpperCase();
   }
   let tokens;
@@ -603,7 +628,8 @@ function describeName(text, links = new Map()) {
         if (!m) return {status: "unsupported", refers_to: text};
         const found = rangeCells(m[2] || m[1] || "", m[3]);
         if (!found) return {status: "unsupported", refers_to: text};
-        cells.push(...found);
+        // Not push(...found): a large range is more arguments than a call can take.
+        for (const cell of found) cells.push(cell);
       }
     }
   } catch {
@@ -1059,16 +1085,21 @@ function describe(kind, location, data) {
     }
     case "name_removed": {
       const n = data.count || 0;
+      // A name saved without a definition, as some apps leave them.
+      const was = before.refers_to ? `The name ${location} referred to ${get(before, "refers_to")}. It was`
+        : `The name ${location}, which had no definition, was`;
+      const again = before.refers_to ? `, pointing at ${get(before, "refers_to")},` : "";
       if (n) {
         return ["Name deleted while formulas use it",
-          `The name ${location} referred to ${get(before, "refers_to")}. It was deleted, but ${n} formula${n !== 1 ? "s still use" : " still uses"} it, so ${n !== 1 ? "they show" : "it shows"} #NAME? instead of a result once the workbook is recalculated.`,
-          `Define ${location} again, pointing at ${get(before, "refers_to")}, or change the formulas that use it.`];
+          `${was} deleted, but ${n} formula${n !== 1 ? "s still use" : " still uses"} it, so ${n !== 1 ? "they show" : "it shows"} #NAME? instead of a result once the workbook is recalculated.`,
+          `Define ${location} again${again} or change the formulas that use it.`];
       }
-      return ["Name deleted", `The name ${location} referred to ${get(before, "refers_to")}. It was deleted. No formula uses it.`,
+      return ["Name deleted", `${was} deleted. No formula uses it.`,
         "No action needed if the name isn't needed."];
     }
     case "name_added":
-      return ["Name added", `The name ${location} was added. It refers to ${get(after, "refers_to")}.`,
+      return ["Name added", after.refers_to ? `The name ${location} was added. It refers to ${get(after, "refers_to")}.`
+        : `The name ${location} was added, with no definition.`,
         "Check the new name is intended."];
     case "result_out_of_date":
       return ["Saved result out of date",
@@ -1299,7 +1330,7 @@ function describe(kind, location, data) {
     }
     case "formula_changed":
       return ["Formula changed", `${upperFirst(where)} changed from ${get(before, "formula")} to ${get(after, "formula")}.`,
-        "Check that the new formula covers the right cells and is intended."];
+        formulaChangedNextStep(before.formula, after.formula)];
     case "formula_added":
       return ["Formula added", `${upperFirst(where)} now has the formula ${get(after, "formula")}.`, "Check the new formula is intended."];
     case "value_changed": {
@@ -1450,11 +1481,34 @@ const ROW_PART = /^(\$?)([0-9]+)$/;
 const CELL_ID = /^([A-Z]{1,3})([0-9]+)$/;
 const DELETED_SUFFIX = " (deleted)";
 
+// Python's string order (by code point), without copying the strings: UTF-16
+// order is the same except that a surrogate (a code point past U+FFFF) sorts
+// after U+E000-U+FFFF. Workbook text is XML, which has no lone surrogates.
 function compareCodePoints(a, b) {
-  const x = [...a].map((c) => c.codePointAt(0));
-  const y = [...b].map((c) => c.codePointAt(0));
-  for (let k = 0; k < Math.min(x.length, y.length); k++) if (x[k] !== y[k]) return x[k] - y[k];
-  return x.length - y.length;
+  if (a === b) return 0;
+  const n = Math.min(a.length, b.length);
+  for (let k = 0; k < n; k++) {
+    const x = a.charCodeAt(k);
+    const y = b.charCodeAt(k);
+    if (x === y) continue;
+    const xs = x >= 0xd800 && x <= 0xdfff;
+    if (xs !== (y >= 0xd800 && y <= 0xdfff)) return xs ? 1 : -1;
+    return x - y;
+  }
+  return a.length - b.length; // a prefix sorts first
+}
+
+/** target.push(...items) for any number of items: a call takes only so many arguments. */
+function pushAll(target, items) {
+  for (const item of items) target.push(item);
+  return target.length;
+}
+
+/** Math.max(...values) for any number of values. */
+function maxOf(values) {
+  let max = -Infinity;
+  for (const value of values) if (value > max) max = value;
+  return max;
 }
 
 class AxisMap {
@@ -1462,8 +1516,8 @@ class AxisMap {
     this.mapping = mapping;
     this.oldCount = oldCount;
     this.newCount = newCount;
-    this.lastOld = mapping.size ? Math.max(...mapping.keys()) : 0;
-    const lastNew = mapping.size ? Math.max(...mapping.values()) : 0;
+    this.lastOld = mapping.size ? maxOf(mapping.keys()) : 0;
+    const lastNew = mapping.size ? maxOf(mapping.values()) : 0;
     const image = new Set(mapping.values());
     this.deleted = [];
     for (let i = 1; i <= this.lastOld; i++) if (!mapping.has(i)) this.deleted.push(i);
@@ -1924,6 +1978,17 @@ function looksNumeric(text) {
 const ARITHMETIC = new Set(["+", "-", "*", "/"]);
 
 // Port of attestory.core.formulas._formula_terms: multisets as insertion-ordered Maps.
+// Port of attestory.core.messages._formula_changed_next_step.
+function formulaChangedNextStep(oldFormula, newFormula) {
+  const oldTerms = formulaTerms(oldFormula);
+  const newTerms = formulaTerms(newFormula);
+  const same = (a, b) => a.size === b.size && [...a].every(([key, n]) => b.get(key) === n);
+  if (oldTerms !== null && newTerms !== null && same(oldTerms[0], newTerms[0])) {
+    return "The formula uses the same cells as before: check that the rest of the change is intended.";
+  }
+  return "Check that the new formula covers the right cells and is intended.";
+}
+
 function formulaTerms(formula) {
   if (!formula) return null;
   let body = formula.startsWith("=") ? formula.slice(1) : formula;
@@ -2762,7 +2827,7 @@ function layoutOf(baseline, candidate) {
     }
   });
   const sheetNames = new Map(candidate.sheets.map((name) => [name.toUpperCase(), name]));
-  findings.push(...structuralChanges(alignments, sheetNames)
+  pushAll(findings, structuralChanges(alignments, sheetNames)
     .map((change) => finding(change.change, change.location, INFO, {count: change.count})));
   const values = new Map();
   for (const row of newRows) {
@@ -2825,10 +2890,13 @@ function nameText(info) {
     });
     const sheets = new Set(positions.map(([sheet]) => sheet));
     if (sheets.size === 1 && positions.every(([, p]) => p)) {
-      const cols = positions.map(([, p]) => p[0]);
-      const rows = positions.map(([, p]) => p[1]);
-      const first = `${columnLetter(Math.min(...cols))}${Math.min(...rows)}`;
-      const last = `${columnLetter(Math.max(...cols))}${Math.max(...rows)}`;
+      // Not Math.min(...cols): a large range is more arguments than a call can take.
+      let [c1, r1, c2, r2] = [Infinity, Infinity, -Infinity, -Infinity];
+      for (const [, [col, row]] of positions) {
+        c1 = Math.min(c1, col); r1 = Math.min(r1, row); c2 = Math.max(c2, col); r2 = Math.max(r2, row);
+      }
+      const first = `${columnLetter(c1)}${r1}`;
+      const last = `${columnLetter(c2)}${r2}`;
       return `cells ${first}:${last} on the ${[...sheets][0]} sheet`;
     }
     return [...info.locations].sort(compareCodePoints).join(", ");
@@ -2874,6 +2942,9 @@ function nameChanges(layout, candidate) {
       const targets = old.status === "range" ? old.locations : [old.location];
       const moved = targets.map((target) => movedLocation(target, layout));
       if (moved.includes(null)) continue;
+      // The same cells: a name over a large range needn't be sorted again.
+      if (old.status === "range" && now.status === "range" && moved.length === now.locations.length
+          && moved.every((location, i) => location === now.locations[i])) continue;
       expected = old.status === "single" ? {status: "single", location: moved[0]}
         : {status: "range", locations: [...new Set(moved)].sort(compareCodePoints)};
     }
@@ -2953,7 +3024,8 @@ function canonical(value) {
   return JSON.stringify(value);
 }
 
-function formulaInputs(sheet, formula, sheets, names, changed) {
+// `boxes` keeps each name's boxes once worked out.
+function formulaInputs(sheet, formula, sheets, names, changed, boxes) {
   let tokens;
   try { tokens = tokenize(formula); } catch (error) {
     if (error instanceof TokenizerError) return null;
@@ -2983,16 +3055,54 @@ function formulaInputs(sheet, formula, sheets, names, changed) {
     let key = `${target}!${reference}`.toUpperCase();
     if (!names.has(key) && namedSheet === null) key = reference.toUpperCase();
     if (!names.has(key) || changed.has(key)) return null;
-    const info = names.get(key);
-    if (!["single", "range"].includes(info.status)) return null;
-    const targets = info.status === "single" ? [info.location] : info.locations;
-    for (const location of targets) {
-      const point = splitLocation(location);
-      if (point === null || !sheets.has(point[0])) return null;
-      inputs.push([point[0], [point[1], point[2], point[1], point[2]]]);
-    }
+    if (!boxes.has(key)) boxes.set(key, nameBoxes(names.get(key), sheets));
+    if (boxes.get(key) === null) return null;
+    inputs.push(...boxes.get(key));
   }
   return inputs;
+}
+
+// Port of attestory.core.reach._name_boxes: the cells a name points to, as few
+// boxes as cover exactly them.
+function nameBoxes(info, sheets) {
+  if (!["single", "range"].includes(info.status)) return null;
+  const rows = new Map();
+  for (const location of info.status === "single" ? [info.location] : info.locations) {
+    const point = splitLocation(location);
+    if (point === null || !sheets.has(point[0])) return null;
+    const key = JSON.stringify([point[0], point[1]]);
+    if (!rows.has(key)) rows.set(key, []);
+    rows.get(key).push(point[2]);
+  }
+  // Runs of rows in each column, then columns side by side with the same run.
+  const columns = new Map();
+  for (const [key, found] of rows) {
+    const [sheet, col] = JSON.parse(key);
+    const sorted = [...new Set(found)].sort((a, b) => a - b);
+    let start = sorted[0];
+    sorted.forEach((row, i) => {
+      if (sorted[i + 1] !== row + 1) {
+        const run = JSON.stringify([sheet, start, row]);
+        if (!columns.has(run)) columns.set(run, []);
+        columns.get(run).push(col);
+        start = sorted[i + 1];
+      }
+    });
+  }
+  const runs = [...columns.keys()].map((key) => [JSON.parse(key), columns.get(key)]);
+  runs.sort(([a], [b]) => compareCodePoints(a[0], b[0]) || a[1] - b[1] || a[2] - b[2]);
+  const out = [];
+  for (const [[sheet, r1, r2], cols] of runs) {
+    cols.sort((a, b) => a - b);
+    let start = cols[0];
+    cols.forEach((col, i) => {
+      if (cols[i + 1] !== col + 1) {
+        out.push([sheet, [start, r1, col, r2]]);
+        start = cols[i + 1];
+      }
+    });
+  }
+  return out;
 }
 
 function reached(baseline, candidate, edited) {
@@ -3013,6 +3123,7 @@ function reached(baseline, candidate, edited) {
   // Large ranges: by sheet, column (0 for any column) and row block, or by sheet.
   const byBlock = new Map();
   const bySheet = new Map();
+  const boxes = new Map();
   const reach = (location) => {
     if (result.has(location)) return;
     result.add(location);
@@ -3022,7 +3133,7 @@ function reached(baseline, candidate, edited) {
   for (const [location, cell] of Object.entries(candidate.cells)) {
     if (!isFormula(cell) || !cell.formula) continue;
     const point = splitLocation(location);
-    const inputs = point === null ? null : formulaInputs(point[0], cell.formula, sheets, names, changed);
+    const inputs = point === null ? null : formulaInputs(point[0], cell.formula, sheets, names, changed, boxes);
     if (inputs === null || editedSet.has(location)) { reach(location); continue; }
     for (const [sheet, [c1, r1, c2, r2]] of inputs) {
       if ((c2 - c1 + 1) * (r2 - r1 + 1) <= INDEXED_CELLS) {
@@ -3145,10 +3256,10 @@ function compare(layout, candidate) {
       findings.push(finding("value_changed", location, INFO, where));
     }
   }
-  findings.push(...neighbourFindings(layout, candidate, findings));
-  findings.push(...nameChanges(layout, candidate));
+  pushAll(findings, neighbourFindings(layout, candidate, findings));
+  pushAll(findings, nameChanges(layout, candidate));
   assignGroups(findings);
-  findings.push(...partiallyApplied(layout, candidate, findings));
+  pushAll(findings, partiallyApplied(layout, candidate, findings));
   return findings;
 }
 
@@ -4260,7 +4371,7 @@ export function audit(baseline, candidate, rules = null, {artifact = null, chang
     checks.push({id: "errors_and_lookups_kept", label: "Errors aren't hidden and lookups stay exact",
       status: masked.length ? "failed" : "passed", required: true, detail: masked.length
         ? `${count(masked.length, "formula hides", "formulas hide")} errors or match lookups approximately.` : ""});
-    findings.push(...comparison);
+    pushAll(findings, comparison);
     const allEdits = edits(layout, candidate);
     // An uncalculated formula the edit can't reach gives the result it gave
     // before, so it can't hold a new error.
@@ -4271,7 +4382,7 @@ export function audit(baseline, candidate, rules = null, {artifact = null, chang
     groups = groupsOf(comparison);
   }
   const errorFindings = errors(layout, candidate);
-  findings.push(...errorFindings);
+  pushAll(findings, errorFindings);
   const newErrors = errorFindings.filter((f) => f.kind === "new_error");
   const missing = [];
   const untouched = [];
@@ -4286,19 +4397,19 @@ export function audit(baseline, candidate, rules = null, {artifact = null, chang
   else if (missing.length) { status = "incomplete"; detail = `${count(missing.length, "formula has", "formulas have")} no result.`; }
   checks.push({id: "no_new_errors", label: "No new Excel errors", status, required: true, detail});
   const dangling = missingSheetsOf(layout, baseline, candidate);
-  findings.push(...dangling);
+  pushAll(findings, dangling);
   const brokenReferences = new Set(dangling.filter((f) => f.kind === "missing_sheet").map((f) => f.location)).size;
   checks.push({id: "sheets_exist", label: "Formulas refer to sheets that exist", status: brokenReferences ? "failed" : "passed",
     required: true, detail: brokenReferences
       ? `${count(brokenReferences, "formula refers", "formulas refer")} to a sheet that doesn't exist.` : ""});
   const doubled = doubleCountsOf(layout, candidate);
-  findings.push(...doubled);
+  pushAll(findings, doubled);
   const countedTwice = doubled.filter((f) => f.kind === "subtotal_counted_twice").length;
   checks.push({id: "totals_count_once", label: "Totals don't count subtotals twice", status: countedTwice ? "failed" : "passed",
     required: true, detail: countedTwice
       ? `${count(countedTwice, "total adds", "totals add")} up a subtotal and the cells it already adds up.` : ""});
   const mistakes = lintFindings(layout, candidate, findings);
-  findings.push(...mistakes);
+  pushAll(findings, mistakes);
   const newMistakes = mistakes.filter((f) => f.severity === BLOCKING).length;
   checks.push({id: "no_new_formula_mistakes",
     label: "No new formula mistakes (ranges that don't line up, lookups on unsorted data)",
@@ -4315,11 +4426,11 @@ export function audit(baseline, candidate, rules = null, {artifact = null, chang
   if (untouched.length) findings.push(finding("not_calculated_untouched", untouched[0], INFO, {count: untouched.length, locations: untouched}));
 
   const [ruleChecks, ruleFindings] = evaluateRules(rules || {}, candidate, artifact);
-  checks.push(...ruleChecks);
-  findings.push(...ruleFindings);
+  pushAll(checks, ruleChecks);
+  pushAll(findings, ruleFindings);
   const [requestChecks, requestFindings, changeListReport] = requestOutcome;
-  checks.push(...requestChecks);
-  findings.push(...requestFindings);
+  pushAll(checks, requestChecks);
+  pushAll(findings, requestFindings);
 
   const required = checks.filter((c) => c.required);
   const outcome = required.some((c) => c.status === "failed") ? "FAIL"
@@ -4771,7 +4882,7 @@ export function lint(snapshot, select = null, ignore = null) {
   for (const code of codes) {
     const found = runners[code]();
     for (const f of found) f.code = code;
-    findings.push(...found);
+    pushAll(findings, found);
     const failed = found.some((f) => f.severity === BLOCKING);
     checks.push({id: code, label: labels[code], status: failed ? "failed" : "passed", required: code.startsWith("ERR"),
       detail: found.length ? `${found.length} finding${found.length !== 1 ? "s" : ""}` : ""});
@@ -4924,7 +5035,8 @@ function receiptIssues(report) {
 
 function receiptPill(report) {
   const n = receiptIssues(report);
-  if (report.outcome === "PASS") return `PASS • ${receiptPlural(n, "issue", "issues")}`;
+  // A pass with things to review isn't a pass with issues.
+  if (report.outcome === "PASS") return n ? `PASS • ${n} to review` : "PASS";
   if (report.outcome === "FAIL") return `FAIL • ${receiptPlural(n, "issue", "issues")} found`;
   return "NOT FULLY CHECKED";
 }
@@ -4932,6 +5044,7 @@ function receiptPill(report) {
 function receiptSide(side) {
   if (!side) return '<span class="empty">empty</span>';
   if (side.formula) return `<code>${receiptEsc(side.formula)}</code>`;
+  if (side.refers_to) return `<code>${receiptEsc(side.refers_to)}</code>`;
   if (side.value_type === "number") return `<code>${receiptEsc(show(side.value, "number"))}</code> (typed number)`;
   if (side.value_type === "text") return `<code>${receiptEsc(side.value)}</code> (text)`;
   if (side.value_type === "empty") return '<span class="empty">empty</span>';
@@ -4967,6 +5080,58 @@ function receiptCollapse(items, groups) {
     const g = f.group && f.severity !== BLOCKING ? byId.get(f.group) : undefined;
     if (g === undefined) out.push(f);
     else if (!seen.has(g.id)) { seen.add(g.id); out.push(g); }
+  }
+  return out;
+}
+
+// Port of attestory.core.receipt._swap / _relinked.
+const RECEIPT_WORKBOOK = /\[([^\]]+)\]/g;
+const RECEIPT_NAMES_SHOWN = 20;
+
+function receiptSwap(f) {
+  const before = (f.before && f.before.refers_to) || "";
+  const after = (f.after && f.after.refers_to) || "";
+  const old = new Set([...before.matchAll(RECEIPT_WORKBOOK)].map((m) => m[1]));
+  const neu = new Set([...after.matchAll(RECEIPT_WORKBOOK)].map((m) => m[1]));
+  if (f.kind !== "name_redirected" || old.size !== 1 || neu.size !== 1) return null;
+  const swap = [[...old][0], [...neu][0]];
+  if (swap[0] === swap[1]) return null;
+  return before.replaceAll(`[${swap[0]}]`, `[${swap[1]}]`) === after ? swap : null;
+}
+
+// Names moved together from one linked workbook to another: one card for them all.
+function receiptRelinked(items) {
+  const swaps = new Map();
+  for (const f of items) {
+    const swap = receiptSwap(f);
+    if (swap) {
+      const key = JSON.stringify(swap);
+      if (!swaps.has(key)) swaps.set(key, []);
+      swaps.get(key).push(f.location);
+    }
+  }
+  const seen = new Set();
+  const out = [];
+  for (const f of items) {
+    const swap = receiptSwap(f);
+    const key = swap && JSON.stringify(swap);
+    if (!swap || swaps.get(key).length < 2) out.push(f);
+    else if (!seen.has(key)) {
+      seen.add(key);
+      const names = swaps.get(key);
+      const shown = names.slice(0, RECEIPT_NAMES_SHOWN).join(", ")
+        + (names.length > RECEIPT_NAMES_SHOWN ? ` and ${names.length - RECEIPT_NAMES_SHOWN} more` : "");
+      const [old, neu] = swap;
+      out.push({
+        severity: f.severity,
+        title: "Names point to another workbook",
+        location: `${names.length} names`,
+        explanation: `${names.length} names referred to cells in the linked workbook ${old} and now `
+          + `refer to the same cells in ${neu}: ${shown}. Anything that uses them, `
+          + `such as formulas, charts or data validation, now reads ${neu}.`,
+        next_step: `Point them back to ${old}, or confirm the change is intended.`,
+      });
+    }
   }
   return out;
 }
@@ -5022,8 +5187,8 @@ export function receiptBody(report, meta = {}) {
   const knockOn = new Set(report.knock_on_changes || []);
   const result = (x) => x.kind === "value_changed" && knockOn.has(x.location);
   const info = f.filter((x) => x.severity === INFO);
-  const blocking = f.filter((x) => x.severity === BLOCKING);
-  const review = receiptCollapse(f.filter((x) => x.severity === REVIEW), report.groups);
+  const blocking = receiptRelinked(f.filter((x) => x.severity === BLOCKING));
+  const review = receiptRelinked(receiptCollapse(f.filter((x) => x.severity === REVIEW), report.groups));
   const other = receiptCollapse(info.filter((x) => !result(x)), report.groups);
   const results = info.filter(result);
   const checks = report.checks.map((c) => `<li><span class="mark ${receiptEsc(c.status)}">${RECEIPT_MARK[c.status] || "–"}</span>`

@@ -1043,6 +1043,8 @@ def _name_changes(layout: _Layout, candidate: WorkbookSnapshot) -> list[Finding]
             moved = [_moved_location(target, layout) for target in targets]
             if None in moved:
                 continue  # Deleted cells: formulas using it show #REF!.
+            if old["status"] == "range" and new.get("status") == "range" and moved == new["locations"]:
+                continue  # The same cells: a name over a large range needn't be sorted again.
             expected = (
                 {"status": "single", "location": moved[0]}
                 if old["status"] == "single"

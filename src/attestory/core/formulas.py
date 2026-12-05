@@ -8,6 +8,7 @@ from urllib.parse import unquote
 
 from openpyxl.formula import Tokenizer
 from openpyxl.formula.tokenizer import TokenizerError
+from openpyxl.utils import column_index_from_string
 from openpyxl.worksheet.formula import ArrayFormula, DataTableFormula
 
 # An external reference names another workbook in brackets before a sheet or
@@ -68,12 +69,38 @@ def _parens_close_in_order(formula: str) -> bool:
 _SHEET_ON_BOTH_ENDS = re.compile(r":(?:'[^']*'|[^,():'!]*)!")
 
 
+_CELL_PART = re.compile(r"(\$?)([A-Z]{1,3})(\$?)(\d+)")
+# A range of three or more cells, such as I8:K8:M8.
+_RANGE_CHAIN = re.compile(r"[A-Za-z0-9$]:\$?[A-Za-z]{1,3}\$?\d+:")
+
+
+def _chain_bounds(value: str) -> str:
+    """``I8:K8:M8`` -> ``I8:M8``: Excel reads a chain of ranges as the smallest
+    range holding them all, and some programs save it that way. Anything that
+    isn't a chain of cells on one sheet is unchanged."""
+    sheet, bang, cells = value.rpartition("!")
+    parts = [_CELL_PART.fullmatch(part) for part in cells.split(":")]
+    if len(parts) < 3 or not all(parts) or "!" in sheet:
+        return value
+    left = min(parts, key=lambda m: column_index_from_string(m[2]))
+    right = max(parts, key=lambda m: column_index_from_string(m[2]))
+    top = min(parts, key=lambda m: int(m[4]))
+    bottom = max(parts, key=lambda m: int(m[4]))
+    return (
+        f"{sheet}{bang}{left[1]}{left[2]}{top[3]}{top[4]}:"
+        f"{right[1]}{right[2]}{bottom[3]}{bottom[4]}"
+    )
+
+
 def _range_once(value: str) -> str:
-    """``DEALS!F6:DEALS!F8`` -> ``DEALS!F6:F8``; other ranges unchanged.
+    """``DEALS!F6:DEALS!F8`` -> ``DEALS!F6:F8`` and ``I8:K8:M8`` -> ``I8:M8``;
+    other ranges unchanged.
 
     Sheet names can't contain ":", so a range splits into its two ends there.
     """
     parts = value.split(":")
+    if len(parts) > 2:
+        return _chain_bounds(value)
     if len(parts) != 2 or "!" not in parts[0] or "!" not in parts[1]:
         return value
     first_sheet, first = parts[0].rsplit("!", 1)
@@ -123,6 +150,7 @@ def normalize_formula(formula: str | None) -> str | None:
         _PLAIN_FORMULA.fullmatch(formula)
         and _parens_close_in_order(formula)
         and not _SHEET_ON_BOTH_ENDS.search(formula)
+        and not _RANGE_CHAIN.search(formula)
     ):
         return formula[1:].upper()
     return _normalize_tokens(formula)
