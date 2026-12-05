@@ -20,7 +20,7 @@ results (the browser and Python engines are tested against each other).
 
 A workbook **fails** when an `ERR` rule finds a problem; the command then
 exits 1 (2 when a workbook can't be read or a rule code is unknown).
-`STR`, `PERF` and `CALC` findings are worth a look and never fail.
+`STR`, `PERF`, `REF` and `CALC` findings are worth a look and never fail.
 
 ## Settings
 
@@ -135,6 +135,15 @@ on every change. `INDIRECT` and `OFFSET` also hide which cells a formula uses
 from Excel's precedent tracing and from reviewers; `NOW`, `TODAY` and `RAND`
 make the saved results depend on when the file was opened. One finding per
 sheet and function.
+
+### REF001: a sheet name typed as text in INDIRECT
+
+`INDIRECT` reading a sheet of this workbook whose name is typed as text, such
+as `=INDIRECT("Data!A"&ROW())` or `=INDIRECT("'Q1 Plan'!B2")`. Renaming a
+sheet updates ordinary references but not text, so the formula shows `#REF!`
+with no warning. One finding per sheet. A name that comes from a cell
+(`=INDIRECT(A1&"!B2")`), another workbook's sheet and a sheet that doesn't
+exist (already `#REF!`, see ERR006) aren't reported.
 
 ### CALC001: formulas without saved results
 

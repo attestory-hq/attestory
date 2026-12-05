@@ -23,6 +23,7 @@ thing in both.
 from __future__ import annotations
 
 import datetime as dt
+import re
 from collections import defaultdict
 from dataclasses import dataclass
 
@@ -76,6 +77,7 @@ RULES = (
     Rule("STR001", "Formulas follow the pattern of their row or column"),
     Rule("STR002", "Columns of numbers hold no numbers stored as text"),
     Rule("PERF001", "No volatile functions", default=False),
+    Rule("REF001", "Sheet names aren't typed as text in INDIRECT"),
     Rule("CALC001", "Formulas have saved results"),
 )
 RULE_CODES = tuple(rule.code for rule in RULES)
@@ -611,6 +613,53 @@ def _volatile(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Finding]:
     return findings
 
 
+# ------------------------------------------------------------------ REF001
+
+# Text in a formula, and a sheet name before "!" in it: 'Q1 Data'! or Data!.
+_TEXT = re.compile(r'"((?:[^"]|"")*)"')
+_SHEET_IN_TEXT = re.compile(
+    r"'((?:[^']|'')+)'!|([A-Za-z_\u00C0-\uFFFF][A-Za-z0-9_.\u00C0-\uFFFF]*)!"
+)
+
+
+def _named_sheets(argument: str, sheets: dict[str, str]) -> list[str]:
+    """Sheets of this workbook named in the text of an INDIRECT argument."""
+    named = []
+    for literal in _TEXT.findall(argument):
+        literal = literal.replace('""', '"')
+        if "[" in literal:
+            continue  # another workbook
+        for quoted, plain in _SHEET_IN_TEXT.findall(literal):
+            sheet = sheets.get((quoted.replace("''", "'") if quoted else plain).upper())
+            if sheet is not None and sheet not in named:
+                named.append(sheet)
+    return named
+
+
+def _sheets_in_text(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Finding]:
+    """INDIRECT reading a sheet named in text: renaming the sheet updates
+    ordinary references but not text. One finding per sheet."""
+    sheets = {name.upper(): name for name in snapshot.sheets}
+    by_sheet: dict[str, tuple[list[str], list[str]]] = {}
+    for location, sheet, cell in _formulas(snapshot):
+        named = []
+        for name, arguments in parsed.calls(cell.formula):
+            if name == "INDIRECT" and arguments:
+                named += [n for n in _named_sheets(arguments[0], sheets) if n not in named]
+        if named:
+            locations, all_named = by_sheet.setdefault(sheet, ([], []))
+            locations.append(location)
+            all_named += [n for n in named if n not in all_named]
+    return [
+        _finding(
+            "sheet_name_in_text", locations[0], REVIEW,
+            after=_state(snapshot.cells[locations[0]]), locations=locations, references=named,
+            sheet=sheet,
+        )
+        for sheet, (locations, named) in by_sheet.items()
+    ]
+
+
 # ------------------------------------------------------------------ lint
 
 
@@ -640,6 +689,7 @@ def lint(snapshot: WorkbookSnapshot, select=None, ignore=None) -> AuditReport:
         "STR002": lambda: _text_numbers(snapshot, grid),
         "PERF001": lambda: _volatile(snapshot, parsed),
         "ERR007": lambda: _circular(snapshot),
+        "REF001": lambda: _sheets_in_text(snapshot, parsed),
         "CALC001": lambda: _not_saved(snapshot),
     }
     labels = {rule.code: rule.label for rule in RULES}
