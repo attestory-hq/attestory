@@ -19,8 +19,9 @@ import re
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 
-from openpyxl.formula.tokenizer import Tokenizer, TokenizerError
 from openpyxl.utils import column_index_from_string, get_column_letter
+
+from attestory.core.formulas import tokenize
 
 # Sheets larger than this are compared by address only.
 MAX_ALIGNED_CELLS = 200_000
@@ -154,10 +155,7 @@ def _tokens(norm_formula: str):
     wrapped = body.startswith("{") and body.endswith("}")
     if wrapped:
         body = body[1:-1]
-    try:
-        return Tokenizer("=" + body).items, wrapped
-    except TokenizerError:
-        return None, wrapped
+    return tokenize("=" + body), wrapped
 
 
 def _rewrite(norm_formula: str, rewrite_operand) -> str:
@@ -168,6 +166,15 @@ def _rewrite(norm_formula: str, rewrite_operand) -> str:
     """
     if not norm_formula:
         return norm_formula
+    if _plain(norm_formula):
+        # Without text, spaces or quotes, the tokenizer's range operands are
+        # exactly the runs of reference characters not followed by "(": skip it.
+        def run(match):
+            if norm_formula[match.end() : match.end() + 1] == "(":
+                return match.group()  # a function's name
+            return _rewrite_operand(match.group(), rewrite_operand)
+
+        return _REFERENCE_RUN.sub(run, norm_formula)
     tokens, wrapped = _tokens(norm_formula)
     if tokens is None:
         return norm_formula
@@ -175,18 +182,69 @@ def _rewrite(norm_formula: str, rewrite_operand) -> str:
     for token in tokens:
         value = token.value
         if token.type == "OPERAND" and token.subtype == "RANGE":
-            split = _split_operand(value)
-            if split is not None:
-                sheet, reference = split
-                parsed = _parse_reference(reference)
-                if parsed is not None:
-                    new_reference = rewrite_operand(sheet, parsed)
-                    if new_reference is not None:
-                        prefix = value[: len(value) - len(reference)]
-                        value = prefix + new_reference
+            value = _rewrite_operand(value, rewrite_operand)
         pieces.append(value)
     rebuilt = "".join(pieces)
     return f"{{{rebuilt}}}" if wrapped else rebuilt
+
+
+# A normalized formula the tokenizer splits only at these operators, commas
+# and parentheses; a range operator next to a parenthesis, as in
+# INDEX(...):B5, is left to the tokenizer.
+_PLAIN_BODY = re.compile(r"[A-Za-z0-9$:!._,+\-*/^&=<>%()]*")
+_REFERENCE_RUN = re.compile(r"[A-Za-z0-9$:!._]+")
+
+
+def range_operands(norm_formula: str) -> list[str]:
+    """The range operands of a normalized formula, in order, as the tokenizer
+    finds them (without it for plain formulas)."""
+    if _plain(norm_formula):
+        return [
+            match.group()
+            for match in _REFERENCE_RUN.finditer(norm_formula)
+            if norm_formula[match.end() : match.end() + 1] != "(" and _is_range(match.group())
+        ]
+    tokens, _ = _tokens(norm_formula)
+    return [t.value for t in tokens or () if t.type == "OPERAND" and t.subtype == "RANGE"]
+
+
+# 1E+5 is one number to the tokenizer but two runs here.
+_EXPONENT = re.compile(r"\d[Ee][+-]")
+
+
+def _plain(norm_formula: str) -> bool:
+    return (
+        _PLAIN_BODY.fullmatch(norm_formula) is not None
+        and "):" not in norm_formula
+        and ":(" not in norm_formula
+        and not _EXPONENT.search(norm_formula)
+    )
+
+
+def _is_range(operand: str) -> bool:
+    """Whether the tokenizer calls an operand a range: not a logical value
+    and not something float() reads, as openpyxl decides."""
+    if operand in {"TRUE", "FALSE"}:
+        return False
+    try:
+        float(operand)
+    except ValueError:
+        return True
+    return False
+
+
+def _rewrite_operand(value: str, rewrite_operand) -> str:
+    split = _split_operand(value)
+    if split is None:
+        return value
+    sheet, reference = split
+    parsed = _parse_reference(reference)
+    if parsed is None:
+        return value
+    new_reference = rewrite_operand(sheet, parsed)
+    if new_reference is None:
+        return value
+    return value[: len(value) - len(reference)] + new_reference
 
 
 _PLAIN_SHEET = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*$")
