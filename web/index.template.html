@@ -58,6 +58,7 @@ button:focus-visible{outline:3px solid var(--warn);outline-offset:2px}
 .d{display:block}
 .finding .n{font-size:15px;margin-top:4px}
 .finding .n b{font-weight:600}
+.finding .code{font:600 12px/1 ui-monospace,Consolas,monospace;color:var(--muted);margin-left:6px;vertical-align:middle}
 details{margin:6px 0 18px}
 summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}
 ul.checks{list-style:none;margin:0 0 20px;padding:0}
@@ -80,7 +81,7 @@ footer{color:var(--muted);font-size:14px}
 <header class="band">
   <div class="wrap">
     <h1>Check an edited workbook</h1>
-    <p class="lede">Drop the workbook as it was before the edit and the edited copy. Attestory compares them and tells you, in plain words, whether formulas were replaced, deleted or broken. Your files never leave this device: the check runs inside your browser.</p>
+    <p class="lede">Drop the workbook as it was before the edit and the edited copy. Attestory compares them and tells you, in plain words, whether formulas were replaced, deleted or broken. Or drop just one workbook to check it on its own for formula mistakes that show no error. Your files never leave this device: the check runs inside your browser.</p>
     <div class="trays">
       <label class="tray" id="tray-original">
         <span class="k">Before the edit</span>
@@ -88,7 +89,7 @@ footer{color:var(--muted);font-size:14px}
         <input type="file" id="file-original" accept=".xlsx,.xlsm" aria-label="Original workbook">
       </label>
       <label class="tray" id="tray-edited">
-        <span class="k">After the edit</span>
+        <span class="k">After the edit, or one workbook on its own</span>
         <span class="v" id="name-edited">Drop the edited .xlsx here, or tap to choose</span>
         <input type="file" id="file-edited" accept=".xlsx,.xlsm" aria-label="Edited workbook">
       </label>
@@ -124,7 +125,6 @@ footer{color:var(--muted);font-size:14px}
 const $ = (id) => document.getElementById(id);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const files = {original: null, edited: null};
-const LABEL = {passed: "Passed", failed: "Failed", incomplete: "Not checked", not_applicable: "Not needed"};
 const STAMP = {PASS: "Pass", FAIL: "Fail", INCOMPLETE: "Not fully checked"};
 let current = null;
 
@@ -146,12 +146,6 @@ function showError(text, details) {
   }
   e.style.display = text ? "block" : "none";
 }
-function findingHtml(f) {
-  return `<div class="finding ${esc(f.severity)}"><div class="t">${esc(f.title)}</div>` +
-    `<div class="w">${esc(f.location)}</div><p>${esc(f.explanation)}</p>` +
-    (f.next_step ? `<div class="n"><b>What to do:</b> ${esc(f.next_step)}</div>` : "") + `</div>`;
-}
-
 // A group of identical changes is shown once; blocking findings never are grouped.
 function collapse(items, groups) {
   const byId = new Map((groups || []).map((g) => [g.id, g]));
@@ -165,71 +159,26 @@ function collapse(items, groups) {
   return out;
 }
 
-function group(title, items, open) {
-  if (!items.length) return "";
-  const shown = items.slice(0, 60).map(findingHtml).join("");
-  const more = items.length > 60 ? `<p class="w">And ${items.length - 60} more.</p>` : "";
-  if (open) return `<h2>${esc(title)}</h2>${shown}${more}`;
-  return `<details><summary>${esc(title)} (${items.length})</summary>${shown}${more}</details>`;
-}
+// The receipt is the one every check makes (receiptBody / receiptPage in the
+// core): the same here, in the desktop app and from attestory commit and lint.
+const receiptStyle = document.createElement("style");
+receiptStyle.textContent = RECEIPT_CSS;
+document.head.append(receiptStyle);
 
-// The change list (docs/CHANGE_LIST.md): each new request with its result.
-const RESULT = {done: ["passed", "Done"], done_wrong: ["failed", "Done wrong"],
-  not_done: ["incomplete", "Not done"], unverified: ["not_applicable", "Unverified"]};
-
-function requestsHtml(list) {
-  if (!list) return "";
-  if (list.status !== "found") return `<h2>Requested changes</h2><p>${esc(list.reason)}</p>`;
-  const current = (list.requests || []).filter((r) => r.current);
-  const earlier = (list.requests || []).length - current.length;
-  const items = current.map((r) => {
-    const [cls, label] = RESULT[r.result] || ["not_applicable", r.result];
-    const detail = r.checks.filter((c) => c.result !== "passed" && c.detail).map((c) => c.detail).join(" ");
-    const claimed = [r.status ? `The editor says: ${r.status}.` : "", r.note].filter(Boolean).join(" ");
-    return `<li><span class="st ${cls}">${esc(label)}</span><span>${esc(r.id)}. ${esc(r.request)}` +
-      `${detail ? `<span class="w d">${esc(detail)}</span>` : ""}${claimed ? `<span class="w d">${esc(claimed)}</span>` : ""}</span></li>`;
-  }).join("");
-  const unrequested = list.unrequested && list.unrequested.length
-    ? `<p><b>Edited without a request:</b> ${esc(list.unrequested.slice(0, 20).join(", "))}${list.unrequested.length > 20 ? ` and ${list.unrequested.length - 20} more` : ""}</p>` : "";
-  const older = earlier ? `<p class="w">${earlier} earlier ${earlier === 1 ? "request was" : "requests were"} checked before and ${earlier === 1 ? "isn't" : "aren't"} shown.</p>` : "";
-  return `<h2>Requested changes</h2><p>${esc(list.summary || list.reason)}</p>` +
-    (items ? `<ul class="checks">${items}</ul>` : "") + unrequested + older;
-}
-
-// Results the file didn't store, calculated by Attestory (simple formulas only).
-function calculatedHtml(locations) {
-  if (!locations || !locations.length) return "";
-  const n = locations.length;
-  return `<p class="w">${n} formula ${n === 1 ? "result wasn't" : "results weren't"} saved in the file, ` +
-    `so Attestory calculated ${n === 1 ? "it" : "them"} from the saved values.</p>`;
+function receiptMeta(meta) {
+  return {name: meta.edited, checked_at: meta.when,
+    compared_with: meta.alone ? "nothing (checked on its own)" : meta.original || "nothing (no original given)"};
 }
 
 function render(report, meta) {
   current = {report, meta};
-  const f = report.findings;
-  // Values that changed only because cells they depend on were edited.
-  const knockOn = new Set(report.knock_on_changes || []);
-  const result = (x) => x.kind === "value_changed" && knockOn.has(x.location);
-  const info = f.filter((x) => x.severity === "info");
-  const stamp = `<div class="stamp ${esc(report.outcome)}">${esc(STAMP[report.outcome] || report.outcome)}</div>`;
-  const checks = report.checks.map((c) =>
-    `<li><span class="st ${esc(c.status)}">${esc(LABEL[c.status] || c.status)}</span><span>${esc(c.label)}${c.detail ? `<span class="w d">${esc(c.detail)}</span>` : ""}</span></li>`).join("");
   $("slip").innerHTML =
     (meta.example ? `<span class="example">Example result from the sample files</span>` : "") +
-    `<div class="sliphead">${stamp}<div><p class="headline">${esc(report.headline)}</p>` +
-      (report.edit_summary ? `<p class="edits">${esc(report.edit_summary)}</p>` : "") + `</div></div>` +
-    `<div class="cols"><section>` +
-      requestsHtml(report.change_list) +
-      group("Needs attention", f.filter((x) => x.severity === "blocking"), true) +
-      group("Worth a look", collapse(f.filter((x) => x.severity === "review"), report.groups), true) +
-      group("Other changes", collapse(info.filter((x) => !result(x)), report.groups), false) +
-      group("Values changed as a result", info.filter(result), false) +
-      (f.length ? "" : `<p>No changes were found between the two files.</p>`) +
-    `</section><aside><h2>What was checked</h2><ul class="checks">${checks}</ul>` +
-      calculatedHtml(report.calculated_results) +
-      `<h2>Not checked</h2><ul class="plain">${report.not_inspected.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></aside></div>` +
-    `<div class="meta">Before: ${esc(meta.original || "not provided")}${report.baseline_sha256 ? ` · SHA-256 <code>${esc(report.baseline_sha256)}</code>` : ""}<br>` +
-      `After: ${esc(meta.edited)} · SHA-256 <code>${esc(report.candidate_sha256)}</code>` +
+    receiptBody(report, receiptMeta(meta)) +
+    (meta.alone
+      ? `<div class="meta">Workbook: ${esc(meta.edited)} · SHA-256 <code>${esc(report.candidate_sha256)}</code>`
+      : `<div class="meta">Before: ${esc(meta.original || "not provided")}${report.baseline_sha256 ? ` · SHA-256 <code>${esc(report.baseline_sha256)}</code>` : ""}<br>` +
+        `After: ${esc(meta.edited)} · SHA-256 <code>${esc(report.candidate_sha256)}</code>`) +
       (meta.when ? `<br>Checked ${esc(meta.when)}` : "") + `</div>` +
     `<div class="slipactions"><button class="primary" id="save">Save receipt</button><button id="copy">Copy summary</button></div>`;
   $("save").addEventListener("click", saveReceipt);
@@ -238,19 +187,18 @@ function render(report, meta) {
 
 function summaryText() {
   const {report, meta} = current;
-  const lines = [`Attestory check: ${STAMP[report.outcome]} — ${report.headline}`, `Before: ${meta.original || "not provided"}`, `After: ${meta.edited} (SHA-256 ${report.candidate_sha256})`];
+  const lines = meta.alone
+    ? [`Attestory check: ${STAMP[report.outcome]} — ${report.headline}`, `Workbook: ${meta.edited} (SHA-256 ${report.candidate_sha256})`]
+    : [`Attestory check: ${STAMP[report.outcome]} — ${report.headline}`, `Before: ${meta.original || "not provided"}`, `After: ${meta.edited} (SHA-256 ${report.candidate_sha256})`];
   if (report.edit_summary) lines.splice(1, 0, report.edit_summary);
   const list = report.change_list;
   if (list) lines.splice(report.edit_summary ? 2 : 1, 0, `Change list: ${list.summary || list.reason}`);
-  for (const x of collapse(report.findings.filter((y) => y.severity !== "info"), report.groups)) lines.push(`- ${x.title} (${x.location}): ${x.explanation}`);
+  for (const x of collapse(report.findings.filter((y) => y.severity !== "info"), report.groups)) lines.push(`- ${x.code ? `${x.code} ` : ""}${x.title} (${x.location}): ${x.explanation}`);
   return lines.join("\n");
 }
 
 function receiptHtml() {
-  const head = document.querySelector("style").outerHTML;
-  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Attestory receipt</title>${head}</head>` +
-    `<body><main class="band"><div class="wrap"><h1>Attestory receipt</h1><article class="slip">${$("slip").innerHTML.replace(/<div class="slipactions">[\s\S]*$/, "")}</article>` +
-    `<p class="meta">Created in the browser by Attestory __ATTESTORY_VERSION__. This receipt isn't signed: keep it with the exact edited file, whose SHA-256 is shown above.</p></div></main></body></html>`;
+  return receiptPage(current.report, receiptMeta(current.meta));
 }
 
 async function saveReceipt() {
@@ -281,6 +229,7 @@ function setFile(role, file) {
   $(`name-${role}`).textContent = file ? `${file.name} · ${(file.size / 1024).toFixed(0)} KB` :
     (role === "original" ? "Drop the original .xlsx here, or tap to choose" : "Drop the edited .xlsx here, or tap to choose");
   $("check").disabled = !files.edited;
+  $("check").textContent = files.original || !files.edited ? "Check the edit" : "Check this workbook";
   $("clear").hidden = !files.original && !files.edited;
 }
 
@@ -296,9 +245,11 @@ async function check(originalBytes, editedBytes, meta) {
   status("Checking…");
   showError("");
   try {
-    const report = await auditFiles(originalBytes, editedBytes, null, {artifact: meta.edited});
-    render(report, meta);
-    status(meta.original ? "Done." : "Done. Without the original, changes couldn't be compared.");
+    // One workbook: checked on its own (attestory lint). Two: the edit is compared.
+    const alone = !originalBytes.byteLength;
+    const report = alone ? await lintFile(editedBytes) : await auditFiles(originalBytes, editedBytes, null, {artifact: meta.edited});
+    render(report, {...meta, alone});
+    status(alone ? "Done. Checked on its own; add the original to see what an edit changed." : "Done.");
   } catch (error) {
     status("");
     if (error instanceof WorkbookReadError) {

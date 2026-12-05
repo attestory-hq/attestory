@@ -57,7 +57,7 @@ def test_receipt_and_cli_diff_show_the_constant(tmp_path: Path, monkeypatch):
     _audit(tmp_path, "=SUM(B2:B3)", "=SUM(B2:B3)*1.1")
     report = generate_report(tmp_path, "Model.xlsx")
     html = (tmp_path / report["path"]).read_text(encoding="utf-8")
-    assert "Constant added to formula" in html
+    assert "Typed number added to a formula" in html
 
     monkeypatch.chdir(tmp_path)
     result = runner.invoke(app, ["diff", "Model.xlsx"])

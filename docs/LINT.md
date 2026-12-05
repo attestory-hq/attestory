@@ -13,6 +13,11 @@ attestory lint Model.xlsx --json            # for agents and scripts
 attestory lint Model.xlsx --html-report receipt.html
 ```
 
+No terminal? Drop a single workbook on the
+[browser checker](https://github.com/attestory-hq/attestory#no-install-check-two-files-in-your-browser): with no
+original to compare, it runs these rules instead, in the page, with the same
+results (the browser and Python engines are tested against each other).
+
 A workbook **fails** when an `ERR` rule finds a problem; the command then
 exits 1 (2 when a workbook can't be read or a rule code is unknown).
 `STR` and `PERF` findings are worth a look and never fail.
@@ -113,6 +118,17 @@ on every change. `INDIRECT` and `OFFSET` also hide which cells a formula uses
 from Excel's precedent tracing and from reviewers; `NOW`, `TODAY` and `RAND`
 make the saved results depend on when the file was opened. One finding per
 sheet and function.
+
+## In edit checks
+
+`attestory commit`, the desktop app and the browser checker (with two files)
+run ERR001, ERR005 and STR002 as part of the edit check, on the same receipt:
+the other rules repeat checks the edit check already makes (new errors,
+subtotals counted twice, formulas that break their neighbours' pattern). A
+problem the edit introduced counts like any other finding, so a new ERR001
+or ERR005 fails the check. One the original already had is listed as
+information ("The original workbook already had this.") and never fails it.
+Moved rows and renamed sheets are taken into account when comparing.
 
 ## What lint doesn't do
 

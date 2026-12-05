@@ -437,9 +437,9 @@ def test_cli_receipt_shows_the_change_list(tmp_path, monkeypatch):
     _commit(tmp_path, monkeypatch)
     receipt = generate_report(tmp_path, "Model.xlsx")
     html = (tmp_path / receipt["path"]).read_text()
-    assert "Requested changes" in html
-    assert "DONE WRONG</strong> — 4. Price to 150: B2 is 140, not 150." in html
-    assert "EDITED WITHOUT A REQUEST</strong> — Model!B4" in html
+    assert "Requested changes (AI change list)" in html
+    assert "4. Price to 150 <span class=\"st done_wrong\">Done wrong</span><br><span class=\"where\">B2 is 140, not 150.</span>" in html
+    assert "<b>Edited without a request:</b> Model!B4" in html
 
 
 def _totals(totals: dict[str, str]):

@@ -93,7 +93,7 @@ def test_engine_runs_in_a_real_browser(page: str, tmp_path: Path):
         check=False,
     )
     dom = result.stdout
-    assert 'class="stamp FAIL"' in dom, dom[-2000:]
+    assert 'class="pill FAIL"' in dom, dom[-2000:]
     assert "Formula replaced by a typed value" in dom
     assert (
         "Cell B4 on the Revenue sheet used to calculate its value with =SUM(B2:B3)"
@@ -103,3 +103,11 @@ def test_engine_runs_in_a_real_browser(page: str, tmp_path: Path):
     assert "couldn't" not in re.search(
         r'id="error"[^>]*>(.*?)</div>', dom, re.DOTALL
     ).group(1)
+
+
+def test_one_workbook_alone_is_linted(page: str):
+    """With only the edited file, the page checks it on its own (attestory lint)."""
+    script = _module_script(page)
+    assert "export function lint(" not in script and "function lint(" in script
+    assert "alone ? await lintFile(editedBytes)" in script
+    assert "Check this workbook" in script

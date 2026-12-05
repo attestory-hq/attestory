@@ -1200,6 +1200,73 @@ function describe(kind, location, data) {
     case "formula_removed":
       return ["Formula deleted", `${upperFirst(where)} had the formula ${get(before, "formula")}. It is now empty.`,
         "Put the formula back, or confirm the deletion was intended."];
+    // attestory.core.lint's findings.
+    case "ranges_misaligned": {
+      const fn = data.function;
+      const other = (data.references || [""])[0];
+      const role = fn === "INDEX/MATCH"
+        ? `INDEX returns from ${pyStr(data.range)} the position MATCH finds in ${other}`
+        : `${fn} pairs ${pyStr(data.range)} with ${other} cell by cell`;
+      return [`${fn} ranges don't line up`,
+        `${upperFirst(where)} has the formula ${get(after, "formula")}. ${role}, but the two ${data.detail}, so each value is matched with the wrong row. Excel shows no error; the result is just wrong.`,
+        "Make the ranges start and end on the same rows (or columns)."];
+    }
+    case "number_in_formula": {
+      const numbers = data.constants || [];
+      const many = numbers.length !== 1;
+      return ["Typed number in a formula",
+        `${upperFirst(where)} has the formula ${get(after, "formula")}, with the typed number${many ? "s" : ""} ${numbers.join(", ")} next to cell references. An assumption typed into a formula is easy to miss and isn't updated when the inputs are.`,
+        `Put ${many ? "these numbers" : "the number"} in an input cell and refer to it, or confirm ${many ? "they are" : "it is"} fixed.`];
+    }
+    case "spill_blocked":
+      return ["Dynamic array blocked (#SPILL!)",
+        `${upperFirst(where)} has the formula ${get(after, "formula")}, whose results need more cells than are free: other cells are in the way, so it shows #SPILL! instead of its results.`,
+        "Clear the cells below or beside it, or move the formula."];
+    case "error_shown": {
+      const error = get(after, "value");
+      const cells = (data.locations || [location]).map((item) => splitSheet(item)[1]);
+      const n = cells.length;
+      const listed = cells.slice(0, 5).join(", ") + (n > 5 ? ` and ${n - 5} more` : "");
+      const shown = n === 1
+        ? `${upperFirst(where)} shows ${error}` + (after.formula ? ` (formula ${get(after, "formula")})` : "")
+        : `${n} cells on the ${pyStr(data.sheet)} sheet show ${error} (${listed})`;
+      const title = n === 1 ? `${error} error` : `${n} ${error} errors`;
+      if (error === "#N/A") {
+        return [title,
+          `${shown}. #N/A usually means a lookup found nothing: fine when that's expected, but formulas that use these cells show #N/A too.`,
+          "Check the lookups should find nothing here, or wrap them in IFNA with a clear value."];
+      }
+      return [title,
+        `${shown}. Formulas that use ${n === 1 ? "this cell" : "these cells"} show an error too, or skip them.`,
+        "Fix the formula or the cells it refers to."];
+    }
+    case "lookup_on_unsorted_data": {
+      const [first, second] = (data.locations || ["", ""]).slice(0, 2).map((item) => splitSheet(item)[1]);
+      return ["Approximate lookup on unsorted data",
+        `${upperFirst(where)} has the formula ${get(after, "formula")}. This ${data.function} matches approximately, which only works when ${pyStr(data.range)} is sorted in ${data.detail} order, and it isn't (${first} comes before ${second}). It can return a value from the wrong row without any error.`,
+        "Use an exact match (FALSE or 0 as the last argument), or sort the data if a nearest match is intended, as for rate brackets."];
+    }
+    case "numbers_stored_as_text": {
+      const cells = (data.locations || []).map((item) => splitSheet(item)[1]);
+      const listed = cells.slice(0, 5).join(", ") + (cells.length > 5 ? ` and ${cells.length - 5} more` : "");
+      const many = cells.length !== 1;
+      return ["Numbers stored as text",
+        `On the ${pyStr(splitSheet(location)[0])} sheet, ${listed} ${many ? "hold" : "holds"} text that looks like a number, in a column of numbers. SUM and most formulas skip text, so ${many ? "these amounts are" : "this amount is"} left out without an error.`,
+        `Convert ${many ? "them" : "it"} to numbers.`];
+    }
+    case "volatile_function": {
+      const fn = data.function;
+      const cells = (data.locations || []).map((item) => splitSheet(item)[1]);
+      const n = cells.length;
+      const listed = cells.slice(0, 5).join(", ") + (n > 5 ? ` and ${n - 5} more` : "");
+      const why = ["NOW", "TODAY", "RAND", "RANDBETWEEN"].includes(fn)
+        ? "changes every time the workbook recalculates, so the saved results depend on when it was opened"
+        : "makes Excel recalculate on every change and hides which cells a formula uses";
+      return [`Volatile function ${fn}`,
+        `${n} formula${n !== 1 ? "s" : ""} on the ${pyStr(data.sheet)} sheet use${n !== 1 ? "" : "s"} ${fn} (${listed}). ${fn} ${why}.`,
+        ["INDIRECT", "OFFSET"].includes(fn) ? "Use INDEX or a direct reference instead."
+          : "Put it in one input cell that other formulas refer to, or type the value."];
+    }
     case "new_error":
       return [`New ${get(after, "value")} error`,
         `${upperFirst(where)} now shows ${get(after, "value")}${after.formula ? ` (formula ${after.formula})` : ""}. It didn't before the edit.`,
@@ -2580,6 +2647,8 @@ function finding(kind, location, severity, data = {}) {
   if (data.calculated !== undefined && data.calculated !== null) f.calculated = data.calculated;
   if (data.sheet) f.sheet = data.sheet;
   if (data.request !== undefined && data.request !== null) f.request = data.request;
+  if (data.function) f.function = data.function;
+  if (data.detail) f.detail = data.detail;
   return f;
 }
 
@@ -3312,7 +3381,16 @@ function covers(formula, sheet, [col, row]) {
   return false;
 }
 
-function neighbourPatterns(grid, sheet, [col, row], formula) {
+// The position-independent form of the formula at pos, cached in forms (a Map) when given.
+function formAt(grid, pos, forms) {
+  const key = at(...pos);
+  if (forms && forms.has(key)) return forms.get(key);
+  const form = relativeForm(grid.get(key).normalized_formula, ...pos, true);
+  if (forms) forms.set(key, form);
+  return form;
+}
+
+function neighbourPatterns(grid, sheet, [col, row], formula, forms = null) {
   const found = [];
   for (const [back, ahead] of AXES) {
     const line = (step) => {
@@ -3321,7 +3399,7 @@ function neighbourPatterns(grid, sheet, [col, row], formula) {
         const pos = [col + step[0] * distance, row + step[1] * distance];
         const cell = grid.get(at(...pos));
         if (cell === undefined) break;
-        cells.push([pos, relativeForm(cell.normalized_formula, ...pos, true)]);
+        cells.push([pos, formAt(grid, pos, forms)]);
       }
       return cells;
     };
@@ -3345,9 +3423,10 @@ function neighbourPatterns(grid, sheet, [col, row], formula) {
   return found;
 }
 
-function inconsistency(grid, sheet, position, cell) {
-  const found = neighbourPatterns(grid, sheet, position, cell.normalized_formula);
-  const own = relativeForm(cell.normalized_formula, ...position, true);
+function inconsistency(grid, sheet, position, cell, forms = null) {
+  const found = neighbourPatterns(grid, sheet, position, cell.normalized_formula, forms);
+  const own = grid.get(at(...position)) === cell
+    ? formAt(grid, position, forms) : relativeForm(cell.normalized_formula, ...position, true);
   if (!found.length || found.some(([pattern]) => pattern === own)) return null;
   return found[0];
 }
@@ -4218,6 +4297,13 @@ export function audit(baseline, candidate, rules = null, {artifact = null, chang
   checks.push({id: "totals_count_once", label: "Totals don't count subtotals twice", status: countedTwice ? "failed" : "passed",
     required: true, detail: countedTwice
       ? `${count(countedTwice, "total adds", "totals add")} up a subtotal and the cells it already adds up.` : ""});
+  const mistakes = lintFindings(layout, candidate, findings);
+  findings.push(...mistakes);
+  const newMistakes = mistakes.filter((f) => f.severity === BLOCKING).length;
+  checks.push({id: "no_new_formula_mistakes",
+    label: "No new formula mistakes (ranges that don't line up, lookups on unsorted data)",
+    status: newMistakes ? "failed" : "passed", required: true,
+    detail: newMistakes ? `${count(newMistakes, "formula has", "formulas have")} a mistake the original didn't.` : ""});
   const stale = staleResults(candidate);
   checks.push({id: "results_current", label: "Saved results match their inputs", status: stale.length ? "failed" : "passed",
     required: true, detail: stale.length ? `${count(stale.length, "formula has", "formulas have")} an out-of-date saved result.` : ""});
@@ -4266,4 +4352,719 @@ export function audit(baseline, candidate, rules = null, {artifact = null, chang
 export async function auditFiles(original, edited, rules = null, options = {}) {
   const baseline = original && original.byteLength ? await readWorkbook(original) : null;
   return audit(baseline, await readWorkbook(edited), rules, options);
+}
+
+// ---------------------------------------------------------------- lint
+// Port of attestory.core.lint: rules that check one workbook on its own.
+
+export const LINT_RULES = [
+  {code: "ERR001", label: "Ranges in conditional sums and lookups line up", default: true},
+  {code: "ERR002", label: "Totals don't count a subtotal twice", default: true},
+  {code: "ERR003", label: "No typed numbers next to cell references in formulas", default: false},
+  {code: "ERR004", label: "Dynamic arrays aren't blocked (#SPILL!)", default: true},
+  {code: "ERR005", label: "Approximate lookups use sorted data", default: true},
+  {code: "ERR006", label: "No cells show Excel errors", default: true},
+  {code: "STR001", label: "Formulas follow the pattern of their row or column", default: true},
+  {code: "STR002", label: "Columns of numbers hold no numbers stored as text", default: true},
+  {code: "PERF001", label: "No volatile functions", default: false},
+];
+const LINT_CODES = LINT_RULES.map((rule) => rule.code);
+const ORDINARY_NUMBERS = new Set(["0", "1", "-1", "2", "12", "100", "365", "1000", "1000000"]);
+const VOLATILE = ["INDIRECT", "OFFSET", "NOW", "TODAY", "RAND", "RANDBETWEEN"];
+
+export class UnknownRuleError extends Error {
+  constructor(message) { super(message); this.name = "UnknownRuleError"; }
+}
+
+const ruleMatches = (code, pattern) => pattern === "ALL" || code.startsWith(pattern);
+
+/** Rule codes to run: the default rules, or those select names, minus ignore. */
+export function selectedRules(select = null, ignore = null) {
+  const clean = (list) => (list || []).map((p) => p.trim().toUpperCase()).filter((p) => p);
+  for (const pattern of [...clean(select), ...clean(ignore)]) {
+    if (!LINT_CODES.some((code) => ruleMatches(code, pattern))) {
+      throw new UnknownRuleError(`No rule matches '${pattern}'. Rules: ${LINT_CODES.join(", ")}.`);
+    }
+  }
+  const chosen = select && select.length
+    ? LINT_CODES.filter((code) => clean(select).some((p) => ruleMatches(code, p)))
+    : LINT_RULES.filter((rule) => rule.default).map((rule) => rule.code);
+  return chosen.filter((code) => !clean(ignore).some((p) => ruleMatches(code, p)));
+}
+
+function lintArea(operand, ownSheet, snapshot) {
+  const split = splitOperand(operand);
+  if (split === null) return null;
+  const [sheet, reference] = split;
+  const parsed = parseReference(reference);
+  if (parsed === null) return null;
+  const b = box(parsed.length === 2 ? parsed : [...parsed, ...parsed]);
+  if (b === null) return null;
+  let name = ownSheet;
+  if (sheet !== null) {
+    name = snapshot.sheets.find((s) => s.toUpperCase() === sheet);
+    if (name === undefined) return null;
+  }
+  return [name, b];
+}
+
+function sheetCells(snapshot) {
+  const grid = new Map();
+  for (const [location, cell] of Object.entries(snapshot.cells)) {
+    const bang = location.lastIndexOf("!");
+    const position = splitCellId(location.slice(bang + 1));
+    if (!position) continue;
+    const sheet = location.slice(0, bang);
+    if (!grid.has(sheet)) grid.set(sheet, new Map());
+    grid.get(sheet).set(at(...position), [position, cell]);
+  }
+  return grid;
+}
+
+const cellLocation = (sheet, [col, row]) => `${sheet}!${columnLetter(col)}${row}`;
+
+function* formulaCells(snapshot) {
+  for (const [location, cell] of Object.entries(snapshot.cells)) {
+    if (cell.formula) yield [location, location.slice(0, location.lastIndexOf("!")), cell];
+  }
+}
+
+class Parsed {
+  constructor() { this.callCache = new Map(); this.tokenCache = new Map(); }
+  calls(formula) {
+    if (!this.callCache.has(formula)) this.callCache.set(formula, callsOf(formula) || []);
+    return this.callCache.get(formula);
+  }
+  tokens(formula) {
+    if (!this.tokenCache.has(formula)) this.tokenCache.set(formula, plainTokens(formula) || []);
+    return this.tokenCache.get(formula);
+  }
+}
+
+// ERR001
+function pairedRanges(name, args) {
+  if (["SUMIFS", "AVERAGEIFS", "MAXIFS", "MINIFS"].includes(name)) {
+    return args.length ? [args[0], ...args.filter((_, i) => i >= 1 && (i - 1) % 2 === 0)] : [];
+  }
+  if (name === "COUNTIFS") return args.filter((_, i) => i % 2 === 0);
+  if ((name === "SUMIF" || name === "AVERAGEIF") && args.length >= 3 && args[2]) return [args[0], args[2]];
+  return [];
+}
+
+function orientation(b) {
+  const width = b[2] - b[0] + 1;
+  const height = b[3] - b[1] + 1;
+  if (width === 1 && height > 1) return "column";
+  if (height === 1 && width > 1) return "row";
+  if (width > 1 && height > 1) return "block";
+  return null;
+}
+
+function misalignment(areas) {
+  const [firstText, [, first]] = areas[0];
+  const shape = orientation(first);
+  if (shape === null) return null;
+  for (const [text, [, b]] of areas.slice(1)) {
+    if (orientation(b) !== shape) continue;
+    if ((shape === "column" || shape === "block") && b[1] !== first[1]) {
+      const rows = Math.abs(b[1] - first[1]);
+      return [firstText, text, `start ${rows} row${rows !== 1 ? "s" : ""} apart`];
+    }
+    if (shape === "row" && b[0] !== first[0]) {
+      const cols = Math.abs(b[0] - first[0]);
+      return [firstText, text, `start ${cols} column${cols !== 1 ? "s" : ""} apart`];
+    }
+  }
+  return null;
+}
+
+function matchInside(argument, parsed) {
+  let text = argument.trim().toUpperCase();
+  if (text.startsWith("_XLFN.")) text = text.slice(6);
+  if (!(text.startsWith("MATCH(") && text.endsWith(")"))) return null;
+  const calls = parsed.calls(`=${argument.trim()}`);
+  // Calls are listed as they close, so the outermost comes last.
+  return calls.length && calls.at(-1)[0] === "MATCH" ? calls.at(-1)[1] : null;
+}
+
+function misalignedRanges(snapshot, parsed) {
+  const out = [];
+  for (const [location, sheet, cell] of formulaCells(snapshot)) {
+    for (const [name, args] of parsed.calls(cell.formula)) {
+      const groups = [];
+      const ranges = pairedRanges(name, args);
+      if (ranges.length) groups.push([name, ranges]);
+      if (name === "INDEX" && args.length >= 2) {
+        for (const index of [1, 2]) {
+          const match = index < args.length ? matchInside(args[index], parsed) : null;
+          if (match && match.length >= 2) groups.push(["INDEX/MATCH", [args[0], match[1]]]);
+        }
+      }
+      for (const [fn, texts] of groups) {
+        const areas = texts.map((t) => [t, lintArea(t, sheet, snapshot)]);
+        if (areas.some(([, area]) => area === null)) continue;
+        if (fn === "INDEX/MATCH" && orientation(areas[0][1][1]) === "block") continue;
+        const problem = misalignment(areas);
+        if (problem) {
+          const [first, other, how] = problem;
+          out.push(finding("ranges_misaligned", location, BLOCKING,
+            {after: state(cell), range: first, references: [other], function: fn, detail: how}));
+          break;
+        }
+      }
+    }
+  }
+  return out;
+}
+
+// ERR002
+function subtotalsCountedTwice(snapshot) {
+  const formulas = {};
+  for (const [location, , cell] of formulaCells(snapshot)) formulas[location] = cell.formula;
+  return [...doubleCounted(formulas)].map(([location, pairs]) => finding("subtotal_counted_twice", location, BLOCKING, {
+    after: state(snapshot.cells[location]), range: pairs[0][0],
+    locations: [...new Set(pairs.map(([, subtotal]) => subtotal))],
+  }));
+}
+
+// ERR003
+function typedNumbers(snapshot, parsed) {
+  const out = [];
+  for (const [location, , cell] of formulaCells(snapshot)) {
+    const tokens = parsed.tokens(cell.formula);
+    if (!tokens.length) continue;
+    if (!tokens.some((t) => t.type === T.OPERAND && t.subtype === T.RANGE)) continue;
+    const numbers = [];
+    tokens.forEach((token, i) => {
+      if (token.type !== T.OPERAND || token.subtype !== T.NUMBER) return;
+      const near = [tokens[i - 1], tokens[i + 1]].filter((t) => t !== undefined);
+      if (!near.some((t) => t.type === T.OP_IN && ["+", "-", "*", "/", "^"].includes(t.value))) return;
+      let value = token.value;
+      if (i > 0 && tokens[i - 1].type === T.OP_PRE && tokens[i - 1].value === "-") value = `-${value}`;
+      if (!ORDINARY_NUMBERS.has(value.replace(/^\++/, ""))) numbers.push(value);
+    });
+    if (numbers.length) out.push(finding("number_in_formula", location, REVIEW, {after: state(cell), constants: numbers}));
+  }
+  return out;
+}
+
+// ERR004, ERR006
+function spills(snapshot) {
+  return Object.entries(snapshot.cells)
+    .filter(([, cell]) => cell.value_type === "error" && cell.value === "#SPILL!")
+    .map(([location, cell]) => finding("spill_blocked", location, BLOCKING, {after: state(cell)}));
+}
+
+function errorCells(snapshot) {
+  const byError = new Map();
+  for (const [location, cell] of Object.entries(snapshot.cells)) {
+    if (cell.value_type !== "error" || cell.value === "#SPILL!") continue;
+    const sheet = location.slice(0, location.lastIndexOf("!"));
+    const key = JSON.stringify([sheet, String(cell.value)]);
+    if (!byError.has(key)) byError.set(key, [sheet, String(cell.value), []]);
+    byError.get(key)[2].push(location);
+  }
+  return [...byError.values()].map(([sheet, error, locations]) => finding("error_shown", locations[0],
+    error === "#N/A" ? REVIEW : BLOCKING, {after: state(snapshot.cells[locations[0]]), locations, sheet}));
+}
+
+// ERR005
+const APPROXIMATE = new Map([
+  ["VLOOKUP", [1, 3, new Set(["", "TRUE", "1"]), new Set()]],
+  ["HLOOKUP", [1, 3, new Set(["", "TRUE", "1"]), new Set()]],
+  ["MATCH", [1, 2, new Set(["", "1"]), new Set(["-1"])]],
+  ["LOOKUP", [1, null, new Set([""]), new Set()]],
+]);
+const ISO_MOMENT = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?)?$/;
+const ISO_CLOCK = /^(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?$/;
+
+function excelSerial(iso) {
+  const fraction = (digits) => (digits ? Number(`0.${digits}`) : 0);
+  let m = ISO_MOMENT.exec(iso);
+  if (m) {
+    const ms = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4] || 0), Number(m[5] || 0), Number(m[6] || 0));
+    return (ms - Date.UTC(1899, 11, 30)) / 86400000 + fraction(m[7]) / 86400;
+  }
+  m = ISO_CLOCK.exec(iso);
+  if (m) return (Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3] || 0) + fraction(m[4])) / 86400;
+  return null;
+}
+
+function orderKey(cell) {
+  if (cell.value_type === "number") return [0, cell.value];
+  if (cell.value_type === "date") {
+    const serial = excelSerial(String(cell.value));
+    return serial === null ? null : [0, serial];
+  }
+  if (cell.value_type === "text") return [1, String(cell.value).toLowerCase()];
+  if (cell.value_type === "bool") return [2, Boolean(cell.value)];
+  return null;
+}
+
+const keyCompare = (a, b) => (a[0] !== b[0] ? a[0] - b[0] : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0);
+
+function lookupLine(cells, axis, fixed, start, end) {
+  const found = [];
+  for (const [position, cell] of cells.values()) {
+    const [col, row] = position;
+    if (axis === "column" ? col === fixed && start <= row && row <= end : row === fixed && start <= col && col <= end) {
+      found.push([position, cell]);
+    }
+  }
+  found.sort(([a], [b]) => (axis === "column" ? a[1] - b[1] : a[0] - b[0] || a[1] - b[1]));
+  return found.map(([position, cell]) => [position, orderKey(cell)]).filter(([, key]) => key !== null);
+}
+
+function outOfOrder(keys, descending) {
+  for (let i = 1; i < keys.length; i++) {
+    const c = keyCompare(keys[i], keys[i - 1]);
+    if (descending ? c > 0 : c < 0) return i;
+  }
+  return null;
+}
+
+function approximateLookupsOf(snapshot, grid, parsed) {
+  const out = [];
+  const lines = new Map();
+  for (const [location, sheet, cell] of formulaCells(snapshot)) {
+    for (const [name, args] of parsed.calls(cell.formula)) {
+      if (!APPROXIMATE.has(name)) continue;
+      const [data, modeAt, ascending, descending] = APPROXIMATE.get(name);
+      if (modeAt !== null && modeAt < args.length && !args[modeAt].trim()) continue;
+      const mode = modeAt !== null ? argumentAt(args, modeAt) : "";
+      if (!(ascending.has(mode) || descending.has(mode)) || data >= args.length) continue;
+      const area = lintArea(args[data], sheet, snapshot);
+      if (area === null) continue;
+      const [dataSheet, [c1, r1, c2, r2]] = area;
+      let key;
+      if (name === "VLOOKUP" || ((name === "MATCH" || name === "LOOKUP") && c1 === c2)) key = [dataSheet, "column", c1, r1, r2];
+      else if (name === "HLOOKUP" || ((name === "MATCH" || name === "LOOKUP") && r1 === r2)) key = [dataSheet, "row", r1, c1, c2];
+      else continue;
+      const id = JSON.stringify(key);
+      if (!lines.has(id)) lines.set(id, lookupLine(grid.get(dataSheet) || new Map(), ...key.slice(1)));
+      const keyed = lines.get(id);
+      const wrong = outOfOrder(keyed.map(([, k]) => k), descending.has(mode));
+      if (wrong === null) continue;
+      out.push(finding("lookup_on_unsorted_data", location, BLOCKING, {
+        after: state(cell), range: args[data],
+        locations: [cellLocation(dataSheet, keyed[wrong - 1][0]), cellLocation(dataSheet, keyed[wrong][0])],
+        function: name, detail: descending.has(mode) ? "descending" : "ascending",
+      }));
+      break;
+    }
+  }
+  return out;
+}
+
+// STR001
+function brokenPatterns(snapshot) {
+  const grid = formulaGrid(snapshot.cells);
+  const forms = new Map();
+  const empty = new Map();
+  const out = [];
+  for (const [location, sheet, cell] of formulaCells(snapshot)) {
+    const ref = location.slice(location.lastIndexOf("!") + 1);
+    const position = splitCellId(ref);
+    if (position === null || !cell.normalized_formula) continue;
+    const cells = grid.get(sheet) || empty;
+    if (!forms.has(sheet)) forms.set(sheet, new Map());
+    const cache = forms.get(sheet);
+    const mismatch = inconsistency(cells, sheet, position, cell, cache);
+    if (mismatch === null) continue;
+    const neighbours = mismatch[1];
+    const across = neighbours[0][1] === position[1] ? [[0, -1], [0, 1]] : [[-1, 0], [1, 0]];
+    const own = cache.get(at(...position));
+    if (across.some(([dc, dr]) => {
+      const pos = [position[0] + dc, position[1] + dr];
+      return cells.has(at(...pos)) && formAt(cells, pos, cache) === own;
+    })) continue;
+    const distance = (pos) => Math.abs(pos[0] - position[0]) + Math.abs(pos[1] - position[1]);
+    const nearest = neighbours.reduce((best, pos) => (distance(pos) < distance(best) ? pos : best));
+    const origin = `${columnLetter(nearest[0])}${nearest[1]}`;
+    let expected;
+    try { expected = translateFormula(snapshot.cells[`${sheet}!${origin}`].formula, origin, ref); } catch (error) {
+      if (error instanceof TokenizerError || error instanceof TranslatorError) continue;
+      throw error;
+    }
+    if (expected.toUpperCase().includes("#REF!") || normalizeFormula(expected) === cell.normalized_formula) continue;
+    const [dropped, numbers] = replacedReferences(normalizeFormula(expected), cell.normalized_formula);
+    const data = {after: state(cell), expected, range: cellsText(neighbours)};
+    if (dropped.length) data.references = asWritten(dropped, expected);
+    if (numbers.length) data.constants = numbers;
+    out.push(finding("inconsistent_with_neighbours", location, dropped.length ? BLOCKING : REVIEW, data));
+  }
+  return out;
+}
+
+// STR002
+function textNumbers(snapshot, grid) {
+  const out = [];
+  for (const [sheet, cells] of grid) {
+    const columns = new Map();
+    for (const [position, cell] of cells.values()) {
+      if (!columns.has(position[0])) columns.set(position[0], []);
+      columns.get(position[0]).push([position, cell]);
+    }
+    for (const [, column] of [...columns].sort((a, b) => a[0] - b[0])) {
+      const numbers = column.filter(([, c]) => c.value_type === "number").length;
+      const texts = column.filter(([, c]) => {
+        if (c.formula || c.value_type !== "text" || !looksNumeric(c.value)) return false;
+        const text = String(c.value).trim();
+        return !(text.startsWith("0") && text.length > 1 && /^\p{Nd}$/u.test(text.slice(1, 2)));
+      }).map(([position]) => position);
+      if (texts.length && numbers >= 3 && numbers >= 2 * texts.length) {
+        texts.sort((a, b) => a[1] - b[1]);
+        out.push(finding("numbers_stored_as_text", cellLocation(sheet, texts[0]), REVIEW, {
+          after: state(snapshot.cells[cellLocation(sheet, texts[0])]),
+          locations: texts.map((p) => cellLocation(sheet, p)),
+        }));
+      }
+    }
+  }
+  return out;
+}
+
+// PERF001
+function volatileFunctions(snapshot, parsed) {
+  const byFunction = new Map();
+  for (const [location, sheet, cell] of formulaCells(snapshot)) {
+    const names = new Set(parsed.calls(cell.formula).map(([name]) => name));
+    for (const name of VOLATILE) {
+      if (!names.has(name)) continue;
+      const key = JSON.stringify([sheet, name]);
+      if (!byFunction.has(key)) byFunction.set(key, [sheet, name, []]);
+      byFunction.get(key)[2].push(location);
+    }
+  }
+  return [...byFunction.values()].map(([sheet, name, locations]) => finding("volatile_function", locations[0],
+    name === "NOW" || name === "TODAY" ? INFO : REVIEW,
+    {after: state(snapshot.cells[locations[0]]), locations, function: name, sheet}));
+}
+
+function lintHeadline(findings, rules) {
+  const blocking = findings.filter((f) => f.severity === BLOCKING).length;
+  const review = findings.filter((f) => f.severity === REVIEW).length;
+  if (blocking) return `${blocking} problem${blocking !== 1 ? "s" : ""} found. Review ${blocking !== 1 ? "them" : "it"} before sharing this workbook.`;
+  if (review) return `No problems found; ${review} thing${review !== 1 ? "s" : ""} worth a look.`;
+  return `No problems found by the ${rules} rules that ran.`;
+}
+
+/** Check one workbook with the selected rules; the same report shape as audit(). */
+export function lint(snapshot, select = null, ignore = null) {
+  const codes = selectedRules(select, ignore);
+  const grid = codes.includes("ERR005") || codes.includes("STR002") ? sheetCells(snapshot) : new Map();
+  const parsed = new Parsed();
+  const runners = {
+    ERR001: () => misalignedRanges(snapshot, parsed),
+    ERR002: () => subtotalsCountedTwice(snapshot),
+    ERR003: () => typedNumbers(snapshot, parsed),
+    ERR004: () => spills(snapshot),
+    ERR005: () => approximateLookupsOf(snapshot, grid, parsed),
+    ERR006: () => errorCells(snapshot),
+    STR001: () => brokenPatterns(snapshot),
+    STR002: () => textNumbers(snapshot, grid),
+    PERF001: () => volatileFunctions(snapshot, parsed),
+  };
+  const labels = Object.fromEntries(LINT_RULES.map((rule) => [rule.code, rule.label]));
+  const findings = [];
+  const checks = [];
+  for (const code of codes) {
+    const found = runners[code]();
+    for (const f of found) f.code = code;
+    findings.push(...found);
+    const failed = found.some((f) => f.severity === BLOCKING);
+    checks.push({id: code, label: labels[code], status: failed ? "failed" : "passed", required: code.startsWith("ERR"),
+      detail: found.length ? `${found.length} finding${found.length !== 1 ? "s" : ""}` : ""});
+  }
+  const rank = {[BLOCKING]: 0, [REVIEW]: 1, [INFO]: 2};
+  const where = (location) => {
+    const bang = location.lastIndexOf("!");
+    const sheet = location.slice(0, bang);
+    const [col, row] = splitCellId(location.slice(bang + 1)) || [0, 0];
+    const index = snapshot.sheets.indexOf(sheet);
+    return [index === -1 ? snapshot.sheets.length : index, row, col];
+  };
+  const sortKey = (f) => [rank[f.severity], LINT_CODES.indexOf(f.code), ...where(f.location)];
+  findings.sort((a, b) => {
+    const [x, y] = [sortKey(a), sortKey(b)];
+    for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] - y[i];
+    return 0;
+  });
+  const notInspected = [...snapshot.uninspected];
+  if (snapshot.external_references.length) notInspected.push("values that come from other workbooks");
+  notInspected.push("whether formulas are financially correct; only the rules listed ran");
+  const outcome = checks.some((c) => c.status === "failed" && c.required) ? "FAIL" : "PASS";
+  return {
+    outcome, passed: outcome === "PASS", headline: lintHeadline(findings, codes.length),
+    baseline_sha256: null, candidate_sha256: snapshot.sha256, findings, checks, not_inspected: notInspected,
+    groups: [], direct_edits: [], knock_on_changes: [], edit_summary: "", change_list: null, calculated_results: [],
+  };
+}
+
+/** Read one workbook and lint it. */
+export async function lintFile(bytes, select = null, ignore = null) {
+  return lint(await readWorkbook(bytes), select, ignore);
+}
+
+// Port of attestory.core.audit._lint_findings: the lint rules the audit's own
+// checks don't cover, run on the edited workbook; findings the original (as
+// aligned with the edit) already had become information.
+const AUDIT_LINT_RULES = ["ERR001", "ERR005", "STR002"];
+
+function lintFindings(layout, candidate, reported) {
+  const asText = new Set(reported.filter((f) => f.kind === "number_stored_as_text").map((f) => f.location));
+  const found = [];
+  for (let f of lint(candidate, AUDIT_LINT_RULES).findings) {
+    if (f.kind === "numbers_stored_as_text" && (f.locations || []).some((l) => asText.has(l))) {
+      const kept = f.locations.filter((l) => !asText.has(l));
+      if (!kept.length) continue;
+      const code = f.code;
+      f = finding("numbers_stored_as_text", kept[0], f.severity, {after: state(candidate.cells[kept[0]]), locations: kept});
+      f.code = code;
+    }
+    found.push(f);
+  }
+  if (layout === null || !found.length) return found;
+  const aligned = {};
+  for (const [location, cell] of Object.entries(layout.cells)) {
+    if (location.endsWith(DELETED_SUFFIX)) continue;
+    aligned[location] = isFormula(cell) && cell.normalized_formula ? {...cell, formula: `=${cell.normalized_formula}`} : cell;
+  }
+  const earlier = new Set(lint({...candidate, cells: aligned}, AUDIT_LINT_RULES).findings
+    .map((f) => JSON.stringify([f.code, f.location])));
+  for (const f of found) {
+    if (earlier.has(JSON.stringify([f.code, f.location]))) {
+      f.severity = INFO;
+      f.explanation += " The original workbook already had this.";
+    }
+  }
+  return found;
+}
+
+// ---------------------------------------------------------------- receipt
+// The one receipt every check produces (attestory commit and lint, the
+// browser checker, the desktop app): static HTML that loads nothing.
+// attestory.core.receipt is a port kept identical by tests/test_js_receipt_parity.py.
+//
+// meta: {name, path, checked_at, compared_with, formulas, duration_ms, details}
+// (all optional but name); details is a list of [label, value] pairs, such as
+// commit's version, baseline and signature.
+
+const RECEIPT_MARK = {done: "✓", done_wrong: "✗", not_done: "✗", unverified: "–",
+  passed: "✓", failed: "✗", incomplete: "–", not_applicable: "–"};
+const RECEIPT_RESULT = {done: "Done", done_wrong: "Done wrong", not_done: "Not done", unverified: "Unverified"};
+const RECEIPT_LABEL = {passed: "Passed", failed: "Failed", incomplete: "Not checked", not_applicable: "Not applicable"};
+const RECEIPT_LIMIT = 100;
+
+export const RECEIPT_CSS = `
+.receipt{--ink:#111318;--muted:#5f6570;--line:#e3e5e8;--pass:#12804a;--fail:#c33b17;--warn:#8a5a00;--card:#fff;color:var(--ink)}
+.receipt .lead{font-size:17px;font-weight:600;margin:0 0 6px}
+.receipt .pill{display:inline-block;font-size:14px;font-weight:700;padding:4px 12px;border-radius:999px;color:#fff;white-space:nowrap}
+.receipt .pill.PASS{background:var(--pass)}.receipt .pill.FAIL{background:var(--fail)}.receipt .pill.INCOMPLETE{background:#b07800}
+.receipt .where{color:var(--muted);font-size:13px}
+.receipt .stats{display:flex;flex-wrap:wrap;margin:14px 0;background:var(--card);border:1px solid var(--line);border-radius:8px}
+.receipt .stat{flex:1 1 160px;display:flex;gap:8px;align-items:center;padding:10px 14px;border-right:1px solid var(--line)}
+.receipt .stat:last-child{border-right:0}
+.receipt .stat .icon{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:6px;background:#fbf3c4;font-size:13px;font-weight:700}
+.receipt .card{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--warn);border-radius:8px;padding:12px 16px;margin:12px 0}
+.receipt .card.blocking{border-left-color:var(--fail)}
+.receipt .card h4{margin:0 0 8px;font-size:14px;text-transform:uppercase;letter-spacing:.02em}
+.receipt .card h4 .where{text-transform:none;letter-spacing:0;font-size:14px;color:var(--ink)}
+.receipt .card p{margin:8px 0 0}.receipt .card .next{color:var(--muted)}
+.receipt .compare{display:grid;grid-template-columns:1fr auto 1fr;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.receipt .compare>div{padding:8px 12px;overflow-wrap:anywhere}
+.receipt .compare span{display:block;font-size:13px;color:var(--muted)}
+.receipt .compare .before{background:#effaf2}.receipt .compare .before code{color:var(--pass)}
+.receipt .compare .after{background:#fdf0ec}.receipt .compare .after code{color:var(--fail)}
+.receipt .compare .vs{align-self:center;color:var(--muted);background:#fff;padding:0 4px}
+.receipt code{font:600 14px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace}
+.receipt .empty{color:var(--muted);font-style:italic}
+.receipt .panel{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 16px;margin:12px 0}
+.receipt .panel summary{font-weight:700;cursor:pointer}
+.receipt ul.rows{list-style:none;padding:0;margin:8px 0 0}
+.receipt ul.rows li{display:flex;gap:10px;padding:6px 0;border-top:1px solid var(--line)}
+.receipt ul.rows li .grow{flex:1;overflow-wrap:anywhere}
+.receipt .mark{width:1.2em;font-weight:800;text-align:center;color:var(--muted)}
+.receipt .mark.done,.receipt .mark.passed{color:var(--pass)}
+.receipt .mark.done_wrong,.receipt .mark.not_done,.receipt .mark.failed{color:var(--fail)}
+.receipt .st{font-size:12px;font-weight:600;color:var(--muted)}
+.receipt .st.done,.receipt .st.passed{color:var(--pass)}.receipt .st.failed,.receipt .st.done_wrong{color:var(--fail)}
+.receipt .st.not_done,.receipt .st.incomplete{color:var(--warn)}
+.receipt dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 16px;margin:8px 0 0}
+.receipt dt{color:var(--muted)}.receipt dd{margin:0;overflow-wrap:anywhere}
+`;
+
+const RECEIPT_PAGE_CSS = `
+body{margin:0;font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;color:#111318;background:#fbfaee}
+.top{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;padding:14px 28px;background:#fff;border-bottom:1px solid #e3e5e8}
+.brand{display:flex;gap:8px;align-items:center;font-size:20px;font-weight:800;padding-right:18px;border-right:1px solid #e3e5e8}
+.top h1{margin:0;font-size:20px}
+.top .file{font-weight:600;overflow-wrap:anywhere}
+.top .hash{font:12px ui-monospace,Consolas,monospace;color:#fff;background:#3a3f47;padding:4px 10px;border-radius:999px}
+.top .local{margin-left:auto;color:#5f6570;font-size:14px}
+main .lead .pill{display:none}
+main{max-width:940px;margin:0 auto;padding:18px 24px 40px}
+.meta{color:#5f6570;font-size:13px;margin:0 0 12px;overflow-wrap:anywhere}
+footer{padding:16px;text-align:center;font-size:13px;color:#5f6570;border-top:1px solid #e3e5e8;background:#fff}
+@media print{.receipt details{display:block}}
+`;
+
+const RECEIPT_LOGO = '<svg width="26" height="26" viewBox="0 0 64 64" aria-hidden="true" fill="none" stroke="#e04a24" stroke-width="5">'
+  + '<rect x="6" y="6" width="51" height="51" rx="3"/><path d="M28 6v51M43 6v51M6 27h51M6 42h51"/>'
+  + '<path d="M11 22.5 17 10l6 12.5M13.4 18h7.2" stroke-width="4"/></svg>';
+
+const receiptEsc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) =>
+  ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const receiptPlural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+function receiptIssues(report) {
+  const n = report.findings.filter((f) => f.severity === BLOCKING || f.severity === REVIEW).length;
+  return report.outcome === "FAIL" ? Math.max(1, n) : n;
+}
+
+function receiptPill(report) {
+  const n = receiptIssues(report);
+  if (report.outcome === "PASS") return `PASS • ${receiptPlural(n, "issue", "issues")}`;
+  if (report.outcome === "FAIL") return `FAIL • ${receiptPlural(n, "issue", "issues")} found`;
+  return "NOT FULLY CHECKED";
+}
+
+function receiptSide(side) {
+  if (!side) return '<span class="empty">empty</span>';
+  if (side.formula) return `<code>${receiptEsc(side.formula)}</code>`;
+  if (side.value_type === "number") return `<code>${receiptEsc(show(side.value, "number"))}</code> (typed number)`;
+  if (side.value_type === "text") return `<code>${receiptEsc(side.value)}</code> (text)`;
+  if (side.value_type === "empty") return '<span class="empty">empty</span>';
+  return `<code>${receiptEsc(show(side.value, side.value_type))}</code>`;
+}
+
+function receiptCompare(f) {
+  // Findings about one version (lint, errors) show the cell as it is.
+  if (!f.before) return f.after && f.after.formula ? `<p><code>${receiptEsc(f.after.formula)}</code></p>` : "";
+  return `<div class="compare"><div class="before"><span>Before</span>${receiptSide(f.before)}</div>`
+    + `<div class="vs">vs</div><div class="after"><span>After</span>${receiptSide(f.after)}</div></div>`;
+}
+
+function receiptCard(f) {
+  const moved = f.moved_from ? ` (was ${splitSheet(f.moved_from)[1]})` : "";
+  const where = (f.code ? `${f.code} • ` : "") + (f.count ? `${f.count} cells from ${f.location}` : f.location + moved);
+  return `<article class="card ${receiptEsc(f.severity)}"><h4>${receiptEsc(f.title)} <span class="where">• ${receiptEsc(where)}</span></h4>`
+    + (f.count ? "" : receiptCompare(f)) + `<p>${receiptEsc(f.explanation)}</p>`
+    + (f.next_step ? `<p class="next">What to do: ${receiptEsc(f.next_step)}</p>` : "") + "</article>";
+}
+
+function receiptLine(f) {
+  return `<li><span class="grow"><b>${receiptEsc(f.title)}</b> <span class="where">${receiptEsc(f.code ? `${f.code} • ${f.location}` : f.location)}</span>`
+    + `<br>${receiptEsc(f.explanation)}</span></li>`;
+}
+
+// Findings of a group of identical changes are shown once, as the group.
+function receiptCollapse(items, groups) {
+  const byId = new Map((groups || []).map((g) => [g.id, g]));
+  const seen = new Set();
+  const out = [];
+  for (const f of items) {
+    const g = f.group && f.severity !== BLOCKING ? byId.get(f.group) : undefined;
+    if (g === undefined) out.push(f);
+    else if (!seen.has(g.id)) { seen.add(g.id); out.push(g); }
+  }
+  return out;
+}
+
+function receiptMore(items, render) {
+  return items.slice(0, RECEIPT_LIMIT).map(render).join("")
+    + (items.length > RECEIPT_LIMIT ? `<p class="where">And ${items.length - RECEIPT_LIMIT} more.</p>` : "");
+}
+
+function receiptPanel(title, inner, open = false) {
+  return `<details class="panel"${open ? " open" : ""}><summary>${receiptEsc(title)}</summary>${inner}</details>`;
+}
+
+function receiptStats(report, meta) {
+  const tiles = [];
+  const tile = (icon, n, one, many) => tiles.push(
+    `<div class="stat"><span class="icon">${icon}</span><span><b>${n}</b> ${receiptEsc(n === 1 ? one : many)}</span></div>`);
+  if (report.baseline_sha256) {
+    tile("✎", (report.direct_edits || []).length, "direct edit", "direct edits");
+    tile("↳", (report.knock_on_changes || []).length, "knock-on change", "knock-on changes");
+  } else {
+    tile("!", report.findings.filter((f) => f.severity === BLOCKING).length, "problem", "problems");
+    tile("?", report.findings.filter((f) => f.severity === REVIEW).length, "thing worth a look", "things worth a look");
+  }
+  if (meta.formulas !== undefined && meta.formulas !== null) tile("ƒx", meta.formulas, "formula in the workbook", "formulas in the workbook");
+  const list = report.change_list;
+  const current = list && list.status === "found" ? (list.requests || []).filter((r) => r.current) : [];
+  if (current.length) {
+    const done = current.filter((r) => r.result === "done").length;
+    tiles.push(`<div class="stat"><span class="icon">✓</span><span><b>${done}</b> of <b>${current.length}</b> requests done</span></div>`);
+  }
+  return `<div class="stats">${tiles.join("")}</div>`;
+}
+
+function receiptChangeList(list) {
+  if (!list) return "";
+  if (list.status !== "found") return receiptPanel("Requested changes", `<p>${receiptEsc(list.reason)}</p>`);
+  const rows = (list.requests || []).filter((r) => r.current).map((r) => {
+    const detail = r.checks.filter((c) => c.result !== "passed" && c.detail).map((c) => c.detail).join(" ");
+    return `<li><span class="mark ${receiptEsc(r.result)}">${RECEIPT_MARK[r.result] || "–"}</span>`
+      + `<span class="grow">${receiptEsc(r.id)}. ${receiptEsc(r.request)} <span class="st ${receiptEsc(r.result)}">${receiptEsc(RECEIPT_RESULT[r.result] || r.result)}</span>`
+      + (detail ? `<br><span class="where">${receiptEsc(detail)}</span>` : "") + "</span></li>";
+  }).join("");
+  const unrequested = list.unrequested && list.unrequested.length
+    ? `<p><b>Edited without a request:</b> ${receiptEsc(list.unrequested.slice(0, 20).join(", "))}</p>` : "";
+  return receiptPanel("Requested changes (AI change list)",
+    `<p>${receiptEsc(list.summary || list.reason)}</p><ul class="rows">${rows}</ul>${unrequested}`, true);
+}
+
+/** The receipt's body, for a page or a window: everything inside <div class="receipt">. */
+export function receiptBody(report, meta = {}) {
+  const f = report.findings;
+  const knockOn = new Set(report.knock_on_changes || []);
+  const result = (x) => x.kind === "value_changed" && knockOn.has(x.location);
+  const info = f.filter((x) => x.severity === INFO);
+  const blocking = f.filter((x) => x.severity === BLOCKING);
+  const review = receiptCollapse(f.filter((x) => x.severity === REVIEW), report.groups);
+  const other = receiptCollapse(info.filter((x) => !result(x)), report.groups);
+  const results = info.filter(result);
+  const checks = report.checks.map((c) => `<li><span class="mark ${receiptEsc(c.status)}">${RECEIPT_MARK[c.status] || "–"}</span>`
+    + `<span class="grow">${receiptEsc(c.label)} <span class="st ${receiptEsc(c.status)}">${receiptEsc(RECEIPT_LABEL[c.status] || c.status)}</span>`
+    + (c.detail ? `<br><span class="where">${receiptEsc(c.detail)}</span>` : "") + "</span></li>").join("");
+  const calculated = report.calculated_results || [];
+  const details = (meta.details || []).map(([label, value]) => `<dt>${receiptEsc(label)}</dt><dd>${receiptEsc(value)}</dd>`).join("");
+  return '<div class="receipt">'
+    + `<p class="lead"><span class="pill ${receiptEsc(report.outcome)}">${receiptEsc(receiptPill(report))}</span> ${receiptEsc(report.headline)}</p>`
+    + (report.edit_summary ? `<p class="where">${receiptEsc(report.edit_summary)}</p>` : "")
+    + receiptStats(report, meta)
+    + receiptMore(blocking, receiptCard)
+    + receiptMore(review, receiptCard)
+    + receiptChangeList(report.change_list)
+    + (other.length ? receiptPanel(`${report.baseline_sha256 ? "Other changes" : "Notes"} (${other.length})`, `<ul class="rows">${receiptMore(other, receiptLine)}</ul>`) : "")
+    + (results.length ? receiptPanel(`Values changed as a result (${results.length})`, `<ul class="rows">${receiptMore(results, receiptLine)}</ul>`) : "")
+    + receiptPanel(`What was checked (${report.checks.length})`, `<ul class="rows">${checks}</ul>`)
+    + (calculated.length ? receiptPanel(`Calculated by Attestory (${calculated.length})`,
+      `<p class="where">${receiptPlural(calculated.length, "formula result wasn't", "formula results weren't")} saved in the file, so Attestory calculated ${calculated.length === 1 ? "it" : "them"} from the saved values.</p>`
+      + `<ul>${calculated.slice(0, RECEIPT_LIMIT).map((l) => `<li>${receiptEsc(l)}</li>`).join("")}</ul>`) : "")
+    + receiptPanel("Not checked", `<ul>${report.not_inspected.map((t) => `<li>${receiptEsc(t)}</li>`).join("")}</ul>`)
+    + (details ? receiptPanel("Audit details", `<dl>${details}</dl>`) : "")
+    + "</div>";
+}
+
+/** The standalone receipt page. It loads nothing. */
+export function receiptPage(report, meta = {}) {
+  const sha = report.candidate_sha256 || "";
+  const lines = [meta.path, meta.checked_at ? `Checked ${meta.checked_at}` : null,
+    meta.compared_with ? `Compared with ${meta.compared_with}` : null, sha ? `SHA-256 of the checked file: ${sha}` : null]
+    .filter((x) => x);
+  return '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+    + `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">`
+    + '<meta name="viewport" content="width=device-width, initial-scale=1">'
+    + `<title>${receiptEsc(report.outcome)}: ${receiptEsc(meta.name)} (Attestory receipt)</title><style>${RECEIPT_PAGE_CSS}${RECEIPT_CSS}</style></head><body>`
+    + `<header class="top"><span class="brand">${RECEIPT_LOGO}Attestory</span><h1>Audit receipt</h1>`
+    + `<span class="receipt"><span class="pill ${receiptEsc(report.outcome)}">${receiptEsc(receiptPill(report))}</span></span>`
+    + `<span class="file">${receiptEsc(meta.name)}</span>`
+    + (sha ? `<span class="hash" title="SHA-256: ${receiptEsc(sha)}">sha256 ${receiptEsc(sha.slice(0, 4))}…${receiptEsc(sha.slice(-4))}</span>` : "")
+    + `<span class="local">Checked on this computer${meta.duration_ms ? ` in ${meta.duration_ms} ms` : ""}</span></header>`
+    + `<main>${lines.length ? `<p class="meta">${lines.map(receiptEsc).join("<br>")}</p>` : ""}${receiptBody(report, meta)}</main>`
+    + "<footer>Checked on this computer by Attestory • Nothing was uploaded • Keep this receipt with the exact file whose SHA-256 is shown above</footer>"
+    + "</body></html>";
 }

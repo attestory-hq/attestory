@@ -696,6 +696,7 @@ def _cases(tmp_path: Path) -> list[dict]:
              calculated.script_saved({**model, "A1": 7, "D20": 0.25}), None)
         )
     cases.extend(_subtotal_cases())
+    cases.extend(_lint_cases())
     cases.extend(_masking_cases())
     cases.extend(_rewrite_cases())
     cases.extend(_resaved_cases())
@@ -846,6 +847,23 @@ def _masking_cases() -> list[tuple]:
             for name, cells in edits.items()] + [
         ("masking_xlookup_not_found", book(with_lookup),
          book({**with_lookup, "D2": '=_xlfn.XLOOKUP("North",A2:A3,B2:B3,0)'}), None),
+    ]
+
+
+def _lint_cases() -> list[tuple]:
+    """Lint rules inside the audit: problems the edit added fail, older ones don't."""
+    book = subtotals.workbook
+    sales = {"A2": "North", "A3": "South", "A4": "North", "A5": "West",
+             "B2": 10, "B3": 20, "B4": 30, "B5": 40, "D2": '=SUMIFS(B2:B5,A2:A5,"North")',
+             "F2": "a", "F3": "b", "F4": "c", "G2": 1, "G3": 2, "G4": 3, "D3": '=VLOOKUP("b",F2:G4,2)',
+             "H2": 1, "H3": 2, "H4": 3, "H5": 4, "H6": 5, "H7": 6}
+    broken = {**sales, "D2": '=SUMIFS(B3:B6,A2:A5,"North")'}
+    return [
+        ("lint_range_added", book(sales), book(broken), None),
+        ("lint_range_existing", book(broken), book({**broken, "B2": 15}), None),
+        ("lint_lookup_unsorted_added", book(sales), book({**sales, "F2": "b", "F3": "a"}), None),
+        ("lint_number_as_text", book(sales), book({**sales, "H4": "3"}), None),
+        ("lint_number_as_text_new", book(sales), book({**sales, "H8": "7", "H9": 8}), None),
     ]
 
 

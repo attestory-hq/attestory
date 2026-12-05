@@ -4,9 +4,9 @@ import json
 from pathlib import Path
 
 import openpyxl
+import pytest
 from typer.testing import CliRunner
 
-from attestory import cli
 from attestory.cli import app, generate_report
 from attestory.engine import commit_file, init_workspace
 
@@ -63,13 +63,15 @@ def test_pass_badge_is_green_even_with_review_notes(tmp_path: Path):
     assert record["audit_status"] == "PASS"
     assert record["stats"]["external_references"] == 1
 
-    report = generate_report(tmp_path, "dashboard.html")
-    html = (tmp_path / report["path"]).read_text(encoding="utf-8")
-    assert "background:#067647" in html
+    # Receipts are for Excel workbooks only.
+    with pytest.raises(ValueError, match="Receipts are for Excel workbooks"):
+        generate_report(tmp_path, "dashboard.html")
 
 
 def test_receipt_rows_are_capped(tmp_path: Path, monkeypatch):
-    monkeypatch.setattr(cli, "MAX_RECEIPT_ROWS", 5)
+    from attestory.core import receipt
+
+    monkeypatch.setattr(receipt, "_LIMIT", 5)
     init_workspace(tmp_path)
     workbook = tmp_path / "Data.xlsx"
     _workbook(workbook, 1, rows=8)
@@ -79,8 +81,8 @@ def test_receipt_rows_are_capped(tmp_path: Path, monkeypatch):
 
     report = generate_report(tmp_path, "Data.xlsx")
     html = (tmp_path / report["path"]).read_text(encoding="utf-8")
-    assert html.count('class="change-value"') == 5
-    assert "3 more changes are not shown" in html
+    assert html.count("<b>Value changed</b>") == 5
+    assert "Other changes (8)" in html and "And 3 more." in html
     assert report["summary"]["total_changes"] == 8
 
 
