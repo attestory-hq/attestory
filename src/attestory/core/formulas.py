@@ -4,12 +4,24 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from functools import lru_cache
 from urllib.parse import unquote
 
 from openpyxl.formula import Tokenizer
 from openpyxl.formula.tokenizer import TokenizerError
 from openpyxl.utils import column_index_from_string
 from openpyxl.worksheet.formula import ArrayFormula, DataTableFormula
+
+
+@lru_cache(maxsize=1 << 16)
+def tokenize(formula: str) -> tuple | None:
+    """The formula's tokens, or None if it can't be tokenized; worked out once
+    per formula text. The tokens are shared: don't change them."""
+    try:
+        return tuple(Tokenizer(formula).items)
+    except TokenizerError:
+        return None
+
 
 # An external reference names another workbook in brackets before a sheet or
 # defined name and a "!": [1]Sheet1!A1, '[Book.xlsx]Q4 Plan'!B4, [1]!Rate.

@@ -83,6 +83,15 @@ _ORDINARY_NUMBERS = {"0", "1", "-1", "2", "12", "100", "365", "1000", "1000000"}
 VOLATILE = ("INDIRECT", "OFFSET", "NOW", "TODAY", "RAND", "RANDBETWEEN")
 
 
+# Every function a rule finds through _Parsed.calls: ERR001's paired ranges
+# and INDEX/MATCH, ERR005's lookups, PERF001's volatile functions. A rule
+# that looks for another function must add it here.
+_CALLED = frozenset(
+    {"SUMIFS", "AVERAGEIFS", "MAXIFS", "MINIFS", "COUNTIFS", "SUMIF", "AVERAGEIF", "INDEX", "MATCH",
+     "VLOOKUP", "HLOOKUP", "LOOKUP", *VOLATILE}
+)
+
+
 class UnknownRuleError(ValueError):
     """A selected or ignored code matches no rule."""
 
@@ -159,8 +168,12 @@ class _Parsed:
         self._tokens: dict[str, list] = {}
 
     def calls(self, formula: str) -> list:
+        """The formula's function calls, or [] when it calls none of the
+        functions the rules look at (_CALLED): those needn't be tokenized."""
         if formula not in self._calls:
-            self._calls[formula] = _calls(formula) or []
+            upper = formula.upper()
+            called = any(f"{name}(" in upper for name in _CALLED)
+            self._calls[formula] = (_calls(formula) or []) if called else []
         return self._calls[formula]
 
     def tokens(self, formula: str) -> list:

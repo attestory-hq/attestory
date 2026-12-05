@@ -42,6 +42,7 @@ from attestory.core.align import (
     _tokens,
     align_snapshots,
     narrowed_ranges,
+    range_operands,
     ranges_not_extended,
     relative_form,
     remap_old_rows,
@@ -773,11 +774,8 @@ def _formula_grid(cells: dict[str, Cell]) -> dict[str, dict[tuple[int, int], Cel
 
 def _covers(formula: str, sheet: str, position: tuple[int, int]) -> bool:
     """Whether a range in the formula includes the cell at ``position``."""
-    tokens, _ = _tokens(formula)
-    for token in tokens or []:
-        if token.type != "OPERAND" or token.subtype != "RANGE":
-            continue
-        split = _split_operand(token.value)
+    for operand in range_operands(formula):
+        split = _split_operand(operand)
         if split is None or split[0] not in (None, sheet.upper()):
             continue
         box = _box(_parse_reference(split[1]))

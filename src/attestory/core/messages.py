@@ -199,10 +199,12 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
             "Restore the full range, or confirm the cells left out should be excluded.",
         )
     if kind in {"subtotal_counted_twice", "existing_subtotal_counted_twice"}:
-        subtotals = [split_sheet(item)[1] for item in data.get("locations") or []]
-        many = len(subtotals) != 1
-        if len(subtotals) > 4:
-            listed = ", ".join(subtotals[:3]) + f" and {len(subtotals) - 3} more"
+        locations = data.get("locations") or []
+        # Only the cells shown: a total can include hundreds of subtotals.
+        subtotals = [split_sheet(item)[1] for item in locations[:4]]
+        many = len(locations) != 1
+        if len(locations) > 4:
+            listed = ", ".join(subtotals[:3]) + f" and {len(locations) - 3} more"
         elif many:
             listed = ", ".join(subtotals[:-1]) + f" and {subtotals[-1]}"
         else:
