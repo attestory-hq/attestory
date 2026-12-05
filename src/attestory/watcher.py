@@ -19,7 +19,7 @@ from attestory.engine import (
     sha256_file,
 )
 
-SUPPORTED_EXTENSIONS = {".xlsx", ".pptx", ".html", ".csv"}
+SUPPORTED_EXTENSIONS = {".xlsx"}
 IGNORED_DIRECTORIES = {".attestory", ".git", ".venv", "__pycache__"}
 
 

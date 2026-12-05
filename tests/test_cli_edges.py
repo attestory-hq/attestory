@@ -51,22 +51,6 @@ def test_historical_receipt_does_not_compare_the_current_file(tmp_path: Path):
     assert latest["summary"]["workbook_match"] is True
 
 
-def test_pass_badge_is_green_even_with_review_notes(tmp_path: Path):
-    init_workspace(tmp_path)
-    page = tmp_path / "dashboard.html"
-    script = '<script src="https://cdn.example.com/a.js"></script>'
-    page.write_text(f"<h1>ARR $1</h1>{script}", encoding="utf-8")
-    commit_file(tmp_path, page)
-    page.write_text(f"<h1>ARR $2</h1>{script}", encoding="utf-8")
-    record = commit_file(tmp_path, page)["record"]
-    assert record["audit_status"] == "PASS"
-    assert record["stats"]["external_references"] == 1
-
-    report = generate_report(tmp_path, "dashboard.html")
-    html = (tmp_path / report["path"]).read_text(encoding="utf-8")
-    assert "background:#067647" in html
-
-
 def test_receipt_rows_are_capped(tmp_path: Path, monkeypatch):
     from attestory.core import receipt
 
