@@ -323,6 +323,23 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
                 f"{', '.join(str(value) for value in constants)} where they use "
                 f"{', '.join(references)}, so it won't follow that input."
             )
+        cells = data.get("locations") or []
+        if len(cells) > 1:
+            shown = [split_sheet(cell)[1] for cell in cells[:5]]
+            listed = ", ".join(shown) + (f" and {len(cells) - 5} more" if len(cells) > 5 else "")
+            first = split_sheet(cells[0])[1]
+            return (
+                f"{len(cells)} formulas differ from their neighbours",
+                (
+                    f"{len(cells)} cells on the {data.get('sheet')} sheet ({listed}) break the "
+                    f"pattern of their neighbours the same way: {first} has the formula "
+                    f"{after.get('formula')}, but its neighbours {data.get('range')} follow a "
+                    f"pattern that would read {data.get('expected')} there.{typed} A cell that "
+                    "breaks the pattern of its row or column is a common slip when a model is "
+                    "extended; the same break in many places may be on purpose."
+                ),
+                "Change them to follow their neighbours, or confirm they should differ.",
+            )
         return (
             "Formula differs from its neighbours",
             (

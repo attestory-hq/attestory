@@ -1215,6 +1215,18 @@ function describe(kind, location, data) {
       const typed = references.length
         ? ` It has the typed number${constants.length !== 1 ? "s" : ""} ${constants.map(pyStr).join(", ")} where they use ${references.join(", ")}, so it won't follow that input.`
         : "";
+      const cells = data.locations || [];
+      if (cells.length > 1) {
+        const shown = cells.slice(0, 5).map((cell) => splitSheet(cell)[1]);
+        const listed = shown.join(", ") + (cells.length > 5 ? ` and ${cells.length - 5} more` : "");
+        const first = splitSheet(cells[0])[1];
+        return [`${cells.length} formulas differ from their neighbours`,
+          `${cells.length} cells on the ${pyStr(data.sheet)} sheet (${listed}) break the pattern of their neighbours the same way: `
+          + `${first} has the formula ${get(after, "formula")}, but its neighbours ${pyStr(data.range)} follow a pattern that would read `
+          + `${pyStr(data.expected)} there.${typed} A cell that breaks the pattern of its row or column is a common slip when a model `
+          + "is extended; the same break in many places may be on purpose.",
+          "Change them to follow their neighbours, or confirm they should differ."];
+      }
       return ["Formula differs from its neighbours",
         `${upperFirst(where)} has the formula ${get(after, "formula")}, but its neighbours ${pyStr(data.range)} follow a pattern that would read ${pyStr(data.expected)} here.${typed} A cell that breaks the pattern of its row or column is a common slip when a model is extended.`,
         `Change it to ${pyStr(data.expected)}, or confirm it should differ from its neighbours.`];
@@ -5299,7 +5311,7 @@ function brokenPatterns(snapshot) {
   const grid = formulaGrid(snapshot.cells);
   const forms = new Map();
   const empty = new Map();
-  const out = [];
+  const breaks = new Map();
   for (const [location, sheet, cell] of formulaCells(snapshot)) {
     const ref = location.slice(location.lastIndexOf("!") + 1);
     const position = splitCellId(ref);
@@ -5326,9 +5338,23 @@ function brokenPatterns(snapshot) {
     }
     if (expected.toUpperCase().includes("#REF!") || normalizeFormula(expected) === cell.normalized_formula) continue;
     const [dropped, numbers] = replacedReferences(normalizeFormula(expected), cell.normalized_formula);
+    const key = JSON.stringify([sheet, dropped.length > 0, own,
+      relativeForm(normalizeFormula(expected), ...position, true), dropped, numbers]);
+    if (!breaks.has(key)) breaks.set(key, {sheet, cells: []});
+    breaks.get(key).cells.push({location, cell, expected, neighbours, dropped, numbers});
+  }
+  // Port of attestory.core.lint._broken_patterns: cells that break their
+  // pattern the same way are one finding; a workbook can have hundreds.
+  const out = [];
+  for (const {sheet, cells: group} of breaks.values()) {
+    const {location, cell, expected, neighbours, dropped, numbers} = group[0];
     const data = {after: state(cell), expected, range: cellsText(neighbours)};
     if (dropped.length) data.references = asWritten(dropped, expected);
     if (numbers.length) data.constants = numbers;
+    if (group.length > 1) {
+      data.locations = group.map((item) => item.location);
+      data.sheet = sheet;
+    }
     out.push(finding("inconsistent_with_neighbours", location, dropped.length ? BLOCKING : REVIEW, data));
   }
   return out;
