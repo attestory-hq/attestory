@@ -296,12 +296,13 @@ pub fn status(index: &Index, busy: Option<&str>, watching: bool, folders: usize)
     (Light::Idle, format!("Attestory — Watching {folders}"))
 }
 
-/// What the tray shows for a check: "PASS (0 issues)", "FAIL (2 issues)"…
+/// What the tray shows for a check: "PASS", "PASS (1 to review)", "FAIL (2 issues)"…
 pub fn outcome_label(check: &Check) -> String {
     let issues = |n: u32| format!("{n} {}", if n == 1 { "issue" } else { "issues" });
     match check.outcome.as_str() {
         _ if check.approved => "Approved".to_string(),
-        PASS => format!("PASS ({})", issues(check.issues)),
+        PASS if check.issues == 0 => "PASS".to_string(),
+        PASS => format!("PASS ({} to review)", check.issues),
         "FAIL" => format!("FAIL ({})", issues(check.issues)),
         "INCOMPLETE" => "Not fully checked".to_string(),
         _ => "Couldn't check".to_string(),
@@ -437,7 +438,7 @@ mod tests {
         index.workbooks.insert("/w/Q4_Forecast.xlsx".into(), pass);
         assert_eq!(
             status(&index, None, true, 1),
-            (Light::Pass, "Attestory — PASS (0 issues) • Q4_Forecast.xlsx • t5".into())
+            (Light::Pass, "Attestory — PASS • Q4_Forecast.xlsx • t5".into())
         );
         assert_eq!(status(&index, Some("/w/B.xlsx"), true, 1).0, Light::Busy);
         let fail = Entry { last: Some(check("FAIL", b"b", 3)), ..Entry::default() };

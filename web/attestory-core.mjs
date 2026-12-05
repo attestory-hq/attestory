@@ -1324,7 +1324,7 @@ function describe(kind, location, data) {
     }
     case "formula_changed":
       return ["Formula changed", `${upperFirst(where)} changed from ${get(before, "formula")} to ${get(after, "formula")}.`,
-        "Check that the new formula covers the right cells and is intended."];
+        formulaChangedNextStep(before.formula, after.formula)];
     case "formula_added":
       return ["Formula added", `${upperFirst(where)} now has the formula ${get(after, "formula")}.`, "Check the new formula is intended."];
     case "value_changed": {
@@ -1949,6 +1949,17 @@ function looksNumeric(text) {
 const ARITHMETIC = new Set(["+", "-", "*", "/"]);
 
 // Port of attestory.core.formulas._formula_terms: multisets as insertion-ordered Maps.
+// Port of attestory.core.messages._formula_changed_next_step.
+function formulaChangedNextStep(oldFormula, newFormula) {
+  const oldTerms = formulaTerms(oldFormula);
+  const newTerms = formulaTerms(newFormula);
+  const same = (a, b) => a.size === b.size && [...a].every(([key, n]) => b.get(key) === n);
+  if (oldTerms !== null && newTerms !== null && same(oldTerms[0], newTerms[0])) {
+    return "The formula uses the same cells as before: check that the rest of the change is intended.";
+  }
+  return "Check that the new formula covers the right cells and is intended.";
+}
+
 function formulaTerms(formula) {
   if (!formula) return null;
   let body = formula.startsWith("=") ? formula.slice(1) : formula;
@@ -4949,7 +4960,8 @@ function receiptIssues(report) {
 
 function receiptPill(report) {
   const n = receiptIssues(report);
-  if (report.outcome === "PASS") return `PASS • ${receiptPlural(n, "issue", "issues")}`;
+  // A pass with things to review isn't a pass with issues.
+  if (report.outcome === "PASS") return n ? `PASS • ${n} to review` : "PASS";
   if (report.outcome === "FAIL") return `FAIL • ${receiptPlural(n, "issue", "issues")} found`;
   return "NOT FULLY CHECKED";
 }
@@ -4957,6 +4969,7 @@ function receiptPill(report) {
 function receiptSide(side) {
   if (!side) return '<span class="empty">empty</span>';
   if (side.formula) return `<code>${receiptEsc(side.formula)}</code>`;
+  if (side.refers_to) return `<code>${receiptEsc(side.refers_to)}</code>`;
   if (side.value_type === "number") return `<code>${receiptEsc(show(side.value, "number"))}</code> (typed number)`;
   if (side.value_type === "text") return `<code>${receiptEsc(side.value)}</code> (text)`;
   if (side.value_type === "empty") return '<span class="empty">empty</span>';
@@ -4992,6 +5005,58 @@ function receiptCollapse(items, groups) {
     const g = f.group && f.severity !== BLOCKING ? byId.get(f.group) : undefined;
     if (g === undefined) out.push(f);
     else if (!seen.has(g.id)) { seen.add(g.id); out.push(g); }
+  }
+  return out;
+}
+
+// Port of attestory.core.receipt._swap / _relinked.
+const RECEIPT_WORKBOOK = /\[([^\]]+)\]/g;
+const RECEIPT_NAMES_SHOWN = 20;
+
+function receiptSwap(f) {
+  const before = (f.before && f.before.refers_to) || "";
+  const after = (f.after && f.after.refers_to) || "";
+  const old = new Set([...before.matchAll(RECEIPT_WORKBOOK)].map((m) => m[1]));
+  const neu = new Set([...after.matchAll(RECEIPT_WORKBOOK)].map((m) => m[1]));
+  if (f.kind !== "name_redirected" || old.size !== 1 || neu.size !== 1) return null;
+  const swap = [[...old][0], [...neu][0]];
+  if (swap[0] === swap[1]) return null;
+  return before.replaceAll(`[${swap[0]}]`, `[${swap[1]}]`) === after ? swap : null;
+}
+
+// Names moved together from one linked workbook to another: one card for them all.
+function receiptRelinked(items) {
+  const swaps = new Map();
+  for (const f of items) {
+    const swap = receiptSwap(f);
+    if (swap) {
+      const key = JSON.stringify(swap);
+      if (!swaps.has(key)) swaps.set(key, []);
+      swaps.get(key).push(f.location);
+    }
+  }
+  const seen = new Set();
+  const out = [];
+  for (const f of items) {
+    const swap = receiptSwap(f);
+    const key = swap && JSON.stringify(swap);
+    if (!swap || swaps.get(key).length < 2) out.push(f);
+    else if (!seen.has(key)) {
+      seen.add(key);
+      const names = swaps.get(key);
+      const shown = names.slice(0, RECEIPT_NAMES_SHOWN).join(", ")
+        + (names.length > RECEIPT_NAMES_SHOWN ? ` and ${names.length - RECEIPT_NAMES_SHOWN} more` : "");
+      const [old, neu] = swap;
+      out.push({
+        severity: f.severity,
+        title: "Names point to another workbook",
+        location: `${names.length} names`,
+        explanation: `${names.length} names referred to cells in the linked workbook ${old} and now `
+          + `refer to the same cells in ${neu}: ${shown}. Anything that uses them, `
+          + `such as formulas, charts or data validation, now reads ${neu}.`,
+        next_step: `Point them back to ${old}, or confirm the change is intended.`,
+      });
+    }
   }
   return out;
 }
@@ -5047,8 +5112,8 @@ export function receiptBody(report, meta = {}) {
   const knockOn = new Set(report.knock_on_changes || []);
   const result = (x) => x.kind === "value_changed" && knockOn.has(x.location);
   const info = f.filter((x) => x.severity === INFO);
-  const blocking = f.filter((x) => x.severity === BLOCKING);
-  const review = receiptCollapse(f.filter((x) => x.severity === REVIEW), report.groups);
+  const blocking = receiptRelinked(f.filter((x) => x.severity === BLOCKING));
+  const review = receiptRelinked(receiptCollapse(f.filter((x) => x.severity === REVIEW), report.groups));
   const other = receiptCollapse(info.filter((x) => !result(x)), report.groups);
   const results = info.filter(result);
   const checks = report.checks.map((c) => `<li><span class="mark ${receiptEsc(c.status)}">${RECEIPT_MARK[c.status] || "–"}</span>`
