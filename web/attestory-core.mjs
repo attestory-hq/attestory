@@ -56,8 +56,33 @@ const ERROR_CODES = ["#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!",
 const STRING_RE = {'"': /^"(?:[^"]*"")*[^"]*"(?!")/, "'": /^'(?:[^']*'')*[^']*'(?!')/};
 const SN_RE = /^[1-9](\.[0-9]+)?[Ee]$/;
 
-/** Port of openpyxl.formula.Tokenizer; returns its items. */
+// Port of attestory.core.formulas.tokenize: each formula text is tokenized
+// once. The arrays are shared (frozen); a TokenizerError is thrown again.
+const TOKEN_CACHE = new Map();
+const TOKEN_CACHE_SIZE = 1 << 16;
+
+// Emptied when a check ends: the desktop app keeps running between checks.
+function forgetTokens() {
+  TOKEN_CACHE.clear();
+}
+
+/** openpyxl.formula.Tokenizer's items, worked out once per formula text. */
 export function tokenize(formula) {
+  let cached = TOKEN_CACHE.get(formula);
+  if (cached === undefined) {
+    if (TOKEN_CACHE.size >= TOKEN_CACHE_SIZE) TOKEN_CACHE.clear();
+    try { cached = Object.freeze(tokenizeOnce(formula)); } catch (error) {
+      if (!(error instanceof TokenizerError)) throw error;
+      cached = error;
+    }
+    TOKEN_CACHE.set(formula, cached);
+  }
+  if (cached instanceof TokenizerError) throw cached;
+  return cached;
+}
+
+/** Port of openpyxl.formula.Tokenizer; returns its items. */
+function tokenizeOnce(formula) {
   const items = [];
   const stack = [];
   let tok = [];
@@ -1827,7 +1852,27 @@ function hasMoves(oldGrid, newGrid, map, axis) {
   return map.inserted.some((j) => deleted.has(newLines[j - 1]));
 }
 
+// Port of attestory.core.align._contents: what grid() reads from each cell,
+// before working out relative forms.
+function alignContents(rows) {
+  const contents = new Map();
+  for (const record of rows) {
+    if (record.is_formula) contents.set(record.cell_id || "", `=${record.norm_formula || ""}`);
+    else if (record.val_str) contents.set(record.cell_id || "", `v${record.val_str}`);
+  }
+  return contents;
+}
+
+function sameContents(a, b) {
+  if (a.size !== b.size) return false;
+  for (const [key, value] of a) if (b.get(key) !== value) return false;
+  return true;
+}
+
 function alignSheet(oldRows, newRows) {
+  // The same cells give the same grids, whose alignment is the identity:
+  // most sheets of a saved workbook weren't touched.
+  if (sameContents(alignContents(oldRows), alignContents(newRows))) return null;
   const oldGrid = grid(oldRows);
   const newGrid = grid(newRows);
   if (!oldGrid.size || !newGrid.size) return null;
@@ -2363,7 +2408,9 @@ function replacedReferences(oldFormula, newFormula) {
 // Port of attestory.core.evaluate: recompute simple formulas from saved values.
 const MAX_RANGE_CELLS = 10000;
 const EVAL_FUNCTIONS = new Set(["SUM(", "MIN(", "MAX(", "AVERAGE("]);
-class Skip extends Error {}
+// Not an Error: thrown for every formula the evaluator can't calculate, and an
+// Error records a stack trace each time.
+class Skip {}
 // A saved result within a millionth of the calculated one isn't out of date:
 // inputs saved to 15 digits can leave a sum that should cancel to 0 at 1e-9.
 const ABSOLUTE_TOLERANCE = 1e-6;
@@ -4329,7 +4376,11 @@ function headline(outcome, checks, findings) {
 }
 
 /** Port of attestory.core.audit: returns the same dict as AuditReport.to_dict(). */
-export function audit(baseline, candidate, rules = null, {artifact = null, changeList = null} = {}) {
+export function audit(baseline, candidate, rules = null, options = {}) {
+  try { return auditSnapshots(baseline, candidate, rules, options); } finally { forgetTokens(); }
+}
+
+function auditSnapshots(baseline, candidate, rules = null, {artifact = null, changeList = null} = {}) {
   const findings = [];
   const checks = [];
   const state = requestState(baseline, candidate, changeList);
@@ -4874,6 +4925,10 @@ function lintHeadline(findings, rules) {
 
 /** Check one workbook with the selected rules; the same report shape as audit(). */
 export function lint(snapshot, select = null, ignore = null) {
+  try { return lintSnapshot(snapshot, select, ignore); } finally { forgetTokens(); }
+}
+
+function lintSnapshot(snapshot, select = null, ignore = null) {
   const codes = selectedRules(select, ignore);
   const grid = codes.includes("ERR005") || codes.includes("STR002") ? sheetCells(snapshot) : new Map();
   const parsed = new Parsed();
@@ -4937,7 +4992,7 @@ const AUDIT_LINT_RULES = ["ERR001", "ERR005", "STR002"];
 function lintFindings(layout, candidate, reported) {
   const asText = new Set(reported.filter((f) => f.kind === "number_stored_as_text").map((f) => f.location));
   const found = [];
-  for (let f of lint(candidate, AUDIT_LINT_RULES).findings) {
+  for (let f of lintSnapshot(candidate, AUDIT_LINT_RULES).findings) {
     if (f.kind === "numbers_stored_as_text" && (f.locations || []).some((l) => asText.has(l))) {
       const kept = f.locations.filter((l) => !asText.has(l));
       if (!kept.length) continue;
@@ -4953,7 +5008,7 @@ function lintFindings(layout, candidate, reported) {
     if (location.endsWith(DELETED_SUFFIX)) continue;
     aligned[location] = isFormula(cell) && cell.normalized_formula ? {...cell, formula: `=${cell.normalized_formula}`} : cell;
   }
-  const earlier = new Set(lint({...candidate, cells: aligned}, AUDIT_LINT_RULES).findings
+  const earlier = new Set(lintSnapshot({...candidate, cells: aligned}, AUDIT_LINT_RULES).findings
     .map((f) => JSON.stringify([f.code, f.location])));
   for (const f of found) {
     if (earlier.has(JSON.stringify([f.code, f.location]))) {

@@ -17,11 +17,11 @@ from __future__ import annotations
 import math
 from dataclasses import replace
 
-from openpyxl.formula import Tokenizer
 from openpyxl.formula.tokenizer import TokenizerError
 from openpyxl.utils import column_index_from_string, get_column_letter
 
 from attestory.core.align import _parse_reference, _split_operand
+from attestory.core.formulas import tokens_of
 from attestory.core.workbook import Cell, WorkbookSnapshot
 
 MAX_RANGE_CELLS = 10_000
@@ -90,7 +90,7 @@ class _Evaluator:
 
     def run(self, sheet: str, ref: str, formula: str) -> float:
         try:
-            tokens = Tokenizer(formula).items
+            tokens = tokens_of(formula)
         except TokenizerError as error:
             raise _Skip from error
         if any(token.type == "WHITE-SPACE" for token in tokens):
