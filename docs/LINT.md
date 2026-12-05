@@ -118,9 +118,11 @@ formula: a cell whose formula differs from the pattern its neighbours share,
 such as `=D3*1.05` among `=C3*(1+$B$1)`, `=E3*(1+$B$1)`. A cell that dropped
 an input its neighbours use is reported as worth a look, and the finding
 shows the formula the pattern would give. Not reported: the first cell of a
-series, totals whose range includes the cells before them, and cells that
-match their neighbours the other way (a column in a table whose columns
-differ by design).
+series, totals whose range includes the cells before them, cells that read
+every neighbour setting the pattern (a variance such as `=C5-B5` beside two
+totals), formulas that differ only in spelling (`=+A1` or `=(A1)` where the
+neighbours have `=A1`), and cells that match their neighbours the other way
+(a column in a table whose columns differ by design).
 
 ### STR002: numbers stored as text
 

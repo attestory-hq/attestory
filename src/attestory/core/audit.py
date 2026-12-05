@@ -784,6 +784,19 @@ def _covers(formula: str, sheet: str, position: tuple[int, int]) -> bool:
     return False
 
 
+def _reads(formula: str, sheet: str, position: tuple[int, int]) -> bool:
+    """Whether the formula reads the cell at ``position``, alone or in a range."""
+    for operand in range_operands(formula):
+        split = _split_operand(operand)
+        if split is None or split[0] not in (None, sheet.upper()):
+            continue
+        parsed = _parse_reference(split[1])
+        box = _box(parsed * 2 if parsed and len(parsed) == 1 else parsed)
+        if box and box[0] <= position[0] <= box[2] and box[1] <= position[1] <= box[3]:
+            return True
+    return False
+
+
 def _neighbour_patterns(
     grid, sheet: str, position: tuple[int, int], formula: str, forms: dict | None = None
 ) -> list:
@@ -795,8 +808,9 @@ def _neighbour_patterns(
     nearest before and after share a position-independent form, and no other
     pairing gives a different one. An axis is skipped where the cell starts
     the block (the first cell of a series uses the base input, not the cell
-    before it) or where its own range includes the cell before it (a total
-    or subtotal).
+    before it), where its own range includes the cell before it (a total or
+    subtotal), or where it reads every neighbour that sets the pattern (a
+    variance or total of them, as =C5-B5 beside two totals).
     """
     col, row = position
     found = []
@@ -819,7 +833,10 @@ def _neighbour_patterns(
                 patterns.setdefault(pair[0][1], []).extend(at for at, _ in pair)
         if len(patterns) == 1:
             ((pattern, positions),) = patterns.items()
-            found.append((pattern, sorted(set(positions), key=lambda at: (at[1], at[0]))))
+            positions = sorted(set(positions), key=lambda at: (at[1], at[0]))
+            if len(positions) > 1 and all(_reads(formula, sheet, at) for at in positions):
+                continue
+            found.append((pattern, positions))
     return found
 
 
@@ -831,6 +848,38 @@ def _form_at(grid, at: tuple[int, int], forms: dict | None) -> str:
     if forms is not None:
         forms[at] = form
     return form
+
+
+def _plain_spelling(norm_formula: str) -> str:
+    """``+(A1*2)`` -> ``A1*2``: drop leading + signs and parentheses that
+    wrap the whole formula, outside text and quoted sheet names."""
+    text = norm_formula or ""
+    while True:
+        if text.startswith("+"):
+            text = text[1:]
+            continue
+        if text.startswith("(") and _closing(text) == len(text) - 1:
+            text = text[1:-1]
+            continue
+        return text
+
+
+def _closing(text: str) -> int:
+    """Where the parenthesis that opens ``text`` closes, or -1."""
+    depth, quote = 0, None
+    for index, char in enumerate(text):
+        if quote:
+            if char == quote:
+                quote = None
+        elif char in "\"'":
+            quote = char
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return index
+    return -1
 
 
 def _inconsistency(
@@ -846,7 +895,9 @@ def _inconsistency(
         if grid.get(position) is cell
         else relative_form(cell.normalized_formula, *position, absolute=True)
     )
-    if not found or any(pattern == own for pattern, _ in found):
+    # Patterns come from the neighbours as written; the cell follows one even
+    # when spelled differently (=+A1 or =(A1) where the neighbours have =A1).
+    if not found or any(_plain_spelling(pattern) == _plain_spelling(own) for pattern, _ in found):
         return None
     return found[0]
 

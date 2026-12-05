@@ -3645,6 +3645,43 @@ function covers(formula, sheet, [col, row]) {
   return false;
 }
 
+// Port of attestory.core.audit._reads: whether the formula reads the cell, alone or in a range.
+function reads(formula, sheet, [col, row]) {
+  const [tokens] = formulaTokens(formula);
+  for (const t of tokens || []) {
+    if (t.type !== T.OPERAND || t.subtype !== T.RANGE) continue;
+    const split = splitOperand(t.value);
+    if (split === null || (split[0] !== null && split[0] !== sheet.toUpperCase())) continue;
+    const parsed = parseReference(split[1]);
+    const b = box(parsed && parsed.length === 1 ? [parsed[0], parsed[0]] : parsed);
+    if (b && b[0] <= col && col <= b[2] && b[1] <= row && row <= b[3]) return true;
+  }
+  return false;
+}
+
+// Port of attestory.core.audit._plain_spelling / _closing: drop leading + signs
+// and parentheses that wrap the whole formula, outside text and quoted names.
+function plainSpelling(normFormula) {
+  let text = normFormula || "";
+  for (;;) {
+    if (text.startsWith("+")) { text = text.slice(1); continue; }
+    if (text.startsWith("(") && closingParen(text) === text.length - 1) { text = text.slice(1, -1); continue; }
+    return text;
+  }
+}
+
+function closingParen(text) {
+  let depth = 0;
+  let quote = null;
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index];
+    if (quote) { if (char === quote) quote = null; } else if (char === '"' || char === "'") quote = char;
+    else if (char === "(") depth += 1;
+    else if (char === ")") { depth -= 1; if (depth === 0) return index; }
+  }
+  return -1;
+}
+
 // The position-independent form of the formula at pos, cached in forms (a Map) when given.
 function formAt(grid, pos, forms) {
   const key = at(...pos);
@@ -3681,6 +3718,8 @@ function neighbourPatterns(grid, sheet, [col, row], formula, forms = null) {
       const [[pattern, positions]] = [...patterns];
       const unique = [...new Map(positions.map((pos) => [at(...pos), pos])).values()];
       unique.sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+      // A cell that reads every neighbour setting the pattern is a variance or total of them.
+      if (unique.length > 1 && unique.every((pos) => reads(formula, sheet, pos))) continue;
       found.push([pattern, unique]);
     }
   }
@@ -3691,7 +3730,9 @@ function inconsistency(grid, sheet, position, cell, forms = null) {
   const found = neighbourPatterns(grid, sheet, position, cell.normalized_formula, forms);
   const own = grid.get(at(...position)) === cell
     ? formAt(grid, position, forms) : relativeForm(cell.normalized_formula, ...position, true);
-  if (!found.length || found.some(([pattern]) => pattern === own)) return null;
+  // Patterns come from the neighbours as written; the cell follows one even
+  // when spelled differently (=+A1 or =(A1) where the neighbours have =A1).
+  if (!found.length || found.some(([pattern]) => plainSpelling(pattern) === plainSpelling(own))) return null;
   return found[0];
 }
 
