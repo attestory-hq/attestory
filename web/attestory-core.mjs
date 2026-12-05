@@ -1119,9 +1119,11 @@ function describe(kind, location, data) {
         "Restore the full range, or confirm the cells left out should be excluded."];
     case "subtotal_counted_twice":
     case "existing_subtotal_counted_twice": {
-      const subtotals = (data.locations || []).map((item) => splitSheet(item)[1]);
-      const many = subtotals.length !== 1;
-      const listed = subtotals.length > 4 ? `${subtotals.slice(0, 3).join(", ")} and ${subtotals.length - 3} more`
+      const locations = data.locations || [];
+      // Only the cells shown: a total can include hundreds of subtotals.
+      const subtotals = locations.slice(0, 4).map((item) => splitSheet(item)[1]);
+      const many = locations.length !== 1;
+      const listed = locations.length > 4 ? `${subtotals.slice(0, 3).join(", ")} and ${locations.length - 3} more`
         : many ? `${subtotals.slice(0, -1).join(", ")} and ${subtotals[subtotals.length - 1]}` : subtotals[0];
       const explanation = `${upperFirst(where)} adds up ${pyStr(data.range)}, which includes the subtotal${many ? "s" : ""} in ${listed} as well as the cells ${many ? "they add" : "it adds"} up, so those amounts are counted twice.`;
       if (kind === "existing_subtotal_counted_twice") {
@@ -4482,6 +4484,10 @@ export const LINT_RULES = [
 const LINT_CODES = LINT_RULES.map((rule) => rule.code);
 const ORDINARY_NUMBERS = new Set(["0", "1", "-1", "2", "12", "100", "365", "1000", "1000000"]);
 const VOLATILE = ["INDIRECT", "OFFSET", "NOW", "TODAY", "RAND", "RANDBETWEEN"];
+// Port of attestory.core.lint._CALLED: every function a rule finds through
+// Parsed.calls. A rule that looks for another function must add it here.
+const LINT_CALLED = ["SUMIFS", "AVERAGEIFS", "MAXIFS", "MINIFS", "COUNTIFS", "SUMIF", "AVERAGEIF", "INDEX",
+  "MATCH", "VLOOKUP", "HLOOKUP", "LOOKUP", ...VOLATILE];
 
 export class UnknownRuleError extends Error {
   constructor(message) { super(message); this.name = "UnknownRuleError"; }
@@ -4542,8 +4548,14 @@ function* formulaCells(snapshot) {
 
 class Parsed {
   constructor() { this.callCache = new Map(); this.tokenCache = new Map(); }
+  // The formula's function calls, or [] when it calls none of the functions
+  // the rules look at (LINT_CALLED): those needn't be tokenized.
   calls(formula) {
-    if (!this.callCache.has(formula)) this.callCache.set(formula, callsOf(formula) || []);
+    if (!this.callCache.has(formula)) {
+      const upper = formula.toUpperCase();
+      const called = LINT_CALLED.some((name) => upper.includes(`${name}(`));
+      this.callCache.set(formula, called ? callsOf(formula) || [] : []);
+    }
     return this.callCache.get(formula);
   }
   tokens(formula) {

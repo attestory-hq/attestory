@@ -16,11 +16,10 @@ from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
-
-from openpyxl.formula import Tokenizer
-from openpyxl.formula.tokenizer import TokenizerError
+from functools import lru_cache
 
 from attestory.core.align import _box, _parse_reference, _split_operand, split_cell_id
+from attestory.core.formulas import tokenize
 
 _Box = tuple[int, int, int, int]
 _SUBTOTAL_SUMS = {"9", "109"}
@@ -41,11 +40,12 @@ def _area(operand: str, own_sheet: str) -> tuple[str, _Box] | None:
     return None if box is None else ((sheet or own_sheet).upper(), box)
 
 
+@lru_cache(maxsize=1 << 16)
 def _tokens(formula: str):
-    try:
-        return [t for t in Tokenizer(formula).items if t.type != "WHITE-SPACE"]
-    except TokenizerError:
-        return None
+    """Tokens without white space, worked out once per formula text (shared:
+    don't change them)."""
+    tokens = tokenize(formula)
+    return None if tokens is None else tuple(t for t in tokens if t.type != "WHITE-SPACE")
 
 
 def _function(token) -> str:
