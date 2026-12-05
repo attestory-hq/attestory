@@ -1318,6 +1318,34 @@ function describe(kind, location, data) {
         + "circular reference and shows 0 or an old result until the loop is broken.",
       "Find the reference that closes the loop and point it at an input instead."];
     }
+    case "whole_line_in_array": {
+      const cells = (data.locations || [location]).map((item) => splitSheet(item)[1]);
+      const n = cells.length;
+      const listed = cells.slice(0, 5).join(", ") + (n > 5 ? ` and ${n - 5} more` : "");
+      const ranges = data.references || [];
+      const shown = ranges.slice(0, 3).join(", ") + (ranges.length > 3 ? ` and ${ranges.length - 3} more` : "");
+      const who = n === 1
+        ? `${upperFirst(where)} calculates over ${shown} in SUMPRODUCT or an array formula`
+        : `${n} formulas on the ${pyStr(data.sheet)} sheet calculate over whole columns or rows (${shown}) in SUMPRODUCT or array formulas (${listed})`;
+      return ["Whole columns in an array calculation",
+        `${who}. Excel works through every row of a whole column, over a million, each time it recalculates, which makes the workbook slow.`,
+        "Limit the ranges to the rows with data, or use a table or SUMIFS."];
+    }
+    case "recent_function": {
+      const cells = (data.locations || [location]).map((item) => splitSheet(item)[1]);
+      const n = cells.length;
+      const listed = cells.slice(0, 5).join(", ") + (n > 5 ? ` and ${n - 5} more` : "");
+      const functions = data.references || [];
+      const names = functions.length === 1 ? functions[0] : `${functions.slice(0, -1).join(", ")} and ${functions[functions.length - 1]}`;
+      const verb = functions.length !== 1 ? "need" : "needs";
+      const needs = data.version === "Microsoft 365" ? `${verb} Microsoft 365` : `${verb} ${pyStr(data.version)} or Microsoft 365`;
+      const who = n === 1
+        ? `${upperFirst(where)} uses ${names} (${get(after, "formula")})`
+        : `${n} formulas on the ${pyStr(data.sheet)} sheet use ${names} (${listed})`;
+      return ["Functions older Excel doesn't have",
+        `${who}, which ${needs}. In older versions of Excel ${n !== 1 ? "these formulas show" : "this formula shows"} #NAME? instead of a result.`,
+        "Check everyone who opens the workbook has a recent Excel, or use older functions."];
+    }
     case "sheet_name_in_text": {
       const cells = (data.locations || [location]).map((item) => splitSheet(item)[1]);
       const n = cells.length;
@@ -4608,16 +4636,31 @@ export const LINT_RULES = [
   {code: "STR001", label: "Formulas follow the pattern of their row or column", default: true},
   {code: "STR002", label: "Columns of numbers hold no numbers stored as text", default: true},
   {code: "PERF001", label: "No volatile functions", default: false},
+  {code: "PERF002", label: "Array calculations don't run over whole columns", default: false},
   {code: "REF001", label: "Sheet names aren't typed as text in INDIRECT", default: true},
   {code: "CALC001", label: "Formulas have saved results", default: true},
+  {code: "COMP001", label: "Functions work in Excel 2019 and earlier", default: false},
 ];
 const LINT_CODES = LINT_RULES.map((rule) => rule.code);
 const ORDINARY_NUMBERS = new Set(["0", "1", "-1", "2", "12", "100", "365", "1000", "1000000"]);
 const VOLATILE = ["INDIRECT", "OFFSET", "NOW", "TODAY", "RAND", "RANDBETWEEN"];
 // Port of attestory.core.lint._CALLED: every function a rule finds through
 // Parsed.calls. A rule that looks for another function must add it here.
+// Port of attestory.core.lint.RECENT_FUNCTIONS: functions older Excel versions
+// don't have (they show #NAME?), by the first version that has them.
+const RECENT_FUNCTIONS = new Map([
+  ...["XLOOKUP", "XMATCH", "FILTER", "SORT", "SORTBY", "UNIQUE", "SEQUENCE", "RANDARRAY", "LET"]
+    .map((name) => [name, "Excel 2021"]),
+  ...["LAMBDA", "MAP", "REDUCE", "SCAN", "MAKEARRAY", "BYROW", "BYCOL", "ISOMITTED", "TEXTSPLIT",
+    "TEXTBEFORE", "TEXTAFTER", "VSTACK", "HSTACK", "TAKE", "DROP", "CHOOSECOLS", "CHOOSEROWS",
+    "TOCOL", "TOROW", "WRAPROWS", "WRAPCOLS", "EXPAND", "ARRAYTOTEXT", "VALUETOTEXT", "IMAGE"]
+    .map((name) => [name, "Excel 2024"]),
+  ...["GROUPBY", "PIVOTBY", "PERCENTOF", "REGEXTEST", "REGEXEXTRACT", "REGEXREPLACE", "TRIMRANGE"]
+    .map((name) => [name, "Microsoft 365"]),
+]);
+const VERSIONS = ["Excel 2021", "Excel 2024", "Microsoft 365"];
 const LINT_CALLED = ["SUMIFS", "AVERAGEIFS", "MAXIFS", "MINIFS", "COUNTIFS", "SUMIF", "AVERAGEIF", "INDEX",
-  "MATCH", "VLOOKUP", "HLOOKUP", "LOOKUP", ...VOLATILE];
+  "MATCH", "VLOOKUP", "HLOOKUP", "LOOKUP", "SUMPRODUCT", ...VOLATILE, ...RECENT_FUNCTIONS.keys()];
 
 export class UnknownRuleError extends Error {
   constructor(message) { super(message); this.name = "UnknownRuleError"; }
@@ -5032,6 +5075,83 @@ function sheetsInText(snapshot, parsed) {
     {after: state(snapshot.cells[locations[0]]), locations, references: named, sheet}));
 }
 
+// PERF002 (port of attestory.core.lint._whole_lines): SUMPRODUCT and array
+// formulas over whole columns or rows, one finding per sheet.
+// Port of attestory.core.lint._WHOLE_LINES_FINE: functions that handle a
+// whole column given to them as an argument without working through every row.
+const WHOLE_LINES_FINE = new Set([...["INDEX", "MATCH", "XMATCH", "VLOOKUP", "HLOOKUP", "LOOKUP", "XLOOKUP",
+  "SUMIF", "SUMIFS", "COUNTIF", "COUNTIFS", "AVERAGEIF", "AVERAGEIFS", "MAXIFS", "MINIFS", "SUM", "COUNT",
+  "COUNTA", "MIN", "MAX", "AVERAGE"].map((name) => `${name}(`), ...POSITION_ONLY]);
+
+function wholeLineOperands(text) {
+  let tokens;
+  try { tokens = tokenize(`=${text.startsWith("=") ? text.slice(1) : text}`).filter((t) => t.type !== T.WSPACE); } catch (error) {
+    if (error instanceof TokenizerError) return [];
+    throw error;
+  }
+  const found = [];
+  const calls = []; // the enclosing functions, innermost last
+  tokens.forEach((token, index) => {
+    if (token.subtype === T.OPEN && (token.type === T.FUNC || token.type === T.PAREN)) {
+      let name = null;
+      if (token.type === T.FUNC) {
+        name = token.value.toUpperCase();
+        if (name.startsWith("_XLFN.")) name = name.slice(6);
+        if (name.startsWith("_XLWS.")) name = name.slice(6);
+      }
+      calls.push(name);
+      return;
+    }
+    if (token.subtype === T.CLOSE && (token.type === T.FUNC || token.type === T.PAREN)) { calls.pop(); return; }
+    if (token.type !== T.OPERAND || token.subtype !== T.RANGE) return;
+    const split = splitOperand(token.value);
+    const parsed = split ? parseReference(split[1]) : null;
+    if (!parsed || (parsed[0][0] !== "col" && parsed[0][0] !== "row") || found.includes(token.value)) return;
+    const before = tokens[index - 1];
+    const after = tokens[index + 1];
+    const whole = before !== undefined && ((before.subtype === T.OPEN && before.type === T.FUNC) || before.type === T.SEP)
+      && after !== undefined && ((after.subtype === T.CLOSE && after.type === T.FUNC) || after.type === T.SEP);
+    if (whole && calls.length && WHOLE_LINES_FINE.has(calls[calls.length - 1])) return;
+    found.push(token.value);
+  });
+  return found;
+}
+
+function wholeLines(snapshot, parsed) {
+  const bySheet = new Map();
+  for (const [location, sheet, cell] of formulaCells(snapshot)) {
+    const texts = cell.formula_kind === "array" ? [cell.formula]
+      : parsed.calls(cell.formula).filter(([name]) => name === "SUMPRODUCT").flatMap(([, args]) => args);
+    const found = texts.flatMap((text) => wholeLineOperands(text));
+    if (!found.length) continue;
+    if (!bySheet.has(sheet)) bySheet.set(sheet, [[], []]);
+    const [locations, ranges] = bySheet.get(sheet);
+    locations.push(location);
+    for (const r of found) if (!ranges.includes(r)) ranges.push(r);
+  }
+  return [...bySheet].map(([sheet, [locations, ranges]]) => finding("whole_line_in_array", locations[0], REVIEW,
+    {after: state(snapshot.cells[locations[0]]), locations, references: ranges, sheet}));
+}
+
+// COMP001 (port of attestory.core.lint._recent_functions): one finding per sheet.
+function recentFunctions(snapshot, parsed) {
+  const bySheet = new Map();
+  for (const [location, sheet, cell] of formulaCells(snapshot)) {
+    const used = parsed.calls(cell.formula).map(([name]) => name).filter((name) => RECENT_FUNCTIONS.has(name));
+    if (!used.length) continue;
+    if (!bySheet.has(sheet)) bySheet.set(sheet, [[], []]);
+    const [locations, functions] = bySheet.get(sheet);
+    locations.push(location);
+    for (const name of used) if (!functions.includes(name)) functions.push(name);
+  }
+  return [...bySheet].map(([sheet, [locations, functions]]) => {
+    const version = functions.map((name) => RECENT_FUNCTIONS.get(name))
+      .reduce((a, b) => (VERSIONS.indexOf(b) > VERSIONS.indexOf(a) ? b : a));
+    return finding("recent_function", locations[0], REVIEW,
+      {after: state(snapshot.cells[locations[0]]), locations, references: functions, sheet, version});
+  });
+}
+
 // CALC001 (port of attestory.core.lint._not_saved): one finding per sheet.
 function notSaved(snapshot) {
   const bySheet = new Map();
@@ -5248,6 +5368,8 @@ function lintSnapshot(snapshot, select = null, ignore = null) {
     ERR007: () => circularFindings(snapshot),
     REF001: () => sheetsInText(snapshot, parsed),
     CALC001: () => notSaved(snapshot),
+    PERF002: () => wholeLines(snapshot, parsed),
+    COMP001: () => recentFunctions(snapshot, parsed),
   };
   const labels = Object.fromEntries(LINT_RULES.map((rule) => [rule.code, rule.label]));
   const findings = [];

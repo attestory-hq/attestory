@@ -20,7 +20,7 @@ results (the browser and Python engines are tested against each other).
 
 A workbook **fails** when an `ERR` rule finds a problem; the command then
 exits 1 (2 when a workbook can't be read or a rule code is unknown).
-`STR`, `PERF`, `REF` and `CALC` findings are worth a look and never fail.
+`STR`, `PERF`, `REF`, `CALC` and `COMP` findings are worth a look and never fail.
 
 ## Settings
 
@@ -136,6 +136,16 @@ from Excel's precedent tracing and from reviewers; `NOW`, `TODAY` and `RAND`
 make the saved results depend on when the file was opened. One finding per
 sheet and function.
 
+### PERF002: whole columns in array calculations (off by default)
+
+`SUMPRODUCT` and array formulas that calculate over whole columns or rows,
+such as `=SUMPRODUCT((A:A="North")*C:C)` or `{=SUM(IF(MONTH(A:A)=1,C:C))}`:
+Excel works through every row, over a million, each time it recalculates.
+A whole column given as an argument to a function that handles it cheaply
+isn't reported: lookups and conditional sums (`VLOOKUP`, `MATCH`, `SUMIFS`,
+...) stop at the last used row, `INDEX(C:C, n)` returns one cell, and `ROW`
+and `COLUMN` only use positions. One finding per sheet.
+
 ### REF001: a sheet name typed as text in INDIRECT
 
 `INDIRECT` reading a sheet of this workbook whose name is typed as text, such
@@ -153,6 +163,15 @@ the formulas when it opens the file, but previews, other apps and code that
 read the file see the cells as empty. Opening the file in Excel or
 LibreOffice and saving it stores the results. A formula whose result is empty
 text (`=IF(A1="","",...)`) has a saved result and isn't reported.
+
+### COMP001: functions older Excel doesn't have (off by default)
+
+Functions that Excel 2019 and earlier don't have, where they show `#NAME?`:
+`XLOOKUP`, `FILTER`, `UNIQUE`, `LET` and the other functions added in Excel
+2021; `LAMBDA`, `TEXTSPLIT`, `VSTACK` and the others added in Excel 2024; and
+`GROUPBY`, `PIVOTBY` and the `REGEX` functions, only in Microsoft 365. Each
+finding says which version the workbook needs. One finding per sheet. Turn it
+on when the workbook goes to people who may have an older Excel.
 
 ## In edit checks
 
