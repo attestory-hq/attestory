@@ -77,3 +77,38 @@ def test_the_browser_core_reads_a_name_over_many_cells(tmp_path):
     assert name["status"] == "range"
     assert name["locations"] == read_workbook(path).defined_names["Filter"]["locations"]
     assert len(name["locations"]) == 19 * 19999
+
+
+def _filtered(target: str) -> bytes:
+    book = openpyxl.Workbook()
+    book.active.title = "Data"
+    book.active["A1"] = 1
+    book.defined_names["Filter"] = DefinedName("Filter", attr_text=target)
+    buffer = io.BytesIO()
+    book.save(buffer)
+    return buffer.getvalue()
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_a_large_name_is_compared_the_same_in_both_cores(tmp_path):
+    from attestory.core import audit_files
+
+    pairs = {
+        "same": (_filtered("Data!$A$2:$S$20000"), _filtered("Data!$A$2:$S$20000")),
+        "moved": (_filtered("Data!$A$2:$S$20000"), _filtered("Data!$A$3:$S$20001")),
+    }
+    cases = []
+    for key, (before, after) in pairs.items():
+        (tmp_path / f"{key}-a.xlsx").write_bytes(before)
+        (tmp_path / f"{key}-b.xlsx").write_bytes(after)
+        cases.append({"id": key, "original": str(tmp_path / f"{key}-a.xlsx"),
+                      "edited": str(tmp_path / f"{key}-b.xlsx"), "rules": None, "artifact": None})
+    (tmp_path / "manifest.json").write_text(json.dumps({"cases": cases}), encoding="utf-8")
+    run = subprocess.run(["node", str(DRIVER), str(tmp_path / "manifest.json"), str(tmp_path / "js.json")],
+                         capture_output=True, text=True, check=False)
+    assert run.returncode == 0, run.stderr
+    javascript = json.loads((tmp_path / "js.json").read_text())
+    for key, (before, after) in pairs.items():
+        kinds = [f.kind for f in audit_files(before, after).findings if f.kind.startswith("name_")]
+        assert kinds == ([] if key == "same" else ["name_redirected"])
+        assert [f["kind"] for f in javascript[key]["report"]["findings"] if f["kind"].startswith("name_")] == kinds
