@@ -39,14 +39,15 @@ def _column(sheet, col, values, start=2):
 
 def test_default_rules_leave_out_the_noisy_ones():
     assert selected_rules() == [
-        "ERR001", "ERR002", "ERR004", "ERR005", "ERR006", "ERR007", "STR001", "STR002", "CALC001"
+        "ERR001", "ERR002", "ERR004", "ERR005", "ERR006", "ERR007", "STR001", "STR002", "REF001",
+        "CALC001",
     ]
     assert selected_rules(select=["ALL"]) == list(RULE_CODES)
     assert selected_rules(select=["ERR"], ignore=["ERR003", "err006"]) == [
         "ERR001", "ERR002", "ERR004", "ERR005", "ERR007"
     ]
     assert selected_rules(ignore=["STR"]) == [
-        "ERR001", "ERR002", "ERR004", "ERR005", "ERR006", "ERR007", "CALC001"
+        "ERR001", "ERR002", "ERR004", "ERR005", "ERR006", "ERR007", "REF001", "CALC001"
     ]
     with pytest.raises(UnknownRuleError):
         selected_rules(select=["XYZ9"])
@@ -69,7 +70,7 @@ def test_a_sound_workbook_passes_every_rule():
     report = lint(_snapshot(build), select=["ALL"], ignore=["PERF001", "CALC001"])
     assert report.findings == []
     assert report.outcome == "PASS"
-    assert report.headline == "No problems found by the 9 rules that ran."
+    assert report.headline == "No problems found by the 10 rules that ran."
     assert report.baseline_sha256 is None
 
 
@@ -619,4 +620,31 @@ def test_formulas_without_saved_results_are_worth_a_look():
         "review", "3 formulas without saved results", ["Model!B2", "Model!B3", "Model!B4"]
     )
     assert "previews, other apps and code that read the file see them as empty" in finding.explanation
+    assert report.outcome == "PASS"
+
+
+# ------------------------------------------------------------------ REF001
+
+
+def test_sheet_names_typed_in_indirect_are_worth_a_look():
+    def build(book, s):
+        s.title = "Front"
+        book.create_sheet("Data")["A1"] = 1
+        book.create_sheet("Q1 Plan")["B1"] = 2
+        s["A3"] = 1
+        s["B2"] = '=INDIRECT("Data!A"&ROW())'
+        s["B3"] = "=INDIRECT(\"'Q1 Plan'!B\"&A3)"
+        s["B4"] = '=INDIRECT(A4&"!B2")'  # the name comes from a cell: fine
+        s["B5"] = '=INDIRECT("Old!A1")'  # no such sheet: already #REF!, ERR006's job
+        s["B6"] = '=INDIRECT("[Book.xlsx]Data!A1")'  # another workbook
+        s["B7"] = '="Data!A1"'  # text, but not read through INDIRECT
+
+    report = lint(_snapshot(build), select=["REF001"])
+    [finding] = report.findings
+    assert (finding.severity, finding.locations, finding.references) == (
+        "review", ["Front!B2", "Front!B3"], ["Data", "Q1 Plan"]
+    )
+    assert finding.explanation.startswith(
+        "2 formulas on the Front sheet read the Data and Q1 Plan sheets through INDIRECT"
+    )
     assert report.outcome == "PASS"
