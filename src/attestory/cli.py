@@ -304,9 +304,10 @@ def lint_command(
 
     Rules: ERR001 ranges that don't line up, ERR002 subtotals counted twice,
     ERR003 typed numbers in formulas (off by default), ERR004 #SPILL!, ERR005
-    approximate lookups on unsorted data, ERR006 Excel errors, STR001 formulas
-    that break their row's pattern, STR002 numbers stored as text, PERF001
-    volatile functions (off by default). Exits 1 when a workbook fails.
+    approximate lookups on unsorted data, ERR006 Excel errors, ERR007 circular
+    references, STR001 formulas that break their row's pattern, STR002 numbers
+    stored as text, PERF001 volatile functions (off by default), CALC001
+    formulas without saved results. Exits 1 when a workbook fails.
     """
     from attestory.core import read_workbook
     from attestory.core.lint import UnknownRuleError, lint

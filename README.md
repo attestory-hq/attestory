@@ -168,9 +168,11 @@ FAIL Model.xlsx: 2 problems found. Review them before sharing this workbook.
 | ERR004 | A dynamic array blocked by other cells (`#SPILL!`) | on |
 | ERR005 | An approximate lookup on data that isn't sorted | on |
 | ERR006 | Cells showing Excel errors (`#REF!`, `#DIV/0!`, ...) | on |
+| ERR007 | Circular references: formulas whose result depends on itself | on |
 | STR001 | A formula that breaks the pattern of its row or column | on |
 | STR002 | Numbers stored as text in a column of numbers | on |
 | PERF001 | Volatile functions (`INDIRECT`, `OFFSET`, `NOW`, ...) | off |
+| CALC001 | Formulas saved without a result (files written by scripts) | on |
 
 Choose rules with `--select ERR,STR001` or `--ignore STR002`, or in
 `.attestory.toml` (`[lint]`) or `pyproject.toml` (`[tool.attestory.lint]`).
