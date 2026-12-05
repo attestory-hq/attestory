@@ -38,12 +38,16 @@ def _column(sheet, col, values, start=2):
 
 
 def test_default_rules_leave_out_the_noisy_ones():
-    assert selected_rules() == ["ERR001", "ERR002", "ERR004", "ERR005", "ERR006", "STR001", "STR002"]
+    assert selected_rules() == [
+        "ERR001", "ERR002", "ERR004", "ERR005", "ERR006", "ERR007", "STR001", "STR002", "CALC001"
+    ]
     assert selected_rules(select=["ALL"]) == list(RULE_CODES)
     assert selected_rules(select=["ERR"], ignore=["ERR003", "err006"]) == [
-        "ERR001", "ERR002", "ERR004", "ERR005"
+        "ERR001", "ERR002", "ERR004", "ERR005", "ERR007"
     ]
-    assert selected_rules(ignore=["STR"]) == ["ERR001", "ERR002", "ERR004", "ERR005", "ERR006"]
+    assert selected_rules(ignore=["STR"]) == [
+        "ERR001", "ERR002", "ERR004", "ERR005", "ERR006", "ERR007", "CALC001"
+    ]
     with pytest.raises(UnknownRuleError):
         selected_rules(select=["XYZ9"])
 
@@ -61,10 +65,11 @@ def test_a_sound_workbook_passes_every_rule():
         inputs = book.create_sheet("Inputs")
         inputs["A1"], inputs["B1"] = "Growth", 0.05
 
-    report = lint(_snapshot(build), select=["ALL"], ignore=["PERF001"])
+    # openpyxl saves no results: CALC001 has its own tests.
+    report = lint(_snapshot(build), select=["ALL"], ignore=["PERF001", "CALC001"])
     assert report.findings == []
     assert report.outcome == "PASS"
-    assert report.headline == "No problems found by the 8 rules that ran."
+    assert report.headline == "No problems found by the 9 rules that ran."
     assert report.baseline_sha256 is None
 
 
@@ -415,7 +420,9 @@ def test_cli_html_receipt_stands_alone(tmp_path, monkeypatch):
     bad = _save_book(tmp_path / "Bad.xlsx", _double_count)
     good = _save_book(tmp_path / "Good.xlsx", _clean)
     receipt = tmp_path / "receipt.html"
-    assert runner.invoke(app, ["lint", str(bad), "--html-report", str(receipt)]).exit_code == 1
+    # The workbooks come from openpyxl, which saves no results (CALC001).
+    command = ["lint", str(bad), "--ignore", "CALC001", "--html-report", str(receipt)]
+    assert runner.invoke(app, command).exit_code == 1
     html = receipt.read_text(encoding="utf-8")
     # The one receipt, as commit and the browser make it.
     assert "<h1>Audit receipt</h1>" in html and "FAIL • 1 issue found" in html
@@ -535,3 +542,81 @@ def test_audit_doesnt_list_a_number_replaced_by_text_twice():
     report = audit(*_pair(numbers, one_as_text))
     kinds = [f.kind for f in report.findings if f.location == "Model!B4"]
     assert kinds == ["number_stored_as_text"]
+
+
+# ------------------------------------------------------------------ ERR007
+
+
+def test_circular_references_are_found_once_per_loop():
+    def build(book, s):
+        s["A1"], s["B1"], s["C1"] = "=B1+1", "=C1*2", "=A1"  # a loop of three
+        s["D1"] = "=A1"  # uses the loop, isn't part of it
+        _column(s, "F", [10, 20, 30])
+        s["F5"] = "=SUM(F2:F5)"  # a total that includes itself
+        other = book.create_sheet("Other")
+        other["A1"] = "=Model!G1"
+        s["G1"] = "=Other!A1*2"  # across sheets
+
+    report = lint(_snapshot(build), select=["ERR007"])
+    found = [(f.severity, f.title, f.locations) for f in report.findings]
+    assert found == [
+        ("blocking", "Circular reference", ["Model!A1", "Model!B1", "Model!C1"]),
+        ("blocking", "Circular reference", ["Model!G1", "Other!A1"]),
+        ("blocking", "Formula uses its own result", ["Model!F5"]),
+    ]
+    assert report.outcome == "FAIL"
+    assert "3 cells on the Model sheet depend on each other in a loop (A1, B1, C1)" in report.findings[0].explanation
+    assert "2 cells depend on each other in a loop (Model!G1, Other!A1)" in report.findings[1].explanation
+    assert report.findings[2].explanation.startswith("Cell F5 on the Model sheet has the formula =SUM(F2:F5)")
+
+
+def test_position_only_references_are_not_loops():
+    def build(book, s):
+        # Running counters and positions: Excel doesn't call these circular.
+        _column(s, "A", [f"=ROWS($A$2:A{row})" for row in range(2, 6)])
+        s["B2"], s["C2"], s["D2"] = "=ROW(B2)", "=COLUMNS($A2:C2)", "=CELL(\"address\",D2)"
+        s["E2"] = "=IF(ISREF(E2),1,0)"
+
+    assert _found(build, "ERR007") == []
+
+
+def test_a_lookup_over_its_own_column_is_a_loop():
+    def build(book, s):
+        _column(s, "A", ["x", "y", "z"])
+        s["B2"] = "=INDEX(B:B,3)"  # Excel reads the whole of B: B2 included
+
+    assert _found(build, "ERR007") == [("ERR007", "circular_reference", "Model!B2")]
+
+
+def test_formulas_using_their_own_result_are_grouped_per_sheet_and_deliberate_with_iteration():
+    def build(book, s):
+        book.calculation.iterate = True
+        _column(s, "A", ["x", "y", "z"])
+        # A timestamp that keeps its first value: needs iterative calculation.
+        _column(s, "B", [f'=IF(A{r}="","",IF(B{r}="",NOW(),B{r}))' for r in range(2, 5)])
+
+    report = lint(_snapshot(build), select=["ERR007"])
+    [finding] = report.findings
+    assert (finding.severity, finding.title, finding.locations) == (
+        "review", "3 formulas use their own result", ["Model!B2", "Model!B3", "Model!B4"]
+    )
+    assert "Iterative calculation is on in this workbook" in finding.explanation
+    assert report.outcome == "PASS"
+
+
+# ------------------------------------------------------------------ CALC001
+
+
+def test_formulas_without_saved_results_are_worth_a_look():
+    def build(book, s):
+        _column(s, "A", [1, 2, 3])
+        _column(s, "B", ["=A2*2", "=A3*2", "=A4*2"])  # openpyxl saves no results
+        book.create_sheet("Notes")["A1"] = "text only"
+
+    report = lint(_snapshot(build), select=["CALC001"])
+    [finding] = report.findings
+    assert (finding.severity, finding.title, finding.locations) == (
+        "review", "3 formulas without saved results", ["Model!B2", "Model!B3", "Model!B4"]
+    )
+    assert "previews, other apps and code that read the file see them as empty" in finding.explanation
+    assert report.outcome == "PASS"

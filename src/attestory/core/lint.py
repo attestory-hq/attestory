@@ -45,6 +45,7 @@ from attestory.core.audit import (
     _inconsistency,
     _state,
 )
+from attestory.core.cycles import circular
 from attestory.core.formulas import (
     _argument,
     _calls,
@@ -71,9 +72,11 @@ RULES = (
     Rule("ERR004", "Dynamic arrays aren't blocked (#SPILL!)"),
     Rule("ERR005", "Approximate lookups use sorted data"),
     Rule("ERR006", "No cells show Excel errors"),
+    Rule("ERR007", "No circular references"),
     Rule("STR001", "Formulas follow the pattern of their row or column"),
     Rule("STR002", "Columns of numbers hold no numbers stored as text"),
     Rule("PERF001", "No volatile functions", default=False),
+    Rule("CALC001", "Formulas have saved results"),
 )
 RULE_CODES = tuple(rule.code for rule in RULES)
 
@@ -349,6 +352,51 @@ def _errors(snapshot: WorkbookSnapshot) -> list[Finding]:
     ]
 
 
+# ------------------------------------------------------------------ ERR007
+
+
+def _circular(snapshot: WorkbookSnapshot) -> list[Finding]:
+    """Formulas that depend on their own result, one finding per loop. With
+    iterative calculation on, loops are usually deliberate: worth a look."""
+    severity = REVIEW if snapshot.iterative_calculation else BLOCKING
+    loops = circular(snapshot)
+    # Formulas that each use their own result: one finding per sheet.
+    own: dict[str, list[str]] = defaultdict(list)
+    for cells in loops:
+        if len(cells) == 1:
+            own[cells[0].rpartition("!")[0]].append(cells[0])
+    groups = [(cells, False) for cells in loops if len(cells) > 1]
+    groups += [(cells, True) for cells in own.values()]
+    groups.sort(key=lambda group: _sort_location(group[0][0], snapshot))
+    return [
+        _finding(
+            "circular_reference", cells[0], severity,
+            after=_state(snapshot.cells[cells[0]]), locations=cells,
+            sheet=cells[0].rpartition("!")[0] if own_result else None,
+            iterative=snapshot.iterative_calculation, own_result=own_result,
+        )
+        for cells, own_result in groups
+    ]
+
+
+# ------------------------------------------------------------------ CALC001
+
+
+def _not_saved(snapshot: WorkbookSnapshot) -> list[Finding]:
+    """Formulas saved without a result, one finding per sheet."""
+    by_sheet: dict[str, list[str]] = defaultdict(list)
+    for location, cell in snapshot.cells.items():
+        if cell.uncalculated:
+            by_sheet[location.rpartition("!")[0]].append(location)
+    return [
+        _finding(
+            "result_not_saved", locations[0], REVIEW,
+            after=_state(snapshot.cells[locations[0]]), locations=locations, sheet=sheet,
+        )
+        for sheet, locations in by_sheet.items()
+    ]
+
+
 # ------------------------------------------------------------------ ERR005
 
 # Function: (argument holding the data, argument holding the match mode,
@@ -591,6 +639,8 @@ def lint(snapshot: WorkbookSnapshot, select=None, ignore=None) -> AuditReport:
         "STR001": lambda: _broken_patterns(snapshot),
         "STR002": lambda: _text_numbers(snapshot, grid),
         "PERF001": lambda: _volatile(snapshot, parsed),
+        "ERR007": lambda: _circular(snapshot),
+        "CALC001": lambda: _not_saved(snapshot),
     }
     labels = {rule.code: rule.label for rule in RULES}
     findings: list[Finding] = []

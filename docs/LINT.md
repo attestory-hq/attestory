@@ -20,7 +20,7 @@ results (the browser and Python engines are tested against each other).
 
 A workbook **fails** when an `ERR` rule finds a problem; the command then
 exits 1 (2 when a workbook can't be read or a rule code is unknown).
-`STR` and `PERF` findings are worth a look and never fail.
+`STR`, `PERF` and `CALC` findings are worth a look and never fail.
 
 ## Settings
 
@@ -94,6 +94,23 @@ Cells showing `#REF!`, `#DIV/0!`, `#VALUE!`, `#NAME?`, `#NUM!`, `#NULL!` or
 `#N/A`, one finding per sheet and error. `#N/A` usually means a lookup found
 nothing, which can be intended, so it is worth a look rather than a problem.
 
+### ERR007: circular references
+
+Formulas whose result depends on itself, directly (`=SUM(B2:B10)` in B10) or
+through other cells (A1 uses B1, which uses A1). Excel can't calculate them:
+it warns and shows 0 or an old result. One finding per loop; formulas that
+each use their own result are reported together, one finding per sheet.
+
+Excel counts every cell of a range a formula reads, so `=INDEX(B:B, 3)` in B2
+is a loop even though it returns B3. Ranges given to functions that only use
+their position or size (`ROW`, `ROWS`, `COLUMN`, `COLUMNS`, `CELL`, `ISREF`,
+...) aren't, so running counters like `=ROWS($A$2:A2)` aren't reported. When
+the workbook has iterative calculation turned on, loops are usually
+deliberate (interest on an average balance, a timestamp that keeps its first
+value), and they are worth a look rather than a problem. Formulas whose cells
+can't be told from their text (`INDIRECT`, `OFFSET`, other workbooks) are
+skipped, so a loop through one isn't reported.
+
 ### STR001: a formula that breaks its row's pattern
 
 The same check `attestory commit` runs on edited cells, applied to every
@@ -118,6 +135,15 @@ on every change. `INDIRECT` and `OFFSET` also hide which cells a formula uses
 from Excel's precedent tracing and from reviewers; `NOW`, `TODAY` and `RAND`
 make the saved results depend on when the file was opened. One finding per
 sheet and function.
+
+### CALC001: formulas without saved results
+
+Formulas saved without a result, one finding per sheet. Files written by
+scripts and AI tools (openpyxl, for example) often have them: Excel calculates
+the formulas when it opens the file, but previews, other apps and code that
+read the file see the cells as empty. Opening the file in Excel or
+LibreOffice and saving it stores the results. A formula whose result is empty
+text (`=IF(A1="","",...)`) has a saved result and isn't reported.
 
 ## In edit checks
 
