@@ -618,6 +618,48 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
             ),
             f"Convert {'them' if many else 'it'} to numbers.",
         )
+    if kind == "whole_line_in_array":
+        cells = [split_sheet(item)[1] for item in data.get("locations") or [location]]
+        count = len(cells)
+        listed = ", ".join(cells[:5]) + (f" and {count - 5} more" if count > 5 else "")
+        ranges = data.get("references") or []
+        shown = ", ".join(ranges[:3]) + (f" and {len(ranges) - 3} more" if len(ranges) > 3 else "")
+        who = (
+            f"{_upper_first(where)} calculates over {shown} in SUMPRODUCT or an array formula"
+            if count == 1
+            else f"{count} formulas on the {data.get('sheet')} sheet calculate over whole columns "
+            f"or rows ({shown}) in SUMPRODUCT or array formulas ({listed})"
+        )
+        return (
+            "Whole columns in an array calculation",
+            (
+                f"{who}. Excel works through every row of a whole column, over a million, each "
+                "time it recalculates, which makes the workbook slow."
+            ),
+            "Limit the ranges to the rows with data, or use a table or SUMIFS.",
+        )
+    if kind == "recent_function":
+        cells = [split_sheet(item)[1] for item in data.get("locations") or [location]]
+        count = len(cells)
+        listed = ", ".join(cells[:5]) + (f" and {count - 5} more" if count > 5 else "")
+        functions = data.get("references") or []
+        names = functions[0] if len(functions) == 1 else ", ".join(functions[:-1]) + " and " + functions[-1]
+        version = data.get("version")
+        verb = "need" if len(functions) != 1 else "needs"
+        needs = f"{verb} Microsoft 365" if version == "Microsoft 365" else f"{verb} {version} or Microsoft 365"
+        who = (
+            f"{_upper_first(where)} uses {names} ({after.get('formula')})"
+            if count == 1
+            else f"{count} formulas on the {data.get('sheet')} sheet use {names} ({listed})"
+        )
+        return (
+            "Functions older Excel doesn't have",
+            (
+                f"{who}, which {needs}. In older versions of Excel "
+                f"{'these formulas show' if count != 1 else 'this formula shows'} #NAME? instead of a result."
+            ),
+            "Check everyone who opens the workbook has a recent Excel, or use older functions.",
+        )
     if kind == "sheet_name_in_text":
         cells = [split_sheet(item)[1] for item in data.get("locations") or [location]]
         count = len(cells)

@@ -120,4 +120,4 @@ def test_unknown_rule_fails_in_both(tmp_path):
     manifest.write_text(json.dumps({"cases": [{"id": "x", "edited": str(path), "lint": {"select": ["NOPE"]}}]}))
     subprocess.run(["node", str(DRIVER), str(manifest), str(tmp_path / "o.json")], check=True)
     result = json.loads((tmp_path / "o.json").read_text())["x"]
-    assert result["error"] == "UnknownRuleError: No rule matches 'NOPE'. Rules: ERR001, ERR002, ERR003, ERR004, ERR005, ERR006, ERR007, STR001, STR002, PERF001, REF001, CALC001."
+    assert result["error"] == "UnknownRuleError: No rule matches 'NOPE'. Rules: ERR001, ERR002, ERR003, ERR004, ERR005, ERR006, ERR007, STR001, STR002, PERF001, PERF002, REF001, CALC001, COMP001."
