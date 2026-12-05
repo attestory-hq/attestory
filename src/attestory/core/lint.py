@@ -22,6 +22,7 @@ thing in both.
 
 from __future__ import annotations
 
+import datetime as dt
 from collections import defaultdict
 from dataclasses import dataclass
 
@@ -39,6 +40,7 @@ from attestory.core.audit import (
     _as_written,
     _cells_text,
     _finding,
+    _form_at,
     _formula_grid,
     _inconsistency,
     _state,
@@ -346,13 +348,28 @@ _APPROXIMATE = {
 }
 
 
+_EPOCH = dt.datetime(1899, 12, 30)
+
+
+def _serial(iso: str) -> float | None:
+    """An ISO date, time or date-time as Excel stores it: days since 1899-12-30."""
+    try:
+        if "T" in iso or "-" in iso:
+            moment = dt.datetime.fromisoformat(iso if "T" in iso or " " in iso else iso + "T00:00:00")
+            return (moment - _EPOCH).total_seconds() / 86400
+        clock = dt.time.fromisoformat(iso)
+    except ValueError:
+        return None
+    return (clock.hour * 3600 + clock.minute * 60 + clock.second + clock.microsecond / 1e6) / 86400
+
+
 def _order_key(cell: Cell):
     """Excel's sort order for lookups: numbers, then text (ignoring case), then TRUE/FALSE."""
-    if cell.value_type in {"number", "date"}:
-        value = cell.value
-        if cell.value_type == "date" and hasattr(value, "toordinal"):
-            value = value.toordinal()
-        return (0, value)
+    if cell.value_type == "number":
+        return (0, cell.value)
+    if cell.value_type == "date":
+        serial = _serial(str(cell.value))
+        return None if serial is None else (0, serial)
     if cell.value_type == "text":
         return (1, str(cell.value).lower())
     if cell.value_type == "bool":
@@ -450,7 +467,7 @@ def _broken_patterns(snapshot: WorkbookSnapshot) -> list[Finding]:
         across = [(0, -1), (0, 1)] if neighbours[0][1] == position[1] else [(-1, 0), (1, 0)]
         own = cache.get(position)
         if any(
-            (at := (position[0] + dc, position[1] + dr)) in cells and _form_of(cells, at, cache) == own
+            (at := (position[0] + dc, position[1] + dr)) in cells and _form_at(cells, at, cache) == own
             for dc, dr in across
         ):
             continue
@@ -474,12 +491,6 @@ def _broken_patterns(snapshot: WorkbookSnapshot) -> list[Finding]:
             )
         )
     return findings
-
-
-def _form_of(cells, at, cache):
-    from attestory.core.audit import _form_at
-
-    return _form_at(cells, at, cache)
 
 
 # ------------------------------------------------------------------ STR002

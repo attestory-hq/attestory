@@ -509,9 +509,9 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
             return (
                 f"{error} error" if count == 1 else f"{count} {error} errors",
                 (
-                f"{shown}. #N/A usually means a lookup found nothing: fine when that's "
-                "expected, but formulas that use these cells show #N/A too."
-            ),
+                    f"{shown}. #N/A usually means a lookup found nothing: fine when that's "
+                    "expected, but formulas that use these cells show #N/A too."
+                ),
                 "Check the lookups should find nothing here, or wrap them in IFNA with a clear value.",
             )
         return (
