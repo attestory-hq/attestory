@@ -618,6 +618,28 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
             ),
             f"Convert {'them' if many else 'it'} to numbers.",
         )
+    if kind == "sheet_name_in_text":
+        cells = [split_sheet(item)[1] for item in data.get("locations") or [location]]
+        count = len(cells)
+        listed = ", ".join(cells[:5]) + (f" and {count - 5} more" if count > 5 else "")
+        named = data.get("references") or []
+        sheets = named[0] if len(named) == 1 else ", ".join(named[:-1]) + " and " + named[-1]
+        noun = f"the {sheets} sheet{'s' if len(named) != 1 else ''}"
+        who = (
+            f"{_upper_first(where)} reads {noun} through INDIRECT, with the sheet's name typed as "
+            f"text ({after.get('formula')})"
+            if count == 1
+            else f"{count} formulas on the {data.get('sheet')} sheet read {noun} through INDIRECT, "
+            f"with the sheet's name typed as text ({listed})"
+        )
+        return (
+            "Sheet name typed in INDIRECT",
+            (
+                f"{who}. Renaming a sheet updates ordinary references but not text, so "
+                f"{'these formulas' if count != 1 else 'this formula'} would show #REF! with no warning."
+            ),
+            "Refer to the sheet directly where you can, or keep its name in one cell the formulas read.",
+        )
     if kind == "volatile_function":
         function = data.get("function")
         cells = [split_sheet(item)[1] for item in data.get("locations") or []]
