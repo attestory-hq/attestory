@@ -1,0 +1,75 @@
+"""Plain formulas (no text, quotes or spaces) are rewritten without the
+tokenizer; the result must be exactly what the tokenizer path gives."""
+
+import random
+
+import pytest
+
+from attestory.core import align
+from attestory.core.formulas import normalize_formula
+
+EDGE = [
+    "=1E+5+A1", "=1.5E-3*C4", "=A1:B2:C3", "=SUM(A:A)+1:3", "=Tab1!A1*Tab.2!$B$3", "=-A1%",
+    "=TRUE+A1", "=A1<>B1", "=A1>=B$2", "=INDEX(A1:B5,1,1):B5", "=SUM((A1:B2))", "=A!A1:A!B2",
+    "=SUM(A1,B2)", "=_XLFN.SINGLE(A1)", "=Q4.Total+A1", "=SUM($A$2:E2)", "=XFD1048576+A1",
+    "=AB+A1", "=R1C1", "=LOG10(A1)", "=A1.B2", "=+I9*0.091523", "=SUM(A1:B2)^2&C3",
+]
+PIECES = ["A1", "$B$2", "C$3", "$D4", "A:A", "$C:$D", "3:5", "Tab1!B2", "Tab1!B2:C9", "Rate", "10", "INF", "1_0", "NAN",
+          "1.5", "2E+3", "TRUE", "XFD1048576", "Q4.Total", "AA10:AB11:AC12", "S!A1:S!A9"]
+OPERATORS = ["+", "-", "*", "/", "^", "&", "=", "<>", "<=", ">", ","]
+FUNCTIONS = ["SUM(", "INDEX(", "LOG10(", "IF(", "("]
+
+
+def _random_formula(rng: random.Random, depth: int = 0) -> str:
+    parts = []
+    for i in range(rng.randint(1, 4)):
+        if i:
+            parts.append(rng.choice(OPERATORS))
+        if rng.random() < 0.2:
+            parts.append("-")
+        if depth < 2 and rng.random() < 0.3:
+            parts.append(rng.choice(FUNCTIONS) + _random_formula(rng, depth + 1) + ")")
+        else:
+            parts.append(rng.choice(PIECES) + ("%" if rng.random() < 0.05 else ""))
+    return "".join(parts)
+
+
+def _marker(sheet, parsed):
+    return f"<{sheet}|" + ";".join(f"{kind}:{match.group(0)}" for kind, match in parsed) + ">"
+
+
+def _both(monkeypatch, function, *args, **kwargs):
+    fast = function(*args, **kwargs)
+    with monkeypatch.context() as patch:
+        patch.setattr(align, "_plain", lambda _: False)
+        slow = function(*args, **kwargs)
+    return fast, slow
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_plain_formulas_rewrite_as_the_tokenizer_does(monkeypatch, seed):
+    rng = random.Random(seed)
+    formulas = EDGE + ["=" + _random_formula(rng) for _ in range(500)]
+    plain = 0
+    for formula in formulas:
+        norm = normalize_formula(formula) or formula[1:]
+        plain += align._plain(norm)
+        fast, slow = _both(monkeypatch, align._rewrite, norm, _marker)
+        assert fast == slow, formula
+        fast, slow = _both(monkeypatch, align.range_operands, norm)
+        assert fast == slow, formula
+        for col, row, absolute in ((1, 1, False), (7, 300, True)):
+            fast, slow = _both(monkeypatch, align.relative_form, norm, col, row, absolute=absolute)
+            assert fast == slow, formula
+    assert plain > len(formulas) // 2  # the fast path is really taken
+
+
+def test_lint_tokenizes_every_formula_calling_a_function_a_rule_looks_at():
+    import importlib
+
+    lint = importlib.import_module("attestory.core.lint")
+
+    assert set(lint._APPROXIMATE) | set(lint.VOLATILE) <= lint._CALLED
+    parsed = lint._Parsed()
+    assert [name for name, _ in parsed.calls("=_xlfn.SUMIFS(B1:B9,A1:A9,1)+now()")] == ["SUMIFS", "NOW"]
+    assert parsed.calls("=SUM(A1:A9)*2") == []  # nothing a rule looks at
