@@ -1085,16 +1085,21 @@ function describe(kind, location, data) {
     }
     case "name_removed": {
       const n = data.count || 0;
+      // A name saved without a definition, as some apps leave them.
+      const was = before.refers_to ? `The name ${location} referred to ${get(before, "refers_to")}. It was`
+        : `The name ${location}, which had no definition, was`;
+      const again = before.refers_to ? `, pointing at ${get(before, "refers_to")},` : "";
       if (n) {
         return ["Name deleted while formulas use it",
-          `The name ${location} referred to ${get(before, "refers_to")}. It was deleted, but ${n} formula${n !== 1 ? "s still use" : " still uses"} it, so ${n !== 1 ? "they show" : "it shows"} #NAME? instead of a result once the workbook is recalculated.`,
-          `Define ${location} again, pointing at ${get(before, "refers_to")}, or change the formulas that use it.`];
+          `${was} deleted, but ${n} formula${n !== 1 ? "s still use" : " still uses"} it, so ${n !== 1 ? "they show" : "it shows"} #NAME? instead of a result once the workbook is recalculated.`,
+          `Define ${location} again${again} or change the formulas that use it.`];
       }
-      return ["Name deleted", `The name ${location} referred to ${get(before, "refers_to")}. It was deleted. No formula uses it.`,
+      return ["Name deleted", `${was} deleted. No formula uses it.`,
         "No action needed if the name isn't needed."];
     }
     case "name_added":
-      return ["Name added", `The name ${location} was added. It refers to ${get(after, "refers_to")}.`,
+      return ["Name added", after.refers_to ? `The name ${location} was added. It refers to ${get(after, "refers_to")}.`
+        : `The name ${location} was added, with no definition.`,
         "Check the new name is intended."];
     case "result_out_of_date":
       return ["Saved result out of date",

@@ -32,6 +32,7 @@ CASES = {
         _book({"S": {"A1": "=NOW()+1000"}}, {"S": {"A1": 46000}}),
     ),
     "same": (_book(CELLS), _book(CELLS)),
+    "blank-name": (_named(CELLS, {"HPVAL": (None, "")}), _book(CELLS)),
 }
 
 
@@ -86,3 +87,9 @@ def test_both_receipts_match(receipts):
         pytest.skip("node is not installed")
     for name in CASES:
         assert javascript[name] == python[name], name
+
+
+def test_a_name_without_a_definition_reads_well(receipts):
+    page = receipts[0]["blank-name"]
+    assert "The name HPVAL, which had no definition, was deleted. No formula uses it." in page
+    assert "referred to ." not in page
