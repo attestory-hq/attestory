@@ -1,0 +1,18 @@
+:root { --ink: #111318; --muted: #5f6570; --line: #e3e5e8; --pass: #12804a; --passbg: #dcf5e7;
+        --fail: #c33b17; --failbg: #fde4dc; --busy: #9a6300; --busybg: #fdf0d2; --idle: #5f6570; --idlebg: #eceef1; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #fff; }
+body { font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); user-select: none; }
+.card { height: 100%; display: flex; flex-direction: column; border: 1px solid var(--line); }
+.top { display: flex; justify-content: space-between; align-items: center; padding: 12px 14px 6px; font-size: 15px; }
+.pill { font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; white-space: nowrap; }
+.pill.pass { color: var(--pass); background: var(--passbg); } .pill.fail { color: var(--fail); background: var(--failbg); }
+.pill.busy { color: var(--busy); background: var(--busybg); } .pill.idle { color: var(--idle); background: var(--idlebg); }
+.line { margin: 0; padding: 1px 14px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+#where { -webkit-line-clamp: 1; word-break: break-all; }
+.line:empty { display: none; }
+.muted { color: var(--muted); }
+.buttons { display: flex; gap: 8px; margin-top: auto; padding: 10px 14px 4px; border-top: 1px solid var(--line); }
+button { flex: 1; white-space: nowrap; font: inherit; font-weight: 600; padding: 6px 10px; border: 1px solid #cfd3d8; border-radius: 6px; background: #f7f8f9; color: var(--ink); cursor: pointer; }
+button:disabled { opacity: .45; cursor: default; }
+button.link { flex: none; align-self: center; border: 0; background: none; color: var(--muted); font-weight: 400; padding: 2px 6px 8px; }

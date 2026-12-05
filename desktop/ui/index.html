@@ -15,6 +15,19 @@
 
   <main>
     <section>
+      <h2>Watching</h2>
+      <p class="muted">Each save in a tracked folder is checked against the last good version, once the saves stop.
+        A save that passes becomes the new baseline; one that doesn't stays here until you approve it.
+        Receipts and baselines are kept in the app's own folder, never next to your workbooks.</p>
+      <div class="actions">
+        <label><input id="watching" type="checkbox"> Watch tracked folders</label>
+        <label>Check after saves stop for <input id="quiet" type="number" min="2" max="600" step="1"> seconds</label>
+        <span id="watch-status" class="muted" role="status"></span>
+      </div>
+      <ul id="watched" class="rows"></ul>
+    </section>
+
+    <section>
       <h2>Check a saved workbook</h2>
       <p class="muted">Choose the workbook as it was before the edit, and as it was saved after.</p>
       <div class="pair">
@@ -32,7 +45,7 @@
 
     <section>
       <h2>Tracked folders</h2>
-      <p class="muted">Folders whose workbooks Attestory lists, such as a OneDrive or SharePoint folder synced to this computer. Checks on every save come in the next version.</p>
+      <p class="muted">Folders whose workbooks Attestory watches, such as a OneDrive or SharePoint folder synced to this computer.</p>
       <ul id="folders" class="rows"></ul>
       <button id="add-folder" type="button">Add folder…</button>
     </section>
