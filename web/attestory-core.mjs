@@ -1318,6 +1318,20 @@ function describe(kind, location, data) {
         + "circular reference and shows 0 or an old result until the loop is broken.",
       "Find the reference that closes the loop and point it at an input instead."];
     }
+    case "sheet_name_in_text": {
+      const cells = (data.locations || [location]).map((item) => splitSheet(item)[1]);
+      const n = cells.length;
+      const listed = cells.slice(0, 5).join(", ") + (n > 5 ? ` and ${n - 5} more` : "");
+      const named = data.references || [];
+      const sheets = named.length === 1 ? named[0] : `${named.slice(0, -1).join(", ")} and ${named[named.length - 1]}`;
+      const noun = `the ${sheets} sheet${named.length !== 1 ? "s" : ""}`;
+      const who = n === 1
+        ? `${upperFirst(where)} reads ${noun} through INDIRECT, with the sheet's name typed as text (${get(after, "formula")})`
+        : `${n} formulas on the ${pyStr(data.sheet)} sheet read ${noun} through INDIRECT, with the sheet's name typed as text (${listed})`;
+      return ["Sheet name typed in INDIRECT",
+        `${who}. Renaming a sheet updates ordinary references but not text, so ${n !== 1 ? "these formulas" : "this formula"} would show #REF! with no warning.`,
+        "Refer to the sheet directly where you can, or keep its name in one cell the formulas read."];
+    }
     case "result_not_saved": {
       const cells = (data.locations || [location]).map((item) => splitSheet(item)[1]);
       const n = cells.length;
@@ -4594,6 +4608,7 @@ export const LINT_RULES = [
   {code: "STR001", label: "Formulas follow the pattern of their row or column", default: true},
   {code: "STR002", label: "Columns of numbers hold no numbers stored as text", default: true},
   {code: "PERF001", label: "No volatile functions", default: false},
+  {code: "REF001", label: "Sheet names aren't typed as text in INDIRECT", default: true},
   {code: "CALC001", label: "Formulas have saved results", default: true},
 ];
 const LINT_CODES = LINT_RULES.map((rule) => rule.code);
@@ -4979,6 +4994,44 @@ function circularFindings(snapshot) {
   }));
 }
 
+// REF001 (port of attestory.core.lint._sheets_in_text): INDIRECT reading a
+// sheet named in text; renaming the sheet updates ordinary references but
+// not text. One finding per sheet.
+const LINT_TEXT = /"((?:[^"]|"")*)"/g;
+const SHEET_IN_TEXT = /'((?:[^']|'')+)'!|([A-Za-z_\u00C0-\uFFFF][A-Za-z0-9_.\u00C0-\uFFFF]*)!/g;
+
+function namedSheets(argument, sheets) {
+  const named = [];
+  for (const [, raw] of argument.matchAll(LINT_TEXT)) {
+    const literal = raw.replaceAll('""', '"');
+    if (literal.includes("[")) continue; // another workbook
+    for (const [, quoted, plain] of literal.matchAll(SHEET_IN_TEXT)) {
+      const sheet = sheets.get((quoted !== undefined ? quoted.replaceAll("''", "'") : plain).toUpperCase());
+      if (sheet !== undefined && !named.includes(sheet)) named.push(sheet);
+    }
+  }
+  return named;
+}
+
+function sheetsInText(snapshot, parsed) {
+  const sheets = new Map(snapshot.sheets.map((name) => [name.toUpperCase(), name]));
+  const bySheet = new Map();
+  for (const [location, sheet, cell] of formulaCells(snapshot)) {
+    const named = [];
+    for (const [name, args] of parsed.calls(cell.formula)) {
+      if (name !== "INDIRECT" || !args.length) continue;
+      for (const n of namedSheets(args[0], sheets)) if (!named.includes(n)) named.push(n);
+    }
+    if (!named.length) continue;
+    if (!bySheet.has(sheet)) bySheet.set(sheet, [[], []]);
+    const [locations, allNamed] = bySheet.get(sheet);
+    locations.push(location);
+    for (const n of named) if (!allNamed.includes(n)) allNamed.push(n);
+  }
+  return [...bySheet].map(([sheet, [locations, named]]) => finding("sheet_name_in_text", locations[0], REVIEW,
+    {after: state(snapshot.cells[locations[0]]), locations, references: named, sheet}));
+}
+
 // CALC001 (port of attestory.core.lint._not_saved): one finding per sheet.
 function notSaved(snapshot) {
   const bySheet = new Map();
@@ -5193,6 +5246,7 @@ function lintSnapshot(snapshot, select = null, ignore = null) {
     STR002: () => textNumbers(snapshot, grid),
     PERF001: () => volatileFunctions(snapshot, parsed),
     ERR007: () => circularFindings(snapshot),
+    REF001: () => sheetsInText(snapshot, parsed),
     CALC001: () => notSaved(snapshot),
   };
   const labels = Object.fromEntries(LINT_RULES.map((rule) => [rule.code, rule.label]));
