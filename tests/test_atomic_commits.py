@@ -4,27 +4,30 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import duckdb
+import openpyxl
 import pytest
 
 from attestory import engine
 from attestory.engine import commit_file, sha256_file
 
 
-def _write_csv(path: Path, amount: int) -> None:
-    path.write_text(f"Revenue\n{amount}\n", encoding="utf-8")
+def _write_book(path: Path, amount: int) -> None:
+    book = openpyxl.Workbook()
+    book.active["A1"], book.active["A2"] = "Revenue", amount
+    book.save(path)
 
 
 def test_interrupted_history_publish_keeps_previous_history_readable(
     tmp_path: Path, monkeypatch
 ):
-    source = tmp_path / "actuals.csv"
-    _write_csv(source, 250)
+    source = tmp_path / "actuals.xlsx"
+    _write_book(source, 250)
     baseline = commit_file(tmp_path, source)
     history_path = tmp_path / ".attestory" / "history.json"
     original_history = history_path.read_bytes()
     baseline_snapshot = tmp_path / baseline["record"]["snapshot"]
 
-    _write_csv(source, 500)
+    _write_book(source, 500)
     original_replace = engine.os.replace
 
     def interrupt_history_replace(source_path, target_path):
@@ -50,18 +53,18 @@ def test_interrupted_history_publish_keeps_previous_history_readable(
 
 
 def test_invalid_staged_snapshot_is_not_published(tmp_path: Path, monkeypatch):
-    source = tmp_path / "actuals.csv"
-    _write_csv(source, 250)
+    source = tmp_path / "actuals.xlsx"
+    _write_book(source, 250)
     baseline = commit_file(tmp_path, source)
     history_path = tmp_path / ".attestory" / "history.json"
     original_history = history_path.read_bytes()
-    _write_csv(source, 500)
+    _write_book(source, 500)
 
     def write_truncated_snapshot(_source_path: Path, snapshot_path: Path):
         snapshot_path.write_bytes(b"partial parquet")
         return {"rows": 1, "columns": 1, "metrics": 1}
 
-    monkeypatch.setattr(engine, "extract_csv_to_parquet", write_truncated_snapshot)
+    monkeypatch.setattr(engine, "extract_xlsx_to_parquet", write_truncated_snapshot)
 
     with pytest.raises(RuntimeError, match="not a complete Parquet"):
         commit_file(tmp_path, source)
@@ -79,18 +82,18 @@ def test_invalid_staged_snapshot_is_not_published(tmp_path: Path, monkeypatch):
 def test_source_change_during_snapshot_is_reported_as_conflict(
     tmp_path: Path, monkeypatch
 ):
-    source = tmp_path / "actuals.csv"
-    _write_csv(source, 250)
+    source = tmp_path / "actuals.xlsx"
+    _write_book(source, 250)
     history_path = tmp_path / ".attestory" / "history.json"
-    original_extractor = engine.extract_csv_to_parquet
+    original_extractor = engine.extract_xlsx_to_parquet
 
     def modify_source_during_extraction(source_path: Path, snapshot_path: Path):
         stats = original_extractor(source_path, snapshot_path)
-        _write_csv(source_path, 500)
+        _write_book(source_path, 500)
         return stats
 
     monkeypatch.setattr(
-        engine, "extract_csv_to_parquet", modify_source_during_extraction
+        engine, "extract_xlsx_to_parquet", modify_source_during_extraction
     )
 
     with pytest.raises(RuntimeError, match="Artifact changed while creating"):
@@ -101,9 +104,9 @@ def test_source_change_during_snapshot_is_reported_as_conflict(
 
 
 def test_concurrent_commits_preserve_history_and_snapshot_digests(tmp_path: Path):
-    sources = [tmp_path / "actuals.csv", tmp_path / "budget.csv"]
-    _write_csv(sources[0], 250)
-    _write_csv(sources[1], 900)
+    sources = [tmp_path / "actuals.xlsx", tmp_path / "budget.xlsx"]
+    _write_book(sources[0], 250)
+    _write_book(sources[1], 900)
     barrier = threading.Barrier(3)
 
     def commit_after_barrier(source: Path):
@@ -124,13 +127,13 @@ def test_concurrent_commits_preserve_history_and_snapshot_digests(tmp_path: Path
     assert sorted(
         record["version"]
         for record in history["commits"]
-        if record["artifact_key"] == "actuals.csv"
+        if record["artifact_key"] == "actuals.xlsx"
     ) == [1, 2]
     assert [
         record["artifact_key"]
         for record in history["commits"]
-        if record["artifact_key"] == "budget.csv"
-    ] == ["budget.csv"]
+        if record["artifact_key"] == "budget.xlsx"
+    ] == ["budget.xlsx"]
 
     for result in results:
         record = result["record"]

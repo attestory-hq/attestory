@@ -4,7 +4,6 @@ import json
 from pathlib import Path
 
 import openpyxl
-import pytest
 from typer.testing import CliRunner
 
 from attestory.cli import app, generate_report
@@ -50,22 +49,6 @@ def test_historical_receipt_does_not_compare_the_current_file(tmp_path: Path):
     assert historical["summary"]["signature_valid"] is True
     latest = generate_report(tmp_path, "Data.xlsx")
     assert latest["summary"]["workbook_match"] is True
-
-
-def test_pass_badge_is_green_even_with_review_notes(tmp_path: Path):
-    init_workspace(tmp_path)
-    page = tmp_path / "dashboard.html"
-    script = '<script src="https://cdn.example.com/a.js"></script>'
-    page.write_text(f"<h1>ARR $1</h1>{script}", encoding="utf-8")
-    commit_file(tmp_path, page)
-    page.write_text(f"<h1>ARR $2</h1>{script}", encoding="utf-8")
-    record = commit_file(tmp_path, page)["record"]
-    assert record["audit_status"] == "PASS"
-    assert record["stats"]["external_references"] == 1
-
-    # Receipts are for Excel workbooks only.
-    with pytest.raises(ValueError, match="Receipts are for Excel workbooks"):
-        generate_report(tmp_path, "dashboard.html")
 
 
 def test_receipt_rows_are_capped(tmp_path: Path, monkeypatch):
