@@ -501,6 +501,63 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
             ),
             "Clear the cells below or beside it, or move the formula.",
         )
+    if kind == "circular_reference":
+        cells = data.get("locations") or [location]
+        sheets = {split_sheet(cell)[0] for cell in cells}
+        shown = [split_sheet(cell)[1] if len(sheets) == 1 else cell for cell in cells[:5]]
+        listed = ", ".join(shown) + (f" and {len(cells) - 5} more" if len(cells) > 5 else "")
+        if len(cells) == 1:
+            title = "Formula uses its own result"
+            explanation = (
+                f"{_upper_first(where)} has the formula {after.get('formula')}, which uses the "
+                "cell's own result."
+            )
+        elif data.get("own_result"):
+            title = f"{len(cells)} formulas use their own result"
+            explanation = (
+                f"{len(cells)} formulas on the {data.get('sheet')} sheet each use their own "
+                f"result ({listed}), as {split_sheet(cells[0])[1]} does with "
+                f"{after.get('formula')}."
+            )
+        else:
+            title = "Circular reference"
+            on = f" on the {sheets.pop()} sheet" if len(sheets) == 1 else ""
+            explanation = (
+                f"{len(cells)} cells{on} depend on each other in a loop ({listed}): each "
+                "result needs the others first."
+            )
+        if data.get("iterative"):
+            return (
+                title,
+                explanation + " Iterative calculation is on in this workbook, so the loop may be "
+                "deliberate (interest on an average balance, for example): Excel repeats the "
+                "calculation until the results settle.",
+                "Check the loop is intended and its results settle.",
+            )
+        return (
+            title,
+            explanation + f" Excel can't calculate {'it' if len(cells) == 1 else 'them'}: it warns "
+            "about a circular reference and shows 0 or an old result until the loop is broken.",
+            "Find the reference that closes the loop and point it at an input instead.",
+        )
+    if kind == "result_not_saved":
+        cells = [split_sheet(item)[1] for item in data.get("locations") or [location]]
+        count = len(cells)
+        listed = ", ".join(cells[:5]) + (f" and {count - 5} more" if count > 5 else "")
+        shown = (
+            f"{_upper_first(where)} has the formula {after.get('formula')} but no saved result"
+            if count == 1
+            else f"{count} formulas on the {data.get('sheet')} sheet have no saved result ({listed})"
+        )
+        return (
+            "Formula without a saved result" if count == 1 else f"{count} formulas without saved results",
+            (
+                f"{shown}. The file was probably written by a script or tool that doesn't "
+                "calculate: Excel calculates them when it opens the file, but previews, other "
+                "apps and code that read the file see them as empty."
+            ),
+            "Open the workbook in Excel or LibreOffice and save it, so the results are stored.",
+        )
     if kind == "error_shown":
         error = after.get("value")
         cells = [split_sheet(item)[1] for item in data.get("locations") or [location]]

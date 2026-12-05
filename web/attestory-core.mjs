@@ -732,6 +732,8 @@ function readSheet(root, ctx) {
       let stored = null;
       if (raw !== null) stored = cast(raw, type, style, ctx);
       else if (type === "inlineStr" && child(c, "is")) stored = {value: textContent(child(c, "is")), type: "text"};
+      // <c t="str"><f>..</f><v></v></c>: a formula's saved result is empty text.
+      const emptyText = raw === null && type === "str" && v !== null && v !== undefined;
 
       let formula = null;
       let kind = null;
@@ -754,7 +756,7 @@ function readSheet(root, ctx) {
         }
       }
       if (formula === null && (!stored || stored.value == null)) continue;
-      cells.push({row: rowIndex, col, coordinate, formula, kind, stored});
+      cells.push({row: rowIndex, col, coordinate, formula, kind, stored, emptyText});
     }
   }
   return cells;
@@ -850,7 +852,7 @@ export async function readWorkbook(input) {
       let valueType;
       let normalized = null;
       if (cell.formula !== null) {
-        [value, valueType] = cell.stored ? classify(cell.stored) : [null, "empty"];
+        [value, valueType] = cell.stored ? classify(cell.stored) : cell.emptyText ? ["", "text"] : [null, "empty"];
         normalized = nameLinks(normalizeFormula(cell.formula), links);
         if (cell.kind !== "normal" && normalized) normalized = `{${normalized}}`;
         if (hasExternalReference(cell.formula)) external.add(key);
@@ -899,7 +901,15 @@ export async function readWorkbook(input) {
     defined_names: definedNames,
     external_references: [...external].sort((a, b) => compareKeys(sortKey(a), sortKey(b))),
     uninspected: [...new Set(UNINSPECTED_PARTS.filter(([p]) => names.some((n) => n.startsWith(p))).map(([, l]) => l))].sort(),
+    iterative_calculation: iterativeCalculation(child(workbook, "calcPr")),
   };
+}
+
+// Port of openpyxl's Bool for <calcPr iterate="...">: any text but "false",
+// "f", "0" and "" is true.
+function iterativeCalculation(calcPr) {
+  const value = calcPr ? calcPr.attrs.iterate : undefined;
+  return value !== undefined && value !== "" && !["false", "f", "0"].includes(value);
 }
 
 function fallbackSort(location, order) {
@@ -1280,6 +1290,46 @@ function describe(kind, location, data) {
       return ["Dynamic array blocked (#SPILL!)",
         `${upperFirst(where)} has the formula ${get(after, "formula")}, whose results need more cells than are free: other cells are in the way, so it shows #SPILL! instead of its results.`,
         "Clear the cells below or beside it, or move the formula."];
+    case "circular_reference": {
+      const cells = data.locations || [location];
+      const sheets = new Set(cells.map((cell) => splitSheet(cell)[0]));
+      const shown = cells.slice(0, 5).map((cell) => (sheets.size === 1 ? splitSheet(cell)[1] : cell));
+      const listed = shown.join(", ") + (cells.length > 5 ? ` and ${cells.length - 5} more` : "");
+      let title;
+      let explanation;
+      if (cells.length === 1) {
+        title = "Formula uses its own result";
+        explanation = `${upperFirst(where)} has the formula ${get(after, "formula")}, which uses the cell's own result.`;
+      } else if (data.own_result) {
+        title = `${cells.length} formulas use their own result`;
+        explanation = `${cells.length} formulas on the ${pyStr(data.sheet)} sheet each use their own result (${listed}), `
+          + `as ${splitSheet(cells[0])[1]} does with ${get(after, "formula")}.`;
+      } else {
+        title = "Circular reference";
+        const on = sheets.size === 1 ? ` on the ${[...sheets][0]} sheet` : "";
+        explanation = `${cells.length} cells${on} depend on each other in a loop (${listed}): each result needs the others first.`;
+      }
+      if (data.iterative) {
+        return [title, `${explanation} Iterative calculation is on in this workbook, so the loop may be deliberate `
+          + "(interest on an average balance, for example): Excel repeats the calculation until the results settle.",
+        "Check the loop is intended and its results settle."];
+      }
+      return [title, `${explanation} Excel can't calculate ${cells.length === 1 ? "it" : "them"}: it warns about a `
+        + "circular reference and shows 0 or an old result until the loop is broken.",
+      "Find the reference that closes the loop and point it at an input instead."];
+    }
+    case "result_not_saved": {
+      const cells = (data.locations || [location]).map((item) => splitSheet(item)[1]);
+      const n = cells.length;
+      const listed = cells.slice(0, 5).join(", ") + (n > 5 ? ` and ${n - 5} more` : "");
+      const shown = n === 1
+        ? `${upperFirst(where)} has the formula ${get(after, "formula")} but no saved result`
+        : `${n} formulas on the ${pyStr(data.sheet)} sheet have no saved result (${listed})`;
+      return [n === 1 ? "Formula without a saved result" : `${n} formulas without saved results`,
+        `${shown}. The file was probably written by a script or tool that doesn't calculate: Excel calculates `
+        + "them when it opens the file, but previews, other apps and code that read the file see them as empty.",
+        "Open the workbook in Excel or LibreOffice and save it, so the results are stored."];
+    }
     case "error_shown": {
       const error = get(after, "value");
       const cells = (data.locations || [location]).map((item) => splitSheet(item)[1]);
@@ -3074,20 +3124,32 @@ function canonical(value) {
 }
 
 // `boxes` keeps each name's boxes once worked out.
-function formulaInputs(sheet, formula, sheets, names, changed, boxes) {
+// Ranges given straight to a function in `ignoreInside` ("ROWS(") are left out.
+function formulaInputs(sheet, formula, sheets, names, changed, boxes, ignoreInside = new Set()) {
   let tokens;
   try { tokens = tokenize(formula); } catch (error) {
     if (error instanceof TokenizerError) return null;
     throw error;
   }
   const inputs = [];
+  const calls = []; // the enclosing functions, innermost last
   for (const token of tokens) {
-    if (token.type === T.FUNC && token.subtype === T.OPEN) {
-      const name = token.value.toUpperCase();
-      if (INDIRECT_FUNCTIONS.has(name.startsWith("_XLFN.") ? name.slice(6) : name)) return null;
+    if (token.subtype === T.OPEN && (token.type === T.FUNC || token.type === T.PAREN)) {
+      let name = null;
+      if (token.type === T.FUNC) {
+        name = token.value.toUpperCase();
+        if (name.startsWith("_XLFN.")) name = name.slice(6);
+      }
+      if (INDIRECT_FUNCTIONS.has(name)) return null;
+      calls.push(name);
+      continue;
+    }
+    if (token.subtype === T.CLOSE && (token.type === T.FUNC || token.type === T.PAREN)) {
+      calls.pop();
       continue;
     }
     if (token.type !== T.OPERAND || token.subtype !== T.RANGE) continue;
+    if (calls.length && ignoreInside.has(calls[calls.length - 1])) continue;
     const split = splitOperand(token.value);
     if (split === null) return null;
     const [namedSheet, reference] = split;
@@ -4528,9 +4590,11 @@ export const LINT_RULES = [
   {code: "ERR004", label: "Dynamic arrays aren't blocked (#SPILL!)", default: true},
   {code: "ERR005", label: "Approximate lookups use sorted data", default: true},
   {code: "ERR006", label: "No cells show Excel errors", default: true},
+  {code: "ERR007", label: "No circular references", default: true},
   {code: "STR001", label: "Formulas follow the pattern of their row or column", default: true},
   {code: "STR002", label: "Columns of numbers hold no numbers stored as text", default: true},
   {code: "PERF001", label: "No volatile functions", default: false},
+  {code: "CALC001", label: "Formulas have saved results", default: true},
 ];
 const LINT_CODES = LINT_RULES.map((rule) => rule.code);
 const ORDINARY_NUMBERS = new Set(["0", "1", "-1", "2", "12", "100", "365", "1000", "1000000"]);
@@ -4742,6 +4806,192 @@ function errorCells(snapshot) {
     error === "#N/A" ? REVIEW : BLOCKING, {after: state(snapshot.cells[locations[0]]), locations, sheet}));
 }
 
+// ERR007
+// Port of attestory.core.cycles: functions that use a range's position or
+// size, not its values (ROWS($A$2:A2) in A2 isn't a loop, to Excel either).
+const POSITION_ONLY = new Set(["ROW", "ROWS", "COLUMN", "COLUMNS", "AREAS", "ISREF", "CELL", "FORMULATEXT",
+  "ISFORMULA", "SHEET", "SHEETS"].map((name) => `${name}(`));
+
+/** Port of attestory.core.cycles.circular: groups of formula cells that depend on each other. */
+export function circular(snapshot) {
+  const names = upperNames(snapshot);
+  const sheets = new Set(snapshot.sheets.map((name) => name.toUpperCase()));
+  const cells = Object.entries(snapshot.cells).filter(([, cell]) => cell.formula).map(([location, cell]) => [location, cell.formula]);
+  const count = cells.length;
+  const points = cells.map(([location]) => splitLocation(location));
+  const byColumn = new Map();
+  points.forEach((point, node) => {
+    if (point === null) return;
+    const key = `${point[0]}\u0000${point[1]}`;
+    if (!byColumn.has(key)) byColumn.set(key, {sheet: point[0], col: point[1], entries: []});
+    byColumn.get(key).entries.push([point[2], node]);
+  });
+  const edges = cells.map(() => []);
+  // One segment tree per column: tree[1] is the root, tree[size + i] the i-th
+  // formula cell from the top; inner nodes become graph nodes.
+  const trees = new Map();
+  for (const [key, {entries}] of byColumn) {
+    entries.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    let size = 1;
+    while (size < entries.length) size *= 2;
+    const tree = new Array(2 * size).fill(-1);
+    entries.forEach(([, node], i) => { tree[size + i] = node; });
+    for (let position = size - 1; position > 0; position--) {
+      const children = [tree[2 * position], tree[2 * position + 1]].filter((c) => c >= 0);
+      if (children.length) { tree[position] = edges.length; edges.push(children); }
+    }
+    trees.set(key, {rows: entries.map(([row]) => row), tree, size});
+  }
+  const columns = new Map();
+  for (const {sheet, col} of [...byColumn.values()].sort((a, b) => compareCodePoints(a.sheet, b.sheet) || a.col - b.col)) {
+    if (!columns.has(sheet)) columns.set(sheet, []);
+    columns.get(sheet).push(col);
+  }
+  const boxes = new Map();
+  cells.forEach(([, formula], node) => {
+    const point = points[node];
+    const inputs = point === null ? null : formulaInputs(point[0], formula, sheets, names, new Set(), boxes, POSITION_ONLY);
+    for (const [sheet, [c1, r1, c2, r2]] of inputs || []) {
+      const present = columns.get(sheet) || [];
+      for (const col of present.slice(bisectLeft(present, c1), bisectRight(present, c2))) {
+        const {rows, tree, size} = trees.get(`${sheet}\u0000${col}`);
+        let low = bisectLeft(rows, r1) + size;
+        let high = bisectRight(rows, r2) + size;
+        const found = [];
+        while (low < high) {
+          if (low & 1) { found.push(tree[low]); low += 1; }
+          if (high & 1) { high -= 1; found.push(tree[high]); }
+          low = Math.floor(low / 2);
+          high = Math.floor(high / 2);
+        }
+        for (const target of found) if (target >= 0) edges[node].push(target);
+      }
+    }
+  });
+  const groups = [];
+  for (const group of stronglyConnected(edges)) {
+    const members = group.filter((n) => n < count).sort((a, b) => a - b);
+    if (!members.length) continue;
+    if (group.length > 1 || edges[members[0]].includes(members[0])) groups.push(members);
+  }
+  groups.sort((a, b) => {
+    for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i] - b[i];
+    return a.length - b.length;
+  });
+  return groups.map((members) => members.map((n) => cells[n][0]));
+}
+
+function bisectLeft(list, value) {
+  let low = 0;
+  let high = list.length;
+  while (low < high) { const mid = (low + high) >> 1; if (list[mid] < value) low = mid + 1; else high = mid; }
+  return low;
+}
+
+function bisectRight(list, value) {
+  let low = 0;
+  let high = list.length;
+  while (low < high) { const mid = (low + high) >> 1; if (value < list[mid]) high = mid; else low = mid + 1; }
+  return low;
+}
+
+// Port of attestory.core.cycles._strongly_connected: Tarjan, without recursion.
+function stronglyConnected(edges) {
+  const index = new Array(edges.length).fill(-1);
+  const low = new Array(edges.length).fill(0);
+  const onStack = new Array(edges.length).fill(false);
+  const stack = [];
+  const groups = [];
+  let counter = 0;
+  for (let start = 0; start < edges.length; start++) {
+    if (index[start] >= 0) continue;
+    const work = [[start, 0]];
+    while (work.length) {
+      const [node, nextEdge] = work.pop();
+      if (nextEdge === 0) {
+        index[node] = low[node] = counter++;
+        stack.push(node);
+        onStack[node] = true;
+      }
+      let descended = false;
+      for (let position = nextEdge; position < edges[node].length; position++) {
+        const target = edges[node][position];
+        if (index[target] < 0) {
+          work.push([node, position + 1], [target, 0]);
+          descended = true;
+          break;
+        }
+        if (onStack[target]) low[node] = Math.min(low[node], index[target]);
+      }
+      if (descended) continue;
+      if (low[node] === index[node]) {
+        const group = [];
+        for (;;) {
+          const member = stack.pop();
+          onStack[member] = false;
+          group.push(member);
+          if (member === node) break;
+        }
+        groups.push(group);
+      }
+      if (work.length) {
+        const parent = work[work.length - 1][0];
+        low[parent] = Math.min(low[parent], low[node]);
+      }
+    }
+  }
+  return groups;
+}
+
+function lintPlace(snapshot, location) {
+  const bang = location.lastIndexOf("!");
+  const sheet = location.slice(0, bang);
+  const [col, row] = splitCellId(location.slice(bang + 1)) || [0, 0];
+  const index = snapshot.sheets.indexOf(sheet);
+  return [index === -1 ? snapshot.sheets.length : index, row, col];
+}
+
+// Port of attestory.core.lint._circular: one finding per loop; formulas that
+// each use their own result, one per sheet. With iterative calculation on,
+// loops are usually deliberate: worth a look.
+function circularFindings(snapshot) {
+  const iterative = Boolean(snapshot.iterative_calculation);
+  const severity = iterative ? REVIEW : BLOCKING;
+  const loops = circular(snapshot);
+  const own = new Map();
+  for (const cells of loops) {
+    if (cells.length !== 1) continue;
+    const sheet = cells[0].slice(0, cells[0].lastIndexOf("!"));
+    if (!own.has(sheet)) own.set(sheet, []);
+    own.get(sheet).push(cells[0]);
+  }
+  const groups = [...loops.filter((cells) => cells.length > 1).map((cells) => [cells, false]),
+    ...[...own.values()].map((cells) => [cells, true])];
+  const keyed = groups.map((group, i) => [lintPlace(snapshot, group[0][0]), i, group]);
+  keyed.sort((a, b) => {
+    for (let k = 0; k < 3; k++) if (a[0][k] !== b[0][k]) return a[0][k] - b[0][k];
+    return a[1] - b[1];
+  });
+  return keyed.map(([, , [cells, ownResult]]) => finding("circular_reference", cells[0], severity, {
+    after: state(snapshot.cells[cells[0]]), locations: cells,
+    sheet: ownResult ? cells[0].slice(0, cells[0].lastIndexOf("!")) : null,
+    iterative, own_result: ownResult,
+  }));
+}
+
+// CALC001 (port of attestory.core.lint._not_saved): one finding per sheet.
+function notSaved(snapshot) {
+  const bySheet = new Map();
+  for (const [location, cell] of Object.entries(snapshot.cells)) {
+    if (!isUncalculated(cell)) continue;
+    const sheet = location.slice(0, location.lastIndexOf("!"));
+    if (!bySheet.has(sheet)) bySheet.set(sheet, []);
+    bySheet.get(sheet).push(location);
+  }
+  return [...bySheet].map(([sheet, locations]) => finding("result_not_saved", locations[0], REVIEW,
+    {after: state(snapshot.cells[locations[0]]), locations, sheet}));
+}
+
 // ERR005
 const APPROXIMATE = new Map([
   ["VLOOKUP", [1, 3, new Set(["", "TRUE", "1"]), new Set()]],
@@ -4942,6 +5192,8 @@ function lintSnapshot(snapshot, select = null, ignore = null) {
     STR001: () => brokenPatterns(snapshot),
     STR002: () => textNumbers(snapshot, grid),
     PERF001: () => volatileFunctions(snapshot, parsed),
+    ERR007: () => circularFindings(snapshot),
+    CALC001: () => notSaved(snapshot),
   };
   const labels = Object.fromEntries(LINT_RULES.map((rule) => [rule.code, rule.label]));
   const findings = [];

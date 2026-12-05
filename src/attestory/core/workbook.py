@@ -97,6 +97,8 @@ class WorkbookSnapshot:
     defined_names: dict[str, dict] = field(default_factory=dict)
     external_references: list[str] = field(default_factory=list)
     uninspected: list[str] = field(default_factory=list)
+    # Excel's "Enable iterative calculation": circular references are meant.
+    iterative_calculation: bool = False
     format: str = SNAPSHOT_FORMAT
 
     def to_dict(self) -> dict:
@@ -108,6 +110,7 @@ class WorkbookSnapshot:
             "defined_names": self.defined_names,
             "external_references": self.external_references,
             "uninspected": self.uninspected,
+            "iterative_calculation": self.iterative_calculation,
         }
 
     @classmethod
@@ -121,6 +124,7 @@ class WorkbookSnapshot:
             defined_names=dict(data.get("defined_names", {})),
             external_references=list(data.get("external_references", [])),
             uninspected=list(data.get("uninspected", [])),
+            iterative_calculation=bool(data.get("iterative_calculation", False)),
         )
 
 
@@ -213,7 +217,9 @@ def read_workbook(source: str | Path | bytes | BinaryIO) -> WorkbookSnapshot:
                 cell.coordinate: cell
                 for row in value_sheets[name].iter_rows()
                 for cell in row
+                # A formula's empty text result is None of type "str": keep it.
                 if getattr(cell, "value", None) is not None
+                or getattr(cell, "data_type", None) == "str"
             }
             for row in sheet.iter_rows():
                 for cell in row:
@@ -226,6 +232,10 @@ def read_workbook(source: str | Path | bytes | BinaryIO) -> WorkbookSnapshot:
                         value, value_type = (
                             _value(value_cell) if value_cell else (None, "empty")
                         )
+                        if value is None and getattr(value_cell, "data_type", None) == "str":
+                            # <c t="str"><f>..</f><v></v></c>: the formula's saved
+                            # result is empty text (=IF(A1="","",...)), not missing.
+                            value, value_type = "", "text"
                         kind = formula_kind(raw)
                         normalized = name_links(normalize_formula(text), links)
                         if kind != "normal" and normalized:
@@ -274,6 +284,7 @@ def read_workbook(source: str | Path | bytes | BinaryIO) -> WorkbookSnapshot:
                 external, key=lambda key: _sort_key(key, formula_sheets)
             ),
             uninspected=uninspected,
+            iterative_calculation=bool(getattr(formulas.calculation, "iterate", False)),
         )
     finally:
         formulas.close()
