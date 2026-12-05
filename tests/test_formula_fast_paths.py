@@ -73,3 +73,29 @@ def test_lint_tokenizes_every_formula_calling_a_function_a_rule_looks_at():
     parsed = lint._Parsed()
     assert [name for name, _ in parsed.calls("=_xlfn.SUMIFS(B1:B9,A1:A9,1)+now()")] == ["SUMIFS", "NOW"]
     assert parsed.calls("=SUM(A1:A9)*2") == []  # nothing a rule looks at
+
+
+def test_identical_sheets_align_to_the_identity(tmp_path, monkeypatch):
+    """align_sheet skips the work for a sheet whose cells didn't change; the
+    full alignment of such a sheet must be the identity (None) every time."""
+    import test_js_parity
+
+    from attestory.core import read_workbook
+    from attestory.core.audit import _rows
+
+    calls = iter(range(10**9))
+    monkeypatch.setattr(align, "_contents", lambda rows: next(calls))  # never equal: full path
+    files = {case[key] for case in test_js_parity._cases(tmp_path) for key in ("original", "edited") if case.get(key)}
+    sheets = 0
+    for file in sorted(files):
+        try:
+            snapshot = read_workbook(file)
+        except Exception:  # noqa: BLE001, S112 - some cases are unreadable on purpose
+            continue
+        by_sheet: dict[str, list[dict]] = {}
+        for record in _rows(snapshot):
+            by_sheet.setdefault(record.get("sheet_name") or "", []).append(record)
+        for rows in by_sheet.values():
+            assert align.align_sheet(rows, [dict(r) for r in rows]) is None, file
+            sheets += 1
+    assert sheets > 100

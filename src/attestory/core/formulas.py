@@ -23,6 +23,15 @@ def tokenize(formula: str) -> tuple | None:
         return None
 
 
+def tokens_of(formula: str) -> tuple:
+    """``Tokenizer(formula).items``, worked out once per formula text: raises
+    TokenizerError as the tokenizer does. The tokens are shared: don't change them."""
+    tokens = tokenize(formula)
+    if tokens is None:
+        raise TokenizerError(formula)
+    return tokens
+
+
 # An external reference names another workbook in brackets before a sheet or
 # defined name and a "!": [1]Sheet1!A1, '[Book.xlsx]Q4 Plan'!B4, [1]!Rate.
 # Sheet names cannot contain brackets, so structured references such as
@@ -142,7 +151,7 @@ def name_links(text: str | None, links: dict[str, str]) -> str | None:
     if not text or not links or "[" not in text:
         return text
     try:
-        tokens = Tokenizer("=" + text).items
+        tokens = tokens_of("=" + text)
     except TokenizerError:
         return text
     named = []
@@ -170,7 +179,7 @@ def normalize_formula(formula: str | None) -> str | None:
 
 def _normalize_tokens(formula: str) -> str:
     try:
-        tokens = Tokenizer(formula).items
+        tokens = tokens_of(formula)
     except TokenizerError:
         return formula
 
@@ -221,7 +230,7 @@ def has_external_reference(formula: str) -> bool:
     try:
         operands = [
             token.value
-            for token in Tokenizer(formula).items
+            for token in tokens_of(formula)
             if token.type == "OPERAND" and token.subtype == "RANGE"
         ]
     except TokenizerError:
@@ -246,7 +255,7 @@ def _formula_terms(formula: str | None) -> tuple[Counter, Counter, Counter] | No
     if body.startswith("{") and body.endswith("}"):
         body = body[1:-1]
     try:
-        tokens = [t for t in Tokenizer("=" + body).items if t.type != "WHITE-SPACE"]
+        tokens = [t for t in tokens_of("=" + body) if t.type != "WHITE-SPACE"]
     except TokenizerError:
         return None
 
@@ -302,7 +311,7 @@ def _edit_tokens(formula: str | None) -> list[tuple[str, str, str]] | None:
     if body.startswith("{") and body.endswith("}"):
         body = body[1:-1]
     try:
-        tokens = Tokenizer("=" + body).items
+        tokens = tokens_of("=" + body)
     except TokenizerError:
         return None
     return [(t.type, t.subtype, t.value.upper()) for t in tokens if t.type != "WHITE-SPACE"]
@@ -528,7 +537,7 @@ def _limits(formula: str) -> Counter | None:
     if body.startswith("{") and body.endswith("}"):
         body = body[1:-1]
     try:
-        tokens = [t for t in Tokenizer("=" + body).items if t.type != "WHITE-SPACE"]
+        tokens = [t for t in tokens_of("=" + body) if t.type != "WHITE-SPACE"]
     except TokenizerError:
         return None
     limits: Counter = Counter()
@@ -590,7 +599,7 @@ def _calls(formula: str | None) -> list[tuple[str, list[str]]] | None:
     if body.startswith("{") and body.endswith("}"):
         body = body[1:-1]
     try:
-        tokens = [t for t in Tokenizer("=" + body).items if t.type != "WHITE-SPACE"]
+        tokens = [t for t in tokens_of("=" + body) if t.type != "WHITE-SPACE"]
     except TokenizerError:
         return None
     calls = []
@@ -801,7 +810,7 @@ def sheet_references(formula: str | None) -> list[str]:
     if body.startswith("{") and body.endswith("}"):
         body = body[1:-1]
     try:
-        tokens = Tokenizer("=" + body).items
+        tokens = tokens_of("=" + body)
     except TokenizerError:
         return []
     found: dict[str, str] = {}
