@@ -54,21 +54,32 @@ def _inputs(
     names: dict[str, dict],
     changed: set[str],
     boxes: dict[str, list[tuple[str, _Box]] | None],
+    ignore_inside: frozenset[str] = frozenset(),
 ) -> list[tuple[str, _Box]] | None:
     """The ranges a formula reads, as (upper-case sheet, box), or None when
     they can't all be worked out from its text. ``boxes`` keeps each name's
-    boxes once worked out."""
+    boxes once worked out. Ranges given straight to a function named in
+    ``ignore_inside`` ("ROWS(") are left out."""
     try:
         tokens = tokens_of(formula)
     except TokenizerError:
         return None
     inputs = []
+    calls: list[str | None] = []  # the enclosing functions, innermost last
     for token in tokens:
-        if token.type == "FUNC" and token.subtype == "OPEN":
-            if token.value.upper().removeprefix("_XLFN.") in _INDIRECT_FUNCTIONS:
+        if token.subtype == "OPEN" and token.type in {"FUNC", "PAREN"}:
+            name = token.value.upper().removeprefix("_XLFN.") if token.type == "FUNC" else None
+            if name in _INDIRECT_FUNCTIONS:
                 return None
+            calls.append(name)
+            continue
+        if token.subtype == "CLOSE" and token.type in {"FUNC", "PAREN"}:
+            if calls:
+                calls.pop()
             continue
         if token.type != "OPERAND" or token.subtype != "RANGE":
+            continue
+        if calls and calls[-1] in ignore_inside:
             continue
         split = _split_operand(token.value)
         if split is None:
