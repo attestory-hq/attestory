@@ -48,10 +48,16 @@ def _split(location: str) -> tuple[str, int, int] | None:
 
 
 def _inputs(
-    sheet: str, formula: str, sheets: set[str], names: dict[str, dict], changed: set[str]
+    sheet: str,
+    formula: str,
+    sheets: set[str],
+    names: dict[str, dict],
+    changed: set[str],
+    boxes: dict[str, list[tuple[str, _Box]] | None],
 ) -> list[tuple[str, _Box]] | None:
     """The ranges a formula reads, as (upper-case sheet, box), or None when
-    they can't all be worked out from its text."""
+    they can't all be worked out from its text. ``boxes`` keeps each name's
+    boxes once worked out."""
     try:
         tokens = Tokenizer(formula).items
     except TokenizerError:
@@ -84,16 +90,43 @@ def _inputs(
             key = reference.upper()
         if key not in names or key in changed:
             return None
-        info = names[key]
-        if info.get("status") not in {"single", "range"}:
+        if key not in boxes:
+            boxes[key] = _name_boxes(names[key], sheets)
+        if boxes[key] is None:
             return None
-        targets = [info["location"]] if info["status"] == "single" else info["locations"]
-        for location in targets:
-            point = _split(location)
-            if point is None or point[0] not in sheets:
-                return None
-            inputs.append((point[0], (point[1], point[2], point[1], point[2])))
+        inputs.extend(boxes[key])
     return inputs
+
+
+def _name_boxes(info: dict, sheets: set[str]) -> list[tuple[str, _Box]] | None:
+    """The cells a name points to, as few boxes as cover exactly them: a name
+    over a range lists every cell, and formulas that use it are many."""
+    if info.get("status") not in {"single", "range"}:
+        return None
+    rows: dict[tuple[str, int], list[int]] = defaultdict(list)
+    for location in [info["location"]] if info["status"] == "single" else info["locations"]:
+        point = _split(location)
+        if point is None or point[0] not in sheets:
+            return None
+        rows[(point[0], point[1])].append(point[2])
+    # Runs of rows in each column, then columns side by side with the same run.
+    columns: dict[tuple[str, int, int], list[int]] = defaultdict(list)
+    for (sheet, col), found in rows.items():
+        found = sorted(set(found))
+        start = found[0]
+        for previous, row in zip(found, found[1:] + [None]):
+            if row != previous + 1:
+                columns[(sheet, start, previous)].append(col)
+                start = row
+    boxes = []
+    for (sheet, r1, r2), cols in sorted(columns.items()):
+        cols.sort()
+        start = cols[0]
+        for previous, col in zip(cols, cols[1:] + [None]):
+            if col != previous + 1:
+                boxes.append((sheet, (start, r1, previous, r2)))
+                start = col
+    return boxes
 
 
 def _names(snapshot: WorkbookSnapshot) -> dict[str, dict]:
@@ -127,6 +160,7 @@ def reached(
     # Large ranges: (sheet, column or 0 for any column, row block) and sheet.
     by_block: dict[tuple[str, int, int], list[tuple[_Box, str]]] = defaultdict(list)
     by_sheet: dict[str, list[tuple[_Box, str]]] = defaultdict(list)
+    boxes: dict[str, list[tuple[str, _Box]] | None] = {}
 
     def reach(location: str) -> None:
         if location in result:
@@ -138,7 +172,7 @@ def reached(
 
     for location, formula in formulas.items():
         point = _split(location)
-        inputs = None if point is None else _inputs(point[0], formula, sheets, names, changed)
+        inputs = None if point is None else _inputs(point[0], formula, sheets, names, changed, boxes)
         if inputs is None or location in edited_set:
             reach(location)
             continue

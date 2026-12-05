@@ -628,7 +628,8 @@ function describeName(text, links = new Map()) {
         if (!m) return {status: "unsupported", refers_to: text};
         const found = rangeCells(m[2] || m[1] || "", m[3]);
         if (!found) return {status: "unsupported", refers_to: text};
-        cells.push(...found);
+        // Not push(...found): a large range is more arguments than a call can take.
+        for (const cell of found) cells.push(cell);
       }
     }
   } catch {
@@ -2989,7 +2990,8 @@ function canonical(value) {
   return JSON.stringify(value);
 }
 
-function formulaInputs(sheet, formula, sheets, names, changed) {
+// `boxes` keeps each name's boxes once worked out.
+function formulaInputs(sheet, formula, sheets, names, changed, boxes) {
   let tokens;
   try { tokens = tokenize(formula); } catch (error) {
     if (error instanceof TokenizerError) return null;
@@ -3019,16 +3021,54 @@ function formulaInputs(sheet, formula, sheets, names, changed) {
     let key = `${target}!${reference}`.toUpperCase();
     if (!names.has(key) && namedSheet === null) key = reference.toUpperCase();
     if (!names.has(key) || changed.has(key)) return null;
-    const info = names.get(key);
-    if (!["single", "range"].includes(info.status)) return null;
-    const targets = info.status === "single" ? [info.location] : info.locations;
-    for (const location of targets) {
-      const point = splitLocation(location);
-      if (point === null || !sheets.has(point[0])) return null;
-      inputs.push([point[0], [point[1], point[2], point[1], point[2]]]);
-    }
+    if (!boxes.has(key)) boxes.set(key, nameBoxes(names.get(key), sheets));
+    if (boxes.get(key) === null) return null;
+    inputs.push(...boxes.get(key));
   }
   return inputs;
+}
+
+// Port of attestory.core.reach._name_boxes: the cells a name points to, as few
+// boxes as cover exactly them.
+function nameBoxes(info, sheets) {
+  if (!["single", "range"].includes(info.status)) return null;
+  const rows = new Map();
+  for (const location of info.status === "single" ? [info.location] : info.locations) {
+    const point = splitLocation(location);
+    if (point === null || !sheets.has(point[0])) return null;
+    const key = JSON.stringify([point[0], point[1]]);
+    if (!rows.has(key)) rows.set(key, []);
+    rows.get(key).push(point[2]);
+  }
+  // Runs of rows in each column, then columns side by side with the same run.
+  const columns = new Map();
+  for (const [key, found] of rows) {
+    const [sheet, col] = JSON.parse(key);
+    const sorted = [...new Set(found)].sort((a, b) => a - b);
+    let start = sorted[0];
+    sorted.forEach((row, i) => {
+      if (sorted[i + 1] !== row + 1) {
+        const run = JSON.stringify([sheet, start, row]);
+        if (!columns.has(run)) columns.set(run, []);
+        columns.get(run).push(col);
+        start = sorted[i + 1];
+      }
+    });
+  }
+  const runs = [...columns.keys()].map((key) => [JSON.parse(key), columns.get(key)]);
+  runs.sort(([a], [b]) => compareCodePoints(a[0], b[0]) || a[1] - b[1] || a[2] - b[2]);
+  const out = [];
+  for (const [[sheet, r1, r2], cols] of runs) {
+    cols.sort((a, b) => a - b);
+    let start = cols[0];
+    cols.forEach((col, i) => {
+      if (cols[i + 1] !== col + 1) {
+        out.push([sheet, [start, r1, col, r2]]);
+        start = cols[i + 1];
+      }
+    });
+  }
+  return out;
 }
 
 function reached(baseline, candidate, edited) {
@@ -3049,6 +3089,7 @@ function reached(baseline, candidate, edited) {
   // Large ranges: by sheet, column (0 for any column) and row block, or by sheet.
   const byBlock = new Map();
   const bySheet = new Map();
+  const boxes = new Map();
   const reach = (location) => {
     if (result.has(location)) return;
     result.add(location);
@@ -3058,7 +3099,7 @@ function reached(baseline, candidate, edited) {
   for (const [location, cell] of Object.entries(candidate.cells)) {
     if (!isFormula(cell) || !cell.formula) continue;
     const point = splitLocation(location);
-    const inputs = point === null ? null : formulaInputs(point[0], cell.formula, sheets, names, changed);
+    const inputs = point === null ? null : formulaInputs(point[0], cell.formula, sheets, names, changed, boxes);
     if (inputs === null || editedSet.has(location)) { reach(location); continue; }
     for (const [sheet, [c1, r1, c2, r2]] of inputs) {
       if ((c2 - c1 + 1) * (r2 - r1 + 1) <= INDEXED_CELLS) {
