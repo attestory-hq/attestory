@@ -117,32 +117,37 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
         )
     if kind == "name_removed":
         count = data.get("count", 0)
+        # A name saved without a definition, as some apps leave them.
+        was = (
+            f"The name {location} referred to {before.get('refers_to')}. It was"
+            if before.get("refers_to")
+            else f"The name {location}, which had no definition, was"
+        )
+        again = f", pointing at {before.get('refers_to')}," if before.get("refers_to") else ""
         if count:
             return (
                 "Name deleted while formulas use it",
                 (
-                    f"The name {location} referred to {before.get('refers_to')}. It was "
+                    f"{was} "
                     f"deleted, but {count} formula{'s still use' if count != 1 else ' still uses'} "
                     f"it, so {'they show' if count != 1 else 'it shows'} #NAME? instead of "
                     "a result once the workbook is recalculated."
                 ),
-                (
-                    f"Define {location} again, pointing at {before.get('refers_to')}, or "
-                    "change the formulas that use it."
-                ),
+                f"Define {location} again{again} or change the formulas that use it.",
             )
         return (
             "Name deleted",
-            (
-                f"The name {location} referred to {before.get('refers_to')}. It was "
-                "deleted. No formula uses it."
-            ),
+            f"{was} deleted. No formula uses it.",
             "No action needed if the name isn't needed.",
         )
     if kind == "name_added":
         return (
             "Name added",
-            f"The name {location} was added. It refers to {after.get('refers_to')}.",
+            (
+                f"The name {location} was added. It refers to {after.get('refers_to')}."
+                if after.get("refers_to")
+                else f"The name {location} was added, with no definition."
+            ),
             "Check the new name is intended.",
         )
     if kind == "result_out_of_date":
