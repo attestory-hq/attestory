@@ -154,6 +154,20 @@ def test_a_range_written_with_its_sheet_on_both_ends_is_the_same_range():
     assert not [f for f in report.findings if f.severity != "info"]
 
 
+def test_a_chain_of_ranges_is_the_range_holding_them_all():
+    assert normalize_formula("=SUM(I8:K8:M8)") == normalize_formula("=SUM(I8:M8)")
+    assert normalize_formula("=SUM($I$8:K8:$M$8)") == "SUM($I$8:$M$8)"
+    assert normalize_formula("=S!A3:B1:C2") == "S!A1:C3"
+    assert normalize_formula("=SUM(A:B:C)") == "SUM(A:B:C)"  # whole columns: unchanged
+    assert normalize_formula('="I8:K8:M8"') == '"I8:K8:M8"'  # text: unchanged
+    assert normalize_formula("=SUM(I8:K8:M9)") != normalize_formula("=SUM(I8:M8)")
+    cells = {"S": {"I8": 1, "K8": 2, "M8": 3, "N8": "=SUM(I8:K8:M8)"}}
+    rewritten = {"S": {"I8": 1, "K8": 2, "M8": 3, "N8": "=SUM(I8:M8)"}}
+    report = audit_files(_book(cells, {"S": {"N8": 6}}), _book(rewritten, {"S": {"N8": 6}}))
+    assert report.outcome == "PASS"
+    assert not [f for f in report.findings if f.severity != "info"]
+
+
 def test_an_error_that_becomes_another_error_is_not_new():
     cells = {"S": {"A1": 1, "B1": "=MYADDIN(A1)"}}
     report = audit_files(

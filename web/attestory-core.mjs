@@ -187,8 +187,32 @@ const PLAIN_FORMULA = /^=[A-Za-z0-9$:!._,+\-*/^&=<>%()]*$/;
 // Port of attestory.core.formulas._SHEET_ON_BOTH_ENDS / _range_once / link_name / name_links.
 const SHEET_ON_BOTH_ENDS = /:(?:'[^']*'|[^,():'!]*)!/;
 
+// Port of attestory.core.formulas._RANGE_CHAIN / _chain_bounds (CELL_PART is below).
+const RANGE_CHAIN = /[A-Za-z0-9$]:\$?[A-Za-z]{1,3}\$?\d+:/;
+
+function columnNumber(letters) {
+  let number = 0;
+  for (const letter of letters) number = number * 26 + letter.charCodeAt(0) - 64;
+  return number;
+}
+
+function chainBounds(value) {
+  const bang = value.lastIndexOf("!");
+  const sheet = bang < 0 ? "" : value.slice(0, bang + 1);
+  const parts = value.slice(bang + 1).split(":").map((part) => CELL_PART.exec(part));
+  if (parts.length < 3 || !parts.every(Boolean) || sheet.slice(0, -1).includes("!")) return value;
+  // min/max keep the first of equal parts, as Python's do.
+  const pick = (key, better) => parts.reduce((best, m) => (better(key(m), key(best)) ? m : best));
+  const col = (m) => columnNumber(m[2]);
+  const row = (m) => Number(m[4]);
+  const left = pick(col, (a, b) => a < b), right = pick(col, (a, b) => a > b);
+  const top = pick(row, (a, b) => a < b), bottom = pick(row, (a, b) => a > b);
+  return `${sheet}${left[1]}${left[2]}${top[3]}${top[4]}:${right[1]}${right[2]}${bottom[3]}${bottom[4]}`;
+}
+
 function rangeOnce(value) {
   const parts = value.split(":");
+  if (parts.length > 2) return chainBounds(value);
   if (parts.length !== 2 || !parts[0].includes("!") || !parts[1].includes("!")) return value;
   const a = parts[0].lastIndexOf("!");
   const b = parts[1].lastIndexOf("!");
@@ -234,7 +258,8 @@ function parensCloseInOrder(formula) {
 
 export function normalizeFormula(formula) {
   if (!formula || typeof formula !== "string" || !formula.startsWith("=")) return null;
-  if (PLAIN_FORMULA.test(formula) && parensCloseInOrder(formula) && !SHEET_ON_BOTH_ENDS.test(formula)) {
+  if (PLAIN_FORMULA.test(formula) && parensCloseInOrder(formula) && !SHEET_ON_BOTH_ENDS.test(formula)
+      && !RANGE_CHAIN.test(formula)) {
     return formula.slice(1).toUpperCase();
   }
   let tokens;
