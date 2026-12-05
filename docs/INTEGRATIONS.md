@@ -86,8 +86,9 @@ Supported rule groups include:
 
 - `must_be_formula`
 - `assertions` / `numeric_assertions`
-- `cross_file_checks`
-- Presentation, HTML, and CSV selectors
+- `cross_file_checks` (a cell in one workbook against a cell in another)
+
+Attestory checks Excel workbooks (`.xlsx`) only.
 
 Cell locations accept Excel-style references (`'Q4 Plan'!$B$4`, `revenue!b4`)
 and defined names. A name scoped to one sheet can be written `'Q4 Plan'!Total`,

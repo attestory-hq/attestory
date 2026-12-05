@@ -30,17 +30,11 @@ from attestory.core.changelist import marked_sheets
 from attestory.core.formulas import added_constants
 from attestory.core.messages import show
 from attestory.core.values import looks_numeric
-from attestory.parsers.csv_extract import (
-    diff_csv_snapshots,
-    extract_csv_to_parquet,
-)
 from attestory.parsers.excel import (
     core_snapshot,
     extract_xlsx_to_parquet,
     recalculate_xlsx_with_metadata,
 )
-from attestory.parsers.html import diff_html_snapshots, extract_html_to_parquet
-from attestory.parsers.pptx import diff_pptx_snapshots, extract_pptx_to_parquet
 from attestory.rules import _resolve_excel_location, evaluate_rules, rule_entries
 from attestory.signing import ensure_signing_keypair, sign_manifest
 
@@ -54,6 +48,10 @@ class CommitPublishedError(RuntimeError):
     """
 AUDIT_MANIFEST_SCHEMA_VERSION = 1
 
+
+
+# Attestory checks Excel workbooks (.xlsx) only.
+UNSUPPORTED_FILE = "Attestory checks Excel workbooks (.xlsx) only."
 
 def engine_version() -> str:
     """Return the installed engine version without creating a circular import."""
@@ -752,15 +750,8 @@ def _diff_cell_snapshots(prev_pq: Path, curr_pq: Path) -> dict:
 
 
 def diff_file_snapshots(prev_pq: Path, curr_pq: Path, file_name: str) -> dict:
-    extension = Path(file_name).suffix.lower()
-    if extension == ".pptx":
-        return diff_pptx_snapshots(prev_pq, curr_pq)
-    if extension == ".xlsx":
+    if Path(file_name).suffix.lower() == ".xlsx":
         return diff_snapshots(prev_pq, curr_pq)
-    if extension == ".html":
-        return diff_html_snapshots(prev_pq, curr_pq)
-    if extension == ".csv":
-        return diff_csv_snapshots(prev_pq, curr_pq)
     raise ValueError(f"Unsupported file type: {file_name}")
 
 
@@ -913,10 +904,8 @@ def _commit_file_locked(
         raise ValueError(f"Artifact must be inside workspace {root}: {target_file}")
 
     extension = target_file.suffix.lower()
-    if extension not in {".xlsx", ".pptx", ".html", ".csv"}:
-        raise ValueError("Attestory supports .xlsx, .pptx, .html, and .csv files.")
-    if recalculate and extension != ".xlsx":
-        raise ValueError("--recalculate is only supported for .xlsx workbooks.")
+    if extension != ".xlsx":
+        raise ValueError(UNSUPPORTED_FILE)
 
     submitted_sha256 = sha256_file(target_file)
     recalculation = None
@@ -947,16 +936,10 @@ def _commit_file_locked(
     identity_hash = hashlib.sha256(target_key.encode("utf-8")).hexdigest()
     stem = target_file.stem.replace(" ", "_")
     curr_pq = meta_dir / "snapshots" / f"{stem}_{identity_hash}_v{next_ver}.parquet"
-    extractors = {
-        ".xlsx": extract_xlsx_to_parquet,
-        ".pptx": extract_pptx_to_parquet,
-        ".html": extract_html_to_parquet,
-        ".csv": extract_csv_to_parquet,
-    }
     staged_pq = meta_dir / "snapshots" / f".attestory-stage-{uuid.uuid4().hex}.parquet"
     file_hash = submitted_sha256
     try:
-        stats = extractors[extension](audited_file, staged_pq)
+        stats = extract_xlsx_to_parquet(audited_file, staged_pq)
         if sha256_file(target_file) != file_hash:
             raise RuntimeError(
                 f"Artifact changed while creating its snapshot: {target_key}. "
@@ -1023,7 +1006,7 @@ def _commit_file_locked(
     # audit the browser checker runs; the engine adds rules.yaml, history and
     # recalculation around it. Snapshots taken before the core existed can't
     # be compared by it, so their edits are judged by the older diff below.
-    candidate_core = core_snapshot(curr_pq) if extension == ".xlsx" else None
+    candidate_core = core_snapshot(curr_pq)
     baseline_core = (
         core_snapshot(root / baseline_commit["snapshot"])
         if candidate_core is not None and baseline_commit
@@ -1172,7 +1155,7 @@ def _commit_file_locked(
                 "required": True,
                 "reason": reason,
             })
-    if extension == ".xlsx" and baseline_commit is None:
+    if baseline_commit is None:
         if file_commits:
             reason = (
                 "Earlier snapshots exist, but every earlier audit failed, so none "
@@ -1463,55 +1446,31 @@ def _commit_file_locked(
             f"- **INCOMPLETE** ({finding['rule']}) at `{finding['location']}`: "
             f"{finding['reason']}"
         )
-    if extension == ".xlsx":
+    lines.append(
+        f"- **Cells:** {stats['populated_cells']} | **Excel Errors:** {len(stats['errors'])}"
+    )
+    for warning in stats.get("formula_cache_warnings", []):
         lines.append(
-            f"- **Cells:** {stats['populated_cells']} | **Excel Errors:** {len(stats['errors'])}"
-        )
-        for warning in stats.get("formula_cache_warnings", []):
-            lines.append(
-                f"- ⚠️ **{warning['warning'].upper()} FORMULA CACHE** at "
-                f"`{warning['location']}`: `{warning['formula']}`"
-            )
-    elif extension == ".pptx":
-        lines.append(
-            f"- **Slides:** {stats['slides']} | **Elements:** {stats['elements']}"
-        )
-    elif extension == ".html":
-        lines.append(
-            f"- **HTML elements:** {stats['elements']} | "
-            f"**External references:** {stats['external_references']}"
-        )
-    else:
-        lines.append(
-            f"- **CSV rows:** {stats['rows']} | **Columns:** {stats['columns']}"
+            f"- ⚠️ **{warning['warning'].upper()} FORMULA CACHE** at "
+            f"`{warning['location']}`: `{warning['formula']}`"
         )
     if diff_report:
-        if extension == ".xlsx":
+        lines.append(
+            f"- **Diff vs v{baseline_commit['version']}:** {diff_report['total_changes']} changes "
+            f"({len(diff_report['hardcode_overrides'])} hardcoded formula overrides, "
+            f"{len(diff_report['formula_changes'])} formula edits, "
+            f"{len(diff_report['formula_to_blanks'])} formulas cleared, "
+            f"{len(diff_report['missing_formula_cells'])} formula cells removed)"
+        )
+        for ov in diff_report["hardcode_overrides"][:10]:
             lines.append(
-                f"- **Diff vs v{baseline_commit['version']}:** {diff_report['total_changes']} changes "
-                f"({len(diff_report['hardcode_overrides'])} hardcoded formula overrides, "
-                f"{len(diff_report['formula_changes'])} formula edits, "
-                f"{len(diff_report['formula_to_blanks'])} formulas cleared, "
-                f"{len(diff_report['missing_formula_cells'])} formula cells removed)"
+                f"  - ⚠️ **HARDCODE OVERRIDE** at `{ov['location']}`: `{ov['old_formula']}` -> `{ov['new_hardcoded_val']}`"
             )
-            for ov in diff_report["hardcode_overrides"][:10]:
-                lines.append(
-                    f"  - ⚠️ **HARDCODE OVERRIDE** at `{ov['location']}`: `{ov['old_formula']}` -> `{ov['new_hardcoded_val']}`"
-                )
-            for change in diff_report.get("structural_changes", []):
-                lines.append(f"  - **Layout:** {change['new_val']} at `{change['location']}`")
-            for finding in diff_report.get("ranges_not_extended", []):
-                lines.append(
-                    f"  - **Range not extended** at `{finding['location']}`: {finding['reason']}"
-                )
-        elif extension == ".pptx":
+        for change in diff_report.get("structural_changes", []):
+            lines.append(f"  - **Layout:** {change['new_val']} at `{change['location']}`")
+        for finding in diff_report.get("ranges_not_extended", []):
             lines.append(
-                f"- **Diff vs v{baseline_commit['version']}:** {diff_report['total_changes']} presentation changes"
-            )
-        else:
-            lines.append(
-                f"- **Diff vs v{baseline_commit['version']}:** {diff_report['total_changes']} "
-                f"{'HTML' if extension == '.html' else 'CSV'} changes"
+                f"  - **Range not extended** at `{finding['location']}`: {finding['reason']}"
             )
     if rule_violations:
         lines.append(f"- **Rule violations:** {len(rule_violations)}")
@@ -1548,8 +1507,8 @@ def snapshot_before(root: Path, target_file: Path, message: str = "") -> dict:
         raise FileNotFoundError(f"Baseline target does not exist: {target_file}")
 
     target_key = artifact_key(root, target_file)
-    if target_file.suffix.lower() not in {".xlsx", ".pptx", ".html", ".csv"}:
-        raise ValueError("Attestory supports .xlsx, .pptx, .html, and .csv files.")
+    if target_file.suffix.lower() != ".xlsx":
+        raise ValueError(UNSUPPORTED_FILE)
 
     with _workspace_lock(root / ATTESTORY_DIR):
         _init_workspace_locked(root)

@@ -1,4 +1,3 @@
-import csv
 import json
 import time
 from pathlib import Path
@@ -21,11 +20,6 @@ from attestory.watcher import (
 runner = CliRunner()
 
 
-def _write_csv(path: Path) -> None:
-    with path.open("w", newline="", encoding="utf-8") as file:
-        writer = csv.writer(file)
-        writer.writerow(["Revenue"])
-        writer.writerow([250])
 
 
 def _write_workbook(path: Path, amount: int = 250) -> None:
@@ -40,17 +34,21 @@ def test_status_lists_verified_and_rule_violating_files(tmp_path: Path, monkeypa
     (tmp_path / ".attestory" / "rules.yaml").write_text(
         yaml.safe_dump({"must_be_formula": ["Sheet!B4"]}), encoding="utf-8"
     )
-    csv_path = tmp_path / "actuals.csv"
+    actuals_path = tmp_path / "Actuals.xlsx"
     workbook_path = tmp_path / "Q4_Forecast.xlsx"
-    _write_csv(csv_path)
-    _write_workbook(workbook_path)
-    commit_file(tmp_path, csv_path)
+    _write_workbook(actuals_path, "=100+150")  # a formula: passes the rule
+    _write_workbook(workbook_path)  # a typed number: breaks it
+    commit_file(tmp_path, actuals_path)  # first version: becomes the baseline
+    workbook = openpyxl.load_workbook(actuals_path)
+    workbook.active["A1"] = "Actuals"
+    workbook.save(actuals_path)
+    commit_file(tmp_path, actuals_path)  # an ordinary edit: PASS
     commit_file(tmp_path, workbook_path)
 
     result = runner.invoke(app, ["status"])
 
     assert result.exit_code == 0, result.stdout
-    assert "actuals.csv" in result.stdout
+    assert "Actuals.xlsx" in result.stdout
     assert "Q4_Forecast.xlsx" in result.stdout
     assert "PASS" in result.stdout
     assert "FAIL" in result.stdout
@@ -61,17 +59,18 @@ def test_watcher_ignores_noise_and_deduplicates_content(tmp_path: Path):
     assert is_ignored_path(Path("~$lock.xlsx"))
     assert is_ignored_path(Path(".attestory/history.csv"))
     assert is_ignored_path(Path("working.tmp"))
-    assert not is_ignored_path(Path("actuals.csv"))
+    assert is_ignored_path(Path("actuals.csv"))  # Attestory checks Excel workbooks only
+    assert not is_ignored_path(Path("actuals.xlsx"))
 
     init_workspace(tmp_path)
-    source = tmp_path / "actuals.csv"
-    _write_csv(source)
+    source = tmp_path / "actuals.xlsx"
+    _write_workbook(source)
     first = snapshot_if_changed(tmp_path, source)
     assert first is not None
     assert first["record"]["version"] == 1
     assert snapshot_if_changed(tmp_path, source) is None
 
-    source.write_text("Revenue\n500\n", encoding="utf-8")
+    _write_workbook(source, 500)
     second = snapshot_if_changed(tmp_path, source)
     assert second is not None
     assert second["record"]["version"] == 2
@@ -191,23 +190,24 @@ def test_nested_files_with_same_name_have_independent_history(tmp_path: Path):
     assert sales_v1["record"]["version"] == 1
 
 
-def test_same_stem_with_different_extensions_has_distinct_snapshots(
+def test_same_name_in_different_folders_has_distinct_snapshots(
     tmp_path: Path,
 ):
     init_workspace(tmp_path)
-    workbook = tmp_path / "Forecast.xlsx"
-    csv_file = tmp_path / "Forecast.csv"
-    _write_workbook(workbook)
-    _write_csv(csv_file)
+    (tmp_path / "east").mkdir()
+    (tmp_path / "west").mkdir()
+    east, west = tmp_path / "east" / "Forecast.xlsx", tmp_path / "west" / "Forecast.xlsx"
+    _write_workbook(east)
+    _write_workbook(west, 900)
 
-    workbook_commit = commit_file(tmp_path, workbook)
-    csv_commit = commit_file(tmp_path, csv_file)
+    east_commit = commit_file(tmp_path, east)
+    west_commit = commit_file(tmp_path, west)
 
-    assert workbook_commit["record"]["artifact_key"] == "Forecast.xlsx"
-    assert csv_commit["record"]["artifact_key"] == "Forecast.csv"
-    assert workbook_commit["record"]["snapshot"] != csv_commit["record"]["snapshot"]
-    assert Path(tmp_path / workbook_commit["record"]["snapshot"]).is_file()
-    assert Path(tmp_path / csv_commit["record"]["snapshot"]).is_file()
+    assert east_commit["record"]["artifact_key"] == "east/Forecast.xlsx"
+    assert west_commit["record"]["artifact_key"] == "west/Forecast.xlsx"
+    assert east_commit["record"]["snapshot"] != west_commit["record"]["snapshot"]
+    assert Path(tmp_path / east_commit["record"]["snapshot"]).is_file()
+    assert Path(tmp_path / west_commit["record"]["snapshot"]).is_file()
 
 
 def test_legacy_history_is_preserved_and_flagged_for_review(tmp_path: Path):

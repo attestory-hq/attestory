@@ -220,37 +220,6 @@ def _rule_targets(rule_file: object, target_key: str) -> bool:
     return "/" not in rule_path and Path(target_key).name == rule_path
 
 
-def _pptx_metric(snapshot: Path, check: dict) -> tuple[bool, float | None]:
-    clauses = ["slide_num = ?"]
-    params: list[object] = [int(check["slide_num"])]
-    if check.get("element_type"):
-        clauses.append("element_type = ?")
-        params.append(check["element_type"])
-    selector = check.get("label") or check.get("metric")
-    if selector:
-        clauses.append("(label = ? OR contains(lower(val_str), lower(?)))")
-        params.extend([selector, selector])
-    if check.get("element_id"):
-        clauses.append("element_id = ?")
-        params.append(check["element_id"])
-    if not selector and not check.get("element_id"):
-        raise ValueError(
-            "Each cross_file_checks entry requires a metric, label, or element_id selector."
-        )
-    con = duckdb.connect(":memory:")
-    rows = con.execute(
-        f"""
-        SELECT numeric_val FROM read_parquet(?)
-        WHERE {" AND ".join(clauses)}
-        ORDER BY CASE WHEN label = ? THEN 0 ELSE 1 END
-        """,
-        [snapshot.as_posix(), *params, selector or ""],
-    ).fetchall()
-    con.close()
-    values = [row[0] for row in rows if row[0] is not None]
-    return (bool(values), float(values[0]) if values else None)
-
-
 def _snapshot_metric(
     snapshot: Path, filename: str, selector: dict, check: dict
 ) -> tuple[bool, float | None]:
@@ -264,58 +233,7 @@ def _snapshot_metric(
             raise ValueError(resolution_error)
         assert resolved is not None
         return _numeric_cell(snapshot, resolved)
-    if extension == ".pptx":
-        return _pptx_metric(snapshot, {**check, **selector})
-    if extension == ".csv":
-        column_name = selector.get("column_name") or selector.get("column")
-        metric_type = selector.get("metric_type")
-        label = selector.get("label")
-        if not column_name:
-            raise ValueError(f"Cross-file metric for {filename} requires column_name.")
-        if metric_type is None:
-            metric_type = "dataset" if column_name == "__all__" else "summary_stat"
-        if label is None:
-            label = "row_count" if metric_type == "dataset" else "SUM"
-        con = duckdb.connect(":memory:")
-        row = con.execute(
-            """
-            SELECT numeric_val FROM read_parquet(?)
-            WHERE metric_type = ? AND column_name = ? AND label = ?
-            """,
-            [snapshot.as_posix(), metric_type, column_name, label],
-        ).fetchone()
-        con.close()
-        return (row is not None and row[0] is not None, float(row[0]) if row else None)
-    if extension == ".html":
-        clauses = []
-        params: list[object] = [snapshot.as_posix()]
-        if selector.get("element_type"):
-            clauses.append("element_type = ?")
-            params.append(selector["element_type"])
-        if selector.get("element_id"):
-            clauses.append("element_id = ?")
-            params.append(selector["element_id"])
-        label = selector.get("label") or selector.get("metric")
-        if label:
-            clauses.append("(label = ? OR contains(lower(val_str), lower(?)))")
-            params.extend([label, label])
-        if not label and not selector.get("element_id"):
-            raise ValueError(
-                f"Cross-file metric for {filename} requires label or element_id."
-            )
-        con = duckdb.connect(":memory:")
-        row = con.execute(
-            f"""
-            SELECT numeric_val FROM read_parquet(?)
-            WHERE {" AND ".join(clauses)}
-            ORDER BY CASE WHEN label = ? THEN 0 ELSE 1 END
-            LIMIT 1
-            """,
-            [*params, label or ""],
-        ).fetchone()
-        con.close()
-        return (row is not None and row[0] is not None, float(row[0]) if row else None)
-    raise ValueError(f"Unsupported cross-file metric format: {filename}")
+    raise ValueError(f"Cross-file checks compare Excel workbooks (.xlsx): {filename} isn't one.")
 
 
 def _validate_metric(filename: str, selector: dict, check: dict) -> None:
@@ -330,38 +248,7 @@ def _validate_metric(filename: str, selector: dict, check: dict) -> None:
         if not selector.get("location") and not check.get("location"):
             raise ValueError(f"Cross-file metric for {filename} requires a location.")
         return
-    if extension == ".pptx":
-        if not check.get("slide_num"):
-            raise ValueError(f"Cross-file metric for {filename} requires slide_num.")
-        if not (
-            selector.get("label")
-            or selector.get("metric")
-            or check.get("label")
-            or check.get("metric")
-            or selector.get("element_id")
-            or check.get("element_id")
-        ):
-            raise ValueError(
-                f"Cross-file metric for {filename} requires label, metric, or element_id."
-            )
-        return
-    if extension == ".csv":
-        if not (selector.get("column_name") or selector.get("column")):
-            raise ValueError(
-                f"Cross-file metric for {filename} requires column_name."
-            )
-        return
-    if extension == ".html":
-        if not (
-            selector.get("label")
-            or selector.get("metric")
-            or selector.get("element_id")
-        ):
-            raise ValueError(
-                f"Cross-file metric for {filename} requires label or element_id."
-            )
-        return
-    raise ValueError(f"Unsupported cross-file metric format: {filename}")
+    raise ValueError(f"Cross-file checks compare Excel workbooks (.xlsx): {filename} isn't one.")
 
 
 RULE_SECTIONS = (
@@ -641,21 +528,13 @@ def evaluate_rules(
                 (second_file, metric_b),
             )
         else:
-            pptx_file = check.get("pptx_file") or check.get("presentation")
-            xlsx_file = check.get("xlsx_file") or check.get("workbook")
-            if not pptx_file or not xlsx_file:
-                if target_is_excel:
-                    incomplete(
-                        "cross_file_check",
-                        target_key,
-                        "Each cross_file_checks entry requires file_a/file_b or "
-                        "pptx_file/xlsx_file.",
-                    )
-                continue
-            file_specs = (
-                (pptx_file, {**check, "slide_num": check.get("slide_num")}),
-                (xlsx_file, {"location": check.get("location")}),
-            )
+            if target_is_excel:
+                incomplete(
+                    "cross_file_check",
+                    target_key,
+                    "Each cross_file_checks entry requires file_a and file_b.",
+                )
+            continue
         if not all(isinstance(filename, str) for filename, _ in file_specs):
             incomplete(
                 "cross_file_check",
