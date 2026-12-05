@@ -698,3 +698,29 @@ def test_functions_older_excel_lacks_are_reported_off_by_default():
             "which needs Excel 2021 or Microsoft 365"
         )),
     ]
+
+
+# ------------------------------------------------------------------ STR001 look-alikes
+
+
+def test_formulas_spelled_differently_follow_the_pattern():
+    def build(book, s):
+        _column(s, "A", [1, "=+A2+1", "=A3+1", "=+A4+1", "=+A5+1"])  # =A3+1 is =+A3+1
+        s["C2"], s["D2"], s["E2"], s["F2"] = "=A2*2", "=B2*2", "=(C2*2)", "=D2*2"  # =(C2*2) is =C2*2
+
+    assert _found(build, "STR001") == []
+
+
+def test_a_cell_reading_the_cells_that_set_the_pattern_is_not_a_break():
+    def build(book, s):
+        for col in "BC":
+            _column(s, col, [10, 20, 30])
+            s[f"{col}5"] = f"=SUM({col}2:{col}4)"
+        s["D5"] = "=C5-B5"  # a variance of the two totals beside it
+        s["B1"] = 0.05
+        s["D8"] = 100
+        for col, previous in zip("EFGH", "DEFG"):
+            s[f"{col}8"] = f"={previous}8*(1+$B$1)"
+        s["G8"] = "=F8*1.05"  # reads only the cell before it: still a break
+
+    assert _found(build, "STR001") == [("STR001", "inconsistent_with_neighbours", "Model!G8")]
