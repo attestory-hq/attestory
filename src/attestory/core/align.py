@@ -18,6 +18,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
+from functools import lru_cache
 
 from openpyxl.utils import column_index_from_string, get_column_letter
 
@@ -98,6 +99,7 @@ class SheetAlignment:
         return new_col, new_row
 
 
+@lru_cache(maxsize=1 << 16)
 def split_cell_id(cell_id: str) -> tuple[int, int] | None:
     match = _CELL_ID.match(cell_id or "")
     if not match:
@@ -137,16 +139,18 @@ def _split_operand(value: str) -> tuple[str | None, str] | None:
     return sheet.upper(), reference
 
 
-def _parse_reference(reference: str) -> list[tuple[str, re.Match]] | None:
+@lru_cache(maxsize=1 << 16)
+def _parse_reference(reference: str) -> tuple[tuple[str, re.Match], ...] | None:
+    """A reference's parts, worked out once per text (shared: a tuple)."""
     parts = reference.split(":")
     if len(parts) not in (1, 2):
         return None
     if all(_CELL_PART.match(part) for part in parts):
-        return [("cell", _CELL_PART.match(part)) for part in parts]
+        return tuple(("cell", _CELL_PART.match(part)) for part in parts)
     if len(parts) == 2 and all(_COL_PART.match(part) for part in parts):
-        return [("col", _COL_PART.match(part)) for part in parts]
+        return tuple(("col", _COL_PART.match(part)) for part in parts)
     if len(parts) == 2 and all(_ROW_PART.match(part) for part in parts):
-        return [("row", _ROW_PART.match(part)) for part in parts]
+        return tuple(("row", _ROW_PART.match(part)) for part in parts)
     return None
 
 
@@ -532,8 +536,23 @@ def _has_moves(old_grid, new_grid, axis_map: AxisMap, axis: int) -> bool:
     return any(new_lines[j - 1] in deleted for j in axis_map.inserted)
 
 
+def _contents(rows: list[dict]) -> dict[str, tuple[str, str]]:
+    """What _grid reads from each cell, before working out relative forms."""
+    contents = {}
+    for record in rows:
+        if record.get("is_formula"):
+            contents[record.get("cell_id") or ""] = ("=", record.get("norm_formula") or "")
+        elif record.get("val_str"):
+            contents[record.get("cell_id") or ""] = ("v", record["val_str"])
+    return contents
+
+
 def align_sheet(old_rows: list[dict], new_rows: list[dict]) -> SheetAlignment | None:
     """Return an alignment for one sheet, or None to compare by address."""
+    if _contents(old_rows) == _contents(new_rows):
+        # The same cells give the same grids, whose alignment is the identity:
+        # most sheets of a saved workbook weren't touched.
+        return None
     old_grid, new_grid = _grid(old_rows), _grid(new_rows)
     if not old_grid or not new_grid:
         return None

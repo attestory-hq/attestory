@@ -18,10 +18,10 @@ from __future__ import annotations
 
 from collections import defaultdict
 
-from openpyxl.formula import Tokenizer
 from openpyxl.formula.tokenizer import TokenizerError
 
 from attestory.core.align import _box, _parse_reference, _split_operand, split_cell_id
+from attestory.core.formulas import tokens_of
 from attestory.core.workbook import WorkbookSnapshot
 
 # Functions whose result reads cells their arguments don't name.
@@ -59,7 +59,7 @@ def _inputs(
     they can't all be worked out from its text. ``boxes`` keeps each name's
     boxes once worked out."""
     try:
-        tokens = Tokenizer(formula).items
+        tokens = tokens_of(formula)
     except TokenizerError:
         return None
     inputs = []
