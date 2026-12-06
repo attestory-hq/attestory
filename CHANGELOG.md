@@ -1,5 +1,41 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **"Report", not "receipt".** The HTML page the checks write is called a
+  report: its title is "… (Attestory report)", its heading "Workbook check
+  report" and its footer "Keep this report with the exact file…".
+  `attestory lint` prints "Report:" for the page it writes. The browser
+  checker saves "… - Attestory report.html". The JSON (`html_report`) and the
+  Python API (`ExcelEditResult.receipt`, `receipt_html`) keep their names.
+- **The browser checker starts with one workbook.** It asks for a workbook
+  to check, with "Compare with the version before the edit" as an optional
+  second file. One file is still linted, two are still compared. It will be
+  at [attestory-hq.github.io/attestory](https://attestory-hq.github.io/attestory/).
+- **The README starts with lint**, then comparing two versions, and is
+  shorter; the detail is in `docs/`.
+- **A new roadmap** ([docs/ROADMAP.md](docs/ROADMAP.md)): what stays free,
+  and what's planned for a paid plan with version history.
+
+### Moved
+
+- `examples/rules.yaml` → `docs/examples/rules.yaml`.
+- `docs/images/` → `docs/assets/`.
+- `docs/examples/sample_receipt.*` → `docs/examples/sample_report.*`,
+  regenerated with `attestory demo`.
+
+### Fixed
+
+- The release workflow's smoke test looked for the report the 0.4 demo wrote
+  in `.attestory/reports/`; it now checks the 0.5 demo's report and runs
+  `compare` and `lint`. Without this, publishing 0.5.0 would fail.
+
+### Removed
+
+- Most of `.gitignore`: it now lists only what this repository produces.
+
 ## 0.5.0
 
 The command line and the Python API no longer keep local history. Each check

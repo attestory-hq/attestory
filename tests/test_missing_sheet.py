@@ -3,7 +3,7 @@
 A script that deletes a sheet (or renames it) leaves =Inputs!B1*2 with its
 old saved result: nothing looks wrong until Excel recalculates it to #REF!.
 The corpus (tests/fixtures/corpus/cases.yaml) covers whole edits through both
-cores; this file covers how references are read and the engine's receipt.
+cores; this file covers how references are read and how the edit API reports it.
 """
 
 import json

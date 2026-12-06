@@ -1,52 +1,73 @@
 # Roadmap
 
-Attestory verifies **saved workbook files, locally, outside the AI tools**:
-AI tools edit inside Excel; Attestory checks every save and shows what
-changed, what was asked for and what broke. The direction and its reasons
-are tracked in [#118](https://github.com/attestory-hq/attestory/issues/118).
+Attestory finds formulas that are quietly wrong in Excel workbooks, on your
+computer. The open-source tools check a workbook as it is now, or two
+versions you give them; a paid plan will remember versions for you.
+Workbooks never leave the computer, whichever you use.
+
+## What's free and what's planned for the paid plan
+
+| | Free and open source | Paid plan (planned) |
+|---|---|---|
+| Check a workbook for formula mistakes (`attestory lint`) | Yes | Yes |
+| Compare two files you give it (`attestory compare`) | Yes | Yes |
+| Check an edit against a change list you supply | Yes | Yes |
+| Command line and JSON output for agents and CI | Yes | Yes |
+| Browser checker | Yes | Yes |
+| Desktop app: the workbooks open in Excel are checked on each save (lint), with the changes since the file was opened, forgotten when it closes | Yes | Yes |
+| Version history across sessions | | Yes, signed in, in the same app |
+| Suggesting the right previous copy to compare with | | Yes |
+| Watched folders | | Yes |
+| Marking a version reviewed | | Yes |
+| Signed receipts that others can verify for free | | Later |
+| Team sign-off | | Later |
+
+The line sits where a check stops being for you. A check you run for
+yourself is fine locally: you trust your own computer. A record meant to
+convince someone else isn't, because anyone with the folder can edit it, so
+history and the records built on it belong in the paid plan, where they can
+be kept and signed properly.
 
 ## Done
 
-- **Direct edits and knock-on changes** reported separately ([#124](https://github.com/attestory-hq/attestory/issues/124)).
-- **Change list format** ([spec](CHANGE_LIST.md)) and the check of each
-  request: done, done wrong, not done, unverified, plus unrequested edits
-  ([#125](https://github.com/attestory-hq/attestory/issues/125)).
-- **Change list skill for Claude for Excel**, instructions only ([#131](https://github.com/attestory-hq/attestory/issues/131)).
+- **0.5.0: a stateless command line and Python API.** Each check reads the
+  files it's given and stores nothing ([changelog](../CHANGELOG.md)).
+- **Lint rules** for one workbook on its own ([Lint rules](LINT.md)).
+- **`attestory compare`** for two versions, with your rules and a change list
+  ([coverage](EXCEL_AUDIT.md), [change lists](CHANGE_LIST.md)).
+- **A stable JSON format** for agents and CI ([JSON output](JSON.md)).
+- **Desktop app preview** on the same JavaScript checks as the browser
+  checker, with a menu bar or tray icon, checks on save and notifications
+  that name the cell ([#119](https://github.com/attestory-hq/attestory/issues/119),
+  [#120](https://github.com/attestory-hq/attestory/issues/120),
+  [#121](https://github.com/attestory-hq/attestory/issues/121);
+  [`desktop/`](../desktop/README.md)).
 
 ## Now
 
-- **Test the skill in Claude for Excel and Copilot in Excel** ([#126](https://github.com/attestory-hq/attestory/issues/126)).
-- **Docs for the new direction** ([#127](https://github.com/attestory-hq/attestory/issues/127)).
+- **Docs that start with checking one workbook** (lint), then comparing.
+- **The browser checker live** at
+  [attestory-hq.github.io/attestory](https://attestory-hq.github.io/attestory/).
+- **0.5.0 on PyPI.**
 
-## Next: a desktop app that checks every save
+## Next: the desktop app
 
-Built with Tauri on the same JavaScript checks as the browser checker, so no
-Python is needed on the user's computer.
-
-Items 1 to 3 are built and in preview in [`desktop/`](../desktop/README.md);
-downloads come with the app's first release.
-
-1. App on the JavaScript checks, with a menu bar or tray icon ([#119](https://github.com/attestory-hq/attestory/issues/119)).
-2. Check tracked folders on save, with AutoSave-aware waiting and automatic
-   baselines; a failed check never becomes the baseline ([#120](https://github.com/attestory-hq/attestory/issues/120)).
-3. Notifications that name the file and cell, and a receipt window with
-   approve and save actions ([#121](https://github.com/attestory-hq/attestory/issues/121)).
-4. First-run setup in about two minutes, with OneDrive and SharePoint folder
-   suggestions ([#122](https://github.com/attestory-hq/attestory/issues/122)).
-5. Signed installers, automatic updates and MSI deployment for company IT
-   ([#123](https://github.com/attestory-hq/attestory/issues/123)).
-
-The browser checker stays as the no-install option, and the command line
-and Python API stay the reference for developers, CI and agents.
+- **Tracking open files**: check the workbooks open in Excel on each save,
+  and show what changed since the file was opened.
+- **First-run setup** in about two minutes ([#122](https://github.com/attestory-hq/attestory/issues/122)).
+- **Signed installers**, automatic updates and MSI deployment for company IT
+  ([#123](https://github.com/attestory-hq/attestory/issues/123)).
 
 ## Later
 
-- **A portable signed receipt** to send with the workbook, saved from the
-  desktop app's receipt window ([#58](https://github.com/attestory-hq/attestory/issues/58)).
-- **Checking a workbook and its receipt in the browser**, for the person who
-  receives them, with no account ([#59](https://github.com/attestory-hq/attestory/issues/59)).
-- **Results for script-saved files** without LibreOffice, by calculating
-  simple formulas ([#75](https://github.com/attestory-hq/attestory/issues/75)).
+- **The paid plan**: version history, the right previous copy suggested,
+  watched folders and versions marked reviewed.
+- **Signed receipts** to send with a workbook ([#58](https://github.com/attestory-hq/attestory/issues/58)).
+- **Free verification** of a workbook and its receipt in the browser, for the
+  person who receives them, with no account ([#59](https://github.com/attestory-hq/attestory/issues/59)).
+- **Team review**: sign-off on a team's workbooks ([#61](https://github.com/attestory-hq/attestory/issues/61)).
+- **Script-saved files**: results for more formulas saved without one
+  ([#75](https://github.com/attestory-hq/attestory/issues/75)).
 
 ## Removed
 
@@ -65,7 +86,7 @@ line, the browser checker and the desktop app cover every tool.
 
 | Idea | Why not |
 |---|---|
+| History in the free tools | A record of past versions is only worth keeping if others can rely on it, and a local folder anyone can edit can't give them that. The free tools check what's in front of them; history comes with the paid plan. |
 | An Excel add-in | Checking the saved file covers every AI tool and script at once; an add-in would run inside the tool it checks and needs IT approval in each company. |
-| Our own formula engine | Files saved by Excel include calculated results, so the checks don't need one. To revisit if agent workflows (files saved by scripts) make it necessary. |
+| Our own formula engine | Files saved by Excel include calculated results, so the checks don't need one. Simple formulas in files saved by scripts are already calculated. |
 | Checking workbooks on our servers | It would break the promise that workbooks stay on your computer. |
-| A team review gate ([#61](https://github.com/attestory-hq/attestory/issues/61)) | Pinned baselines, policies and trusted signers for a team's review list are a separate product; the focus is the analyst checking their own saves. Can come back with team features. |

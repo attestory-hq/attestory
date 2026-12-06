@@ -38,7 +38,7 @@ def lint_command(
     html_report: Path | None = typer.Option(
         None,
         "--html-report",
-        help="Write an HTML receipt: to this file for one workbook, into this folder for several.",
+        help="Write an HTML report: to this file for one workbook, into this folder for several.",
     ),
 ):
     """Check workbooks on their own for formula mistakes (no original needed).
@@ -83,7 +83,7 @@ def lint_command(
         entry = {"file": str(path), **report.to_dict()}
         if html_report is not None:
             target = html_report / f"{path.stem}_lint.html" if len(files) > 1 else html_report
-            # The one receipt (attestory.core.receipt), as compare and the browser make.
+            # The one report (attestory.core.receipt), as compare and the browser make.
             target.write_text(
                 receipt_page(report, {
                     "name": path.name,
@@ -116,7 +116,7 @@ def lint_command(
                 Padding(f"[dim]What to do: {escape_markup(finding.next_step)}[/dim]", (0, 0, 0, 6))
             )
         if "html_report" in entry:
-            console.print(f"  Receipt: {escape_markup(entry['html_report'])}")
+            console.print(f"  Report: {escape_markup(entry['html_report'])}", soft_wrap=True)
     if json_output:
         print_json({
             "format_version": FORMAT_VERSION,

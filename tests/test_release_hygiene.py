@@ -122,3 +122,17 @@ def test_publish_fails_when_the_tag_differs_from_the_version():
     # Publishing waits for the tests, which wait for the version check.
     assert jobs["tests"]["needs"] == "version-check"
     assert jobs["pypi-publish"]["needs"] == "tests"
+
+
+def test_release_smoke_test_checks_what_the_demo_writes(tmp_path):
+    from typer.testing import CliRunner
+
+    from attestory.cli import app
+
+    workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "publish.yml").read_text(encoding="utf-8"))
+    script = "\n".join(step.get("run", "") for step in workflow["jobs"]["pypi-publish"]["steps"])
+    expected = re.findall(r"test -f demo/(\S+)", script)
+    assert expected, "the smoke test checks no file the demo writes"
+    assert CliRunner().invoke(app, ["demo", "--dir", str(tmp_path / "demo")]).exit_code == 0
+    for name in expected:
+        assert (tmp_path / "demo" / name).is_file(), name

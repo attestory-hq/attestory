@@ -63,7 +63,8 @@ print(result.to_dict())
 The original SHA-256 and an independent working copy are captured before
 editing. Verification audits the exact candidate bytes and returns a
 structured `PASS`, `FAIL`, or `INCOMPLETE` outcome, cell-level findings, and
-an HTML receipt bound to the candidate and original hashes. Only `PASS` sets
+an HTML report bound to the candidate and original hashes (the
+`receipt_html` field; `receipt` holds it with its SHA-256). Only `PASS` sets
 `verified=True`. Without the original, the result is never `PASS`, but
 problems in the candidate itself, such as new Excel errors, still `FAIL`.
 `audit_excel_edit` and `edit_and_verify_excel` are the same function under
@@ -73,7 +74,7 @@ other names.
 
 Rules add checks of your own. Write them in a YAML file and pass it with
 `attestory compare --rules rules.yaml`, or as `rules=` in Python. A complete
-example is in [`examples/rules.yaml`](../examples/rules.yaml).
+example is in [`docs/examples/rules.yaml`](examples/rules.yaml).
 
 ```yaml
 must_be_formula:

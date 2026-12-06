@@ -1,6 +1,6 @@
 # Change list format, version 1
 
-Read by Attestory's checker in the browser, the CLI (`attestory compare`) and
+Read by Attestory's [checker in the browser](https://attestory-hq.github.io/attestory/), the CLI (`attestory compare`) and
 the Python API (`attestory.compare_workbooks`, `attestory.core.audit`).
 
 A change list is a sheet inside a workbook that records what an editor (usually
