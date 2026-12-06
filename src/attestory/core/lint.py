@@ -31,7 +31,13 @@ from openpyxl.formula.tokenizer import TokenizerError
 from openpyxl.formula.translate import Translator, TranslatorError
 from openpyxl.utils import get_column_letter
 
-from attestory.core.align import _box, _parse_reference, _split_operand, split_cell_id
+from attestory.core.align import (
+    _box,
+    _parse_reference,
+    _split_operand,
+    relative_form,
+    split_cell_id,
+)
 from attestory.core.audit import (
     BLOCKING,
     INFO,
@@ -541,7 +547,7 @@ def _broken_patterns(snapshot: WorkbookSnapshot) -> list[Finding]:
     """
     grid = _formula_grid(snapshot.cells)
     forms: dict[str, dict] = defaultdict(dict)
-    findings = []
+    breaks: dict[tuple, list] = {}
     for location, sheet, cell in _formulas(snapshot):
         position = split_cell_id(location.rpartition("!")[2])
         if position is None or not cell.normalized_formula:
@@ -569,12 +575,25 @@ def _broken_patterns(snapshot: WorkbookSnapshot) -> list[Finding]:
         if "#REF!" in expected.upper() or normalize_formula(expected) == cell.normalized_formula:
             continue
         dropped, numbers = replaced_references(normalize_formula(expected), cell.normalized_formula)
+        key = (
+            sheet, bool(dropped), own,
+            relative_form(normalize_formula(expected), *position, absolute=True),
+            tuple(dropped), tuple(numbers),
+        )
+        breaks.setdefault(key, []).append((location, cell, expected, neighbours, dropped, numbers))
+    # Cells that break their pattern the same way (same formula and expected
+    # formula, wherever they are) are one finding: a workbook can have hundreds.
+    findings = []
+    for (sheet, blocking, *_), cells in breaks.items():
+        location, cell, expected, neighbours, dropped, numbers = cells[0]
         findings.append(
             _finding(
-                "inconsistent_with_neighbours", location, BLOCKING if dropped else REVIEW,
+                "inconsistent_with_neighbours", location, BLOCKING if blocking else REVIEW,
                 after=_state(cell), expected=expected, range=_cells_text(neighbours),
                 references=_as_written(dropped, expected) if dropped else None,
                 constants=numbers or None,
+                locations=[at for at, *_ in cells] if len(cells) > 1 else None,
+                sheet=sheet if len(cells) > 1 else None,
             )
         )
     return findings

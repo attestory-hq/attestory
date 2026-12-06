@@ -724,3 +724,25 @@ def test_a_cell_reading_the_cells_that_set_the_pattern_is_not_a_break():
         s["G8"] = "=F8*1.05"  # reads only the cell before it: still a break
 
     assert _found(build, "STR001") == [("STR001", "inconsistent_with_neighbours", "Model!G8")]
+
+
+def test_cells_that_break_their_pattern_the_same_way_are_one_finding():
+    def build(book, s):
+        for row in range(2, 12):
+            s[f"A{row}"] = row * 100
+            for col in "BCD":
+                s[f"{col}{row}"] = f"=$A{row}/31"
+        for row in (3, 6, 9):
+            s[f"C{row}"] = f"=$A{row}/30"  # the same break three times
+        s["D11"] = "=$A11/28"  # another break
+
+    report = lint(_snapshot(build), select=["STR001"])
+    found = [(f.title, f.location, f.locations) for f in report.findings]
+    assert found == [
+        ("3 formulas differ from their neighbours", "Model!C3", ["Model!C3", "Model!C6", "Model!C9"]),
+        ("Formula differs from its neighbours", "Model!D11", None),
+    ]
+    assert report.findings[0].explanation.startswith(
+        "3 cells on the Model sheet (C3, C6, C9) break the pattern of their neighbours the same way: "
+        "C3 has the formula =$A3/30, but its neighbours B3, D3 follow a pattern that would read =$A3/31 there."
+    )
