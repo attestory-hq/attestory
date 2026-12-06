@@ -5324,8 +5324,14 @@ function brokenPatterns(snapshot) {
     const neighbours = mismatch[1];
     const across = neighbours[0][1] === position[1] ? [[0, -1], [0, 1]] : [[-1, 0], [1, 0]];
     const own = cache.get(at(...position));
+    // The next formula cell across: the adjacent one, or the one after it
+    // past a blank spacer row or column.
     if (across.some(([dc, dr]) => {
-      const pos = [position[0] + dc, position[1] + dr];
+      let pos = [position[0] + dc, position[1] + dr];
+      if (!cells.has(at(...pos))) {
+        if (Math.min(...pos) < 1 || Object.hasOwn(snapshot.cells, `${sheet}!${columnLetter(pos[0])}${pos[1]}`)) return false;
+        pos = [pos[0] + dc, pos[1] + dr];
+      }
       return cells.has(at(...pos)) && formAt(cells, pos, cache) === own;
     })) continue;
     const distance = (pos) => Math.abs(pos[0] - position[0]) + Math.abs(pos[1] - position[1]);
