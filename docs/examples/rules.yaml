@@ -1,4 +1,4 @@
-# Rules for `attestory compare --rules examples/rules.yaml` (docs/INTEGRATIONS.md).
+# Rules for `attestory compare --rules docs/examples/rules.yaml` (docs/INTEGRATIONS.md).
 must_be_formula:
   - Revenue!B4
   # Excel-style references work too, and file: limits a rule to one workbook.

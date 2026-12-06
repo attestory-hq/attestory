@@ -65,11 +65,15 @@ jobs:
           python -m venv "$smoke/venv"
           cd "$smoke"
           venv/bin/python -m pip install "$wheel"
-          # The installed version matches the tag, and the demo audits end to end.
+          # The installed version matches the tag, and the demo, compare and
+          # lint run end to end (compare exits 1: the demo's edit fails).
           venv/bin/python -c "import attestory, sys; sys.exit(attestory.__version__ != sys.argv[1])" \
             "${GITHUB_REF_NAME#v}"
           venv/bin/attestory demo --dir demo
-          test -f demo/.attestory/reports/Q4_Forecast_v2_receipt.html
+          test -f demo/Q4_Forecast_report.html
+          status=0; venv/bin/attestory compare demo/Q4_Forecast_before.xlsx demo/Q4_Forecast_after.xlsx --json > compare.json || status=$?
+          test "$status" -eq 1
+          venv/bin/attestory lint demo/Q4_Forecast_after.xlsx --json > lint.json
 
       - name: Publish package to PyPI
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
