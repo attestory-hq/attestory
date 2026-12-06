@@ -8,7 +8,7 @@ an information finding, so the slip survived every later version.
 import io
 
 import openpyxl
-from edit_check import check_edit
+from edit_check import blocking, check_edit, findings
 from test_core_layout import _set_cache
 
 from attestory.core import audit_files
@@ -165,12 +165,10 @@ def test_column_pattern_is_checked_too():
     assert (finding.location, finding.range, finding.severity) == ("Sheet!C7", "C5:C6", "blocking")
 
 
-def test_edit_api_fails_a_typed_number_in_a_new_column():
-    result = check_edit(BASE, _dcf("CDEFGH", {"H3": "=G3*(1+0.08)"}), "DCF.xlsx")
+def test_compare_fails_a_typed_number_in_a_new_column():
+    report = check_edit(BASE, _dcf("CDEFGH", {"H3": "=G3*(1+0.08)"}), "DCF.xlsx")
 
-    assert result.status == "FAIL"
-    [item] = result.diff["formulas_inconsistent"]
-    assert (item["location"], item["blocking"], item["neighbours"]) == ("Model!H3", True, "F3:G3")
-    assert ("inconsistent_with_neighbours", "Model!H3") in {
-        (v["rule"], v["location"]) for v in result.record["rule_violations"]
-    }
+    assert report["outcome"] == "FAIL"
+    [item] = findings(report, "inconsistent_with_neighbours")
+    assert (item["location"], item["severity"], item["range"]) == ("Model!H3", "blocking", "F3:G3")
+    assert ("inconsistent_with_neighbours", "Model!H3") in blocking(report)

@@ -14,7 +14,7 @@ import io
 
 import openpyxl
 import pytest
-from edit_check import check_edit
+from edit_check import check_edit, findings, problems
 from test_core_layout import _book
 
 from attestory.core import audit_files
@@ -199,43 +199,40 @@ def test_a_different_sheet_is_not_a_rename():
     assert report.outcome == "FAIL"
 
 
-def _edit_record(edit) -> dict:
-    return check_edit(_book({"P": PNL}, {"P": PNL_CACHE}), edit()).record
+def _edit_report(edit) -> dict:
+    return check_edit(_book({"P": PNL}, {"P": PNL_CACHE}), edit())
 
 
-def test_edit_api_fails_rows_inserted_without_adjusting_formulas():
+def test_compare_fails_rows_inserted_without_adjusting_formulas():
     def edit():
         after = _openpyxl_insert_row(PNL, 5)
         after.update({"A5": "Extra", "B5": 500})
         return _book({"P": after}, {"P": {"B15": 12000, "B16": 300, "B17": -11700}})
 
-    record = _edit_record(edit)
+    report = _edit_report(edit)
 
-    assert record["audit_status"] == "FAIL"
-    stale = [f for f in record["findings"] if f["kind"] == "references_not_updated"]
+    assert report["outcome"] == "FAIL"
+    stale = findings(report, "references_not_updated")
     assert {f["location"] for f in stale} == {"P!B15", "P!B16", "P!B17"}
-    violations = {(v["rule"], v["location"]) for v in record["rule_violations"]}
-    assert ("references_not_updated", "P!B17") in violations
+    assert ("references_not_updated", "P!B17") in problems(report)
 
 
 @pytest.mark.parametrize(
     ("formula", "rule"),
-    [("=SUM(B2:B12)", "range_narrowed"), ("=SUM(B2:B13)+5000", "formula_constant_added")],
+    [("=SUM(B2:B12)", "range_narrowed"), ("=SUM(B2:B13)+5000", "constant_added")],
 )
-def test_edit_api_fails_narrowed_ranges_and_added_constants(formula, rule):
-    record = _edit_record(lambda: _book({"P": {**PNL, "B14": formula}}, {"P": PNL_CACHE}))
+def test_compare_fails_narrowed_ranges_and_added_constants(formula, rule):
+    report = _edit_report(lambda: _book({"P": {**PNL, "B14": formula}}, {"P": PNL_CACHE}))
 
-    assert record["audit_status"] == "FAIL"
-    assert (rule, "P!B14") in {(v["rule"], v["location"]) for v in record["rule_violations"]}
+    assert report["outcome"] == "FAIL"
+    assert (rule, "P!B14") in problems(report)
 
 
-def test_edit_api_reports_a_renamed_sheet_once():
-    record = _edit_record(lambda: _book({"PnL": PNL}, {"PnL": PNL_CACHE}))
+def test_compare_reports_a_renamed_sheet_once():
+    report = _edit_report(lambda: _book({"PnL": PNL}, {"PnL": PNL_CACHE}))
 
-    assert record["audit_status"] == "PASS"
-    assert [(f["kind"], f["location"]) for f in record["findings"]] == [
-        ("structural_change", "PnL")
-    ]
+    assert report["outcome"] == "PASS"
+    assert [(f["kind"], f["location"]) for f in report["findings"]] == [("sheet_renamed", "PnL")]
 
 
 def test_openpyxl_sheet_rename_is_one_rename_finding():
@@ -245,10 +242,10 @@ def test_openpyxl_sheet_rename_is_one_rename_finding():
     buffer = io.BytesIO()
     book.save(buffer)
 
-    record = check_edit(original, buffer.getvalue()).record
+    report = check_edit(original, buffer.getvalue())
 
     # openpyxl drops cached results, so the outcome is INCOMPLETE, but no
     # cell is reported as changed or removed.
-    kinds = {f["kind"] for f in record["findings"]}
-    assert "structural_change" in kinds
-    assert not kinds & {"value_change", "formula_to_blank", "missing_formula_cell"}
+    kinds = {f["kind"] for f in report["findings"]}
+    assert "sheet_renamed" in kinds
+    assert not kinds & {"value_changed", "formula_deleted", "formula_removed"}

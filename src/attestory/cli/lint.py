@@ -1,13 +1,12 @@
 """attestory lint: check workbooks on their own."""
 
-from datetime import UTC, datetime
 from pathlib import Path
 
 import typer
 from rich.markup import escape as escape_markup
 from rich.padding import Padding
 
-from attestory.api import FORMAT_VERSION
+from attestory.api import FORMAT_VERSION, lint_workbook
 from attestory.cli.common import (
     EXIT_ERROR,
     EXIT_FAIL,
@@ -17,9 +16,7 @@ from attestory.cli.common import (
     print_json,
 )
 from attestory.cli.settings import SettingsError, find_settings, split_codes
-from attestory.core import read_workbook
-from attestory.core.lint import UnknownRuleError, lint, selected_rules
-from attestory.core.receipt import receipt_page
+from attestory.core.lint import UnknownRuleError, selected_rules
 
 
 def lint_command(
@@ -66,57 +63,28 @@ def lint_command(
     results = []
     failed = unreadable = False
     for path in files:
+        target = None
+        if html_report is not None:
+            target = html_report / f"{path.stem}_lint.html" if len(files) > 1 else html_report
         try:
-            snapshot = read_workbook(path)
-            report = lint(snapshot, chosen_select, chosen_ignore)
-            formulas = sum(1 for cell in snapshot.cells.values() if cell.formula)
+            # The same function as attestory.lint_workbook, so the two can't differ.
+            entry = lint_workbook(
+                path, select=chosen_select, ignore=chosen_ignore, html_report=target
+            )
         except READ_ERRORS as error:
             unreadable = True
             results.append({"file": str(path), "error": str(error)})
             if not json_output:
                 console.print(
-                    f"[bold red]{escape_markup(str(path))}: couldn't read the workbook: "
+                    f"[bold red]{escape_markup(str(path))}: couldn't check the workbook: "
                     f"{escape_markup(str(error))}[/bold red]"
                 )
             continue
-        failed = failed or report.outcome == "FAIL"
-        entry = {"file": str(path), **report.to_dict()}
-        if html_report is not None:
-            target = html_report / f"{path.stem}_lint.html" if len(files) > 1 else html_report
-            # The one report (attestory.core.receipt), as compare and the browser make.
-            target.write_text(
-                receipt_page(report, {
-                    "name": path.name,
-                    "path": str(path.resolve()),
-                    "checked_at": datetime.now(UTC).isoformat(timespec="seconds"),
-                    "compared_with": "nothing (checked on its own)",
-                    "formulas": formulas,
-                }),
-                encoding="utf-8",
-            )
-            entry["html_report"] = str(target)
+        del entry["format_version"]  # printed once, at the top
+        failed = failed or entry["outcome"] == "FAIL"
         results.append(entry)
-        if json_output:
-            continue
-        colour = "red" if report.outcome == "FAIL" else "green"
-        console.print(
-            f"[bold {colour}]{report.outcome}[/bold {colour}] {escape_markup(str(path))}: "
-            f"{escape_markup(report.headline)}"
-        )
-        for finding in report.findings:
-            mark = SEVERITY_COLOURS.get(finding.severity, "dim")
-            console.print(
-                f"  [{mark}]{finding.code}[/{mark}] {escape_markup(finding.location)}  "
-                f"[bold]{escape_markup(finding.title)}[/bold]"
-            )
-            console.print(
-                Padding(escape_markup(finding.explanation), (0, 0, 0, 6)), highlight=False
-            )
-            console.print(
-                Padding(f"[dim]What to do: {escape_markup(finding.next_step)}[/dim]", (0, 0, 0, 6))
-            )
-        if "html_report" in entry:
-            console.print(f"  Report: {escape_markup(entry['html_report'])}", soft_wrap=True)
+        if not json_output:
+            print_lint_report(entry)
     if json_output:
         print_json({
             "format_version": FORMAT_VERSION,
@@ -127,3 +95,26 @@ def lint_command(
         raise typer.Exit(EXIT_ERROR)
     if failed:
         raise typer.Exit(EXIT_FAIL)
+
+
+def print_lint_report(entry: dict) -> None:
+    """One workbook's outcome, then every finding."""
+    colour = "red" if entry["outcome"] == "FAIL" else "green"
+    console.print(
+        f"[bold {colour}]{entry['outcome']}[/bold {colour}] {escape_markup(entry['file'])}: "
+        f"{escape_markup(entry['headline'])}"
+    )
+    for finding in entry["findings"]:
+        mark = SEVERITY_COLOURS.get(finding["severity"], "dim")
+        console.print(
+            f"  [{mark}]{finding.get('code', '')}[/{mark}] {escape_markup(finding['location'])}  "
+            f"[bold]{escape_markup(finding['title'])}[/bold]"
+        )
+        console.print(
+            Padding(escape_markup(finding["explanation"]), (0, 0, 0, 6)), highlight=False
+        )
+        console.print(
+            Padding(f"[dim]What to do: {escape_markup(finding['next_step'])}[/dim]", (0, 0, 0, 6))
+        )
+    if "html_report" in entry:
+        console.print(f"  Report: {escape_markup(entry['html_report'])}", soft_wrap=True)
