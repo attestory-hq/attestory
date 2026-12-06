@@ -10,12 +10,11 @@ attestory lint Model.xlsx                   # default rules
 attestory lint *.xlsx --select ALL          # every rule
 attestory lint Model.xlsx --select ERR --ignore ERR006
 attestory lint Model.xlsx --json            # for agents and scripts
-attestory lint Model.xlsx --html-report receipt.html
+attestory lint Model.xlsx --html-report report.html
 ```
 
-No terminal? Drop a single workbook on the
-[browser checker](https://github.com/attestory-hq/attestory#no-install-check-two-files-in-your-browser): with no
-original to compare, it runs these rules instead, in the page, with the same
+No terminal? Drop a workbook on the
+[browser checker](https://attestory-hq.github.io/attestory/): it runs these rules in the page, with the same
 results (the browser and Python engines are tested against each other).
 
 A workbook **fails** when an `ERR` rule finds a problem; the command then
@@ -182,7 +181,7 @@ on when the workbook goes to people who may have an older Excel.
 ## In edit checks
 
 `attestory compare`, the desktop app and the browser checker (with two files)
-run ERR001, ERR005 and STR002 as part of the edit check, on the same receipt:
+run ERR001, ERR005 and STR002 as part of the edit check, on the same report:
 the other rules repeat checks the edit check already makes (new errors,
 subtotals counted twice, formulas that break their neighbours' pattern). A
 problem the edit introduced counts like any other finding, so a new ERR001

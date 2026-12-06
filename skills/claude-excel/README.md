@@ -9,8 +9,9 @@ workbooks inside Excel, starting with Claude for Excel. It runs no code
 2. change only the cells listed for those requests;
 3. record what it did and report it, without claiming the work is verified.
 
-Attestory then checks the saved file against that list: in the browser
-checker today, and on every save once the desktop app exists (#118).
+Attestory then checks the saved file against that list: in the
+[browser checker](https://attestory-hq.github.io/attestory/), with `attestory compare`, or in the desktop app
+(in preview) as you save.
 
 ## Install
 

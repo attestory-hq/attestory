@@ -1,13 +1,16 @@
-"""The one receipt every check produces: attestory commit and lint, the
+"""The one report every check produces: attestory compare and lint, the
 browser checker and the desktop app. Static HTML that loads nothing.
+
+Users see it as a "report". The module and function names keep "receipt",
+which the desktop app and the parity tests use.
 
 A port of receiptBody/receiptPage in web/attestory-core.mjs, kept identical
 by tests/test_js_receipt_parity.py: change both together.
 
 ``meta`` holds what the report doesn't: ``name`` (the file name), and
 optionally ``path``, ``checked_at``, ``compared_with``, ``formulas``,
-``duration_ms`` and ``details`` (a list of [label, value] pairs, such as
-commit's version, baseline and signature).
+``duration_ms`` and ``details`` (a list of [label, value] pairs shown under
+"Audit details").
 """
 
 from __future__ import annotations
@@ -288,7 +291,7 @@ def _as_dict(report) -> dict:
 
 
 def receipt_body(report, meta: dict | None = None) -> str:
-    """The receipt's body, for a page or a window: the <div class="receipt">."""
+    """The report's body, for a page or a window: the <div class="receipt">."""
     report, meta = _as_dict(report), meta or {}
     findings = report["findings"]
     knock_on = set(report.get("knock_on_changes") or [])
@@ -339,7 +342,7 @@ def receipt_body(report, meta: dict | None = None) -> str:
 
 
 def receipt_page(report, meta: dict | None = None) -> str:
-    """The standalone receipt page. It loads nothing."""
+    """The standalone report page. It loads nothing."""
     report, meta = _as_dict(report), meta or {}
     sha = report.get("candidate_sha256") or ""
     lines = [
@@ -357,8 +360,8 @@ def receipt_page(report, meta: dict | None = None) -> str:
         '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
         "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\">"
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        f"<title>{_esc(report['outcome'])}: {_esc(meta.get('name'))} (Attestory receipt)</title><style>{_PAGE_CSS}{RECEIPT_CSS}</style></head><body>"
-        f'<header class="top"><span class="brand">{_LOGO}Attestory</span><h1>Audit receipt</h1>'
+        f"<title>{_esc(report['outcome'])}: {_esc(meta.get('name'))} (Attestory report)</title><style>{_PAGE_CSS}{RECEIPT_CSS}</style></head><body>"
+        f'<header class="top"><span class="brand">{_LOGO}Attestory</span><h1>Workbook check report</h1>'
         f'<span class="receipt"><span class="pill {_esc(report["outcome"])}">{_esc(_pill(report))}</span></span>'
         f'<span class="file">{_esc(meta.get("name"))}</span>'
         + (f'<span class="hash" title="SHA-256: {_esc(sha)}">sha256 {_esc(sha[:4])}…{_esc(sha[-4:])}</span>' if sha else "")
@@ -367,6 +370,6 @@ def receipt_page(report, meta: dict | None = None) -> str:
         + (f'<p class="meta">{"<br>".join(_esc(x) for x in lines)}</p>' if lines else "")
         + receipt_body(report, meta)
         + "</main>"
-        "<footer>Checked on this computer by Attestory • Nothing was uploaded • Keep this receipt with the exact file whose SHA-256 is shown above</footer>"
+        "<footer>Checked on this computer by Attestory • Nothing was uploaded • Keep this report with the exact file whose SHA-256 is shown above</footer>"
         "</body></html>"
     )

@@ -27,7 +27,7 @@ AI add-ins inside Excel can't run outside code anyway.
 
 | Tool | Where it edits | How to check its work today | Change list |
 |---|---|---|---|
-| **Claude for Excel** | Inside Excel, through its own spreadsheet tools | Save, then check the original and the saved file in the browser checker or with `attestory compare` | The [change list skill](../skills/claude-excel/) makes it write one. Being tested ([#126](https://github.com/attestory-hq/attestory/issues/126)) |
+| **Claude for Excel** | Inside Excel, through its own spreadsheet tools | Save, then check the original and the saved file in the [browser checker](https://attestory-hq.github.io/attestory/) or with `attestory compare` | The [change list skill](../skills/claude-excel/) makes it write one. Being tested ([#126](https://github.com/attestory-hq/attestory/issues/126)) |
 | **Copilot in Excel** | Inside Excel | Same as above | Whether it accepts the same skill is being tested ([#126](https://github.com/attestory-hq/attestory/issues/126)) |
 | **ChatGPT for Excel** | Inside Excel | Same as above | Not tested |
 | **Claude Code, scripts and agents** | On the file on disk | Keep a copy before the edit, then run `attestory compare original.xlsx Model.xlsx --json` and act on the exit code | Pass the list as YAML: `--change-list requests.yaml` |
@@ -49,15 +49,14 @@ A tool doesn't need an integration to be checked.
    cells listed and tells you what it did.
 3. **Save the workbook** as usual. Files saved by Excel keep their
    calculated results, so every check can run.
-4. **Check it**: drop the original and the saved file into the browser
-   checker, or run `attestory compare original.xlsx Model.xlsx`. The receipt
-   (`--html-report report.html`) shows the
-   outcome, the cells edited, any problems with their cells, and the
-   requested changes.
+4. **Check it**: drop the saved file, and the original beside it, into the
+   browser checker, or run `attestory compare original.xlsx Model.xlsx`. The
+   report (`--html-report report.html`) shows the outcome, the cells edited,
+   any problems with their cells, and the requested changes.
 
-A planned desktop app ([roadmap](ROADMAP.md)) does steps 1 and 4 for you:
-choose the folders to watch, and every save is checked, quietly when it's
-fine and with a notification naming the cell when it isn't.
+The [desktop app](../desktop/README.md), in preview, checks workbooks as you
+save them, quietly when it's fine and with a notification naming the cell
+when it isn't. What comes next is in the [roadmap](ROADMAP.md).
 
 ## What the AI tool should and shouldn't do
 

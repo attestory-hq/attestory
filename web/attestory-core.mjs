@@ -5521,13 +5521,14 @@ function lintFindings(layout, candidate, reported) {
 }
 
 // ---------------------------------------------------------------- receipt
-// The one receipt every check produces (attestory commit and lint, the
-// browser checker, the desktop app): static HTML that loads nothing.
+// The one report every check produces (attestory compare and lint, the
+// browser checker, the desktop app): static HTML that loads nothing. Users
+// see it as a "report"; the names keep "receipt", which the desktop app uses.
 // attestory.core.receipt is a port kept identical by tests/test_js_receipt_parity.py.
 //
 // meta: {name, path, checked_at, compared_with, formulas, duration_ms, details}
-// (all optional but name); details is a list of [label, value] pairs, such as
-// commit's version, baseline and signature.
+// (all optional but name); details is a list of [label, value] pairs shown
+// under "Audit details".
 
 const RECEIPT_MARK = {done: "✓", done_wrong: "✗", not_done: "✗", unverified: "–",
   passed: "✓", failed: "✗", incomplete: "–", not_applicable: "–"};
@@ -5791,13 +5792,13 @@ export function receiptPage(report, meta = {}) {
   return '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
     + `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">`
     + '<meta name="viewport" content="width=device-width, initial-scale=1">'
-    + `<title>${receiptEsc(report.outcome)}: ${receiptEsc(meta.name)} (Attestory receipt)</title><style>${RECEIPT_PAGE_CSS}${RECEIPT_CSS}</style></head><body>`
-    + `<header class="top"><span class="brand">${RECEIPT_LOGO}Attestory</span><h1>Audit receipt</h1>`
+    + `<title>${receiptEsc(report.outcome)}: ${receiptEsc(meta.name)} (Attestory report)</title><style>${RECEIPT_PAGE_CSS}${RECEIPT_CSS}</style></head><body>`
+    + `<header class="top"><span class="brand">${RECEIPT_LOGO}Attestory</span><h1>Workbook check report</h1>`
     + `<span class="receipt"><span class="pill ${receiptEsc(report.outcome)}">${receiptEsc(receiptPill(report))}</span></span>`
     + `<span class="file">${receiptEsc(meta.name)}</span>`
     + (sha ? `<span class="hash" title="SHA-256: ${receiptEsc(sha)}">sha256 ${receiptEsc(sha.slice(0, 4))}…${receiptEsc(sha.slice(-4))}</span>` : "")
     + `<span class="local">Checked on this computer${meta.duration_ms ? ` in ${meta.duration_ms} ms` : ""}</span></header>`
     + `<main>${lines.length ? `<p class="meta">${lines.map(receiptEsc).join("<br>")}</p>` : ""}${receiptBody(report, meta)}</main>`
-    + "<footer>Checked on this computer by Attestory • Nothing was uploaded • Keep this receipt with the exact file whose SHA-256 is shown above</footer>"
+    + "<footer>Checked on this computer by Attestory • Nothing was uploaded • Keep this report with the exact file whose SHA-256 is shown above</footer>"
     + "</body></html>";
 }
