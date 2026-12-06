@@ -109,9 +109,9 @@ def test_other_lookup_edits_pass_for_review():
     assert next(c for c in report.checks if c.id == "errors_and_lookups_kept").status == "passed"
 
 
-def test_edit_api_reports_a_hidden_error():
-    from edit_check import check_edit
+def test_compare_reports_a_hidden_error():
+    from edit_check import check_edit, problems
 
-    result = check_edit(_book(BASE), _book({**BASE, "C2": "=IFERROR(B3/B2-1,0)"}))
-    assert result.status == "FAIL"
-    assert [v["rule"] for v in result.record["rule_violations"]] == ["error_hidden"]
+    report = check_edit(_book(BASE), _book({**BASE, "C2": "=IFERROR(B3/B2-1,0)"}))
+    assert report["outcome"] == "FAIL"
+    assert [kind for kind, _ in problems(report)] == ["error_hidden"]

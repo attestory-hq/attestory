@@ -9,10 +9,10 @@ from pathlib import Path
 
 import openpyxl
 import pytest
-from edit_check import check_edit
+from edit_check import check_edit, findings, problems
 from typer.testing import CliRunner
 
-from attestory import ExcelEditResult, compare_workbooks
+from attestory import compare_workbooks
 from attestory.cli import app
 from attestory.core.values import looks_numeric
 
@@ -34,7 +34,7 @@ def _pair(tmp_path: Path, before: dict, after: dict) -> tuple[Path, Path]:
     return _save(tmp_path / "before.xlsx", **before), _save(tmp_path / "Model.xlsx", **after)
 
 
-def _audit(tmp_path: Path, before: dict, after: dict) -> ExcelEditResult:
+def _audit(tmp_path: Path, before: dict, after: dict) -> dict:
     original, edited = _pair(tmp_path, before, after)
     return check_edit(original.read_bytes(), edited.read_bytes())
 
@@ -46,21 +46,22 @@ def _rule_failures(tmp_path: Path, before: dict, after: dict, rules: dict) -> li
 
 @pytest.mark.parametrize("text", ["200000", "$200,000", "(200,000)", " 2.5e5 ", "−200000"])
 def test_number_replaced_by_numeric_text_fails(tmp_path: Path, text: str):
-    record = _audit(tmp_path, {"b2": 200000}, {"b2": text}).record
+    report = _audit(tmp_path, {"b2": 200000}, {"b2": text})
 
-    assert record["audit_status"] == "FAIL"
-    [violation] = record["rule_violations"]
-    assert violation["rule"] == "number_stored_as_text"
-    assert violation["location"] == "Revenue!B2"
-    assert "SUM" in violation["description"]
-    [change] = [f for f in record["findings"] if f["kind"] == "value_change"]
-    assert (change["old_type"], change["new_type"]) == ("number", "text")
+    assert report["outcome"] == "FAIL"
+    assert problems(report) == {("number_stored_as_text", "Revenue!B2")}
+    [change] = findings(report, "number_stored_as_text")
+    assert "SUM" in change["explanation"]
+    assert (change["before"]["value_type"], change["after"]["value_type"]) == ("number", "text")
 
 
 def test_identical_digits_as_text_are_a_change(tmp_path: Path):
     # The case that used to produce no diff at all.
-    result = _audit(tmp_path, {"b2": 200000}, {"b2": "200000"})
-    assert result.diff["total_changes"] == 1
+    report = _audit(tmp_path, {"b2": 200000}, {"b2": "200000"})
+    assert report["direct_edits"] == ["Revenue!B2"]
+    assert [f["location"] for f in report["findings"] if f["location"] != "workbook"] == [
+        "Revenue!B2"
+    ]
 
 
 @pytest.mark.parametrize(
@@ -73,9 +74,9 @@ def test_identical_digits_as_text_are_a_change(tmp_path: Path):
     ],
 )
 def test_other_value_edits_do_not_fail(tmp_path: Path, before: dict, after: dict):
-    record = _audit(tmp_path, before, after).record
-    assert record["audit_status"] != "FAIL"
-    assert not record["rule_violations"]
+    report = _audit(tmp_path, before, after)
+    assert report["outcome"] != "FAIL"
+    assert not problems(report)
 
 
 @pytest.mark.parametrize("text", ["412000", "NaN", "inf", "1e9"])

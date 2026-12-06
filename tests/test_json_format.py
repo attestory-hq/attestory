@@ -181,3 +181,18 @@ def test_lint_json_matches_the_doc(pairs, tmp_path: Path):
     code, output = _lint(files[0], "--html-report", str(tmp_path / "lint.html"))
     _check_object(output, "lint", "with --html-report")
     assert output["results"][0]["html_report"] == str(tmp_path / "lint.html")
+
+
+def test_the_python_api_matches_the_doc(pairs, tmp_path: Path):
+    from attestory import lint_workbook
+
+    for name, (before, after) in list(pairs.items())[:10]:
+        for source in ((before, after), (before.read_bytes(), after.read_bytes())):
+            _check_object(compare_workbooks(*source), "compare", f"{name} (API)")
+        report = lint_workbook(after.read_bytes(), select="ALL")
+        _check_object(report, "lint result", f"{name} (lint_workbook)")
+        assert report["format_version"] == 1 and report["file"] is None
+    before, after = pairs["groups"]
+    report = lint_workbook(after, html_report=tmp_path / "r.html")
+    _check_object(report, "lint result", "lint_workbook with html_report")
+    assert report["html_report"] == str(tmp_path / "r.html")

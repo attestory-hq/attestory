@@ -538,11 +538,12 @@ def test_compare_reports_the_new_lint_problem(tmp_path):
         s["D2"] = '=SUMIFS(B3:B6,A2:A5,"North")'
 
     edited = _save_book(tmp_path / "Sales (edited).xlsx", broken).read_bytes()
-    record = check_edit(original, edited, "Sales.xlsx").record
-    violation = next(v for v in record["rule_violations"] if v.get("code") == "ERR001")
-    assert violation["rule"] == "ranges_misaligned" and violation["location"] == "Model!D2"
-    assert violation["actual"] == '=SUMIFS(B3:B6,A2:A5,"North")'
-    assert record["audit_status"] == "FAIL"
+    report = check_edit(original, edited, "Sales.xlsx")
+    finding = next(f for f in report["findings"] if f.get("code") == "ERR001")
+    assert finding["kind"] == "ranges_misaligned" and finding["location"] == "Model!D2"
+    assert finding["severity"] == "blocking"
+    assert finding["after"]["formula"] == '=SUMIFS(B3:B6,A2:A5,"North")'
+    assert report["outcome"] == "FAIL"
 
 
 def test_audit_doesnt_list_a_number_replaced_by_text_twice():

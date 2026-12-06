@@ -1,12 +1,14 @@
 # JSON output
 
 `attestory compare --json` and `attestory lint --json` print one line of JSON
-on standard output, for agents, scripts and CI. The Python function
-`attestory.compare_workbooks` returns the same report as `compare --json`, as
-a dictionary.
+on standard output, for agents, scripts and CI. The Python API returns the
+same reports, as dictionaries: `attestory.compare_workbooks` returns what
+`compare --json` prints, and `attestory.lint_workbook` returns one workbook's
+[lint result](#lint-result) with `format_version` added. The commands are
+built on these two functions, so their output can't differ.
 
 This page lists every field, its type and when it's present. The tests
-check both outputs against it.
+check the commands' and the functions' output against it.
 
 ## Stability
 
@@ -28,7 +30,7 @@ verdict rather than counting findings.
 |---|---|---|
 | 0 | PASS | every workbook passed |
 | 1 | FAIL | at least one workbook failed |
-| 2 | couldn't run: a file is missing, isn't an Excel workbook (`.xlsx`, `.xlsm`) or can't be read; the rules or change list file is invalid; the HTML report can't be written; or an option is wrong | a workbook can't be read, the lint settings are invalid, or an option is wrong |
+| 2 | couldn't run: a file is missing, isn't an Excel workbook (`.xlsx`, `.xlsm`) or can't be read; the rules or change list file is invalid; the HTML report can't be written; or an option is wrong | a workbook can't be read or its HTML report written, the lint settings are invalid, or an option is wrong |
 | 3 | INCOMPLETE: nothing failed, but a required check couldn't run | not used |
 
 With `--json`, a run that ends with code 2 because of a file still prints
@@ -76,11 +78,13 @@ What `compare --json` prints and `compare_workbooks` returns.
 | `edit_summary` | string | always | For example "3 cells edited directly; 5 values changed as a result." |
 | `change_list` | [change list](#change-list) or null | always | The change list checked, from the workbook or `--change-list`; null when there is none. |
 | `calculated_results` | array of strings | always | Formulas saved without a result whose result Attestory calculated (simple formulas only). |
-| `html_report` | string | with `--html-report` | Where the HTML report was written. |
+| `html_report` | string | with `--html-report` or `html_report=` | Where the HTML report was written. |
 
 ### compare error
 
-What `compare --json` prints when it can't run (exit code 2).
+What `compare --json` prints when it can't run or can't write its HTML report
+(exit code 2). The Python function raises an exception instead (see
+[Integrations](INTEGRATIONS.md#errors)).
 
 | Field | Type | Present | Meaning |
 |---|---|---|---|
@@ -88,9 +92,6 @@ What `compare --json` prints when it can't run (exit code 2).
 | `before` | string | always | The original workbook's path as given. |
 | `after` | string | always | The edited workbook's path as given. |
 | `error` | string | always | What went wrong, naming the file. |
-
-When the comparison ran but `--html-report` couldn't be written, the output
-is the full [compare](#compare) report with an `error` added.
 
 ### lint
 
@@ -104,13 +105,15 @@ What `lint --json` prints.
 
 ### lint result
 
-One workbook's lint report. A workbook that couldn't be read has only
-`file` and `error`.
+One workbook's lint report, and what `lint_workbook` returns (with
+`format_version`). In `lint --json`, a workbook that couldn't be read has
+only `file` and `error`; `lint_workbook` raises an exception instead.
 
 | Field | Type | Present | Meaning |
 |---|---|---|---|
-| `file` | string | always | The workbook's path as given. |
-| `error` | string | when the workbook couldn't be read | Why. |
+| `format_version` | integer | from `lint_workbook` | `1`. In `lint --json` it's given once, at the top. |
+| `file` | string or null | always | The workbook's path as given; null when `lint_workbook` was given bytes. |
+| `error` | string | in `lint --json`, when the workbook couldn't be read or its HTML report written | Why. |
 | `outcome` | string | when read | `PASS` or `FAIL`. |
 | `passed` | boolean | when read | `true` when `outcome` is `PASS`. |
 | `headline` | string | when read | The result in one sentence. |
@@ -125,7 +128,7 @@ One workbook's lint report. A workbook that couldn't be read has only
 | `edit_summary` | string | when read | Empty for lint. |
 | `change_list` | null | when read | Always null for lint. |
 | `calculated_results` | array of strings | when read | Empty for lint. |
-| `html_report` | string | with `--html-report` | Where its HTML report was written. |
+| `html_report` | string | with `--html-report` or `html_report=` | Where its HTML report was written. |
 
 ### finding
 

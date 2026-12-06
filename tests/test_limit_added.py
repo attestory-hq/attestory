@@ -11,7 +11,7 @@ import io
 
 import openpyxl
 import pytest
-from edit_check import check_edit
+from edit_check import blocking, check_edit, findings
 from test_core_layout import _set_cache
 
 from attestory.core import audit_files
@@ -90,12 +90,10 @@ def test_added_limits(before, after, expected):
     assert added_limits(before, after) == expected
 
 
-def test_edit_api_fails_a_limit_added():
-    result = check_edit(BASE, _book("=MAX(SUM(D2:D13),20000)", 20000), "Plan.xlsx")
+def test_compare_fails_a_limit_added():
+    report = check_edit(BASE, _book("=MAX(SUM(D2:D13),20000)", 20000), "Plan.xlsx")
 
-    assert result.status == "FAIL"
-    [limit] = result.diff["limits_added"]
+    assert report["outcome"] == "FAIL"
+    [limit] = findings(report, "limit_added")
     assert (limit["location"], limit["constants"]) == ("Plan!D14", ["20000"])
-    assert ("limit_added", "Plan!D14") in {
-        (v["rule"], v["location"]) for v in result.record["rule_violations"]
-    }
+    assert ("limit_added", "Plan!D14") in blocking(report)
