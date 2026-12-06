@@ -20,5 +20,5 @@ pytest -v
 ruff check .
 ```
 
-Keep changes focused, add tests for new behavior, and avoid committing local
-`.attestory/` workspaces or generated snapshots.
+Keep changes focused, add tests for new behavior, and avoid committing
+generated workbooks or reports.

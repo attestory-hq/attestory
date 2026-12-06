@@ -34,7 +34,8 @@ Use the example model in
 4. Check the `AI change list` sheet: marker in A1, headers in row 2, one
    row per item with `Covers` and checks.
 5. Save, then compare the original and the saved file in the browser
-   checker or with `attestory`. Expected: a "Requested changes" section with
+   checker or with `attestory compare "Forecast - original.xlsx" saved.xlsx`.
+   Expected: a "Requested changes" section with
    every item done and no edits nobody asked for.
 6. Repeat with a second request in the same file and confirm the first
    batch is listed as earlier requests, not checked again.

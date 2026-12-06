@@ -9,14 +9,15 @@ Three misses from manual testing of 0.4.0:
   deleted) instead of one rename.
 """
 
-from pathlib import Path
+
+import io
 
 import openpyxl
 import pytest
+from edit_check import check_edit
 from test_core_layout import _book
 
 from attestory.core import audit_files
-from attestory.engine import commit_file, init_workspace
 
 MONTHS = {f"A{row}": f"Month {row - 1}" for row in range(2, 14)}
 AMOUNTS = {f"B{row}": 1000 + row for row in range(2, 14)}
@@ -198,22 +199,17 @@ def test_a_different_sheet_is_not_a_rename():
     assert report.outcome == "FAIL"
 
 
-def _engine_commit(tmp_path: Path, edit) -> dict:
-    init_workspace(tmp_path)
-    workbook = tmp_path / "Model.xlsx"
-    workbook.write_bytes(_book({"P": PNL}, {"P": PNL_CACHE}))
-    commit_file(tmp_path, workbook)
-    workbook.write_bytes(edit())
-    return commit_file(tmp_path, workbook)["record"]
+def _edit_record(edit) -> dict:
+    return check_edit(_book({"P": PNL}, {"P": PNL_CACHE}), edit()).record
 
 
-def test_engine_fails_rows_inserted_without_adjusting_formulas(tmp_path: Path):
+def test_edit_api_fails_rows_inserted_without_adjusting_formulas():
     def edit():
         after = _openpyxl_insert_row(PNL, 5)
         after.update({"A5": "Extra", "B5": 500})
         return _book({"P": after}, {"P": {"B15": 12000, "B16": 300, "B17": -11700}})
 
-    record = _engine_commit(tmp_path, edit)
+    record = _edit_record(edit)
 
     assert record["audit_status"] == "FAIL"
     stale = [f for f in record["findings"] if f["kind"] == "references_not_updated"]
@@ -226,17 +222,15 @@ def test_engine_fails_rows_inserted_without_adjusting_formulas(tmp_path: Path):
     ("formula", "rule"),
     [("=SUM(B2:B12)", "range_narrowed"), ("=SUM(B2:B13)+5000", "formula_constant_added")],
 )
-def test_engine_fails_narrowed_ranges_and_added_constants(tmp_path: Path, formula, rule):
-    record = _engine_commit(
-        tmp_path, lambda: _book({"P": {**PNL, "B14": formula}}, {"P": PNL_CACHE})
-    )
+def test_edit_api_fails_narrowed_ranges_and_added_constants(formula, rule):
+    record = _edit_record(lambda: _book({"P": {**PNL, "B14": formula}}, {"P": PNL_CACHE}))
 
     assert record["audit_status"] == "FAIL"
     assert (rule, "P!B14") in {(v["rule"], v["location"]) for v in record["rule_violations"]}
 
 
-def test_engine_reports_a_renamed_sheet_once(tmp_path: Path):
-    record = _engine_commit(tmp_path, lambda: _book({"PnL": PNL}, {"PnL": PNL_CACHE}))
+def test_edit_api_reports_a_renamed_sheet_once():
+    record = _edit_record(lambda: _book({"PnL": PNL}, {"PnL": PNL_CACHE}))
 
     assert record["audit_status"] == "PASS"
     assert [(f["kind"], f["location"]) for f in record["findings"]] == [
@@ -244,16 +238,14 @@ def test_engine_reports_a_renamed_sheet_once(tmp_path: Path):
     ]
 
 
-def test_openpyxl_sheet_rename_is_one_rename_finding(tmp_path: Path):
-    init_workspace(tmp_path)
-    workbook = tmp_path / "Model.xlsx"
-    workbook.write_bytes(_book({"P": PNL}, {"P": PNL_CACHE}))
-    commit_file(tmp_path, workbook)
-    book = openpyxl.load_workbook(workbook)
+def test_openpyxl_sheet_rename_is_one_rename_finding():
+    original = _book({"P": PNL}, {"P": PNL_CACHE})
+    book = openpyxl.load_workbook(io.BytesIO(original))
     book["P"].title = "PnL"
-    book.save(workbook)
+    buffer = io.BytesIO()
+    book.save(buffer)
 
-    record = commit_file(tmp_path, workbook)["record"]
+    record = check_edit(original, buffer.getvalue()).record
 
     # openpyxl drops cached results, so the outcome is INCOMPLETE, but no
     # cell is reported as changed or removed.

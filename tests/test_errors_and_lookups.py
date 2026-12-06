@@ -109,14 +109,9 @@ def test_other_lookup_edits_pass_for_review():
     assert next(c for c in report.checks if c.id == "errors_and_lookups_kept").status == "passed"
 
 
-def test_cli_reports_a_hidden_error(tmp_path):
-    from attestory.engine import commit_file, init_workspace
+def test_edit_api_reports_a_hidden_error():
+    from edit_check import check_edit
 
-    init_workspace(tmp_path)
-    path = tmp_path / "Model.xlsx"
-    path.write_bytes(_book(BASE))
-    commit_file(tmp_path, path)
-    path.write_bytes(_book({**BASE, "C2": "=IFERROR(B3/B2-1,0)"}))
-    record = commit_file(tmp_path, path)["record"]
-    assert record["audit_status"] == "FAIL"
-    assert [v["rule"] for v in record["rule_violations"]] == ["error_hidden"]
+    result = check_edit(_book(BASE), _book({**BASE, "C2": "=IFERROR(B3/B2-1,0)"}))
+    assert result.status == "FAIL"
+    assert [v["rule"] for v in result.record["rule_violations"]] == ["error_hidden"]

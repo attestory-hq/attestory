@@ -9,10 +9,12 @@ import io
 from pathlib import Path
 
 import openpyxl
+from typer.testing import CliRunner
 
+from attestory import compare_workbooks
+from attestory.cli import app
 from attestory.core import audit_files, read_workbook
 from attestory.core.evaluate import calculate_missing
-from attestory.engine import commit_file, init_workspace
 
 
 def script_saved(cells: dict[str, object]) -> bytes:
@@ -109,53 +111,42 @@ def test_rules_use_calculated_results():
     assert report.outcome == "FAIL"
 
 
-def test_cli_passes_script_saved_workbooks(tmp_path: Path):
-    init_workspace(tmp_path)
-    workbook = tmp_path / "Model.xlsx"
-    workbook.write_bytes(script_saved(FORECAST))
-    commit_file(tmp_path, workbook)
-    workbook.write_bytes(script_saved({**FORECAST, "B2": 260000}))
-    record = commit_file(tmp_path, workbook)["record"]
-    assert record["audit_status"] == "PASS"
-    assert record["incomplete_findings"] == []
-    assert record["stats"]["formula_cache_warnings"] == []
-    assert record["stats"]["calculated_results"] == [
-        {"location": "Model!B4", "formula": "=SUM(B2:B3)", "value": 422000}
-    ]
+def test_compare_passes_script_saved_workbooks():
+    report = compare_workbooks(script_saved(FORECAST), script_saved({**FORECAST, "B2": 260000}))
+    assert report["outcome"] == "PASS"
+    assert report["calculated_results"] == ["Model!B4"]
+    assert not [f for f in report["findings"] if f["kind"] == "not_calculated"]
 
 
-def test_receipts_say_which_results_were_calculated(tmp_path: Path, monkeypatch):
-    from typer.testing import CliRunner
-
-    from attestory.cli import app, generate_report
-
-    monkeypatch.chdir(tmp_path)
-    init_workspace(tmp_path)
-    (tmp_path / "Model.xlsx").write_bytes(script_saved(FORECAST))
-    result = CliRunner().invoke(app, ["commit", "Model.xlsx"])
+def test_reports_say_which_results_were_calculated(tmp_path: Path):
+    (tmp_path / "before.xlsx").write_bytes(script_saved(FORECAST))
+    (tmp_path / "after.xlsx").write_bytes(script_saved(FORECAST))
+    receipt = tmp_path / "receipt.html"
+    result = CliRunner().invoke(
+        app,
+        ["compare", str(tmp_path / "before.xlsx"), str(tmp_path / "after.xlsx"),
+         "--html-report", str(receipt)],
+    )
+    assert result.exit_code == 0, result.output
     assert "Calculated: 1 formula result not saved in the file" in result.output
-    html = (tmp_path / generate_report(tmp_path, "Model.xlsx")["path"]).read_text()
+    html = receipt.read_text(encoding="utf-8")
     assert "Calculated by Attestory" in html
     assert "<li>Model!B4</li>" in html
 
 
-def test_cli_ignores_uncalculated_formulas_the_edit_cannot_reach(tmp_path: Path):
+def test_compare_ignores_uncalculated_formulas_the_edit_cannot_reach():
     # ROUND isn't calculated by Attestory, so C1 and C2 keep no result.
     cells = {**FORECAST, "A1": "Revenue", "C1": "=ROUND(B2,0)", "C2": "=ROUND(B3,0)"}
-    init_workspace(tmp_path)
-    workbook = tmp_path / "Model.xlsx"
-    workbook.write_bytes(script_saved(cells))
-    commit_file(tmp_path, workbook)
     # A label change reaches neither formula.
-    workbook.write_bytes(script_saved({**cells, "A1": "Net revenue"}))
-    record = commit_file(tmp_path, workbook)["record"]
-    assert record["audit_status"] == "PASS"
-    assert record["incomplete_findings"] == []
+    report = compare_workbooks(script_saved(cells), script_saved({**cells, "A1": "Net revenue"}))
+    assert report["outcome"] == "PASS"
     # B2 feeds C1, which may now hold an error; C2 still can't.
-    workbook.write_bytes(script_saved({**cells, "A1": "Net revenue", "B2": 260000}))
-    record = commit_file(tmp_path, workbook)["record"]
-    assert record["audit_status"] == "INCOMPLETE"
-    assert [f["location"] for f in record["incomplete_findings"]] == ["Model!C1"]
+    report = compare_workbooks(
+        script_saved(cells), script_saved({**cells, "A1": "Net revenue", "B2": 260000})
+    )
+    assert report["outcome"] == "INCOMPLETE"
+    [missing] = [f for f in report["findings"] if f["kind"] == "not_calculated"]
+    assert missing["locations"] == ["Model!C1"]
 
 
 def test_uncalculated_formulas_count_only_where_the_edit_reaches():

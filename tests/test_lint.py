@@ -528,20 +528,17 @@ def test_audit_matches_problems_with_the_original_after_inserted_rows():
     assert [(f.location, f.severity) for f in mistakes] == [("Model!D3", "info")]
 
 
-def test_commit_reports_the_new_lint_problem(tmp_path, monkeypatch):
-    from attestory.engine import commit_file, init_workspace
+def test_compare_reports_the_new_lint_problem(tmp_path):
+    from edit_check import check_edit
 
-    monkeypatch.chdir(tmp_path)
-    init_workspace(tmp_path)
-    path = _save_book(tmp_path / "Sales.xlsx", _sales)
-    commit_file(tmp_path, path, message="first")
+    original = _save_book(tmp_path / "Sales.xlsx", _sales).read_bytes()
 
     def broken(book, s):
         _sales(book, s)
         s["D2"] = '=SUMIFS(B3:B6,A2:A5,"North")'
 
-    _save_book(path, broken)
-    record = commit_file(tmp_path, path, message="edit")["record"]
+    edited = _save_book(tmp_path / "Sales (edited).xlsx", broken).read_bytes()
+    record = check_edit(original, edited, "Sales.xlsx").record
     violation = next(v for v in record["rule_violations"] if v.get("code") == "ERR001")
     assert violation["rule"] == "ranges_misaligned" and violation["location"] == "Model!D2"
     assert violation["actual"] == '=SUMIFS(B3:B6,A2:A5,"North")'

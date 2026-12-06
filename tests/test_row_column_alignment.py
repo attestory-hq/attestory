@@ -8,10 +8,10 @@ number and the audit failed with a hardcode override that didn't exist.
 from pathlib import Path
 
 import openpyxl
+from edit_check import check_edit
 
-from attestory.cli import generate_report
+from attestory import ExcelEditResult
 from attestory.core.align import AxisMap, SheetAlignment, translate_formula
-from attestory.engine import commit_file, diff_snapshots, init_workspace
 
 BASE = {
     "Revenue": {
@@ -28,7 +28,7 @@ BASE = {
 }
 
 
-def _save(path: Path, sheets: dict) -> None:
+def _save(path: Path, sheets: dict) -> Path:
     workbook = openpyxl.Workbook()
     workbook.remove(workbook.active)
     for name, cells in sheets.items():
@@ -36,6 +36,7 @@ def _save(path: Path, sheets: dict) -> None:
         for cell, value in cells.items():
             sheet[cell] = value
     workbook.save(path)
+    return path
 
 
 def _with_east_row(total: object = "=SUM(B2:B4)", summary: str = "=Revenue!B5*2") -> dict:
@@ -45,13 +46,13 @@ def _with_east_row(total: object = "=SUM(B2:B4)", summary: str = "=Revenue!B5*2"
     return {"Revenue": revenue, "Summary": {"A1": "Revenue x2", "B1": summary}}
 
 
+def _check(tmp_path: Path, before: dict, after: dict) -> ExcelEditResult:
+    original = _save(tmp_path / "before.xlsx", before).read_bytes()
+    return check_edit(original, _save(tmp_path / "Model.xlsx", after).read_bytes())
+
+
 def _audit(tmp_path: Path, before: dict, after: dict) -> dict:
-    init_workspace(tmp_path)
-    workbook = tmp_path / "Model.xlsx"
-    _save(workbook, before)
-    commit_file(tmp_path, workbook)
-    _save(workbook, after)
-    return commit_file(tmp_path, workbook)["record"]
+    return _check(tmp_path, before, after).record
 
 
 def _findings(record: dict, kind: str) -> list[dict]:
@@ -206,13 +207,10 @@ def test_ordinary_edits_keep_the_address_comparison(tmp_path: Path):
 
 
 def test_diff_and_receipt_show_where_a_cell_moved_from(tmp_path: Path):
-    _audit(tmp_path, BASE, _with_east_row())
-    snapshots = sorted((tmp_path / ".attestory" / "snapshots").rglob("*.parquet"))
-    diff = diff_snapshots(snapshots[0], snapshots[-1])
-    assert diff["structural_changes"][0]["location"] == "Revenue!4:4"
+    result = _check(tmp_path, BASE, _with_east_row())
+    assert result.diff["structural_changes"][0]["location"] == "Revenue!4:4"
 
-    report = generate_report(tmp_path, "Model.xlsx")
-    html = (tmp_path / report["path"]).read_text(encoding="utf-8")
+    html = result.receipt_html
     assert "Revenue!B5 (was B4)" in html
     assert "1 row inserted" in html
 

@@ -245,14 +245,58 @@ def _describe_name(defined_name, links: dict[str, str] | None = None) -> dict:
     return {"status": "unsupported", "refers_to": text}
 
 
+def _read_bytes(source: str | Path | bytes | BinaryIO) -> bytes:
+    if isinstance(source, str | Path):
+        return Path(source).read_bytes()
+    if isinstance(source, bytes | bytearray | memoryview):
+        return bytes(source)
+    return source.read()
+
+
+def stored_cells(source: str | Path | bytes | BinaryIO) -> set[str]:
+    """Every cell the worksheets store, empty ones included ("Sheet!A1").
+
+    A snapshot keeps only cells with a value or a formula. A cell Excel keeps
+    for its formatting after its formula was cleared is still stored, which
+    tells a cleared formula from a cell removed with its row or by a script.
+    An unreadable part gives no cells for that sheet.
+    """
+    data = _read_bytes(source)
+    cells: set[str] = set()
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as package:
+            book = next(
+                (_resolve("", target, mode) for _, kind, target, mode in _relations(package, "_rels/.rels")
+                 if kind.endswith("/officeDocument")),
+                "xl/workbook.xml",
+            )
+            folder, _, name = book.rpartition("/")
+            parts = {
+                rel_id: _resolve(folder, target, mode)
+                for rel_id, _, target, mode in _relations(package, f"{folder}/_rels/{name}.rels")
+            }
+            for sheet in fromstring(package.read(book)).iter(f"{{{_MAIN}}}sheet"):
+                part = parts.get(sheet.get(f"{{{_REL}}}id"))
+                if part is None:
+                    continue
+                try:
+                    root = fromstring(package.read(part))
+                except (KeyError, SyntaxError, ValueError):
+                    continue
+                title = sheet.get("name")
+                cells.update(
+                    f"{title}!{cell.get('r')}"
+                    for cell in root.iter(f"{{{_MAIN}}}c")
+                    if cell.get("r")
+                )
+    except (KeyError, ValueError, SyntaxError, zipfile.BadZipFile):
+        pass
+    return cells
+
+
 def read_workbook(source: str | Path | bytes | BinaryIO) -> WorkbookSnapshot:
     """Read a workbook from a path, bytes or a binary file object."""
-    if isinstance(source, str | Path):
-        data = Path(source).read_bytes()
-    elif isinstance(source, bytes | bytearray | memoryview):
-        data = bytes(source)
-    else:
-        data = source.read()
+    data = _read_bytes(source)
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as package:
             names = package.namelist()

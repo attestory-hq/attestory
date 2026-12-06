@@ -20,7 +20,7 @@ from dataclasses import replace
 from openpyxl.formula.tokenizer import TokenizerError
 from openpyxl.utils import column_index_from_string, get_column_letter
 
-from attestory.core.align import _parse_reference, _split_operand
+from attestory.core.align import parse_reference, split_operand
 from attestory.core.formulas import tokens_of
 from attestory.core.workbook import Cell, WorkbookSnapshot
 
@@ -252,14 +252,14 @@ class _Evaluator:
 
     # -- references ----------------------------------------------------
     def resolve(self, operand: str) -> list[tuple[str, str]]:
-        split = _split_operand(operand)
+        split = split_operand(operand)
         if split is None:
             raise _Skip
         sheet, reference = split
         sheet = sheet or self.own[0]
         if sheet not in self.sheets:
             raise _Skip
-        parsed = _parse_reference(reference)
+        parsed = parse_reference(reference)
         if parsed is None:
             return self.name(sheet, reference, explicit=split[0] is not None)
         if parsed[0][0] != "cell":
@@ -282,14 +282,14 @@ class _Evaluator:
     def area(self, operand: str) -> tuple[str, int, int, int, int] | None:
         """(sheet, first column, last column, first row, last row) of a range
         of cells, or None for a name; raises _Skip where resolve would."""
-        split = _split_operand(operand)
+        split = split_operand(operand)
         if split is None:
             raise _Skip
         sheet, reference = split
         sheet = sheet or self.own[0]
         if sheet not in self.sheets:
             raise _Skip
-        parsed = _parse_reference(reference)
+        parsed = parse_reference(reference)
         if parsed is None:
             return None
         if parsed[0][0] != "cell":
