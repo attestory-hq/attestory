@@ -1,8 +1,10 @@
-"""What the receipt says: a pass with things to review, names that moved to
+"""What the report says: a pass with things to review, names that moved to
 another linked workbook (one card, not one per name), a name's target in its
-Before/After, and advice that fits the formula change. Both receipts match."""
+Before/After, and advice that fits the formula change. Both reports match, and
+users read "report", never "receipt" (the code keeps the name "receipt")."""
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -93,3 +95,18 @@ def test_a_name_without_a_definition_reads_well(receipts):
     page = receipts[0]["blank-name"]
     assert "The name HPVAL, which had no definition, was deleted. No formula uses it." in page
     assert "referred to ." not in page
+
+
+def _visible_text(page: str) -> str:
+    """The words a reader sees: no style sheet, tags or attributes."""
+    page = re.sub(r"<style>.*?</style>", "", page, flags=re.DOTALL)
+    return re.sub(r"<[^>]+>", " ", page)
+
+
+def test_the_page_says_report_not_receipt(receipts):
+    for pages in receipts:
+        for name, page in (pages or {}).items():
+            assert re.search(r"<title>[A-Z]+: [^<]+ \(Attestory report\)</title>", page), name
+            assert "<h1>Workbook check report</h1>" in page, name
+            assert "Keep this report with the exact file" in page, name
+            assert "receipt" not in _visible_text(page).lower(), name

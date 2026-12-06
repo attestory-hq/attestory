@@ -3,17 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Attestory Workbook Check</title>
+<title>Attestory: check an Excel workbook</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
 /* VOICE work: a reviewer's tool, calm and exact
-   IDEA an audit slip stamped by the checker, laid on a desk beside the two files
-   PICTURE the receipt itself: a large outcome stamp, then each finding in plain words
+   IDEA an audit slip stamped by the checker, laid on a desk beside the workbook
+   PICTURE the report itself: a large outcome stamp, then each finding in plain words
    COLOUR white desk, black ink, concrete #d8d8d4 trays, safety yellow for "not fully checked"
    TYPE Hanken Grotesk throughout
-   LAYOUT laptop: two file trays across the top, the slip below; phone: trays stack, slip follows */
+   LAYOUT laptop: the workbook tray, then the optional earlier version, the slip below; phone: trays stack, slip follows */
 :root{color-scheme:light dark;--bg:light-dark(#ffffff,#1a1a19);--ink:light-dark(#111111,#f1f1ee);--muted:light-dark(#5b5b57,#b3b3ad);--tray:light-dark(#d8d8d4,#2c2c2a);--line:light-dark(#c4c4bf,#3c3c39);--paper:light-dark(#ffffff,#222220);--fail:light-dark(#c4241a,#ff6b5e);--pass:light-dark(#0b6b38,#4fd08a);--warn:#ffe600;--warnink:#1a1a19}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
@@ -25,13 +25,15 @@ h1{font-size:clamp(32px,4.4vw,48px);line-height:1.05;letter-spacing:-.02em;margi
 h2{font-size:22px;line-height:1.2;margin:0 0 12px;font-weight:700}
 p{margin:0 0 10px}
 .lede{max-width:62ch;color:var(--muted)}
-.trays{display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) auto;gap:16px;align-items:stretch;margin-top:24px}
+.trays{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) auto;gap:16px;align-items:stretch;margin-top:24px}
 .tray{position:relative;background:var(--tray);border-radius:6px;padding:18px;min-height:148px;display:flex;flex-direction:column;gap:6px;cursor:pointer;outline:2px solid transparent;transition:outline-color .15s}
 .tray:hover,.tray.over{outline-color:var(--ink)}
 .tray:focus-within{outline-color:var(--ink)}
 .tray input{position:absolute;inset:0;opacity:0;cursor:pointer}
 .tray .k{font-weight:700;font-size:17px}
 .tray .v{color:var(--muted);overflow-wrap:anywhere}
+.tray.secondary{background:transparent;border:1.5px dashed var(--line)}
+.tray.secondary .k{font-size:15px;font-weight:600}
 .tray.filled .v{color:var(--ink);font-weight:600}
 .tray button{position:relative;z-index:1;align-self:flex-start;margin-top:auto}
 .actions{display:flex;flex-direction:column;gap:10px;justify-content:center;min-width:180px}
@@ -80,22 +82,22 @@ footer{color:var(--muted);font-size:14px}
 <body>
 <header class="band">
   <div class="wrap">
-    <h1>Check an edited workbook</h1>
-    <p class="lede">Drop the workbook as it was before the edit and the edited copy. Attestory compares them and tells you, in plain words, whether formulas were replaced, deleted or broken. Or drop just one workbook to check it on its own for formula mistakes that show no error. Your files never leave this device: the check runs inside your browser.</p>
+    <h1>Find the formulas that are quietly wrong</h1>
+    <p class="lede">Drop an Excel workbook to check it for formula mistakes that show no error: ranges that don't line up, subtotals counted twice, lookups on unsorted data and more. To see what an edit changed, add the version from before the edit too. Your files never leave this device: the check runs inside your browser.</p>
     <div class="trays">
-      <label class="tray" id="tray-original">
-        <span class="k">Before the edit</span>
-        <span class="v" id="name-original">Drop the original .xlsx here, or tap to choose</span>
-        <input type="file" id="file-original" accept=".xlsx,.xlsm" aria-label="Original workbook">
-      </label>
       <label class="tray" id="tray-edited">
-        <span class="k">After the edit, or one workbook on its own</span>
-        <span class="v" id="name-edited">Drop the edited .xlsx here, or tap to choose</span>
-        <input type="file" id="file-edited" accept=".xlsx,.xlsm" aria-label="Edited workbook">
+        <span class="k">Workbook to check</span>
+        <span class="v" id="name-edited">Drop an .xlsx here, or tap to choose</span>
+        <input type="file" id="file-edited" accept=".xlsx,.xlsm" aria-label="Workbook to check">
+      </label>
+      <label class="tray secondary" id="tray-original">
+        <span class="k">Compare with the version before the edit</span>
+        <span class="v" id="name-original">Optional: drop the earlier .xlsx here to see what changed</span>
+        <input type="file" id="file-original" accept=".xlsx,.xlsm" aria-label="Version before the edit (optional)">
       </label>
       <div class="actions">
-        <button class="primary" id="check" disabled>Check the edit</button>
-        <button id="try">Try example files</button>
+        <button class="primary" id="check" disabled>Check this workbook</button>
+        <button id="try">Try an example</button>
         <button class="link" id="clear" hidden>Start over</button>
       </div>
     </div>
@@ -112,7 +114,7 @@ footer{color:var(--muted);font-size:14px}
 
 <footer class="band" style="padding-top:0">
   <div class="wrap">
-    <p>Attestory __ATTESTORY_VERSION__. The checker runs entirely in this page: nothing is downloaded and your workbooks aren't uploaded. A check covers only the items listed on the receipt; it doesn't tell you whether the numbers are right. The receipt isn't signed. <a href="https://github.com/attestory-hq/attestory">Source and licences</a>.</p>
+    <p>Attestory __ATTESTORY_VERSION__. The checker runs entirely in this page: nothing is downloaded and your workbooks aren't uploaded. A check covers only the items listed on the report; it doesn't tell you whether the numbers are right. The report isn't signed. <a href="https://github.com/attestory-hq/attestory">Source and licences</a>.</p>
   </div>
 </footer>
 
@@ -159,8 +161,8 @@ function collapse(items, groups) {
   return out;
 }
 
-// The receipt is the one every check makes (receiptBody / receiptPage in the
-// core): the same here, in the desktop app and from attestory commit and lint.
+// The report is the one every check makes (receiptBody / receiptPage in the
+// core): the same here, in the desktop app and from attestory compare and lint.
 const receiptStyle = document.createElement("style");
 receiptStyle.textContent = RECEIPT_CSS;
 document.head.append(receiptStyle);
@@ -180,8 +182,8 @@ function render(report, meta) {
       : `<div class="meta">Before: ${esc(meta.original || "not provided")}${report.baseline_sha256 ? ` · SHA-256 <code>${esc(report.baseline_sha256)}</code>` : ""}<br>` +
         `After: ${esc(meta.edited)} · SHA-256 <code>${esc(report.candidate_sha256)}</code>`) +
       (meta.when ? `<br>Checked ${esc(meta.when)}` : "") + `</div>` +
-    `<div class="slipactions"><button class="primary" id="save">Save receipt</button><button id="copy">Copy summary</button></div>`;
-  $("save").addEventListener("click", saveReceipt);
+    `<div class="slipactions"><button class="primary" id="save">Save report</button><button id="copy">Copy summary</button></div>`;
+  $("save").addEventListener("click", saveReport);
   $("copy").addEventListener("click", copySummary);
 }
 
@@ -197,17 +199,17 @@ function summaryText() {
   return lines.join("\n");
 }
 
-function receiptHtml() {
+function reportHtml() {
   return receiptPage(current.report, receiptMeta(current.meta));
 }
 
-async function saveReceipt() {
-  const name = (current.meta.edited || "workbook").replace(/\.[^.]+$/, "") + " - Attestory receipt.html";
-  const data = new Blob([receiptHtml()], {type: "text/html"});
+async function saveReport() {
+  const name = (current.meta.edited || "workbook").replace(/\.[^.]+$/, "") + " - Attestory report.html";
+  const data = new Blob([reportHtml()], {type: "text/html"});
   try {
     const downloads = window.claude?.use ? await window.claude.use("downloads") : null;
-    if (downloads) { await downloads.save({filename: name, data}); status("Receipt saved."); return; }
-  } catch (e) { status("The receipt wasn't saved."); return; }
+    if (downloads) { await downloads.save({filename: name, data}); status("Report saved."); return; }
+  } catch (e) { status("The report wasn't saved."); return; }
   const a = document.createElement("a");
   a.href = URL.createObjectURL(data); a.download = name; document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
@@ -215,7 +217,7 @@ async function saveReceipt() {
 
 async function copySummary() {
   try { await navigator.clipboard.writeText(summaryText()); status("Summary copied."); }
-  catch { status("Copying isn't allowed here; select the text on the receipt instead."); }
+  catch { status("Copying isn't allowed here; select the text on the report instead."); }
 }
 
 function setFile(role, file) {
@@ -227,9 +229,9 @@ function setFile(role, file) {
   files[role] = file;
   $(`tray-${role}`).classList.toggle("filled", !!file);
   $(`name-${role}`).textContent = file ? `${file.name} · ${(file.size / 1024).toFixed(0)} KB` :
-    (role === "original" ? "Drop the original .xlsx here, or tap to choose" : "Drop the edited .xlsx here, or tap to choose");
+    (role === "original" ? "Optional: drop the earlier .xlsx here to see what changed" : "Drop an .xlsx here, or tap to choose");
   $("check").disabled = !files.edited;
-  $("check").textContent = files.original || !files.edited ? "Check the edit" : "Check this workbook";
+  $("check").textContent = files.original && files.edited ? "Check the edit" : "Check this workbook";
   $("clear").hidden = !files.original && !files.edited;
 }
 
@@ -249,7 +251,7 @@ async function check(originalBytes, editedBytes, meta) {
     const alone = !originalBytes.byteLength;
     const report = alone ? await lintFile(editedBytes) : await auditFiles(originalBytes, editedBytes, null, {artifact: meta.edited});
     render(report, {...meta, alone});
-    status(alone ? "Done. Checked on its own; add the original to see what an edit changed." : "Done.");
+    status(alone ? "Done. Checked on its own; add the version from before the edit to see what changed." : "Done.");
   } catch (error) {
     status("");
     if (error instanceof WorkbookReadError) {

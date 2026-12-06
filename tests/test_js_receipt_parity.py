@@ -1,6 +1,6 @@
-"""There is one receipt: the JavaScript core (browser checker, desktop app)
-and attestory.core.receipt (commit, lint) must render the same page, byte for
-byte, for every audit and lint case the parity tests use."""
+"""There is one report page: the JavaScript core (browser checker, desktop
+app) and attestory.core.receipt (compare, lint) must render the same page,
+byte for byte, for every audit and lint case the parity tests use."""
 
 import json
 import shutil
@@ -25,10 +25,10 @@ METAS = [
         "name": "Model.xlsx",
         "path": "/Users/ana/OneDrive/Finance/Model.xlsx",
         "checked_at": "4 Dec 2026, 14:02",
-        "compared_with": "version 1",
+        "compared_with": "Model (before).xlsx",
         "formulas": 142,
         "duration_ms": 6,
-        "details": [["Version", "2"], ["Signature", "VALID (trusted)"]],
+        "details": [["Rules", "rules.yaml"], ["Change list", "requests.yaml"]],
     },
     {"name": "Zero.xlsx", "formulas": 0, "duration_ms": 0},
 ]

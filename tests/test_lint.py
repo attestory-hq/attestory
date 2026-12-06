@@ -442,8 +442,8 @@ def test_cli_html_receipt_stands_alone(tmp_path, monkeypatch):
     command = ["lint", str(bad), "--ignore", "CALC001", "--html-report", str(receipt)]
     assert runner.invoke(app, command).exit_code == 1
     html = receipt.read_text(encoding="utf-8")
-    # The one receipt, as commit and the browser make it.
-    assert "<h1>Audit receipt</h1>" in html and "FAIL • 1 issue found" in html
+    # The one report, as compare and the browser make it.
+    assert "<h1>Workbook check report</h1>" in html and "FAIL • 1 issue found" in html
     assert "Subtotal counted twice <span class=\"where\">• ERR002 • Model!B5</span>" in html
     assert "Compared with nothing (checked on its own)" in html
     assert "default-src 'none'" in html and "http" not in html.replace("http-equiv", "")
