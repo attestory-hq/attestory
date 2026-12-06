@@ -280,6 +280,23 @@ def test_str001_quiet_on_totals_first_cells_and_table_columns():
     assert _found(build, "STR001") == []
 
 
+def test_str001_quiet_on_a_cell_that_matches_the_block_past_a_spacer():
+    def build(book, s):
+        # Two blocks of line items, the same formula in G, a blank row between.
+        s["G5"] = "=C5*D5"
+        s["E7"], s["F7"], s["G7"] = "=E$1", "=F$1", "=C7*D7"
+        # The same, but a label between: not a spacer, so still reported.
+        s["G9"], s["G10"] = "=C9*D9", "note"
+        s["E11"], s["F11"], s["G11"] = "=E$1", "=F$1", "=C11*D11"
+        # On the first row there is nothing above to look past.
+        s["B1"], s["C1"], s["D1"] = "=Z$5", "=AA$5", "=C9*2"
+
+    assert _found(build, "STR001") == [
+        ("STR001", "inconsistent_with_neighbours", "Model!D1"),
+        ("STR001", "inconsistent_with_neighbours", "Model!G11"),
+    ]
+
+
 # ------------------------------------------------------------------ STR002
 
 
