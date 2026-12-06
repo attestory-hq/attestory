@@ -380,15 +380,12 @@ def test_cli_checks_the_change_list(tmp_path):
 
 
 def test_change_list_sheet_is_not_a_value_change(tmp_path):
-    from attestory import compare_workbooks, verify_excel_edit
+    from attestory import compare_workbooks
 
     original, edited = six_requests()
     report = compare_workbooks(original, edited)
     assert not any(f["location"].startswith("AI change list!") for f in report["findings"])
-    diff = verify_excel_edit(original, edited).diff
-    assert not any(
-        change["location"].startswith("AI change list!") for change in diff["value_changes"]
-    )
+    assert not any(cell.startswith("AI change list!") for cell in report["direct_edits"])
 
 
 def test_cli_change_list_file(tmp_path):

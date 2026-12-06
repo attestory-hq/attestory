@@ -131,10 +131,21 @@ attestory compare Model-before.xlsx Model.xlsx --json
 | 2 | a workbook couldn't be read | couldn't run (missing or unreadable file, invalid rules) |
 | 3 | not used | INCOMPLETE: a required check couldn't run |
 
+In Python, the same two checks return the same reports, from paths or bytes:
+
+```python
+import attestory
+
+report = attestory.compare_workbooks("Model-before.xlsx", "Model.xlsx")
+if report["outcome"] != "PASS":
+    print(report["headline"])
+attestory.lint_workbook(edited_bytes, select="ERR")
+```
+
 Every field, and the promise that fields are only added within a
 `format_version`: [JSON output](https://github.com/attestory-hq/attestory/blob/main/docs/JSON.md).
-In Python, `attestory.compare_workbooks(before, after)` returns the same
-report; see [integrations](https://github.com/attestory-hq/attestory/blob/main/docs/INTEGRATIONS.md).
+More examples, including an agent that checks its edit before saving:
+[integrations](https://github.com/attestory-hq/attestory/blob/main/docs/INTEGRATIONS.md#python).
 
 ## Why you can trust the result
 

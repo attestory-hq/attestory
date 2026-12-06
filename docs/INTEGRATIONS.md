@@ -8,67 +8,90 @@ Attestory keeps nothing between runs: each check reads the two workbooks it
 is given and reports. Keep a copy of the workbook before the edit to compare
 with.
 
-## Compare two workbooks in Python
+## Python
+
+The Python API is the two commands as functions. Each takes paths or bytes
+and returns the report its command prints with `--json`, as a dictionary
+([JSON output](JSON.md)); the commands are built on them.
 
 ```python
 import attestory
 
+# Like `attestory lint`: one workbook on its own.
+report = attestory.lint_workbook("Forecast.xlsx")
+print(report["outcome"], report["headline"])
+for finding in report["findings"]:
+    print(finding.get("code"), finding["location"], finding["title"])
+
+# Like `attestory compare`: an edit, from the workbook before it and after it.
 report = attestory.compare_workbooks(
     "Forecast - original.xlsx",
     "Forecast - edited.xlsx",
     rules="rules.yaml",            # optional: a path or a dict
     change_list="requests.yaml",   # optional: a path or a dict
+    html_report="report.html",     # optional: also write the HTML report
 )
-print(report["outcome"], report["headline"])
-print(report["edit_summary"])      # "7 cells edited directly; 13 values changed as a result."
-if report["change_list"]:          # present when a change list was found or given
-    print(report["change_list"]["summary"])
+print(report["outcome"], report["edit_summary"])
 ```
 
-`compare_workbooks` takes paths or bytes and returns the same report as
-`attestory compare --json`, described field by field in [JSON output](JSON.md).
-With bytes, pass `filename=` to name the edited workbook for rules that have
-a `file:` key. A missing file raises `FileNotFoundError`; a file that isn't a
-readable `.xlsx` or `.xlsm` workbook, or invalid rules or change list, raises
-`ValueError`.
+`lint_workbook(workbook, *, select=None, ignore=None, html_report=None)` runs
+the default lint rules, or the ones you choose: `select` and `ignore` take
+rule codes or prefixes, as text (`"ERR001,STR"`) or a list (`["ERR", "STR"]`),
+and `select="ALL"` runs every rule. Unlike the command, it doesn't read
+`.attestory.toml` or `pyproject.toml`.
 
-The checks themselves are in `attestory.core`, which needs only openpyxl:
+`compare_workbooks(before, after, *, rules=None, change_list=None,
+filename=None, html_report=None)` checks the edit, with your
+[rules](#rules) and a [change list](CHANGE_LIST.md) if you give them.
+`filename` names the edited workbook for rules that have a `file:` key, and
+for the HTML report; it defaults to the name of `after`, so pass it when you
+give bytes.
 
-```python
-from attestory.core import audit_files, lint_file
+The only file either function writes is `html_report`.
 
-report = audit_files("Forecast - original.xlsx", "Forecast - edited.xlsx")
-print(report.outcome, report.headline)
-print(lint_file("Forecast.xlsx").outcome)
-```
+### An agent that edits a workbook in memory
 
-## Edit-and-verify workflow for assistants
-
-Assistant integrations can pass XLSX bytes directly and keep the original
-bytes untouched:
+An agent can edit with openpyxl and check the result before saving anything:
 
 ```python
+import io
+
+import openpyxl
+
 import attestory
 
-prepared = attestory.prepare_excel_edit(original_bytes, filename="forecast.xlsx")
-# Pass prepared.working_copy_bytes to the spreadsheet editor.
-result = attestory.verify_excel_edit(
-    prepared,
-    candidate_bytes,
-    filename="forecast.xlsx",
-)
-print(result.to_dict())
+original = open("Forecast.xlsx", "rb").read()
+
+book = openpyxl.load_workbook(io.BytesIO(original))
+book["Revenue"]["B2"] = 260000          # the edit
+buffer = io.BytesIO()
+book.save(buffer)
+edited = buffer.getvalue()
+
+report = attestory.compare_workbooks(original, edited, filename="Forecast.xlsx")
+if report["outcome"] == "PASS":
+    open("Forecast.xlsx", "wb").write(edited)
+else:
+    for finding in report["findings"]:
+        if finding["severity"] == "blocking":
+            print(finding["location"], finding["title"], finding["next_step"])
 ```
 
-The original SHA-256 and an independent working copy are captured before
-editing. Verification audits the exact candidate bytes and returns a
-structured `PASS`, `FAIL`, or `INCOMPLETE` outcome, cell-level findings, and
-an HTML report bound to the candidate and original hashes (the
-`receipt_html` field; `receipt` holds it with its SHA-256). Only `PASS` sets
-`verified=True`. Without the original, the result is never `PASS`, but
-problems in the candidate itself, such as new Excel errors, still `FAIL`.
-`audit_excel_edit` and `edit_and_verify_excel` are the same function under
-other names.
+openpyxl saves formulas without their results. Attestory calculates simple
+ones (`+ - * / ^ %`, `SUM`, `MIN`, `MAX`, `AVERAGE`); where an edit reaches
+other formulas, the outcome is `INCOMPLETE` until the file is opened and saved
+in Excel.
+
+### Errors
+
+| Exception | When |
+|---|---|
+| `FileNotFoundError` | A workbook, the rules file or the change list doesn't exist. |
+| `attestory.WorkbookReadError` | A workbook isn't an Excel workbook (`.xlsx`, `.xlsm`), is empty or can't be read. It's a `ValueError`. |
+| `ValueError` | Invalid rules, an invalid change list, or an unknown rule code in `select` or `ignore`. |
+| `OSError` | `html_report` can't be written. |
+
+A check that ran always returns a report, whatever its outcome.
 
 ## Rules
 

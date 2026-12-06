@@ -154,15 +154,13 @@ def test_other_sheets_and_large_ranges():
     }
 
 
-def test_edit_api_fails_a_total_that_counts_subtotals_twice():
-    from edit_check import check_edit
+def test_compare_fails_a_total_that_counts_subtotals_twice():
+    from edit_check import check_edit, findings
 
-    result = check_edit(workbook(COSTS), workbook({**COSTS, "B10": "=SUM(B2:B8)"}))
-    assert result.status == "FAIL"
-    violations = [
-        v for v in result.record["rule_violations"] if v["rule"] == "subtotal_counted_twice"
-    ]
-    assert [v["location"] for v in violations] == ["Costs!B10"]
+    report = check_edit(workbook(COSTS), workbook({**COSTS, "B10": "=SUM(B2:B8)"}))
+    assert report["outcome"] == "FAIL"
+    doubled = findings(report, "subtotal_counted_twice")
+    assert [(f["location"], f["severity"]) for f in doubled] == [("Costs!B10", "blocking")]
 
 
 def test_many_subtotals_are_summarised_in_the_explanation():

@@ -3,7 +3,7 @@
 A script that deletes a sheet (or renames it) leaves =Inputs!B1*2 with its
 old saved result: nothing looks wrong until Excel recalculates it to #REF!.
 The corpus (tests/fixtures/corpus/cases.yaml) covers whole edits through both
-cores; this file covers how references are read and how the edit API reports it.
+cores; this file covers how references are read and how compare reports it.
 """
 
 import json
@@ -12,7 +12,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from edit_check import check_edit
+from edit_check import check_edit, findings
 from test_corpus import build
 
 from attestory.core import audit, read_workbook
@@ -105,17 +105,17 @@ def test_reference_that_was_already_missing_does_not_fail_the_edit():
     assert (finding.kind, finding.severity) == ("existing_missing_sheet", "info")
 
 
-def test_edit_api_fails_a_formula_left_on_a_deleted_sheet():
-    record = check_edit(ORIGINAL, DELETED).record
+def test_compare_fails_a_formula_left_on_a_deleted_sheet():
+    report = check_edit(ORIGINAL, DELETED)
 
-    assert record["audit_status"] == "FAIL"
-    [violation] = [v for v in record["rule_violations"] if v["rule"] == "missing_sheet"]
-    assert violation["location"] == "Model!B1"
-    assert violation["expected"] == "a sheet called Inputs"
-    assert violation["actual"] == "no sheet called Inputs (formula =Inputs!B1*2)"
+    assert report["outcome"] == "FAIL"
+    [missing] = findings(report, "missing_sheet")
+    assert (missing["location"], missing["severity"]) == ("Model!B1", "blocking")
+    assert missing["sheet"] == "Inputs"
+    assert missing["after"]["formula"] == "=Inputs!B1*2"
 
 
-def test_edit_api_passes_an_unreferenced_sheet_deleted():
+def test_compare_passes_an_unreferenced_sheet_deleted():
     with_notes = build(
         {
             "sheets": {**INPUTS, "Model": {"B1": "=Inputs!B1*2"}, "Notes": {"A1": "Scratch"}},
@@ -123,6 +123,6 @@ def test_edit_api_passes_an_unreferenced_sheet_deleted():
         }
     )
 
-    record = check_edit(with_notes, ORIGINAL).record
+    report = check_edit(with_notes, ORIGINAL)
 
-    assert not [v for v in record["rule_violations"] if v["rule"] == "missing_sheet"]
+    assert not findings(report, "missing_sheet")

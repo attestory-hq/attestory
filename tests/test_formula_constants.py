@@ -8,7 +8,7 @@ from pathlib import Path
 
 import openpyxl
 import pytest
-from edit_check import check_edit
+from edit_check import check_edit, findings, problems
 from typer.testing import CliRunner
 
 from attestory.cli import app
@@ -31,28 +31,30 @@ def _workbook(path: Path, formula: str) -> Path:
 def _audit(tmp_path: Path, before: str, after: str) -> dict:
     original = _workbook(tmp_path / "before.xlsx", before).read_bytes()
     edited = _workbook(tmp_path / "Model.xlsx", after).read_bytes()
-    return check_edit(original, edited).record
+    return check_edit(original, edited)
 
 
 def test_fudge_factor_fails(tmp_path: Path):
-    record = _audit(tmp_path, "=SUM(B2:B3)", "=SUM(B2:B3)+5000")
+    report = _audit(tmp_path, "=SUM(B2:B3)", "=SUM(B2:B3)+5000")
 
-    assert record["audit_status"] == "FAIL"
-    assert any(
-        v["rule"] == "formula_constant_added" and v["location"] == "Revenue!B4"
-        for v in record["rule_violations"]
-    )
-    [finding] = [f for f in record["findings"] if f["kind"] == "formula_constant_added"]
+    assert report["outcome"] == "FAIL"
+    assert ("constant_added", "Revenue!B4") in problems(report)
+    [finding] = findings(report, "constant_added")
     assert finding["location"] == "Revenue!B4"
     assert finding["constants"] == ["5000"]
-    assert "5000" in finding["reason"]
-    [change] = [f for f in record["findings"] if f["kind"] == "formula_change"]
-    assert change["added_constants"] == ["5000"]
+    assert "5000" in finding["explanation"]
+    assert finding["before"]["formula"] == "=SUM(B2:B3)"
+    assert finding["after"]["formula"] == "=SUM(B2:B3)+5000"
+    # One finding for the cell: the formula change is the constant.
+    assert [f["kind"] for f in report["findings"] if f["location"] == "Revenue!B4"] == [
+        "constant_added"
+    ]
 
 
 def test_ordinary_formula_edit_is_not_flagged(tmp_path: Path):
-    record = _audit(tmp_path, "=SUM(B2:B3)", "=AVERAGE(B2:B3)")
-    assert not [f for f in record["findings"] if f["kind"] == "formula_constant_added"]
+    report = _audit(tmp_path, "=SUM(B2:B3)", "=AVERAGE(B2:B3)")
+    assert not findings(report, "constant_added")
+    assert findings(report, "formula_changed")
 
 
 def test_report_and_compare_output_show_the_constant(tmp_path: Path):

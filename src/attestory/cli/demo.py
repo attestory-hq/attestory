@@ -7,10 +7,9 @@ import typer
 from rich.markup import escape as escape_markup
 from rich.panel import Panel
 
-from attestory.api import compare_report
+from attestory.api import compare_workbooks
 from attestory.cli.common import EXIT_ERROR, console
 from attestory.cli.compare import print_report
-from attestory.core.receipt import receipt_page
 
 BEFORE = "Q4_Forecast_before.xlsx"
 AFTER = "Q4_Forecast_after.xlsx"
@@ -57,16 +56,7 @@ def demo_command(
     write_forecast(before, typed_total=False)
     write_forecast(after, typed_total=True)
 
-    report, candidate = compare_report(before, after)
-    (target / REPORT).write_text(
-        receipt_page(report, {
-            "name": AFTER,
-            "path": str(after),
-            "compared_with": BEFORE,
-            "formulas": sum(1 for cell in candidate.cells.values() if cell.formula),
-        }),
-        encoding="utf-8",
-    )
+    report = compare_workbooks(before, after, html_report=target / REPORT)
     # Paths as the user typed them: shorter, and still valid from here.
     shown = {name: escape_markup(str(directory / name)) for name in (BEFORE, AFTER, REPORT)}
     print_report(report, directory / BEFORE, directory / AFTER)
