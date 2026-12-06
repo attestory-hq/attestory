@@ -1,10 +1,9 @@
-"""The package version has a single source (#86)."""
+"""The package version has a single source (#86), and a changelog entry."""
 
 import tomllib
 from pathlib import Path
 
 import attestory
-from attestory.engine import engine_version
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -16,13 +15,6 @@ def test_version_has_a_single_source():
     assert project["tool"]["hatch"]["version"]["path"] == "src/attestory/__init__.py"
 
 
-
-
-def test_engine_version_falls_back_to_the_package_version(monkeypatch):
-    from importlib import metadata
-
-    def missing(_name):
-        raise metadata.PackageNotFoundError
-
-    monkeypatch.setattr(metadata, "version", missing)
-    assert engine_version() == attestory.__version__
+def test_the_version_has_a_changelog_entry():
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert f"\n## {attestory.__version__}" in changelog

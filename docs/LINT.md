@@ -3,7 +3,7 @@
 `attestory lint` checks one workbook on its own, with no original to compare
 against. Each rule looks for a mistake that leaves no error in Excel: the
 workbook opens, the numbers look plausible, and they are wrong. Findings use
-the same plain-language format as `attestory commit`.
+the same plain-language format as `attestory compare`.
 
 ```sh
 attestory lint Model.xlsx                   # default rules
@@ -19,7 +19,8 @@ original to compare, it runs these rules instead, in the page, with the same
 results (the browser and Python engines are tested against each other).
 
 A workbook **fails** when an `ERR` rule finds a problem; the command then
-exits 1 (2 when a workbook can't be read or a rule code is unknown).
+exits 1 (2 when a workbook can't be read or a rule code is unknown). The
+`--json` output is described field by field in [JSON output](JSON.md).
 `STR`, `PERF`, `REF`, `CALC` and `COMP` findings are worth a look and never fail.
 
 ## Settings
@@ -113,7 +114,7 @@ skipped, so a loop through one isn't reported.
 
 ### STR001: a formula that breaks its row's pattern
 
-The same check `attestory commit` runs on edited cells, applied to every
+The same check `attestory compare` runs on edited cells, applied to every
 formula: a cell whose formula differs from the pattern its neighbours share,
 such as `=D3*1.05` among `=C3*(1+$B$1)`, `=E3*(1+$B$1)`. A cell that dropped
 an input its neighbours use is reported as worth a look, and the finding
@@ -180,7 +181,7 @@ on when the workbook goes to people who may have an older Excel.
 
 ## In edit checks
 
-`attestory commit`, the desktop app and the browser checker (with two files)
+`attestory compare`, the desktop app and the browser checker (with two files)
 run ERR001, ERR005 and STR002 as part of the edit check, on the same receipt:
 the other rules repeat checks the edit check already makes (new errors,
 subtotals counted twice, formulas that break their neighbours' pattern). A
@@ -195,4 +196,4 @@ Moved rows and renamed sheets are taken into account when comparing.
   these fixes is safe to apply blindly (an exact match breaks a bracket
   lookup; converting text to numbers changes totals).
 - It doesn't check that formulas are financially right, only the patterns
-  above. Compare versions with `attestory commit` to see what an edit changed.
+  above. Compare versions with `attestory compare` to see what an edit changed.

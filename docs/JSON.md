@@ -1,0 +1,253 @@
+# JSON output
+
+`attestory compare --json` and `attestory lint --json` print one line of JSON
+on standard output, for agents, scripts and CI. The Python function
+`attestory.compare_workbooks` returns the same report as `compare --json`, as
+a dictionary.
+
+This page lists every field, its type and when it's present. The tests
+check both outputs against it.
+
+## Stability
+
+Every output has a `format_version`, currently `1`.
+
+- Within a format version, fields are only added. None is renamed or
+  removed, and none changes type.
+- New values can appear where a field lists values that are defined by the
+  checks (finding `kind`, check `id`); `outcome`, `severity` and check
+  `status` keep the values listed here.
+- A change that breaks this promise comes with a new format version.
+
+Ignore fields you don't know, and read `outcome` (or the exit code) for the
+verdict rather than counting findings.
+
+## Exit codes
+
+| Code | `compare` | `lint` |
+|---|---|---|
+| 0 | PASS | every workbook passed |
+| 1 | FAIL | at least one workbook failed |
+| 2 | couldn't run: a file is missing, isn't an Excel workbook (`.xlsx`, `.xlsm`) or can't be read; the rules or change list file is invalid; the HTML report can't be written; or an option is wrong | a workbook can't be read, the lint settings are invalid, or an option is wrong |
+| 3 | INCOMPLETE: nothing failed, but a required check couldn't run | not used |
+
+With `--json`, a run that ends with code 2 because of a file still prints
+JSON: `compare` prints the [error output](#compare-error), and `lint` lists
+the workbook it couldn't read with an `error` (see [lint result](#lint-result)).
+An unknown option or rule code is reported on standard error, without JSON.
+
+## Outcomes
+
+| `outcome` | Meaning |
+|---|---|
+| `PASS` | Every required check ran and passed. |
+| `FAIL` | A required check failed. Some others may also not have run. |
+| `INCOMPLETE` | Nothing failed, but a required check couldn't run, for example a formula without a saved result that the edit reached, or a rule naming a cell that doesn't exist. |
+
+`lint` reports `PASS` or `FAIL` only.
+
+## Fields
+
+Types are JSON types: `string`, `integer`, `number`, `boolean`, `array`,
+`object`, and `null`. "Always" means the field is in every output of that
+kind; other fields are present only in the case described.
+
+### compare
+
+What `compare --json` prints and `compare_workbooks` returns.
+
+| Field | Type | Present | Meaning |
+|---|---|---|---|
+| `format_version` | integer | always | `1`. |
+| `before` | string or null | always | The original workbook's path as given; null when `compare_workbooks` was given bytes. |
+| `after` | string or null | always | The edited workbook's path as given; null when given bytes. |
+| `file` | string or null | always | The edited workbook's name, which rules with a `file` key are matched against: `filename=` if given, else the name of `after`. |
+| `outcome` | string | always | `PASS`, `FAIL` or `INCOMPLETE`. |
+| `passed` | boolean | always | `true` when `outcome` is `PASS`. |
+| `headline` | string | always | The result in one sentence, as the report states it. |
+| `baseline_sha256` | string | always | SHA-256 of the original workbook's bytes. |
+| `candidate_sha256` | string | always | SHA-256 of the edited workbook's bytes. |
+| `findings` | array of [finding](#finding) | always | Problems first (`blocking`), then items to review, then information. |
+| `checks` | array of [check](#check) | always | Every check, with its status. |
+| `not_inspected` | array of strings | always | What these checks don't cover, in plain words. |
+| `groups` | array of [group](#group) | always | Identical changes side by side, listed once. Their findings are still in `findings`, with `group` set. |
+| `direct_edits` | array of strings | always | Cells the edit changed itself (`Sheet!A1`). |
+| `knock_on_changes` | array of strings | always | Formula cells whose result changed only because of the direct edits. |
+| `edit_summary` | string | always | For example "3 cells edited directly; 5 values changed as a result." |
+| `change_list` | [change list](#change-list) or null | always | The change list checked, from the workbook or `--change-list`; null when there is none. |
+| `calculated_results` | array of strings | always | Formulas saved without a result whose result Attestory calculated (simple formulas only). |
+| `html_report` | string | with `--html-report` | Where the HTML report was written. |
+
+### compare error
+
+What `compare --json` prints when it can't run (exit code 2).
+
+| Field | Type | Present | Meaning |
+|---|---|---|---|
+| `format_version` | integer | always | `1`. |
+| `before` | string | always | The original workbook's path as given. |
+| `after` | string | always | The edited workbook's path as given. |
+| `error` | string | always | What went wrong, naming the file. |
+
+When the comparison ran but `--html-report` couldn't be written, the output
+is the full [compare](#compare) report with an `error` added.
+
+### lint
+
+What `lint --json` prints.
+
+| Field | Type | Present | Meaning |
+|---|---|---|---|
+| `format_version` | integer | always | `1`. |
+| `settings` | string or null | always | The settings file used (`.attestory.toml` or `pyproject.toml`), or null. |
+| `results` | array of [lint result](#lint-result) | always | One per workbook, in the order given. |
+
+### lint result
+
+One workbook's lint report. A workbook that couldn't be read has only
+`file` and `error`.
+
+| Field | Type | Present | Meaning |
+|---|---|---|---|
+| `file` | string | always | The workbook's path as given. |
+| `error` | string | when the workbook couldn't be read | Why. |
+| `outcome` | string | when read | `PASS` or `FAIL`. |
+| `passed` | boolean | when read | `true` when `outcome` is `PASS`. |
+| `headline` | string | when read | The result in one sentence. |
+| `baseline_sha256` | null | when read | Always null: lint has no original. |
+| `candidate_sha256` | string | when read | SHA-256 of the workbook's bytes. |
+| `findings` | array of [finding](#finding) | when read | Each has a `code` (ERR001, STR002...; see [Lint rules](LINT.md)). |
+| `checks` | array of [check](#check) | when read | One per rule that ran. |
+| `not_inspected` | array of strings | when read | What the rules don't cover. |
+| `groups` | array of [group](#group) | when read | Empty for lint. |
+| `direct_edits` | array of strings | when read | Empty for lint. |
+| `knock_on_changes` | array of strings | when read | Empty for lint. |
+| `edit_summary` | string | when read | Empty for lint. |
+| `change_list` | null | when read | Always null for lint. |
+| `calculated_results` | array of strings | when read | Empty for lint. |
+| `html_report` | string | with `--html-report` | Where its HTML report was written. |
+
+### finding
+
+| Field | Type | Present | Meaning |
+|---|---|---|---|
+| `kind` | string | always | What was found; see [finding kinds](#finding-kinds). |
+| `location` | string | always | `Sheet!A1`, a range such as `Sheet!4:4`, a name, `workbook`, `rules` or `change list`. |
+| `severity` | string | always | `blocking` (fails the check), `review` (worth a look; doesn't fail) or `info`. |
+| `title` | string | always | A short title. |
+| `explanation` | string | always | What happened, in plain words. |
+| `next_step` | string | always | What to do. |
+| `before` | [cell state](#cell-state) | when there was a cell or name before | The original's cell or name. |
+| `after` | [cell state](#cell-state) | when there is a cell or name after | The edited workbook's cell or name. |
+| `locations` | array of strings | when it covers several cells | Every cell it covers; `location` is the first. |
+| `moved_from` | string | when the cell moved | Where the cell was in the original, after rows or columns were inserted or deleted, or the sheet's old name. |
+| `constants` | array of strings | typed numbers added | The typed numbers added to the formula, as written. |
+| `references` | array of strings | references replaced, ranges that don't line up, lint | References the formula no longer uses, or that a rule is about. |
+| `range` | string | ranges | The range concerned (for example the range a total doesn't extend, or the neighbours whose pattern a formula breaks). |
+| `inserted` | string | totals that miss inserted lines | The inserted rows or columns (`4:4`, `C:C`). |
+| `narrowed_to` | string | narrowed ranges | The range the formula uses now. |
+| `expected` | string | formulas not updated, patterns broken | The formula as it would read if it had followed its cells or its neighbours. |
+| `calculated` | number | saved results out of date | The result recalculated from the saved values. |
+| `sheet` | string | references to missing sheets | The sheet the formula refers to. |
+| `group` | string | when in a group | The [group](#group)'s `id`. |
+| `request` | string | change list findings | The request's ID in the change list. |
+| `code` | string | lint findings | The lint rule's code (`ERR001`...). |
+| `function` | string | some lint findings | The function concerned (`SUMIFS`, `VLOOKUP`...). |
+| `detail` | string | some lint findings | A short detail, such as `ascending`. |
+
+### cell state
+
+| Field | Type | Present | Meaning |
+|---|---|---|---|
+| `value` | any | for cells | The value, or a formula's saved result: a number, a string, a boolean or null. Dates are strings. |
+| `value_type` | string | for cells | `number`, `text`, `bool`, `date`, `error` or `empty` (for a formula: no saved result). |
+| `formula` | string | for formula cells | The formula, starting with `=`. |
+| `refers_to` | string | for names | What a defined name refers to. |
+
+### check
+
+| Field | Type | Present | Meaning |
+|---|---|---|---|
+| `id` | string | always | The check: `baseline`, `formulas_kept`, `numbers_kept`, `formula_inputs_kept`, `no_new_errors`, `rule`... For lint, the rule's code (`ERR001`...). |
+| `label` | string | always | What it checks, in plain words. |
+| `status` | string | always | `passed`, `failed`, `incomplete` or `not_applicable`. |
+| `required` | boolean | always | Whether its status counts toward the outcome. |
+| `detail` | string | always | Why it failed or couldn't run; empty when it passed. |
+
+### group
+
+| Field | Type | Present | Meaning |
+|---|---|---|---|
+| `id` | string | always | `g1`, `g2`... |
+| `kind` | string | always | The kind of its findings. |
+| `severity` | string | always | `review` or `info`; blocking findings are never grouped. |
+| `location` | string | always | The cells, as a range (`BvA!C2:C41`). |
+| `count` | integer | always | How many cells. |
+| `locations` | array of strings | always | Every cell. |
+| `change` | string or null | always | How the formulas changed, when it can be put in words (`range extended L to M`). |
+| `title` | string | always | A short title. |
+| `explanation` | string | always | What happened. |
+| `next_step` | string | always | What to do. |
+
+### change list
+
+See [the change list format](CHANGE_LIST.md).
+
+| Field | Type | Present | Meaning |
+|---|---|---|---|
+| `source` | string | always | `workbook` (a sheet in the workbook) or `provided` (`--change-list`). |
+| `status` | string | always | `found`, `removed` (the original had one, the edit removed it) or `unreadable`. |
+| `reason` | string | always | Why it couldn't be read or checked; empty when it was. |
+| `sheet` | string or null | unless unreadable | The change list sheet; null for a provided list. |
+| `requests` | array of [request](#request) | when found | Each request and its result. |
+| `unrequested` | array of strings | when found | Cells edited without a request. |
+| `summary` | string | when found | For example "1 of 3 requests done, 1 done wrong, 1 not done." |
+
+### request
+
+| Field | Type | Present | Meaning |
+|---|---|---|---|
+| `id` | string | always | The request's ID. |
+| `batch` | string | always | Its batch. |
+| `request` | string | always | What was asked. |
+| `covers` | array of strings | always | The cells it may change. |
+| `status` | string | always | What the AI tool says (`done`...); shown, never trusted. |
+| `note` | string | always | The tool's note. |
+| `current` | boolean | always | Whether it's in the latest batch; earlier batches aren't checked again. |
+| `edited` | array of strings | always | The cells it covers that the edit changed. |
+| `checks` | array of [request check](#request-check) | always | Its checks. |
+| `result` | string | always | `done`, `done_wrong`, `not_done`, `unverified` or `earlier`. |
+
+### request check
+
+| Field | Type | Present | Meaning |
+|---|---|---|---|
+| `check` | string | always | The check (`equals`, `is formula`...). |
+| `cell` | string | always | The cell or range it checks. |
+| `expected` | any | always | The expected value, as written. |
+| `result` | string | always | `passed`, `failed` or `unknown`. |
+| `detail` | string | always | Why it failed or couldn't be checked. |
+
+## Finding kinds
+
+Fails the check (`blocking`) unless noted. Each one is explained in
+[Excel verification coverage](EXCEL_AUDIT.md) and [Lint rules](LINT.md).
+
+| Kinds | About |
+|---|---|
+| `formula_replaced`, `formula_removed` | A formula replaced by a typed value, or deleted. |
+| `number_stored_as_text` | A number replaced by text that looks like one. |
+| `constant_added`, `reference_replaced`, `limit_added`, `range_narrowed`, `references_not_updated`, `total_misses_inserted` | A formula's inputs changed. |
+| `error_hidden`, `lookup_made_approximate` | Errors hidden or lookups made approximate. |
+| `new_error`, `existing_error` (info) | Excel errors. |
+| `missing_sheet`, `existing_missing_sheet` (info) | Formulas that refer to a sheet that doesn't exist. |
+| `subtotal_counted_twice`, `existing_subtotal_counted_twice` (info) | Totals that add a subtotal and its lines. |
+| `name_redirected`, `name_removed` (info when no formula uses the name), `name_added` (info) | Defined names. |
+| `inconsistent_with_neighbours` (review unless it uses a typed number where its neighbours use a cell), `partially_applied` (review) | Formulas that break their neighbours' pattern; a change applied to only some of the cells. |
+| `result_out_of_date` | A saved result that doesn't match its inputs. |
+| `not_calculated`, `not_calculated_untouched` (info) | Formulas without a saved result: `not_calculated` makes the outcome INCOMPLETE. |
+| `rule_failed`, `rule_not_checked` | Your rules: failed, or couldn't be checked (INCOMPLETE). |
+| `no_baseline` | No original to compare with (INCOMPLETE). |
+| `request_done_wrong`, `request_not_done`, `edit_not_requested`, `change_list_removed`, `change_list_unreadable` | The change list. Only `request_done_wrong` fails. |
+| `formula_changed`, `formula_added`, `formula_deleted`, `value_changed`, `rows_inserted`, `rows_deleted`, `columns_inserted`, `columns_deleted`, `sheet_renamed`, `range_not_extended` | Changes listed for a look (`review`) or for information (`info`). |
+| `ranges_misaligned`, `lookup_on_unsorted_data`, `circular_reference`, `spill_blocked`, `number_in_formula`, `numbers_stored_as_text`, `volatile_function`, `whole_line_in_array`, `sheet_name_in_text`, `result_not_saved`, `recent_function`, `error_shown` | Lint rules (each has a `code`); `compare` also fails a formula edit that introduces `ranges_misaligned` or `lookup_on_unsorted_data`. |

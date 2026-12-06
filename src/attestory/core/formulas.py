@@ -241,7 +241,7 @@ def has_external_reference(formula: str) -> bool:
 _ARITHMETIC_OPERATORS = {"+", "-", "*", "/"}
 
 
-def _formula_terms(formula: str | None) -> tuple[Counter, Counter, Counter] | None:
+def formula_terms(formula: str | None) -> tuple[Counter, Counter, Counter] | None:
     """References, arithmetic constants and all numbers of a formula, as multisets.
 
     A constant is a number that is a direct operand of + - * / (with its sign),
@@ -496,8 +496,8 @@ def added_constants(old_formula: str | None, new_formula: str | None) -> list[st
     calculation is unchanged except for a typed number, a common way to force
     a total. A rewrite that drops a reference returns nothing.
     """
-    old_terms = _formula_terms(old_formula)
-    new_terms = _formula_terms(new_formula)
+    old_terms = formula_terms(old_formula)
+    new_terms = formula_terms(new_formula)
     if old_terms is None or new_terms is None:
         return []
     old_references, old_constants, _ = old_terms
@@ -573,8 +573,8 @@ def added_limits(old_formula: str | None, new_formula: str | None) -> list[tuple
     ``ROUND(x,2)`` and ``ROUNDUP``/``ROUNDDOWN`` digits never do. A rewrite
     that drops a reference returns nothing.
     """
-    old_terms = _formula_terms(old_formula)
-    new_terms = _formula_terms(new_formula)
+    old_terms = formula_terms(old_formula)
+    new_terms = formula_terms(new_formula)
     if old_terms is None or new_terms is None:
         return []
     old_references, new_references = old_terms[0], new_terms[0]
@@ -587,7 +587,7 @@ def added_limits(old_formula: str | None, new_formula: str | None) -> list[tuple
     return added if added and _small_edit(old_formula, new_formula, new_references=False) else []
 
 
-def _calls(formula: str | None) -> list[tuple[str, list[str]]] | None:
+def function_calls(formula: str | None) -> list[tuple[str, list[str]]] | None:
     """Each function call in a formula: (name, arguments as written).
 
     Names are upper case without Excel's ``_xlfn.`` prefix; an omitted
@@ -637,7 +637,7 @@ def _by_name(calls: list[tuple[str, list[str]]], names: set[str]) -> dict[str, l
     return found
 
 
-def _argument(arguments: list[str], index: int) -> str:
+def argument_at(arguments: list[str], index: int) -> str:
     return arguments[index].upper() if index < len(arguments) else ""
 
 
@@ -652,7 +652,7 @@ def hidden_errors(old_formula: str | None, new_formula: str | None) -> list[tupl
     IFERROR and IFNA calls the formula gained count, and so does a not-found
     value given to an XLOOKUP that had none (``("XLOOKUP", "0")``).
     """
-    old_calls, new_calls = _calls(old_formula), _calls(new_formula)
+    old_calls, new_calls = function_calls(old_formula), function_calls(new_formula)
     if old_calls is None or new_calls is None:
         return []
     # Only a wrap, or an added argument: an IFERROR that comes with a rewrite
@@ -663,8 +663,8 @@ def hidden_errors(old_formula: str | None, new_formula: str | None) -> list[tupl
     new = _by_name(new_calls, _ERROR_CATCHERS | {"XLOOKUP"})
     hidden = []
     for name in sorted(_ERROR_CATCHERS):
-        before = Counter(_argument(arguments, 1) for arguments in old.get(name, []))
-        after = Counter(_argument(arguments, 1) for arguments in new.get(name, []))
+        before = Counter(argument_at(arguments, 1) for arguments in old.get(name, []))
+        after = Counter(argument_at(arguments, 1) for arguments in new.get(name, []))
         extra = sum(after.values()) - sum(before.values())
         if extra > 0:
             gained = list((after - before).elements()) or list(after.elements())
@@ -672,7 +672,7 @@ def hidden_errors(old_formula: str | None, new_formula: str | None) -> list[tupl
     old_lookups, new_lookups = old.get("XLOOKUP", []), new.get("XLOOKUP", [])
     if len(old_lookups) == len(new_lookups):
         for before, after in zip(old_lookups, new_lookups, strict=True):
-            if not _argument(before, 3) and _argument(after, 3):
+            if not argument_at(before, 3) and argument_at(after, 3):
                 hidden.append(("XLOOKUP", after[3]))
     return hidden
 
@@ -700,7 +700,7 @@ def approximate_lookups(
     results unless the data is sorted. Calls are compared in order, only
     when the formula has as many calls of that function as before.
     """
-    old_calls, new_calls = _calls(old_formula), _calls(new_formula)
+    old_calls, new_calls = function_calls(old_formula), function_calls(new_formula)
     if old_calls is None or new_calls is None:
         return []
     old = _by_name(old_calls, set(_MATCH_MODES))
@@ -711,11 +711,11 @@ def approximate_lookups(
         if len(before_calls) != len(after_calls):
             continue
         for before, after in zip(before_calls, after_calls, strict=True):
-            was, now = _argument(before, index), _argument(after, index)
+            was, now = argument_at(before, index), argument_at(after, index)
             # Only when the match type is all that changed: a lookup rewritten
             # another way is shown for review.
             others = [
-                [_argument(arguments, i).replace("$", "") for i in range(index)]
+                [argument_at(arguments, i).replace("$", "") for i in range(index)]
                 for arguments in (before, after)
             ]
             if was in exact and now in approximate and others[0] == others[1]:
@@ -735,8 +735,8 @@ def replaced_references(
     unless the formula both dropped a reference and gained a number, so a
     rewritten or narrowed range on its own is not reported here.
     """
-    old_terms = _formula_terms(old_formula)
-    new_terms = _formula_terms(new_formula)
+    old_terms = formula_terms(old_formula)
+    new_terms = formula_terms(new_formula)
     if old_terms is None or new_terms is None:
         return [], []
     old_references, _, old_numbers = old_terms

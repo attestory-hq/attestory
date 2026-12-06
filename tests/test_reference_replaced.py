@@ -7,15 +7,14 @@ stops the formula following the input, went unflagged.
 """
 
 import io
-from pathlib import Path
 
 import openpyxl
 import pytest
+from edit_check import check_edit
 from test_core_layout import _set_cache
 
 from attestory.core import audit_files
 from attestory.core.formulas import replaced_references
-from attestory.engine import commit_file, init_workspace
 
 INPUTS = {"A1": "Inputs", "A2": "Tax", "B2": 0.3, "A3": "Growth", "B3": 0.15}
 PARAMS = {"A1": "Params", "A3": "Limit", "B3": 1000}
@@ -166,17 +165,14 @@ def test_replaced_references(before, after, expected):
     assert replaced_references(before, after) == expected
 
 
-def test_engine_fails_a_replaced_reference(tmp_path: Path):
-    init_workspace(tmp_path)
-    workbook = tmp_path / "Model.xlsx"
-    workbook.write_bytes(_model("=D3*(1+Inputs!$B$3)"))
-    assert commit_file(tmp_path, workbook)["record"]["audit_status"] != "FAIL"
-    workbook.write_bytes(_model("=D3*(1+0.15)"))
+def test_edit_api_fails_a_replaced_reference():
+    original = _model("=D3*(1+Inputs!$B$3)")
+    assert check_edit(original, original).status != "FAIL"
 
-    result = commit_file(tmp_path, workbook)
+    result = check_edit(original, _model("=D3*(1+0.15)"))
 
-    assert result["record"]["audit_status"] == "FAIL"
-    [replaced] = result["diff"]["references_replaced"]
+    assert result.status == "FAIL"
+    [replaced] = result.diff["references_replaced"]
     assert (replaced["location"], replaced["references"], replaced["constants"]) == (
         "Model!E3",
         ["Inputs!$B$3"],
@@ -184,5 +180,5 @@ def test_engine_fails_a_replaced_reference(tmp_path: Path):
     )
     assert any(
         violation["rule"] == "reference_replaced" and violation["location"] == "Model!E3"
-        for violation in result["record"]["rule_violations"]
+        for violation in result.record["rule_violations"]
     )
