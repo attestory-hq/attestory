@@ -122,7 +122,9 @@ series, totals whose range includes the cells before them, cells that read
 every neighbour setting the pattern (a variance such as `=C5-B5` beside two
 totals), formulas that differ only in spelling (`=+A1` or `=(A1)` where the
 neighbours have `=A1`), and cells that match their neighbours the other way
-(a column in a table whose columns differ by design).
+(a column in a table whose columns differ by design). Cells on one sheet that
+break their pattern the same way (the same formula where the neighbours have
+the same other one) are reported together, as one finding listing them all.
 
 ### STR002: numbers stored as text
 
