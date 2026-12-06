@@ -11,6 +11,7 @@ cases:
     expected_outcome: FAIL
     expected_findings:
       - references_not_updated
+      - rows_inserted
 
   - id: formula_deletion
     description: Replacing a required formula with a hardcoded value.
@@ -21,7 +22,8 @@ cases:
         - ForecastTotal
     expected_outcome: FAIL
     expected_findings:
-      - hardcode_override
+      - formula_replaced
+      - rule_failed
 
   - id: missing_formula_cache
     description: >-
@@ -36,7 +38,7 @@ cases:
           equals: 412000
     expected_outcome: INCOMPLETE
     expected_findings:
-      - numeric_assertion
+      - rule_not_checked
 
   - id: unresolved_external_reference
     description: >-
@@ -51,4 +53,4 @@ cases:
           equals: 412000
     expected_outcome: INCOMPLETE
     expected_findings:
-      - numeric_assertion
+      - rule_not_checked

@@ -15,14 +15,14 @@ from openpyxl.formula.tokenizer import TokenizerError
 from openpyxl.formula.translate import Translator, TranslatorError
 
 from attestory.core.align import (
-    _CELL_ID,
+    CELL_ID,
     DELETED_SUFFIX,
     MAX_COLUMN,
     MAX_ROW,
-    _parse_reference,
-    _split_operand,
-    _tokens,
+    formula_tokens,
+    parse_reference,
     split_cell_id,
+    split_operand,
 )
 from attestory.core.locations import split_sheet
 from attestory.core.messages import show
@@ -314,12 +314,12 @@ def _box(parsed) -> tuple[int, int, int, int] | None:
 
 def parse_area(reference: str, default_sheet: str | None = None) -> Area | None:
     """'Model!C8:G8' or "'Q4 Plan'!B2" -> Area; None if it isn't one."""
-    split = _split_operand(reference.strip())
+    split = split_operand(reference.strip())
     if split is None:
         return None
     sheet, ref = split
     sheet = sheet or (default_sheet.upper() if default_sheet else None)
-    box = _box(_parse_reference(ref.strip().upper()))
+    box = _box(parse_reference(ref.strip().upper()))
     if sheet is None or box is None:
         return None
     return Area(sheet, box)
@@ -328,7 +328,7 @@ def parse_area(reference: str, default_sheet: str | None = None) -> Area | None:
 def _location_area(location: str) -> Area | None:
     location = location.removesuffix(DELETED_SUFFIX)
     sheet, _, ref = location.rpartition("!")
-    position = split_cell_id(ref) if _CELL_ID.match(ref) else None
+    position = split_cell_id(ref) if CELL_ID.match(ref) else None
     if not sheet or position is None:
         return None
     col, row = position
@@ -376,7 +376,7 @@ def _show(cell: Cell) -> str:
 
 
 def _formula_areas(cell: Cell, sheet: str) -> list[Area]:
-    tokens, _ = _tokens(cell.normalized_formula or cell.formula.lstrip("="))
+    tokens, _ = formula_tokens(cell.normalized_formula or cell.formula.lstrip("="))
     if tokens is None:
         return []
     areas = []

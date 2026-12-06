@@ -27,10 +27,10 @@ AI add-ins inside Excel can't run outside code anyway.
 
 | Tool | Where it edits | How to check its work today | Change list |
 |---|---|---|---|
-| **Claude for Excel** | Inside Excel, through its own spreadsheet tools | Save, then check the original and the saved file in the browser checker or with `attestory commit` | The [change list skill](../skills/claude-excel/) makes it write one. Being tested ([#126](https://github.com/attestory-hq/attestory/issues/126)) |
+| **Claude for Excel** | Inside Excel, through its own spreadsheet tools | Save, then check the original and the saved file in the browser checker or with `attestory compare` | The [change list skill](../skills/claude-excel/) makes it write one. Being tested ([#126](https://github.com/attestory-hq/attestory/issues/126)) |
 | **Copilot in Excel** | Inside Excel | Same as above | Whether it accepts the same skill is being tested ([#126](https://github.com/attestory-hq/attestory/issues/126)) |
 | **ChatGPT for Excel** | Inside Excel | Same as above | Not tested |
-| **Claude Code, scripts and agents** | On the file on disk | Run `attestory commit Model.xlsx` after each edit, or keep `attestory watch` running | Pass the list as YAML: `attestory commit Model.xlsx --requests requests.yaml` |
+| **Claude Code, scripts and agents** | On the file on disk | Keep a copy before the edit, then run `attestory compare original.xlsx Model.xlsx --json` and act on the exit code | Pass the list as YAML: `--change-list requests.yaml` |
 | **Claude Cowork, ChatGPT with a file upload** | A copy of the file | Download the edited copy and check it against the original | Not supported |
 
 The Claude Cowork plugin, the ChatGPT Action and the Claude Code hooks were
@@ -43,15 +43,15 @@ A tool doesn't need an integration to be checked.
 
 ## A typical edit today
 
-1. **Keep the original.** Either save a copy before asking the AI, or record
-   it once with `attestory commit Model.xlsx` in the workbook's folder.
+1. **Keep the original.** Save a copy before asking the AI.
 2. **Ask the AI tool** for the change. With the change list skill, it first
    writes each request into the `AI change list` sheet, then edits only the
    cells listed and tells you what it did.
 3. **Save the workbook** as usual. Files saved by Excel keep their
    calculated results, so every check can run.
 4. **Check it**: drop the original and the saved file into the browser
-   checker, or run `attestory commit Model.xlsx` again. The receipt shows the
+   checker, or run `attestory compare original.xlsx Model.xlsx`. The receipt
+   (`--html-report report.html`) shows the
    outcome, the cells edited, any problems with their cells, and the
    requested changes.
 

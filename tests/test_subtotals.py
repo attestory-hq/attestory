@@ -154,17 +154,14 @@ def test_other_sheets_and_large_ranges():
     }
 
 
-def test_cli_fails_a_total_that_counts_subtotals_twice(tmp_path):
-    from attestory.engine import commit_file, init_workspace
+def test_edit_api_fails_a_total_that_counts_subtotals_twice():
+    from edit_check import check_edit
 
-    init_workspace(tmp_path)
-    path = tmp_path / "Costs.xlsx"
-    path.write_bytes(workbook(COSTS))
-    commit_file(tmp_path, path)
-    path.write_bytes(workbook({**COSTS, "B10": "=SUM(B2:B8)"}))
-    record = commit_file(tmp_path, path)["record"]
-    assert record["audit_status"] == "FAIL"
-    violations = [v for v in record["rule_violations"] if v["rule"] == "subtotal_counted_twice"]
+    result = check_edit(workbook(COSTS), workbook({**COSTS, "B10": "=SUM(B2:B8)"}))
+    assert result.status == "FAIL"
+    violations = [
+        v for v in result.record["rule_violations"] if v["rule"] == "subtotal_counted_twice"
+    ]
     assert [v["location"] for v in violations] == ["Costs!B10"]
 
 

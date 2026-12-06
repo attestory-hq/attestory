@@ -17,7 +17,7 @@ from __future__ import annotations
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
 
-from attestory.core.reach import _inputs, _names, _split
+from attestory.core.reach import formula_inputs, names_by_key, split_location
 from attestory.core.workbook import WorkbookSnapshot
 
 # Functions that use a range's position or size, not its values: ROWS($A$2:A2)
@@ -31,7 +31,7 @@ POSITION_ONLY = frozenset(
 def circular(snapshot: WorkbookSnapshot) -> list[list[str]]:
     """Groups of formula cells that depend on each other (or a cell on itself),
     each in workbook order; groups ordered by their first cell."""
-    names = _names(snapshot)
+    names = names_by_key(snapshot)
     sheets = {name.upper() for name in snapshot.sheets}
     cells = [
         (location, cell.formula)
@@ -39,7 +39,7 @@ def circular(snapshot: WorkbookSnapshot) -> list[list[str]]:
         if cell.is_formula and cell.formula
     ]
     count = len(cells)
-    points = [_split(location) for location, _ in cells]
+    points = [split_location(location) for location, _ in cells]
     by_column: dict[tuple[str, int], list[tuple[int, int]]] = defaultdict(list)
     for node, point in enumerate(points):
         if point is not None:
@@ -70,7 +70,7 @@ def circular(snapshot: WorkbookSnapshot) -> list[list[str]]:
 
     boxes: dict = {}
     for node, ((_, formula), point) in enumerate(zip(cells, points, strict=True)):
-        inputs = None if point is None else _inputs(point[0], formula, sheets, names, set(), boxes, POSITION_ONLY)
+        inputs = None if point is None else formula_inputs(point[0], formula, sheets, names, set(), boxes, POSITION_ONLY)
         for sheet, (c1, r1, c2, r2) in inputs or ():
             present = columns.get(sheet, [])
             for col in present[bisect_left(present, c1) : bisect_right(present, c2)]:

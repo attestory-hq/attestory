@@ -20,7 +20,12 @@ from collections import defaultdict
 
 from openpyxl.formula.tokenizer import TokenizerError
 
-from attestory.core.align import _box, _parse_reference, _split_operand, split_cell_id
+from attestory.core.align import (
+    parse_reference,
+    range_box,
+    split_cell_id,
+    split_operand,
+)
 from attestory.core.formulas import tokens_of
 from attestory.core.workbook import WorkbookSnapshot
 
@@ -39,7 +44,7 @@ _MAX_BUCKETS = 4096
 _Box = tuple[int, int, int, int]
 
 
-def _split(location: str) -> tuple[str, int, int] | None:
+def split_location(location: str) -> tuple[str, int, int] | None:
     sheet, _, ref = location.rpartition("!")
     parsed = split_cell_id(ref)
     if parsed is None:
@@ -47,7 +52,7 @@ def _split(location: str) -> tuple[str, int, int] | None:
     return sheet.upper(), parsed[0], parsed[1]
 
 
-def _inputs(
+def formula_inputs(
     sheet: str,
     formula: str,
     sheets: set[str],
@@ -81,16 +86,16 @@ def _inputs(
             continue
         if calls and calls[-1] in ignore_inside:
             continue
-        split = _split_operand(token.value)
+        split = split_operand(token.value)
         if split is None:
             return None
         named_sheet, reference = split
         target = named_sheet or sheet
-        parsed = _parse_reference(reference)
+        parsed = parse_reference(reference)
         if parsed is not None:
             if target not in sheets:
                 return None
-            box = _box(parsed if len(parsed) == 2 else parsed * 2)
+            box = range_box(parsed if len(parsed) == 2 else parsed * 2)
             if box is None:
                 return None
             inputs.append((target, box))
@@ -116,7 +121,7 @@ def _name_boxes(info: dict, sheets: set[str]) -> list[tuple[str, _Box]] | None:
         return None
     rows: dict[tuple[str, int], list[int]] = defaultdict(list)
     for location in [info["location"]] if info["status"] == "single" else info["locations"]:
-        point = _split(location)
+        point = split_location(location)
         if point is None or point[0] not in sheets:
             return None
         rows[(point[0], point[1])].append(point[2])
@@ -140,7 +145,7 @@ def _name_boxes(info: dict, sheets: set[str]) -> list[tuple[str, _Box]] | None:
     return boxes
 
 
-def _names(snapshot: WorkbookSnapshot) -> dict[str, dict]:
+def names_by_key(snapshot: WorkbookSnapshot) -> dict[str, dict]:
     """Defined names keyed in upper case ("NAME" or "SHEET!NAME")."""
     return {key.upper(): info for key, info in snapshot.defined_names.items()}
 
@@ -153,8 +158,8 @@ def reached(
     ``edited`` lists the candidate locations that changed: cells edited
     directly, added or removed, and formulas whose result changed.
     """
-    names = _names(candidate)
-    before = _names(baseline)
+    names = names_by_key(candidate)
+    before = names_by_key(baseline)
     changed = {key for key in before.keys() | names.keys() if before.get(key) != names.get(key)}
     if not edited and not changed:
         return set()
@@ -177,13 +182,13 @@ def reached(
         if location in result:
             return
         result.add(location)
-        point = _split(location)
+        point = split_location(location)
         if point is not None:
             frontier.append(point)
 
     for location, formula in formulas.items():
-        point = _split(location)
-        inputs = None if point is None else _inputs(point[0], formula, sheets, names, changed, boxes)
+        point = split_location(location)
+        inputs = None if point is None else formula_inputs(point[0], formula, sheets, names, changed, boxes)
         if inputs is None or location in edited_set:
             reach(location)
             continue
@@ -203,7 +208,7 @@ def reached(
                 for block in blocks:
                     by_block[(sheet, col, block)].append(area)
     for location in edited:
-        point = _split(location)
+        point = split_location(location)
         if point is not None:
             frontier.append(point)
     while frontier:
