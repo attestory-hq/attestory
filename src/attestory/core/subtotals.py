@@ -18,7 +18,12 @@ from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from functools import lru_cache
 
-from attestory.core.align import _box, _parse_reference, _split_operand, split_cell_id
+from attestory.core.align import (
+    parse_reference,
+    range_box,
+    split_cell_id,
+    split_operand,
+)
 from attestory.core.formulas import tokenize
 
 _Box = tuple[int, int, int, int]
@@ -29,19 +34,19 @@ _COLUMN_SCAN = 64
 
 
 def _area(operand: str, own_sheet: str) -> tuple[str, _Box] | None:
-    split = _split_operand(operand)
+    split = split_operand(operand)
     if split is None:
         return None
     sheet, reference = split
-    parsed = _parse_reference(reference)
+    parsed = parse_reference(reference)
     if parsed is None:
         return None
-    box = _box(parsed if len(parsed) == 2 else parsed * 2)
+    box = range_box(parsed if len(parsed) == 2 else parsed * 2)
     return None if box is None else ((sheet or own_sheet).upper(), box)
 
 
 @lru_cache(maxsize=1 << 16)
-def _tokens(formula: str):
+def plain_tokens(formula: str):
     """Tokens without white space, worked out once per formula text (shared:
     don't change them)."""
     tokens = tokenize(formula)
@@ -60,7 +65,7 @@ def _sums(formula: str) -> bool:
 def subtotal_of(formula: str, own_sheet: str, tokens=None) -> tuple[str, str, _Box] | None:
     """("sum" or "subtotal", sheet, box) when the formula is a simple subtotal."""
     if tokens is None:
-        tokens = _tokens(formula) if _sums(formula) else None
+        tokens = plain_tokens(formula) if _sums(formula) else None
     if not tokens or tokens[0].type != "FUNC" or tokens[-1].type != "FUNC":
         return None
     name = _function(tokens[0])
@@ -92,7 +97,7 @@ def summed_ranges(
     given directly as an argument of one of those functions.
     """
     if tokens is None:
-        tokens = _tokens(formula) if _sums(formula) else None
+        tokens = plain_tokens(formula) if _sums(formula) else None
     if not tokens:
         return []
     found = []
@@ -160,7 +165,7 @@ def double_counted(formulas: dict[str, str]) -> dict[str, list[tuple[str, str]]]
     columns: dict[str, set[int]] = defaultdict(set)
     # Only formulas that add something up, each read once.
     tokens = {
-        location: _tokens(formula) for location, formula in formulas.items() if _sums(formula)
+        location: plain_tokens(formula) for location, formula in formulas.items() if _sums(formula)
     }
     for location, formula_tokens in tokens.items():
         sheet, _, ref = location.rpartition("!")

@@ -50,6 +50,11 @@ and Python API stay the reference for developers, CI and agents.
 
 ## Removed
 
+Local history, its commands and signed records were removed from the
+command line and the Python API in 0.5.0; `attestory compare` checks an edit
+from two files instead. The [changelog](../CHANGELOG.md) lists what was
+removed.
+
 The Claude Cowork plugin, the ChatGPT Action with its local bridge
 (`attestory serve`), and the Claude Code hooks (`attestory install-skill`)
 were removed ([#134](https://github.com/attestory-hq/attestory/issues/134)). Each

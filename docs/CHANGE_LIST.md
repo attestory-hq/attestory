@@ -1,7 +1,7 @@
 # Change list format, version 1
 
-Read by Attestory's checker in the browser, the CLI (`attestory commit`) and
-the Python API (`attestory.core.audit`).
+Read by Attestory's checker in the browser, the CLI (`attestory compare`) and
+the Python API (`attestory.compare_workbooks`, `attestory.core.audit`).
 
 A change list is a sheet inside a workbook that records what an editor (usually
 an AI tool) was asked to change, which cells each request may touch, and what
@@ -153,8 +153,8 @@ checked. With no original, every request is current.
 ### When the list is missing
 
 A missing list means "no change list found", never "nothing was
-requested". A checker that keeps history (Attestory's CLI workspace and
-desktop app) SHOULD:
+requested". A checker that keeps history (such as Attestory's desktop app)
+SHOULD:
 
 - store each change list it reads with the check, so the record survives if
   the sheet is later deleted;
@@ -176,8 +176,8 @@ desktop app) SHOULD:
 ## Same list without a workbook
 
 Tools that work on files may pass the same list as YAML instead (Attestory:
-`attestory commit Model.xlsx --requests requests.yaml`, or
-`audit(..., change_list=...)` in Python). A list given this way replaces the
+`attestory compare original.xlsx Model.xlsx --change-list requests.yaml`, or
+`compare_workbooks(..., change_list=...)` in Python). A list given this way replaces the
 workbook's sheet, and all its requests are current. Keys are the column headers in lower case with
 underscores:
 

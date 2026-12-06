@@ -10,15 +10,14 @@ deleted the way Excel does it, is not a change.
 """
 
 import io
-from pathlib import Path
 
 import openpyxl
 import pytest
+from edit_check import check_edit
 from openpyxl.workbook.defined_name import DefinedName
 from test_core_layout import _set_cache
 
 from attestory.core import audit_files
-from attestory.engine import commit_file, init_workspace
 
 TAX = {"A1": "Tax", "B1": 0.3, "B2": 0, "A4": "Profit", "B4": 1000, "B5": "=B4*(1-TaxRate)"}
 
@@ -162,18 +161,15 @@ def test_names_that_follow_their_cells_are_unchanged(before, after):
     assert not [f for f in report.findings if f.kind.startswith("name_")]
 
 
-def test_engine_fails_a_removed_name_still_in_use(tmp_path: Path):
-    init_workspace(tmp_path)
-    workbook = tmp_path / "Model.xlsx"
-    workbook.write_bytes(_book(TAX, {"B5": 700}, {"TaxRate": "S!$B$1"}))
-    commit_file(tmp_path, workbook)
-    workbook.write_bytes(_book(TAX, {"B5": 700}, {"Spare": "S!$B$2"}))
+def test_edit_api_fails_a_removed_name_still_in_use():
+    result = check_edit(
+        _book(TAX, {"B5": 700}, {"TaxRate": "S!$B$1"}),
+        _book(TAX, {"B5": 700}, {"Spare": "S!$B$2"}),
+    )
 
-    result = commit_file(tmp_path, workbook)
-
-    assert result["record"]["audit_status"] == "FAIL"
-    changes = {(c["change"], c["location"], c["blocking"]) for c in result["diff"]["names_changed"]}
+    assert result.status == "FAIL"
+    changes = {(c["change"], c["location"], c["blocking"]) for c in result.diff["names_changed"]}
     assert changes == {("name_removed", "TaxRate", True), ("name_added", "Spare", False)}
-    assert {(v["rule"], v["location"]) for v in result["record"]["rule_violations"]} == {
+    assert {(v["rule"], v["location"]) for v in result.record["rule_violations"]} == {
         ("name_removed", "TaxRate")
     }

@@ -6,7 +6,7 @@
 |---|---|
 | Latest release on `main` | Yes |
 | 0.3.2 | Yes |
-| 0.4.0 | Use 0.3.2 or install from GitHub instead: the 0.4.0 package on PyPI was not published through Trusted Publishing and has no provenance attestation. |
+| 0.4.0 | No: upgrade to 0.5.0. The 0.4.0 package on PyPI was not published through Trusted Publishing and has no provenance attestation. |
 | Older releases | No |
 
 ## Reporting a vulnerability

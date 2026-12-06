@@ -30,7 +30,7 @@ MAX_ALIGNED_CELLS = 200_000
 _CELL_PART = re.compile(r"^(\$?)([A-Z]{1,3})(\$?)([0-9]+)$")
 _COL_PART = re.compile(r"^(\$?)([A-Z]{1,3})$")
 _ROW_PART = re.compile(r"^(\$?)([0-9]+)$")
-_CELL_ID = re.compile(r"^([A-Z]{1,3})([0-9]+)$")
+CELL_ID = re.compile(r"^([A-Z]{1,3})([0-9]+)$")
 DELETED_SUFFIX = " (deleted)"
 
 
@@ -101,7 +101,7 @@ class SheetAlignment:
 
 @lru_cache(maxsize=1 << 16)
 def split_cell_id(cell_id: str) -> tuple[int, int] | None:
-    match = _CELL_ID.match(cell_id or "")
+    match = CELL_ID.match(cell_id or "")
     if not match:
         return None
     return column_index_from_string(match.group(1)), int(match.group(2))
@@ -111,7 +111,7 @@ def _cell_id(col: int, row: int) -> str:
     return f"{get_column_letter(col)}{row}"
 
 
-def _split_operand(value: str) -> tuple[str | None, str] | None:
+def split_operand(value: str) -> tuple[str | None, str] | None:
     """Split a range operand into (unquoted upper-case sheet or None, reference).
 
     Returns None for operands this module doesn't translate: external
@@ -140,7 +140,7 @@ def _split_operand(value: str) -> tuple[str | None, str] | None:
 
 
 @lru_cache(maxsize=1 << 16)
-def _parse_reference(reference: str) -> tuple[tuple[str, re.Match], ...] | None:
+def parse_reference(reference: str) -> tuple[tuple[str, re.Match], ...] | None:
     """A reference's parts, worked out once per text (shared: a tuple)."""
     parts = reference.split(":")
     if len(parts) not in (1, 2):
@@ -154,7 +154,7 @@ def _parse_reference(reference: str) -> tuple[tuple[str, re.Match], ...] | None:
     return None
 
 
-def _tokens(norm_formula: str):
+def formula_tokens(norm_formula: str):
     body = norm_formula
     wrapped = body.startswith("{") and body.endswith("}")
     if wrapped:
@@ -179,7 +179,7 @@ def _rewrite(norm_formula: str, rewrite_operand) -> str:
             return _rewrite_operand(match.group(), rewrite_operand)
 
         return _REFERENCE_RUN.sub(run, norm_formula)
-    tokens, wrapped = _tokens(norm_formula)
+    tokens, wrapped = formula_tokens(norm_formula)
     if tokens is None:
         return norm_formula
     pieces = []
@@ -208,7 +208,7 @@ def range_operands(norm_formula: str) -> list[str]:
             for match in _REFERENCE_RUN.finditer(norm_formula)
             if norm_formula[match.end() : match.end() + 1] != "(" and _is_range(match.group())
         ]
-    tokens, _ = _tokens(norm_formula)
+    tokens, _ = formula_tokens(norm_formula)
     return [t.value for t in tokens or () if t.type == "OPERAND" and t.subtype == "RANGE"]
 
 
@@ -238,11 +238,11 @@ def _is_range(operand: str) -> bool:
 
 
 def _rewrite_operand(value: str, rewrite_operand) -> str:
-    split = _split_operand(value)
+    split = split_operand(value)
     if split is None:
         return value
     sheet, reference = split
-    parsed = _parse_reference(reference)
+    parsed = parse_reference(reference)
     if parsed is None:
         return value
     new_reference = rewrite_operand(sheet, parsed)
@@ -269,14 +269,14 @@ def rename_sheets(norm_formula: str, renames: dict[str, str], *, upper: bool = T
     """
     if not norm_formula or not renames:
         return norm_formula
-    tokens, wrapped = _tokens(norm_formula)
+    tokens, wrapped = formula_tokens(norm_formula)
     if tokens is None:
         return norm_formula
     pieces = []
     for token in tokens:
         value = token.value
         if token.type == "OPERAND" and token.subtype == "RANGE":
-            split = _split_operand(value)
+            split = split_operand(value)
             if split is not None and split[0] is not None and split[0] in renames:
                 value = f"{sheet_prefix(renames[split[0]])}!{split[1]}"
                 if upper:
@@ -291,7 +291,7 @@ MAX_COLUMN = 16_384
 MAX_ROW = 1_048_576
 
 
-def _box(parsed) -> tuple[int, int, int, int] | None:
+def range_box(parsed) -> tuple[int, int, int, int] | None:
     """(first column, first row, last column, last row) of a parsed range."""
     if parsed is None or len(parsed) != 2:
         return None
@@ -319,8 +319,8 @@ def narrowed_ranges(old_formula: str | None, new_formula: str | None) -> list[tu
     """
     if not old_formula or not new_formula:
         return []
-    old_tokens, _ = _tokens(old_formula)
-    new_tokens, _ = _tokens(new_formula)
+    old_tokens, _ = formula_tokens(old_formula)
+    new_tokens, _ = formula_tokens(new_formula)
     if old_tokens is None or new_tokens is None or len(old_tokens) != len(new_tokens):
         return []
     narrowed = []
@@ -331,14 +331,14 @@ def narrowed_ranges(old_formula: str | None, new_formula: str | None) -> list[tu
             old.type == new.type == "OPERAND" and old.subtype == new.subtype == "RANGE"
         ):
             return []
-        old_split, new_split = _split_operand(old.value), _split_operand(new.value)
+        old_split, new_split = split_operand(old.value), split_operand(new.value)
         if old_split is None or new_split is None or old_split[0] != new_split[0]:
             return []
-        outer = _box(_parse_reference(old_split[1]))
-        inner = _parse_reference(new_split[1])
+        outer = range_box(parse_reference(old_split[1]))
+        inner = parse_reference(new_split[1])
         if inner is not None and len(inner) == 1 and inner[0][0] == "cell":
             inner = [inner[0], inner[0]]
-        inner = _box(inner)
+        inner = range_box(inner)
         if outer is None or inner is None:
             return []
         if not (

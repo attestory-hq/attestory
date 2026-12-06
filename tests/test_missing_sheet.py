@@ -12,11 +12,11 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from edit_check import check_edit
 from test_corpus import build
 
 from attestory.core import audit, read_workbook
 from attestory.core.formulas import sheet_references
-from attestory.engine import commit_file, init_workspace
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -105,14 +105,8 @@ def test_reference_that_was_already_missing_does_not_fail_the_edit():
     assert (finding.kind, finding.severity) == ("existing_missing_sheet", "info")
 
 
-def test_engine_fails_a_formula_left_on_a_deleted_sheet(tmp_path: Path):
-    init_workspace(tmp_path)
-    workbook = tmp_path / "Model.xlsx"
-    workbook.write_bytes(ORIGINAL)
-    commit_file(tmp_path, workbook)
-    workbook.write_bytes(DELETED)
-
-    record = commit_file(tmp_path, workbook)["record"]
+def test_edit_api_fails_a_formula_left_on_a_deleted_sheet():
+    record = check_edit(ORIGINAL, DELETED).record
 
     assert record["audit_status"] == "FAIL"
     [violation] = [v for v in record["rule_violations"] if v["rule"] == "missing_sheet"]
@@ -121,20 +115,14 @@ def test_engine_fails_a_formula_left_on_a_deleted_sheet(tmp_path: Path):
     assert violation["actual"] == "no sheet called Inputs (formula =Inputs!B1*2)"
 
 
-def test_engine_passes_an_unreferenced_sheet_deleted(tmp_path: Path):
-    init_workspace(tmp_path)
-    workbook = tmp_path / "Model.xlsx"
-    workbook.write_bytes(
-        build(
-            {
-                "sheets": {**INPUTS, "Model": {"B1": "=Inputs!B1*2"}, "Notes": {"A1": "Scratch"}},
-                "cache": CACHE,
-            }
-        )
+def test_edit_api_passes_an_unreferenced_sheet_deleted():
+    with_notes = build(
+        {
+            "sheets": {**INPUTS, "Model": {"B1": "=Inputs!B1*2"}, "Notes": {"A1": "Scratch"}},
+            "cache": CACHE,
+        }
     )
-    commit_file(tmp_path, workbook)
-    workbook.write_bytes(ORIGINAL)
 
-    record = commit_file(tmp_path, workbook)["record"]
+    record = check_edit(with_notes, ORIGINAL).record
 
     assert not [v for v in record["rule_violations"] if v["rule"] == "missing_sheet"]

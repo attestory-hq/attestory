@@ -1,5 +1,4 @@
-"""Settings for ``attestory lint`` (see attestory.core.lint). Its receipt is
-the one every check makes (attestory.core.receipt).
+"""Settings for ``attestory lint`` (see attestory.core.lint).
 
 Rules are chosen on the command line (``--select``, ``--ignore``) or in a
 settings file, found in the current folder or the nearest folder above it:

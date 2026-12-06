@@ -32,11 +32,11 @@ from openpyxl.formula.translate import Translator, TranslatorError
 from openpyxl.utils import get_column_letter
 
 from attestory.core.align import (
-    _box,
-    _parse_reference,
-    _split_operand,
+    parse_reference,
+    range_box,
     relative_form,
     split_cell_id,
+    split_operand,
 )
 from attestory.core.audit import (
     BLOCKING,
@@ -45,23 +45,23 @@ from attestory.core.audit import (
     AuditReport,
     Check,
     Finding,
-    _as_written,
-    _cells_text,
-    _finding,
-    _form_at,
-    _formula_grid,
-    _inconsistency,
-    _state,
+    as_written,
+    cell_state,
+    cells_text,
+    form_at,
+    formula_grid,
+    inconsistency,
+    make_finding,
 )
 from attestory.core.cycles import POSITION_ONLY, circular
 from attestory.core.formulas import (
-    _argument,
-    _calls,
+    argument_at,
+    function_calls,
     normalize_formula,
     replaced_references,
     tokens_of,
 )
-from attestory.core.subtotals import _tokens, double_counted
+from attestory.core.subtotals import double_counted, plain_tokens
 from attestory.core.values import looks_numeric
 from attestory.core.workbook import Cell, WorkbookSnapshot
 
@@ -157,14 +157,14 @@ def selected_rules(select=None, ignore=None) -> list[str]:
 
 def _area(operand: str, own_sheet: str, snapshot: WorkbookSnapshot):
     """(sheet as named in the workbook, (col1, row1, col2, row2)) of a plain range or cell."""
-    split = _split_operand(operand)
+    split = split_operand(operand)
     if split is None:
         return None
     sheet, reference = split
-    parsed = _parse_reference(reference)
+    parsed = parse_reference(reference)
     if parsed is None:
         return None
-    box = _box(parsed if len(parsed) == 2 else parsed * 2)
+    box = range_box(parsed if len(parsed) == 2 else parsed * 2)
     if box is None:
         return None
     name = own_sheet
@@ -199,22 +199,22 @@ class _Parsed:
     """Each formula's function calls and tokens, worked out once per lint."""
 
     def __init__(self):
-        self._calls: dict[str, list] = {}
-        self._tokens: dict[str, list] = {}
+        self.function_calls: dict[str, list] = {}
+        self.plain_tokens: dict[str, list] = {}
 
     def calls(self, formula: str) -> list:
         """The formula's function calls, or [] when it calls none of the
         functions the rules look at (_CALLED): those needn't be tokenized."""
-        if formula not in self._calls:
+        if formula not in self.function_calls:
             upper = formula.upper()
             called = any(f"{name}(" in upper for name in _CALLED)
-            self._calls[formula] = (_calls(formula) or []) if called else []
-        return self._calls[formula]
+            self.function_calls[formula] = (function_calls(formula) or []) if called else []
+        return self.function_calls[formula]
 
     def tokens(self, formula: str) -> list:
-        if formula not in self._tokens:
-            self._tokens[formula] = _tokens(formula) or []
-        return self._tokens[formula]
+        if formula not in self.plain_tokens:
+            self.plain_tokens[formula] = plain_tokens(formula) or []
+        return self.plain_tokens[formula]
 
 
 # ------------------------------------------------------------------ ERR001
@@ -298,8 +298,8 @@ def _misaligned_ranges(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Find
                 if problem:
                     first, other, how = problem
                     findings.append(
-                        _finding(
-                            "ranges_misaligned", location, BLOCKING, after=_state(cell),
+                        make_finding(
+                            "ranges_misaligned", location, BLOCKING, after=cell_state(cell),
                             range=first, references=[other], function=function, detail=how,
                         )
                     )
@@ -313,9 +313,9 @@ def _misaligned_ranges(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Find
 def _subtotals_counted_twice(snapshot: WorkbookSnapshot) -> list[Finding]:
     counted = double_counted({loc: cell.formula for loc, _, cell in _formulas(snapshot)})
     return [
-        _finding(
+        make_finding(
             "subtotal_counted_twice", location, BLOCKING,
-            after=_state(snapshot.cells[location]), range=pairs[0][0],
+            after=cell_state(snapshot.cells[location]), range=pairs[0][0],
             locations=list(dict.fromkeys(subtotal for _, subtotal in pairs)),
         )
         for location, pairs in counted.items()
@@ -349,7 +349,7 @@ def _typed_numbers(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Finding]
                 numbers.append(value)
         if numbers:
             findings.append(
-                _finding("number_in_formula", location, REVIEW, after=_state(cell), constants=numbers)
+                make_finding("number_in_formula", location, REVIEW, after=cell_state(cell), constants=numbers)
             )
     return findings
 
@@ -359,7 +359,7 @@ def _typed_numbers(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Finding]
 
 def _spills(snapshot: WorkbookSnapshot) -> list[Finding]:
     return [
-        _finding("spill_blocked", location, BLOCKING, after=_state(cell))
+        make_finding("spill_blocked", location, BLOCKING, after=cell_state(cell))
         for location, cell in snapshot.cells.items()
         if cell.value_type == "error" and cell.value == "#SPILL!"
     ]
@@ -376,9 +376,9 @@ def _errors(snapshot: WorkbookSnapshot) -> list[Finding]:
         if cell.value_type == "error" and cell.value != "#SPILL!":
             by_error[(location.rpartition("!")[0], str(cell.value))].append(location)
     return [
-        _finding(
+        make_finding(
             "error_shown", locations[0], REVIEW if error == "#N/A" else BLOCKING,
-            after=_state(snapshot.cells[locations[0]]), locations=locations, sheet=sheet,
+            after=cell_state(snapshot.cells[locations[0]]), locations=locations, sheet=sheet,
         )
         for (sheet, error), locations in by_error.items()
     ]
@@ -401,9 +401,9 @@ def _circular(snapshot: WorkbookSnapshot) -> list[Finding]:
     groups += [(cells, True) for cells in own.values()]
     groups.sort(key=lambda group: _sort_location(group[0][0], snapshot))
     return [
-        _finding(
+        make_finding(
             "circular_reference", cells[0], severity,
-            after=_state(snapshot.cells[cells[0]]), locations=cells,
+            after=cell_state(snapshot.cells[cells[0]]), locations=cells,
             sheet=cells[0].rpartition("!")[0] if own_result else None,
             iterative=snapshot.iterative_calculation, own_result=own_result,
         )
@@ -421,9 +421,9 @@ def _not_saved(snapshot: WorkbookSnapshot) -> list[Finding]:
         if cell.uncalculated:
             by_sheet[location.rpartition("!")[0]].append(location)
     return [
-        _finding(
+        make_finding(
             "result_not_saved", locations[0], REVIEW,
-            after=_state(snapshot.cells[locations[0]]), locations=locations, sheet=sheet,
+            after=cell_state(snapshot.cells[locations[0]]), locations=locations, sheet=sheet,
         )
         for sheet, locations in by_sheet.items()
     ]
@@ -503,7 +503,7 @@ def _approximate_lookups(snapshot: WorkbookSnapshot, grid, parsed: _Parsed) -> l
             data, mode_at, ascending, descending = _APPROXIMATE[name]
             if mode_at is not None and mode_at < len(arguments) and not arguments[mode_at].strip():
                 continue  # MATCH(k,A2:A9,) or VLOOKUP(k,T,2,): an empty argument is 0, exact
-            mode = _argument(arguments, mode_at) if mode_at is not None else ""
+            mode = argument_at(arguments, mode_at) if mode_at is not None else ""
             if mode not in ascending | descending or data >= len(arguments):
                 continue
             area = _area(arguments[data], sheet, snapshot)
@@ -524,8 +524,8 @@ def _approximate_lookups(snapshot: WorkbookSnapshot, grid, parsed: _Parsed) -> l
             if wrong is None:
                 continue
             findings.append(
-                _finding(
-                    "lookup_on_unsorted_data", location, BLOCKING, after=_state(cell),
+                make_finding(
+                    "lookup_on_unsorted_data", location, BLOCKING, after=cell_state(cell),
                     range=arguments[data],
                     locations=[_location(data_sheet, keyed[wrong - 1][0]), _location(data_sheet, keyed[wrong][0])],
                     function=name, detail="descending" if mode in descending else "ascending",
@@ -546,7 +546,7 @@ def _broken_patterns(snapshot: WorkbookSnapshot) -> list[Finding]:
     spacer row or column, and one whose neighbours' pattern can't be written
     at its place.
     """
-    grid = _formula_grid(snapshot.cells)
+    grid = formula_grid(snapshot.cells)
     forms: dict[str, dict] = defaultdict(dict)
     breaks: dict[tuple, list] = {}
     for location, sheet, cell in _formulas(snapshot):
@@ -554,7 +554,7 @@ def _broken_patterns(snapshot: WorkbookSnapshot) -> list[Finding]:
         if position is None or not cell.normalized_formula:
             continue
         cells, cache = grid.get(sheet, {}), forms[sheet]
-        mismatch = _inconsistency(cells, sheet, position, cell, cache)
+        mismatch = inconsistency(cells, sheet, position, cell, cache)
         if mismatch is None:
             continue
         _, neighbours = mismatch
@@ -585,10 +585,10 @@ def _broken_patterns(snapshot: WorkbookSnapshot) -> list[Finding]:
     for (sheet, blocking, *_), cells in breaks.items():
         location, cell, expected, neighbours, dropped, numbers = cells[0]
         findings.append(
-            _finding(
+            make_finding(
                 "inconsistent_with_neighbours", location, BLOCKING if blocking else REVIEW,
-                after=_state(cell), expected=expected, range=_cells_text(neighbours),
-                references=_as_written(dropped, expected) if dropped else None,
+                after=cell_state(cell), expected=expected, range=cells_text(neighbours),
+                references=as_written(dropped, expected) if dropped else None,
                 constants=numbers or None,
                 locations=[at for at, *_ in cells] if len(cells) > 1 else None,
                 sheet=sheet if len(cells) > 1 else None,
@@ -606,7 +606,7 @@ def _matches_across(snapshot, sheet, cells, cache, position, step, own) -> bool:
         if min(at) < 1 or _location(sheet, at) in snapshot.cells:
             return False
         at = (at[0] + step[0], at[1] + step[1])
-    return at in cells and _form_at(cells, at, cache) == own
+    return at in cells and form_at(cells, at, cache) == own
 
 
 # ------------------------------------------------------------------ STR002
@@ -636,9 +636,9 @@ def _text_numbers(snapshot: WorkbookSnapshot, grid) -> list[Finding]:
                 texts.sort(key=lambda p: p[1])
                 first = snapshot.cells[_location(sheet, texts[0])]
                 findings.append(
-                    _finding(
+                    make_finding(
                         "numbers_stored_as_text", _location(sheet, texts[0]), REVIEW,
-                        after=_state(first), locations=[_location(sheet, p) for p in texts],
+                        after=cell_state(first), locations=[_location(sheet, p) for p in texts],
                     )
                 )
     return findings
@@ -657,9 +657,9 @@ def _volatile(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Finding]:
     findings = []
     for (sheet, name), locations in by_function.items():
         findings.append(
-            _finding(
+            make_finding(
                 "volatile_function", locations[0], INFO if name in {"NOW", "TODAY"} else REVIEW,
-                after=_state(snapshot.cells[locations[0]]), locations=locations, function=name,
+                after=cell_state(snapshot.cells[locations[0]]), locations=locations, function=name,
                 sheet=sheet,
             )
         )
@@ -700,8 +700,8 @@ def _whole_line_operands(text: str) -> list[str]:
             continue
         if token.type != "OPERAND" or token.subtype != "RANGE":
             continue
-        split = _split_operand(token.value)
-        parsed = _parse_reference(split[1]) if split else None
+        split = split_operand(token.value)
+        parsed = parse_reference(split[1]) if split else None
         if not parsed or parsed[0][0] not in {"col", "row"} or token.value in found:
             continue
         before = tokens[index - 1] if index else None
@@ -732,9 +732,9 @@ def _whole_lines(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Finding]:
             locations.append(location)
             ranges += [r for r in found if r not in ranges]
     return [
-        _finding(
+        make_finding(
             "whole_line_in_array", locations[0], REVIEW,
-            after=_state(snapshot.cells[locations[0]]), locations=locations, references=ranges,
+            after=cell_state(snapshot.cells[locations[0]]), locations=locations, references=ranges,
             sheet=sheet,
         )
         for sheet, (locations, ranges) in by_sheet.items()
@@ -759,9 +759,9 @@ def _recent_functions(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Findi
     for sheet, (locations, functions) in by_sheet.items():
         newest = max((RECENT_FUNCTIONS[name] for name in functions), key=_VERSIONS.index)
         findings.append(
-            _finding(
+            make_finding(
                 "recent_function", locations[0], REVIEW,
-                after=_state(snapshot.cells[locations[0]]), locations=locations,
+                after=cell_state(snapshot.cells[locations[0]]), locations=locations,
                 references=functions, sheet=sheet, version=newest,
             )
         )
@@ -806,9 +806,9 @@ def _sheets_in_text(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Finding
             locations.append(location)
             all_named += [n for n in named if n not in all_named]
     return [
-        _finding(
+        make_finding(
             "sheet_name_in_text", locations[0], REVIEW,
-            after=_state(snapshot.cells[locations[0]]), locations=locations, references=named,
+            after=cell_state(snapshot.cells[locations[0]]), locations=locations, references=named,
             sheet=sheet,
         )
         for sheet, (locations, named) in by_sheet.items()

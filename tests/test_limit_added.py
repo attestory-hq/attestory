@@ -8,15 +8,14 @@ ROUNDDOWN digits are function arguments too and must not count.
 """
 
 import io
-from pathlib import Path
 
 import openpyxl
 import pytest
+from edit_check import check_edit
 from test_core_layout import _set_cache
 
 from attestory.core import audit_files
 from attestory.core.formulas import added_limits
-from attestory.engine import commit_file, init_workspace
 
 
 def _book(total: str, value: float) -> bytes:
@@ -91,18 +90,12 @@ def test_added_limits(before, after, expected):
     assert added_limits(before, after) == expected
 
 
-def test_engine_fails_a_limit_added(tmp_path: Path):
-    init_workspace(tmp_path)
-    workbook = tmp_path / "Plan.xlsx"
-    workbook.write_bytes(BASE)
-    commit_file(tmp_path, workbook)
-    workbook.write_bytes(_book("=MAX(SUM(D2:D13),20000)", 20000))
+def test_edit_api_fails_a_limit_added():
+    result = check_edit(BASE, _book("=MAX(SUM(D2:D13),20000)", 20000), "Plan.xlsx")
 
-    result = commit_file(tmp_path, workbook)
-
-    assert result["record"]["audit_status"] == "FAIL"
-    [limit] = result["diff"]["limits_added"]
+    assert result.status == "FAIL"
+    [limit] = result.diff["limits_added"]
     assert (limit["location"], limit["constants"]) == ("Plan!D14", ["20000"])
     assert ("limit_added", "Plan!D14") in {
-        (v["rule"], v["location"]) for v in result["record"]["rule_violations"]
+        (v["rule"], v["location"]) for v in result.record["rule_violations"]
     }
