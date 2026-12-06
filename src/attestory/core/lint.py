@@ -542,8 +542,9 @@ def _broken_patterns(snapshot: WorkbookSnapshot) -> list[Finding]:
     """Formulas that break the pattern of their row or column.
 
     Not reported: a cell that matches a neighbour across the other way (a
-    column of a table whose columns differ by design), and one whose
-    neighbours' pattern can't be written at its place.
+    column of a table whose columns differ by design), also past one blank
+    spacer row or column, and one whose neighbours' pattern can't be written
+    at its place.
     """
     grid = _formula_grid(snapshot.cells)
     forms: dict[str, dict] = defaultdict(dict)
@@ -559,10 +560,7 @@ def _broken_patterns(snapshot: WorkbookSnapshot) -> list[Finding]:
         _, neighbours = mismatch
         across = [(0, -1), (0, 1)] if neighbours[0][1] == position[1] else [(-1, 0), (1, 0)]
         own = cache.get(position)
-        if any(
-            (at := (position[0] + dc, position[1] + dr)) in cells and _form_at(cells, at, cache) == own
-            for dc, dr in across
-        ):
+        if any(_matches_across(snapshot, sheet, cells, cache, position, step, own) for step in across):
             continue
         nearest = min(neighbours, key=lambda at: abs(at[0] - position[0]) + abs(at[1] - position[1]))
         source = snapshot.cells[_location(sheet, nearest)]
@@ -597,6 +595,18 @@ def _broken_patterns(snapshot: WorkbookSnapshot) -> list[Finding]:
             )
         )
     return findings
+
+
+def _matches_across(snapshot, sheet, cells, cache, position, step, own) -> bool:
+    """Whether the next formula cell across from ``position`` in ``step`` has
+    the cell's form: the adjacent cell, or the one after it when the adjacent
+    cell is blank (a spacer between two parallel blocks)."""
+    at = (position[0] + step[0], position[1] + step[1])
+    if at not in cells:
+        if min(at) < 1 or _location(sheet, at) in snapshot.cells:
+            return False
+        at = (at[0] + step[0], at[1] + step[1])
+    return at in cells and _form_at(cells, at, cache) == own
 
 
 # ------------------------------------------------------------------ STR002
