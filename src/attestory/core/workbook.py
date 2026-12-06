@@ -9,15 +9,18 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import io
+import posixpath
 import zipfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import BinaryIO
 
 import openpyxl
+from openpyxl.formula.tokenizer import TokenizerError
 from openpyxl.utils import get_column_letter, range_boundaries
 from openpyxl.utils.cell import column_index_from_string, coordinate_from_string
 from openpyxl.utils.exceptions import CellCoordinatesException
+from openpyxl.xml.functions import fromstring
 
 from attestory.core.formulas import (
     EXTERNAL_REFERENCE,
@@ -163,6 +166,64 @@ def _worksheets(workbook) -> dict[str, object]:
     return sheets
 
 
+def _external_links(data: bytes) -> dict[str, str]:
+    """Each external link's number ([1], [2]...) -> the workbook it points to:
+    the target of the first relationship of each link part, in the order of
+    <externalReferences>, as openpyxl numbers them, without reading the parts
+    (whose cached values some apps write as invalid XML)."""
+    links: dict[str, str] = {}
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as package:
+            book = next(
+                (_resolve("", target, mode) for _, kind, target, mode in _relations(package, "_rels/.rels")
+                 if kind.endswith("/officeDocument")),
+                "xl/workbook.xml",
+            )
+            folder, _, name = book.rpartition("/")
+            parts = {
+                rel_id: _resolve(folder, target, mode)
+                for rel_id, _, target, mode in _relations(package, f"{folder}/_rels/{name}.rels")
+            }
+            references = fromstring(package.read(book)).find(f"{{{_MAIN}}}externalReferences")
+            for index, reference in enumerate([] if references is None else references, start=1):
+                part = parts.get(reference.get(f"{{{_REL}}}id"))
+                if part is None:
+                    continue
+                link_folder, _, link_part = part.rpartition("/")
+                rels = _relations(package, f"{link_folder}/_rels/{link_part}.rels")
+                if rels and rels[0][2]:
+                    links[str(index)] = link_name(rels[0][2])
+    except (KeyError, ValueError, SyntaxError, zipfile.BadZipFile):
+        pass
+    return links
+
+
+_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+_PKG = "http://schemas.openxmlformats.org/package/2006/relationships"
+
+
+def _relations(package, path: str) -> list[tuple[str, str, str, str | None]]:
+    """(id, type, target as written, target mode) of each relationship in a .rels part."""
+    try:
+        root = fromstring(package.read(path))
+    except KeyError:
+        return []
+    return [
+        (rel.get("Id"), rel.get("Type") or "", rel.get("Target") or "", rel.get("TargetMode"))
+        for rel in root.findall(f"{{{_PKG}}}Relationship")
+    ]
+
+
+def _resolve(folder: str, target: str, mode: str | None) -> str:
+    """A relationship's target as a path in the package."""
+    if mode == "External":
+        return target
+    if target.startswith("/"):
+        return target[1:]
+    return posixpath.normpath(posixpath.join(folder, target))
+
+
 def _describe_name(defined_name, links: dict[str, str] | None = None) -> dict:
     text = getattr(defined_name, "attr_text", "") or ""
     if EXTERNAL_REFERENCE.search(text):
@@ -174,7 +235,8 @@ def _describe_name(defined_name, links: dict[str, str] | None = None) -> dict:
             for row in range(min_row, max_row + 1):
                 for col in range(min_col, max_col + 1):
                     cells.append(f"{sheet}!{get_column_letter(col)}{row}")
-    except (AttributeError, TypeError, ValueError):
+    except (AttributeError, TypeError, ValueError, TokenizerError):
+        # TokenizerError: text another app garbled, such as ROWS(#NAME!CANADA).
         return {"status": "unsupported", "refers_to": text}
     if len(cells) == 1:
         return {"status": "single", "location": cells[0]}
@@ -194,21 +256,19 @@ def read_workbook(source: str | Path | bytes | BinaryIO) -> WorkbookSnapshot:
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as package:
             names = package.namelist()
-        formulas = openpyxl.load_workbook(io.BytesIO(data), read_only=True)
+        # keep_links=False: openpyxl would parse each link part's cached
+        # values, which some apps write as invalid XML, and fail the whole
+        # workbook. The links' targets are read from their relationships.
+        formulas = openpyxl.load_workbook(io.BytesIO(data), read_only=True, keep_links=False)
         values = openpyxl.load_workbook(
-            io.BytesIO(data), read_only=True, data_only=True
+            io.BytesIO(data), read_only=True, data_only=True, keep_links=False
         )
     except (zipfile.BadZipFile, KeyError, OSError, ValueError) as error:
         raise WorkbookReadError(f"Not a readable .xlsx workbook: {error}") from error
 
     try:
         formula_sheets = _worksheets(formulas)
-        # Each external link's number ([1], [2]...) -> the workbook it points to.
-        links = {
-            str(index): link_name(link.file_link.Target)
-            for index, link in enumerate(getattr(formulas, "_external_links", []) or [], start=1)
-            if getattr(link, "file_link", None) is not None and link.file_link.Target
-        }
+        links = _external_links(data)
         value_sheets = _worksheets(values)
         cells: dict[str, Cell] = {}
         external: set[str] = set()
