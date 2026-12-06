@@ -1,4 +1,10 @@
-"""Attestory: deterministic checks for AI-edited Excel workbooks."""
+"""Attestory: deterministic checks for AI-edited Excel workbooks.
+
+    import attestory
+
+    attestory.lint_workbook("Model.xlsx")                       # like `attestory lint`
+    attestory.compare_workbooks("Model-before.xlsx", "Model.xlsx")  # like `attestory compare`
+"""
 
 from importlib import import_module
 from typing import TYPE_CHECKING, Any
@@ -9,36 +15,16 @@ __version__ = "0.5.0"
 # Public names are loaded on first use, so lightweight modules such as
 # attestory.core can be imported without the CLI.
 _EXPORTS = {
-    "ExcelEditResult": "attestory.api",
-    "PreparedExcelEdit": "attestory.api",
-    "audit_excel_edit": "attestory.api",
+    "WorkbookReadError": "attestory.core.workbook",
     "compare_workbooks": "attestory.api",
-    "edit_and_verify_excel": "attestory.api",
-    "prepare_excel_edit": "attestory.api",
-    "verify_excel_edit": "attestory.api",
+    "lint_workbook": "attestory.api",
 }
 
-__all__ = [
-    "ExcelEditResult",
-    "PreparedExcelEdit",
-    "__version__",
-    "audit_excel_edit",
-    "compare_workbooks",
-    "edit_and_verify_excel",
-    "prepare_excel_edit",
-    "verify_excel_edit",
-]
+__all__ = ["WorkbookReadError", "__version__", "compare_workbooks", "lint_workbook"]
 
 if TYPE_CHECKING:
-    from attestory.api import (
-        ExcelEditResult,
-        PreparedExcelEdit,
-        audit_excel_edit,
-        compare_workbooks,
-        edit_and_verify_excel,
-        prepare_excel_edit,
-        verify_excel_edit,
-    )
+    from attestory.api import compare_workbooks, lint_workbook
+    from attestory.core.workbook import WorkbookReadError
 
 
 def __getattr__(name: str) -> Any:

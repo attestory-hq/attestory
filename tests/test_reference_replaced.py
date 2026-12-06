@@ -10,7 +10,7 @@ import io
 
 import openpyxl
 import pytest
-from edit_check import check_edit
+from edit_check import blocking, check_edit, findings
 from test_core_layout import _set_cache
 
 from attestory.core import audit_files
@@ -165,20 +165,17 @@ def test_replaced_references(before, after, expected):
     assert replaced_references(before, after) == expected
 
 
-def test_edit_api_fails_a_replaced_reference():
+def test_compare_fails_a_replaced_reference():
     original = _model("=D3*(1+Inputs!$B$3)")
-    assert check_edit(original, original).status != "FAIL"
+    assert check_edit(original, original)["outcome"] != "FAIL"
 
-    result = check_edit(original, _model("=D3*(1+0.15)"))
+    report = check_edit(original, _model("=D3*(1+0.15)"))
 
-    assert result.status == "FAIL"
-    [replaced] = result.diff["references_replaced"]
+    assert report["outcome"] == "FAIL"
+    [replaced] = findings(report, "reference_replaced")
     assert (replaced["location"], replaced["references"], replaced["constants"]) == (
         "Model!E3",
         ["Inputs!$B$3"],
         ["0.15"],
     )
-    assert any(
-        violation["rule"] == "reference_replaced" and violation["location"] == "Model!E3"
-        for violation in result.record["rule_violations"]
-    )
+    assert ("reference_replaced", "Model!E3") in blocking(report)

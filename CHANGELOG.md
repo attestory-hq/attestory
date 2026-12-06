@@ -2,14 +2,45 @@
 
 ## Unreleased
 
+### Python API: two functions, the two commands
+
+The public API is now exactly `lint_workbook`, `compare_workbooks`,
+`WorkbookReadError` and `__version__`. Both functions take paths or bytes,
+return the reports `lint --json` and `compare --json` print
+([docs/JSON.md](docs/JSON.md)), and can write the HTML report
+(`html_report=`). The commands are built on them.
+
+| Removed | Use instead |
+|---|---|
+| `verify_excel_edit`, `audit_excel_edit`, `edit_and_verify_excel` | `compare_workbooks(original, edited, filename=...)`; read `outcome` instead of `status` and `verified`, and the report's `findings` list instead of the old `findings`, `cell_findings`, `record` and `diff` |
+| `prepare_excel_edit`, `PreparedExcelEdit` | Keep the original bytes yourself; `compare_workbooks` never changes them and reports their SHA-256 as `baseline_sha256` |
+| `ExcelEditResult` | The report dictionary |
+| `ExcelEditResult.receipt`, `receipt_html`, `receipt_sha256` | `html_report="report.html"` |
+| The edit API's finding kinds (`hardcode_override`, `formula_to_blank`, `missing_formula_cell`, `formula_change`, `value_change`, `rule_violation`, `formula_error`...) | The report's finding kinds (`formula_replaced`, `formula_removed`, `formula_changed`, `value_changed`, `new_error`...; [docs/JSON.md](docs/JSON.md#finding-kinds)) |
+| Checking a candidate with no original (`verify_excel_edit(None, candidate)`) | `lint_workbook(candidate)` |
+
+- New: `lint_workbook(workbook, *, select=None, ignore=None, html_report=None)`.
+  Unlike `attestory lint`, it reads no settings file.
+- `compare_workbooks` gains `html_report`.
+- Errors: `FileNotFoundError` for a missing file; `attestory.WorkbookReadError`
+  (a `ValueError`) for a file that isn't a readable `.xlsx` or `.xlsm`
+  workbook, where 0.5.0 raised a plain `ValueError`; `ValueError` for invalid
+  rules, change lists and rule codes; `OSError` when the HTML report can't be
+  written.
+- `attestory lint` now refuses files that aren't `.xlsx` or `.xlsm` by name,
+  as `compare` does.
+- `compare --json`, when its HTML report can't be written, prints the
+  [error output](docs/JSON.md#compare-error) instead of the report with an
+  `error` added.
+
 ### Changed
 
 - **"Report", not "receipt".** The HTML page the checks write is called a
   report: its title is "… (Attestory report)", its heading "Workbook check
   report" and its footer "Keep this report with the exact file…".
   `attestory lint` prints "Report:" for the page it writes. The browser
-  checker saves "… - Attestory report.html". The JSON (`html_report`) and the
-  Python API (`ExcelEditResult.receipt`, `receipt_html`) keep their names.
+  checker saves "… - Attestory report.html". The JSON field is
+  `html_report`; no public name says "receipt" any more.
 - **The browser checker starts with one workbook.** It asks for a workbook
   to check, with "Compare with the version before the edit" as an optional
   second file. One file is still linted, two are still compared. It will be
@@ -25,6 +56,7 @@
 - `docs/images/` → `docs/assets/`.
 - `docs/examples/sample_receipt.*` → `docs/examples/sample_report.*`,
   regenerated with `attestory demo`.
+- `docs/assets/terminal-receipt.png` → `docs/assets/terminal-report.png`.
 
 ### Fixed
 

@@ -13,7 +13,7 @@ import io
 
 import openpyxl
 import pytest
-from edit_check import check_edit
+from edit_check import check_edit, problems
 from openpyxl.workbook.defined_name import DefinedName
 from test_core_layout import _set_cache
 
@@ -161,15 +161,17 @@ def test_names_that_follow_their_cells_are_unchanged(before, after):
     assert not [f for f in report.findings if f.kind.startswith("name_")]
 
 
-def test_edit_api_fails_a_removed_name_still_in_use():
-    result = check_edit(
+def test_compare_fails_a_removed_name_still_in_use():
+    report = check_edit(
         _book(TAX, {"B5": 700}, {"TaxRate": "S!$B$1"}),
         _book(TAX, {"B5": 700}, {"Spare": "S!$B$2"}),
     )
 
-    assert result.status == "FAIL"
-    changes = {(c["change"], c["location"], c["blocking"]) for c in result.diff["names_changed"]}
-    assert changes == {("name_removed", "TaxRate", True), ("name_added", "Spare", False)}
-    assert {(v["rule"], v["location"]) for v in result.record["rule_violations"]} == {
-        ("name_removed", "TaxRate")
+    assert report["outcome"] == "FAIL"
+    changes = {
+        (f["kind"], f["location"], f["severity"])
+        for f in report["findings"]
+        if f["kind"].startswith("name_")
     }
+    assert changes == {("name_removed", "TaxRate", "blocking"), ("name_added", "Spare", "info")}
+    assert problems(report) == {("name_removed", "TaxRate")}

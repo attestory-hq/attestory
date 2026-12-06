@@ -10,7 +10,7 @@ import yaml
 from openpyxl.workbook.defined_name import DefinedName
 from typer.testing import CliRunner
 
-from attestory import compare_workbooks, verify_excel_edit
+from attestory import compare_workbooks
 from attestory.cli import app
 from attestory.core.formulas import normalize_formula
 
@@ -157,19 +157,10 @@ def test_formula_reference_change_is_reported_as_formula_edit(tmp_path: Path):
     report = compare_workbooks(before, after)
 
     [change] = [f for f in report["findings"] if f["location"] == "Revenue!B4"]
-    assert change["before"]["formula"] == "=SUM(B2:B3)"
-    assert change["after"]["formula"] == "=SUM(B2:B2)"
-    # The edit API lists it with both results.
-    result = verify_excel_edit(before.read_bytes(), after.read_bytes())
-    assert result.diff["formula_changes"] == [
-        {
-            "location": "Revenue!B4",
-            "old_formula": "=SUM(B2:B3)",
-            "new_formula": "=SUM(B2:B2)",
-            "old_val": "412",
-            "new_val": "250",
-        }
-    ]
+    assert change["kind"] == "range_narrowed"  # a formula edit that drops cells
+    # Both formulas, with their results.
+    assert change["before"] == {"formula": "=SUM(B2:B3)", "value": 412, "value_type": "number"}
+    assert change["after"] == {"formula": "=SUM(B2:B2)", "value": 250, "value_type": "number"}
 
 
 def test_formula_cleared_to_blank_is_reported_and_fails(tmp_path: Path):
@@ -180,37 +171,35 @@ def test_formula_cleared_to_blank_is_reported_and_fails(tmp_path: Path):
     after = tmp_path / "after.xlsx"
     edited.save(after)
 
-    result = runner.invoke(app, ["compare", str(before), str(after), "--json"])
+    html = tmp_path / "report.html"
+    result = runner.invoke(
+        app, ["compare", str(before), str(after), "--json", "--html-report", str(html)]
+    )
     payload = json.loads(result.stdout)
     assert result.exit_code == 1
     assert payload["outcome"] == "FAIL"
-    assert [f["location"] for f in payload["findings"] if f["kind"] == "formula_removed"] == [
-        "Revenue!B4"
-    ]
-
-    api = verify_excel_edit(before.read_bytes(), after.read_bytes())
-    assert api.status == "FAIL"
-    assert api.diff["formula_to_blanks"] == [
-        {"location": "Revenue!B4", "formula": "=SUM(B2:B3)", "old_val": "412"}
-    ]
-    assert api.diff["missing_formula_cells"] == []
-    assert "Formula deleted" in api.receipt_html
+    [removed] = [f for f in payload["findings"] if f["kind"] == "formula_removed"]
+    assert removed["location"] == "Revenue!B4"
+    assert removed["before"] == {"formula": "=SUM(B2:B3)", "value": 412, "value_type": "number"}
+    assert removed["after"]["value_type"] == "empty"
+    assert "Formula deleted" in html.read_text(encoding="utf-8")
 
 
-def test_missing_formula_cell_is_reported_separately(tmp_path: Path):
+def test_missing_formula_cell_fails_like_a_cleared_one(tmp_path: Path):
+    # A cell removed from the file entirely is reported as a deleted formula,
+    # the same finding as a cell cleared to blank.
     before = tmp_path / "before.xlsx"
     _build_formula_workbook(before, "=SUM(B2:B3)")
     after = tmp_path / "after.xlsx"
     after.write_bytes(before.read_bytes())
     _remove_stored_cell(after, "B4")
 
-    result = verify_excel_edit(before.read_bytes(), after.read_bytes())
+    report = compare_workbooks(before.read_bytes(), after.read_bytes())
 
-    assert result.diff["formula_to_blanks"] == []
-    assert result.diff["missing_formula_cells"] == [
-        {"location": "Revenue!B4", "formula": "=SUM(B2:B3)", "old_val": "412"}
-    ]
-    assert result.status == "FAIL"
+    [removed] = [f for f in report["findings"] if f["kind"] == "formula_removed"]
+    assert removed["location"] == "Revenue!B4"
+    assert removed["before"] == {"formula": "=SUM(B2:B3)", "value": 412, "value_type": "number"}
+    assert report["outcome"] == "FAIL"
 
 
 def test_modern_excel_calculation_errors_are_detected(tmp_path: Path):
