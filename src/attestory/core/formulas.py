@@ -323,6 +323,12 @@ def _gaps(old: list, new: list) -> list[tuple[list, list]] | None:
 
     None when the formulas are too long to align.
     """
+    gaps = _gaps_at(old, new)
+    return None if gaps is None else [(gap_old, gap_new) for gap_old, gap_new, _ in gaps]
+
+
+def _gaps_at(old: list, new: list) -> list[tuple[list, list, int]] | None:
+    """As _gaps, with the index in ``new`` of the token after each gap."""
     if len(old) * len(new) > _MAX_ALIGNMENT:
         return None
     # lengths[i][j]: length of the longest common subsequence of old[i:] and new[j:].
@@ -341,7 +347,7 @@ def _gaps(old: list, new: list) -> list[tuple[list, list]] | None:
     while i < len(old) and j < len(new):
         if old[i] == new[j]:
             if gap_old or gap_new:
-                gaps.append((gap_old, gap_new))
+                gaps.append((gap_old, gap_new, j))
                 gap_old, gap_new = [], []
             i += 1
             j += 1
@@ -354,7 +360,7 @@ def _gaps(old: list, new: list) -> list[tuple[list, list]] | None:
     gap_old.extend(old[i:])
     gap_new.extend(new[j:])
     if gap_old or gap_new:
-        gaps.append((gap_old, gap_new))
+        gaps.append((gap_old, gap_new, len(new)))
     return gaps
 
 
@@ -721,6 +727,51 @@ def approximate_lookups(
             if was in exact and now in approximate and others[0] == others[1]:
                 changed.append((name, was, now))
     return changed
+
+
+_PLUS = ("OPERATOR-INFIX", "", "+")
+_MINUS = ("OPERATOR-INFIX", "", "-")
+_NEGATE = ("OPERATOR-PREFIX", "", "-")
+
+
+def swapped_terms(
+    old_formula: str | None, new_formula: str | None
+) -> tuple[list[tuple[str, str]], list[tuple[str, str]]] | None:
+    """References swapped one for one, and terms whose sign flipped, when
+    that is the whole edit; None when the edit is anything else.
+
+    ``=F4*(1+Inputs!$B$2)`` -> ``=F4*(1+Inputs!$B$3)`` returns
+    ``([("INPUTS!$B$2", "INPUTS!$B$3")], [])``; ``=B2+B6`` -> ``=B2-B6``
+    returns ``([], [("B6", "subtracted")])``: the term after the operator and
+    what is done with it now. Values are upper case, as the tokens are.
+    """
+    old, new = _edit_tokens(old_formula), _edit_tokens(new_formula)
+    if old is None or new is None:
+        return None
+    gaps = _gaps_at(old, new)
+    if not gaps:
+        return None
+    swaps: list[tuple[str, str]] = []
+    flips: list[tuple[str, str]] = []
+    for gap_old, gap_new, after in gaps:
+        if (
+            len(gap_old) == len(gap_new) == 1
+            and gap_old[0][:2] == gap_new[0][:2] == ("OPERAND", "RANGE")
+        ):
+            swaps.append((gap_old[0][2], gap_new[0][2]))
+            continue
+        pair = (gap_old, gap_new)
+        if pair in (([_PLUS], [_MINUS]), ([], [_NEGATE])):
+            now = "subtracted"
+        elif pair in (([_MINUS], [_PLUS]), ([_NEGATE], [])):
+            now = "added"
+        else:
+            return None
+        term = new[after] if after < len(new) else None
+        if term is None or term[0] not in {"OPERAND", "FUNC"}:
+            return None  # a sign before brackets: no one term to name
+        flips.append((term[2] if term[0] == "OPERAND" else f"{term[2]}...)", now))
+    return swaps, flips
 
 
 def replaced_references(

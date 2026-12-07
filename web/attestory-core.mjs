@@ -1357,6 +1357,41 @@ function describe(kind, location, data) {
         `${upperFirst(where)} changed from ${get(before, "formula")} to ${get(after, "formula")}. It no longer uses ${references.map(pyStr).join(", ")}, and now has the typed number${constants.length !== 1 ? "s" : ""} ${constants.map(pyStr).join(", ")} instead. A fixed number doesn't change when the input it replaced does, a common way to force a result.`,
         "Put the reference back, or confirm the fixed number is intended."];
     }
+    case "reads_empty_cells": {
+      const news = data.references || [];
+      const olds = data.instead_of || [];
+      const values = data.previous_values || [];
+      let reads;
+      if (news.length === 1) {
+        const value = values.length ? values[0] : null;
+        const shown = value ? ` (${show(value.value, value.value_type)})` : "";
+        reads = `It now reads ${news[0]}, which is empty, where it read ${olds[0]}${shown}.`;
+      } else {
+        reads = `It now reads ${news.join(", ")}, which are empty, where it read ${olds.join(", ")}.`;
+      }
+      return [news.length === 1 ? "Formula now reads an empty cell" : "Formula now reads empty cells",
+        `${upperFirst(where)} changed from ${get(before, "formula")} to ${get(after, "formula")}. ${reads} An empty cell counts as 0, so the result changed though no input did. Dropped $ signs often do this when a formula is copied along a row or down a column.`,
+        `Point it back at ${olds.join(", ")}, or fill in ${news.join(", ")}.`];
+    }
+    case "reference_repointed": {
+      const news = data.references || [];
+      const olds = data.instead_of || [];
+      const labels = data.labels || news.map(() => null);
+      const previous = data.previous_labels || olds.map(() => null);
+      const named = (references, names) => references.map((reference, i) => (names[i] ? `${reference} (${names[i]})` : reference)).join(", ");
+      return ["Formula reads a different cell",
+        `${upperFirst(where)} changed from ${get(before, "formula")} to ${get(after, "formula")}. It now reads ${named(news, labels)} where it read ${named(olds, previous)}. Fixing a wrong reference looks the same as breaking a right one, so this needs a look.`,
+        `Check that ${news.join(", ")} is what it should read.`];
+    }
+    case "sign_flipped": {
+      const terms = data.references || [];
+      const nowDone = data.detail || "subtracted";
+      const was = nowDone === "subtracted" ? "added" : "subtracted";
+      const listed = terms.join(", ");
+      return ["Sign flipped in a formula",
+        `${upperFirst(where)} changed from ${get(before, "formula")} to ${get(after, "formula")}: ${listed} is now ${nowDone} where it was ${was}. The rest of the formula is unchanged. Correcting a wrong sign looks the same as breaking a right one, so this needs a look.`,
+        `Check that ${listed} should be ${nowDone}.`];
+    }
     case "formula_replaced":
       if (after.value_type === "text" && pyStr(after.value).startsWith("=")) {
         return ["Formula turned into text",
@@ -2325,7 +2360,7 @@ function tokenGaps(old, now) {
   let gapNew = [];
   while (i < old.length && j < now.length) {
     if (sameToken(old[i], now[j])) {
-      if (gapOld.length || gapNew.length) { gaps.push([gapOld, gapNew]); gapOld = []; gapNew = []; }
+      if (gapOld.length || gapNew.length) { gaps.push([gapOld, gapNew, j]); gapOld = []; gapNew = []; }
       i++; j++;
     } else if (lengths[(i + 1) * width + j] >= lengths[i * width + j + 1]) {
       gapOld.push(old[i]); i++;
@@ -2335,8 +2370,37 @@ function tokenGaps(old, now) {
   }
   gapOld.push(...old.slice(i));
   gapNew.push(...now.slice(j));
-  if (gapOld.length || gapNew.length) gaps.push([gapOld, gapNew]);
+  // Each gap: [old tokens, new tokens, index in `now` of the token after it].
+  if (gapOld.length || gapNew.length) gaps.push([gapOld, gapNew, now.length]);
   return gaps;
+}
+
+// Port of attestory.core.formulas.swapped_terms: references swapped one for
+// one, and terms whose sign flipped, when that is the whole edit.
+function swappedTerms(oldFormula, newFormula) {
+  const old = editTokens(oldFormula);
+  const now = editTokens(newFormula);
+  if (old === null || now === null) return null;
+  const gaps = tokenGaps(old, now);
+  if (!gaps || !gaps.length) return null;
+  const isOp = (tokens, type, value) => tokens.length === 1 && tokens[0][0] === type && tokens[0][1] === "" && tokens[0][2] === value;
+  const swaps = [];
+  const flips = [];
+  for (const [gapOld, gapNew, after] of gaps) {
+    if (gapOld.length === 1 && gapNew.length === 1 && gapOld[0][0] === T.OPERAND && gapOld[0][1] === T.RANGE
+        && gapNew[0][0] === T.OPERAND && gapNew[0][1] === T.RANGE) {
+      swaps.push([gapOld[0][2], gapNew[0][2]]);
+      continue;
+    }
+    let nowDone;
+    if ((isOp(gapOld, T.OP_IN, "+") && isOp(gapNew, T.OP_IN, "-")) || (!gapOld.length && isOp(gapNew, T.OP_PRE, "-"))) nowDone = "subtracted";
+    else if ((isOp(gapOld, T.OP_IN, "-") && isOp(gapNew, T.OP_IN, "+")) || (isOp(gapOld, T.OP_PRE, "-") && !gapNew.length)) nowDone = "added";
+    else return null;
+    const term = after < now.length ? now[after] : null;
+    if (term === null || (term[0] !== T.OPERAND && term[0] !== T.FUNC)) return null;
+    flips.push([term[0] === T.OPERAND ? term[2] : `${term[2]}...)`, nowDone]);
+  }
+  return [swaps, flips];
 }
 
 const shapeOf = (tokens) => tokens.map(([type, sub, value]) =>
@@ -2967,6 +3031,7 @@ function finding(kind, location, severity, data = {}) {
   if (data.moved_from) f.moved_from = data.moved_from;
   if (data.constants) f.constants = data.constants;
   if (data.references) f.references = data.references;
+  if (data.instead_of) f.instead_of = data.instead_of;
   if (data.range) f.range = data.range;
   if (data.inserted) f.inserted = data.inserted;
   if (data.narrowed_to) f.narrowed_to = data.narrowed_to;
@@ -3214,7 +3279,7 @@ function nameChanges(layout, candidate) {
 const alters = (f) => FORMULA_INPUT_KINDS.has(f.kind)
   || (["name_redirected", "name_removed", "inconsistent_with_neighbours"].includes(f.kind) && f.severity === BLOCKING);
 
-const FORMULA_INPUT_KINDS = new Set(["references_not_updated", "constant_added", "limit_added", "reference_replaced", "range_narrowed"]);
+const FORMULA_INPUT_KINDS = new Set(["references_not_updated", "constant_added", "limit_added", "reference_replaced", "range_narrowed", "reads_empty_cells"]);
 
 // Port of attestory.core.audit._as_written.
 function asWritten(references, formula) {
@@ -3224,7 +3289,7 @@ function asWritten(references, formula) {
   return references.map((reference) => written.get(reference) ?? reference);
 }
 
-function formulaChange(layout, location, expected, actual, where) {
+function formulaChange(layout, location, expected, actual, where, candidate) {
   if (actual === layout.original.get(location)) {
     return finding("references_not_updated", location, BLOCKING, {...where, expected: layout.adjusted.get(location)});
   }
@@ -3249,7 +3314,96 @@ function formulaChange(layout, location, expected, actual, where) {
   if (narrowed.length) {
     return finding("range_narrowed", location, BLOCKING, {...where, range: narrowed[0][0], narrowed_to: narrowed[0][1]});
   }
+  const swapped = swappedTermsFinding(layout, candidate, location, expected, actual, where);
+  if (swapped !== null) return swapped;
   return finding("formula_changed", location, REVIEW, where);
+}
+
+// Ports of attestory.core.audit._operand_cells, _filled, _row_label and
+// _swapped_terms_finding.
+const MAX_SWAP_CELLS = 10000; // LABEL_LENGTH: as in lint, 40
+
+function operandCells(operand, ownSheet, sheets) {
+  const split = splitOperand(operand);
+  if (split === null) return null;
+  const sheet = split[0] !== null ? sheets.get(split[0]) : ownSheet;
+  const parsed = parseReference(split[1]);
+  if (sheet === undefined || parsed === null || parsed[0][0] !== "cell") return null;
+  const b = box(parsed.length === 2 ? parsed : [...parsed, ...parsed]);
+  if (b === null || (b[2] - b[0] + 1) * (b[3] - b[1] + 1) > MAX_SWAP_CELLS) return null;
+  const out = [];
+  for (let r = b[1]; r <= b[3]; r++) for (let c = b[0]; c <= b[2]; c++) out.push(`${sheet}!${columnLetter(c)}${r}`);
+  return out;
+}
+
+const filled = (cell) => cell !== undefined && cell !== null && cell.value_type !== "empty";
+
+function rowLabel(cells, location) {
+  const [sheet, position] = positionOf(location);
+  if (position === null) return null;
+  const [col, row] = position;
+  for (let left = col - 1; left > 0; left--) {
+    const cell = cells[`${sheet}!${columnLetter(left)}${row}`];
+    if (!filled(cell)) continue;
+    const text = cell.value_type === "text" ? pyStr(cell.value).trim() : "";
+    return text && [...text].length <= LABEL_LENGTH ? text : null;
+  }
+  return null;
+}
+
+function swappedTermsFinding(layout, candidate, location, expected, actual, where) {
+  const terms = swappedTerms(expected, actual);
+  if (terms === null) return null;
+  const [swaps, flips] = terms;
+  const sheets = new Map(candidate.sheets.map((sheet) => [sheet.toUpperCase(), sheet]));
+  const ownSheet = location.slice(0, location.lastIndexOf("!"));
+  const empty = [];
+  const repointed = [];
+  const seen = new Set();
+  for (const [oldRef, newRef] of swaps) {
+    const key = JSON.stringify([oldRef, newRef]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const oldCells = operandCells(oldRef, ownSheet, sheets);
+    const newCells = operandCells(newRef, ownSheet, sheets);
+    if (oldCells === null || newCells === null) return null;
+    const newSet = new Set(newCells);
+    if (oldCells.some((c) => newSet.has(c))) continue; // only $ signs, or a range grew, shrank or shifted
+    if (oldCells.some((c) => filled(layout.cells[c])) && !newCells.some((c) => filled(candidate.cells[c]))) {
+      empty.push([oldRef, newRef, oldCells]);
+    } else {
+      repointed.push([oldRef, newRef, oldCells, newCells]);
+    }
+  }
+  const beforeFormula = where.before.formula;
+  const afterFormula = where.after.formula;
+  if (empty.length) {
+    const values = empty.map(([, , oldCells]) => {
+      const found = oldCells.filter((c) => filled(layout.cells[c]));
+      return oldCells.length === 1 ? state(layout.cells[found[0]]) : null;
+    });
+    return finding("reads_empty_cells", location, BLOCKING, {
+      ...where,
+      references: asWritten(empty.map(([, now]) => now), afterFormula),
+      instead_of: asWritten(empty.map(([old]) => old), beforeFormula),
+      previous_values: values,
+    });
+  }
+  if (repointed.length) {
+    return finding("reference_repointed", location, REVIEW, {
+      ...where,
+      references: asWritten(repointed.map(([, now]) => now), afterFormula),
+      instead_of: asWritten(repointed.map(([old]) => old), beforeFormula),
+      labels: repointed.map(([, , , newCells]) => (newCells.length === 1 ? rowLabel(candidate.cells, newCells[0]) : null)),
+      previous_labels: repointed.map(([, , oldCells]) => (oldCells.length === 1 ? rowLabel(layout.cells, oldCells[0]) : null)),
+    });
+  }
+  if (flips.length) {
+    return finding("sign_flipped", location, REVIEW, {
+      ...where, references: asWritten(flips.map(([term]) => term), afterFormula), detail: flips[0][1],
+    });
+  }
+  return null;
 }
 
 // Port of attestory.core.reach.
@@ -3471,7 +3625,7 @@ function compare(layout, candidate) {
       const expected = old.normalized_formula || old.formula;
       const actual = now.normalized_formula || now.formula;
       if (expected !== actual) {
-        findings.push(formulaChange(layout, location, expected, actual, where));
+        findings.push(formulaChange(layout, location, expected, actual, where, candidate));
         continue;
       }
     } else if (isFormula(now)) {
@@ -3496,7 +3650,7 @@ function compare(layout, candidate) {
 // Port of attestory.core.audit._GROUPED_KINDS / _position / _form / _signature /
 // _components / _ranges_text / _assign_groups / _range_change / groups_of /
 // _follows / _partially_applied.
-const GROUPED_KINDS = new Set(["formula_changed", "formula_added"]);
+const GROUPED_KINDS = new Set(["formula_changed", "formula_added", "reference_repointed", "sign_flipped"]);
 const STEPS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const byRowCol = (a, b) => a[1] - b[1] || a[0] - b[0];
 
