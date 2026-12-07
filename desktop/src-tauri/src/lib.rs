@@ -5,12 +5,13 @@
 //! can't: keep the app's settings in its private storage, list the workbooks
 //! in tracked folders, read a workbook the user chose, and live in the tray.
 //! Watching tracked folders and checking each save is in `checker.rs`, with
-//! the timing in `watch.rs` and baselines in `store.rs`.
+//! the timing in `desktop/watcher` (re-exported here as `watch`) and
+//! baselines in `store.rs`.
 //! Nothing here uses the network.
 
 mod checker;
 pub mod store;
-pub mod watch;
+pub use attestory_watcher as watch;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -124,14 +125,7 @@ pub(crate) fn update(app: &AppHandle, change: impl FnOnce(Settings) -> Settings)
 
 // ------------------------------------------------------------------ workbooks
 
-/// A workbook Excel saves, and not one of its temporary or lock files.
-pub fn is_workbook(path: &Path) -> bool {
-    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    let lower = name.to_ascii_lowercase();
-    !name.starts_with("~$")
-        && !name.starts_with('.')
-        && (lower.ends_with(".xlsx") || lower.ends_with(".xlsm"))
-}
+pub use attestory_watcher::is_workbook;
 
 /// Workbooks in the folders that aren't paused, newest first.
 pub fn scan(settings: &Settings) -> Vec<Workbook> {

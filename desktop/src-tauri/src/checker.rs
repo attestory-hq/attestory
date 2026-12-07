@@ -1,7 +1,7 @@
 //! Checking tracked workbooks when they're saved (#120) and saying so (#121).
 //!
 //! A background thread watches the tracked folders. When a workbook's saves
-//! have stopped (`watch.rs`) and it differs from its baseline (`store.rs`),
+//! have stopped (`desktop/watcher`) and it differs from its baseline (`store.rs`),
 //! the thread reads it once and asks the window to check it: the checks run
 //! in the window, in `web/attestory-core.mjs`, exactly as for a workbook the
 //! user picks. The window sends back the outcome and the receipt; this side
@@ -9,13 +9,12 @@
 //! something needs a look, shows a notification. A PASS stays quiet.
 
 use std::collections::HashMap;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use notify::event::{AccessKind, AccessMode, ModifyKind, RenameMode};
-use notify::{Event, EventKind, RecursiveMode, Watcher};
+use notify::{Event, RecursiveMode, Watcher};
 use serde::Serialize;
 use tauri::image::Image;
 use tauri::ipc::Response;
@@ -25,8 +24,8 @@ use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
 use crate::store::{self, Check, Light, Next, Store};
-use crate::watch::{fingerprint, read_complete, Debouncer};
-use crate::{is_workbook, load_settings, scan, settings_path, update, Settings, MAX_WORKBOOK_BYTES};
+use crate::watch::{fingerprint, is_inside, read_complete, Debouncer, Pipeline, Read};
+use crate::{load_settings, scan, settings_path, update, Settings, MAX_WORKBOOK_BYTES};
 
 const ICON_IDLE: &[u8] = include_bytes!("../icons/tray/idle.png");
 const ICON_BUSY: &[u8] = include_bytes!("../icons/tray/busy.png");
@@ -121,14 +120,7 @@ fn now_ms() -> u64 {
 
 /// Whether a path is inside a tracked folder that isn't paused, and not under a hidden folder.
 pub fn is_tracked(settings: &Settings, path: &Path) -> bool {
-    settings.folders.iter().filter(|f| !f.paused).any(|folder| {
-        path.strip_prefix(&folder.path).is_ok_and(|rest| {
-            rest.components().all(|c| match c {
-                Component::Normal(part) => !part.to_string_lossy().starts_with('.'),
-                _ => false,
-            })
-        })
-    })
+    settings.folders.iter().filter(|f| !f.paused).any(|folder| is_inside(Path::new(&folder.path), path))
 }
 
 /// A file name safe for a receipt, from the workbook's name.
@@ -180,7 +172,7 @@ pub fn start(app: &AppHandle) {
             }
         };
         let mut watched: Vec<PathBuf> = Vec::new();
-        let mut debouncer = Debouncer::new();
+        let mut pipeline = Pipeline::new();
         let mut settings = Settings::default();
         let mut reload = true;
         loop {
@@ -190,25 +182,29 @@ pub fn start(app: &AppHandle) {
                 rewatch(&mut watcher, &mut watched, &settings);
                 forget_untracked(&app, &settings);
                 if settings.watching() {
-                    rescan(&app, &settings, &mut debouncer);
+                    rescan(&app, &settings, &mut pipeline.debouncer);
                 } else {
-                    debouncer.clear();
+                    pipeline.debouncer.clear();
                 }
                 refresh(&app);
             }
             match rx.recv_timeout(TICK) {
-                Ok(Msg::Fs(event)) => on_event(&app, &settings, &mut debouncer, event),
+                Ok(Msg::Fs(event)) => on_event(&app, &settings, &mut pipeline, event),
                 Ok(Msg::Settings) => reload = true,
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => break,
             }
             if !settings.watching() {
-                debouncer.clear();
+                pipeline.debouncer.clear();
                 continue;
             }
-            let quiet = settings.quiet();
-            for (path, attempts) in debouncer.take_due(Instant::now(), quiet) {
-                read_and_queue(&app, &settings, &mut debouncer, &path, attempts, quiet);
+            let tracked = |p: &Path| is_tracked(&settings, p);
+            for read in pipeline.take_ready(Instant::now(), settings.quiet(), tracked, MAX_WORKBOOK_BYTES) {
+                match read {
+                    Read::Ready { path, bytes, .. } => queue(&app, &path, bytes),
+                    Read::Retrying { .. } => {}
+                    Read::Skipped { path, reason } => eprintln!("Attestory: skipped {}: {reason}", path.display()),
+                }
             }
         }
     });
@@ -257,63 +253,29 @@ fn rescan(app: &AppHandle, settings: &Settings, debouncer: &mut Debouncer) {
     }
 }
 
-fn on_event(app: &AppHandle, settings: &Settings, debouncer: &mut Debouncer, event: Event) {
+fn on_event(app: &AppHandle, settings: &Settings, pipeline: &mut Pipeline, event: Event) {
     if !settings.watching() {
         return;
     }
-    let now = Instant::now();
-    match event.kind {
-        // Opening and reading files (ours included) isn't a save.
-        EventKind::Access(AccessKind::Close(AccessMode::Write)) => {}
-        EventKind::Access(_) => return,
-        EventKind::Modify(ModifyKind::Name(RenameMode::Both)) if event.paths.len() == 2 => {
-            let (from, to) = (&event.paths[0], &event.paths[1]);
-            // Excel saves by renaming the workbook to a temporary name and back,
-            // so only a rename from one workbook to another is a move.
-            if is_workbook(from) && is_workbook(to) && is_tracked(settings, to) {
-                let checker = app.state::<Checker>();
-                let moved = checker
-                    .store
-                    .lock()
-                    .unwrap()
-                    .rename(&from.to_string_lossy(), &to.to_string_lossy())
-                    .unwrap_or(false);
-                if moved {
-                    debouncer.forget(from);
-                    refresh(app);
-                }
-            }
-        }
-        _ => {}
-    }
-    for path in &event.paths {
-        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if name.starts_with("~$") {
-            if matches!(event.kind, EventKind::Remove(_)) {
-                debouncer.lock_removed(path, now);
-            }
-        } else if is_workbook(path) && is_tracked(settings, path) {
-            debouncer.record(path, now);
-        }
+    let tracked = |p: &Path| is_tracked(settings, p);
+    let Some((from, to)) = pipeline.on_event(&event, tracked, Instant::now()) else {
+        return;
+    };
+    let checker = app.state::<Checker>();
+    let moved = checker
+        .store
+        .lock()
+        .unwrap()
+        .rename(&from.to_string_lossy(), &to.to_string_lossy())
+        .unwrap_or(false);
+    if moved {
+        pipeline.debouncer.forget(&from);
+        refresh(app);
     }
 }
 
-fn read_and_queue(app: &AppHandle, settings: &Settings, debouncer: &mut Debouncer, path: &Path, attempts: u32, quiet: Duration) {
-    if !path.is_file() || !is_tracked(settings, path) {
-        return; // deleted, or moved out; a rename event already kept its baseline
-    }
-    let bytes = match read_complete(path, MAX_WORKBOOK_BYTES) {
-        Ok(Some(bytes)) => bytes,
-        Ok(None) => {
-            // Still being written: look again shortly.
-            debouncer.retry(path, Instant::now(), quiet, attempts + 1);
-            return;
-        }
-        Err(e) => {
-            eprintln!("Attestory: skipped {}: {e}", path.display());
-            return;
-        }
-    };
+/// A completely written workbook: set its baseline, or ask the window to check it.
+fn queue(app: &AppHandle, path: &Path, bytes: Vec<u8>) {
     let key = path.to_string_lossy().into_owned();
     let checker = app.state::<Checker>();
     let next = checker.store.lock().unwrap().consider(&key, &bytes, fingerprint(path));
