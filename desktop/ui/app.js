@@ -101,7 +101,12 @@ async function renderWatch() {
       (w.needs_attention ? `<button type="button" data-approve="${i}" title="Make this saved version the new baseline">Approve</button>` : "") +
       `</li>`;
   }).join("");
-  $("watched").innerHTML = rows || `<li class="muted">${status.watching ? "Add a folder to start." : "Paused."}</li>`;
+  // A tracked folder that isn't there (a drive unplugged, a share offline) is
+  // watched again, and caught up, as soon as it's back.
+  const missing = (status.missing_folders || []).map((path) =>
+    `<li><span class="st failed">Not found</span><span class="grow"><b>${esc(path)}</b><br>` +
+    `<span class="where">Saves in this folder aren't checked until it's back.</span></span></li>`).join("");
+  $("watched").innerHTML = missing + rows || `<li class="muted">${status.watching ? "Add a folder to start." : "Paused."}</li>`;
   for (const button of $("watched").querySelectorAll("[data-receipt]")) {
     const w = status.workbooks[Number(button.dataset.receipt)];
     button.addEventListener("click", () => invoke("open_receipt", {path: w.path}).catch(showError));

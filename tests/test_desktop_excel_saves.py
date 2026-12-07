@@ -243,6 +243,11 @@ class Probe:
             said.append(message)
         return said
 
+    def send(self, command: str) -> None:
+        """drop on, drop off or rescan (see desktop/watcher/src/bin/probe.rs)."""
+        self.proc.stdin.write(command + "\n")
+        self.proc.stdin.flush()
+
     def checks(self) -> list[dict]:
         return [m for m in self.seen if m["kind"] == "ready"]
 
@@ -476,3 +481,50 @@ def test_attribute_changes_are_not_saves(watch, folder):
             pass  # not every file system keeps extended attributes
     assert probe.settle() == [], probe.events()
     assert len(probe.checks()) == 1
+
+
+# ------------------------------------------------------------------ when the watcher misses things
+
+
+def test_a_save_made_while_events_were_lost_is_found_by_looking_again(watch, folder):
+    """Windows drops file events when many files change at once (as when
+    OneDrive syncs) and says so; the watcher then looks at its folders again.
+    Only workbooks that changed are checked."""
+    (folder / "Other.xlsx").write_bytes(BASELINE)
+    probe = watch(folder)
+    excel = WindowsExcel(folder)
+
+    probe.send("drop on")
+    excel.save(BAD_EDIT, backup=True)
+    assert probe.settle() == []  # the save went unseen
+    probe.send("drop off")
+    probe.send("rescan")
+
+    probe.wait_for("rescan")
+    check = probe.wait_for("ready")
+    assert check["path"] == str(excel.workbook.resolve())
+    assert probe.settle() == []
+    assert len(probe.checks()) == 1
+    assert _compare(BASELINE, Path(check["file"])) == "FAIL"
+
+
+def test_a_folder_that_goes_away_and_comes_back_is_watched_again(watch, folder):
+    """A drive unplugged and plugged in again, a share reconnected: the old
+    watch is dead. The folder is watched again when it's back, and what
+    changed meanwhile is checked."""
+    probe = watch(folder)
+    shutil.rmtree(folder)
+    probe.wait_for("missing")
+
+    folder.mkdir()
+    (folder / "Model.xlsx").write_bytes(GOOD_EDIT)
+    probe.wait_for("watching")
+    check = probe.wait_for("ready")
+    assert Path(check["file"]).read_bytes() == GOOD_EDIT
+
+    # And the new watch works: an ordinary save is seen.
+    WindowsExcel(folder).save(BAD_EDIT)
+    check = probe.wait_for("ready")
+    assert Path(check["file"]).read_bytes() == BAD_EDIT
+    assert probe.settle() == []
+    assert len(probe.checks()) == 2
