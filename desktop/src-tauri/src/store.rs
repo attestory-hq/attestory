@@ -180,6 +180,23 @@ impl Store {
         self.save()
     }
 
+    /// A saved version couldn't be read (locked too long, too large): show
+    /// that, with why, until a later save is read. Only for a workbook with a
+    /// baseline; returns whether it was recorded.
+    pub fn mark_unreadable(&mut self, path: &str, reason: &str, checked_ms: u64) -> Result<bool, String> {
+        let Some(entry) = self.index.workbooks.get_mut(path) else {
+            return Ok(false);
+        };
+        entry.last = Some(Check {
+            outcome: "ERROR".to_string(),
+            headline: reason.to_string(),
+            checked_ms,
+            ..Check::default()
+        });
+        self.save()?;
+        Ok(true)
+    }
+
     /// The user approves the saved version that failed: it becomes the
     /// baseline, but only if the file is still exactly the version checked.
     pub fn approve(&mut self, path: &str, current: &[u8]) -> Result<(), String> {
@@ -404,6 +421,19 @@ mod tests {
         s.record("/w/M.xlsx", b"bad", check("FAIL", b"bad", 1)).unwrap();
         assert_eq!(s.consider("/w/M.xlsx", b"v1", None).unwrap(), Next::Unchanged);
         assert!(s.entry("/w/M.xlsx").unwrap().last.is_none());
+    }
+
+    #[test]
+    fn an_unreadable_save_shows_until_the_next_one_is_read() {
+        let (_dir, mut s) = temp_store("unreadable");
+        assert!(!s.mark_unreadable("/w/New.xlsx", "Locked.", 1).unwrap());
+        s.consider("/w/M.xlsx", b"v1", None).unwrap();
+        assert!(s.mark_unreadable("/w/M.xlsx", "It was still being written after many tries.", 5).unwrap());
+        let last = s.entry("/w/M.xlsx").unwrap().last.clone().unwrap();
+        assert_eq!((last.outcome.as_str(), last.needs_attention()), ("ERROR", true));
+        assert_eq!(outcome_label(&last), "Couldn't check");
+        // The next version read is checked as usual.
+        assert_eq!(s.consider("/w/M.xlsx", b"v2", None).unwrap(), Next::Check);
     }
 
     #[test]

@@ -8,13 +8,13 @@
 //! it is tested on its own, and the probe (`src/bin/probe.rs`) runs exactly
 //! this pipeline on a folder for tests/test_desktop_excel_saves.py.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use notify::event::{AccessKind, AccessMode, ModifyKind, RenameMode};
-use notify::{Event, EventKind};
+use notify::{Event, EventKind, RecursiveMode, Watcher};
 
 /// How long to wait before reading a file again when it was still being written.
 pub const RETRY_DELAY: Duration = Duration::from_secs(2);
@@ -225,6 +225,102 @@ pub fn is_inside(folder: &Path, path: &Path) -> bool {
             _ => false,
         })
     })
+}
+
+/// Whether the watcher may have missed changes: it reported an error, or the
+/// system said its queue overflowed and the folders must be looked at again
+/// (Windows does this when many files change at once, as when OneDrive syncs).
+pub fn lost_events(result: &notify::Result<Event>) -> bool {
+    match result {
+        Err(_) => true,
+        Ok(event) => event.need_rescan(),
+    }
+}
+
+/// The workbooks in a folder and the folders under it that aren't hidden,
+/// as the app lists them: for looking again after lost events.
+pub fn workbooks_in(folder: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut stack = vec![folder.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let hidden = entry.file_name().to_string_lossy().starts_with('.');
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() && !hidden => stack.push(path),
+                Ok(kind) if kind.is_file() && is_workbook(&path) => found.push(path),
+                _ => {}
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// The folders to watch, kept watched when one disappears and comes back:
+/// a drive unplugged and plugged in again, a network share reconnected, a
+/// sync folder moved back. A watch on a folder that went away is dead, so it
+/// is set up again when the folder is there again.
+#[derive(Debug, Default)]
+pub struct Folders {
+    wanted: Vec<PathBuf>,
+    active: HashSet<PathBuf>,
+}
+
+impl Folders {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Watch these folders from now on. Returns the folders newly watched,
+    /// which should be looked at for changes made while they weren't.
+    pub fn set(&mut self, watcher: &mut impl Watcher, wanted: Vec<PathBuf>) -> Vec<PathBuf> {
+        for path in self.active.iter().filter(|p| !wanted.contains(p)) {
+            let _ = watcher.unwatch(path);
+        }
+        self.active.retain(|p| wanted.contains(p));
+        self.wanted = wanted;
+        self.refresh(watcher)
+    }
+
+    /// Stop watching folders that are gone and watch those that are back.
+    /// Returns the folders newly watched.
+    pub fn refresh(&mut self, watcher: &mut impl Watcher) -> Vec<PathBuf> {
+        let mut added = Vec::new();
+        for path in &self.wanted {
+            let there = path.is_dir();
+            if self.active.contains(path) && !there {
+                let _ = watcher.unwatch(path);
+                self.active.remove(path);
+            } else if !self.active.contains(path)
+                && there
+                && watcher.watch(path, RecursiveMode::Recursive).is_ok()
+            {
+                self.active.insert(path.clone());
+                added.push(path.clone());
+            }
+        }
+        added
+    }
+
+    /// A watched folder itself was deleted or renamed: its watch is dead,
+    /// even if a folder by that name comes back before the next refresh.
+    pub fn on_event(&mut self, watcher: &mut impl Watcher, event: &Event) {
+        if !matches!(event.kind, EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))) {
+            return;
+        }
+        for path in &event.paths {
+            if self.active.remove(path) {
+                let _ = watcher.unwatch(path);
+            }
+        }
+    }
+
+    /// Folders to watch that aren't there now.
+    pub fn missing(&self) -> Vec<PathBuf> {
+        self.wanted.iter().filter(|p| !self.active.contains(*p)).cloned().collect()
+    }
 }
 
 /// What became of a workbook that was due to be read.
@@ -547,6 +643,56 @@ mod tests {
         fs::create_dir_all(&locked).unwrap();
         assert_eq!(read_complete(&locked, 1 << 20), Ok(None));
         assert!(read_complete(&dir.join("Gone.xlsx"), 1 << 20).is_err());
+    }
+
+    #[test]
+    fn errors_and_rescan_requests_mean_lost_events() {
+        use notify::event::Flag;
+        assert!(lost_events(&Err(notify::Error::generic("queue overflow"))));
+        assert!(lost_events(&Ok(Event::new(EventKind::Other).set_flag(Flag::Rescan))));
+        assert!(!lost_events(&Ok(ev(EventKind::Modify(ModifyKind::Any), &["/f/Model.xlsx"]))));
+    }
+
+    #[test]
+    fn workbooks_in_skips_hidden_folders_and_temporary_files() {
+        let dir = std::env::temp_dir().join(format!("attestory-list-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        fs::create_dir_all(dir.join(".sb-1")).unwrap();
+        for name in ["Model.xlsx", "~$Model.xlsx", "~DF1.tmp", "sub/Deep.xlsm", ".sb-1/Model.xlsx"] {
+            fs::write(dir.join(name), b"x").unwrap();
+        }
+        assert_eq!(workbooks_in(&dir), vec![dir.join("Model.xlsx"), dir.join("sub").join("Deep.xlsm")]);
+    }
+
+    #[test]
+    fn a_folder_that_goes_and_comes_back_is_watched_again() {
+        let root = std::env::temp_dir().join(format!("attestory-folders-{}", std::process::id()));
+        let folder = root.join("Work");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&folder).unwrap();
+        let mut watcher = notify::recommended_watcher(|_: notify::Result<Event>| {}).unwrap();
+        let mut folders = Folders::new();
+        let absent = root.join("Absent");
+        assert_eq!(folders.set(&mut watcher, vec![folder.clone(), absent.clone()]), vec![folder.clone()]);
+        assert_eq!(folders.missing(), vec![absent.clone()]);
+
+        fs::remove_dir_all(&folder).unwrap();
+        assert!(folders.refresh(&mut watcher).is_empty());
+        assert_eq!(folders.missing(), vec![folder.clone(), absent.clone()]);
+
+        fs::create_dir_all(&folder).unwrap();
+        assert_eq!(folders.refresh(&mut watcher), vec![folder.clone()]);
+        assert!(folders.refresh(&mut watcher).is_empty());
+
+        // Deleted and made again between two refreshes: the event says the
+        // old watch is dead, so the next refresh sets it up again.
+        use notify::event::RemoveKind;
+        folders.on_event(&mut watcher, &Event::new(EventKind::Remove(RemoveKind::Folder)).add_path(folder.clone()));
+        assert_eq!(folders.refresh(&mut watcher), vec![folder.clone()]);
+
+        assert!(folders.set(&mut watcher, vec![]).is_empty());
+        assert!(folders.missing().is_empty());
     }
 
     #[test]
