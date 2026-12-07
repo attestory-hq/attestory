@@ -109,6 +109,64 @@ def test_err001_index_match_over_ranges_that_dont_line_up():
     assert _found(build, "ERR001") == [("ERR001", "ranges_misaligned", "Model!D2")]
 
 
+# Each formula goes in F2 of the same small sheet: criteria A2:A4 = 3, 1, 2 and
+# amounts B2:B5 = 30, 10, 20, 40, and the same across rows 7 and 8. Expected:
+# None, or the finding's (detail, direction), where the second range lies
+# from the first.
+ERR001_EXAMPLES = {
+    # SUMIF and AVERAGEIF read their sum range from its top-left cell, as many
+    # cells as the criteria range: B2 means B2:B4 (selects 10), B3 means B3:B5
+    # (selects 20).
+    "sumif_anchor_same_start": ("=SUMIF(A2:A4,1,B2)", None),
+    "sumif_anchor_one_row_below": ("=SUMIF(A2:A4,1,B3)", ("start 1 row apart", "below")),
+    "averageif_anchor_one_row_below": ("=AVERAGEIF(A2:A4,1,B3)", ("start 1 row apart", "below")),
+    "sumif_anchor_across_same_start": ("=SUMIF(A7:C7,1,A8)", None),
+    "sumif_anchor_across_one_column_right": ("=SUMIF(A7:C7,1,B8)", ("start 1 column apart", "right")),
+    "sumif_block_sum_range_resized": ("=SUMIF(A2:A4,1,B3:C4)", ("start 1 row apart", "below")),
+    "sumif_shorter_sum_range_same_start": ("=SUMIF(A2:A4,1,B2:B3)", None),
+    "sumifs_single_cell_not_resized": ("=SUMIFS(B3,A2:A4,1)", None),  # SUMIFS shows #VALUE!
+    "sumif_name_skipped": ("=SUMIF(A2:A4,1,Amounts)", None),
+    # Parentheses around a plain reference change nothing.
+    "sumifs_one_row_below": ("=SUMIFS(B3:B5,A2:A4,1)", ("start 1 row apart", "above")),
+    "sumifs_parenthesized_one_row_below": ("=SUMIFS((B3:B5),A2:A4,1)", ("start 1 row apart", "above")),
+    "sumifs_parenthesized_same_start": ("=SUMIFS((B2:B4),A2:A4,1)", None),
+    "sumifs_doubly_parenthesized": ("=SUMIFS(((B3:B5)),A2:A4,1)", ("start 1 row apart", "above")),
+    "sumifs_parenthesized_criteria_range": ("=SUMIFS(B3:B5,(A2:A4),1)", ("start 1 row apart", "above")),
+    "sumif_parenthesized_anchor": ("=SUMIF(A2:A4,1,(B3))", ("start 1 row apart", "below")),
+    "sumifs_parenthesized_quoted_sheet": (
+        "=SUMIFS(('Q (1)'!B3:B5),'Q (1)'!A2:A4,1)", ("start 1 row apart", "above"),
+    ),
+    # ...but they don't make an expression, a union or a function call a range.
+    "sumifs_arithmetic_skipped": ("=SUMIFS((B3:B5)*1,A2:A4,1)", None),
+    "sumifs_two_groups_skipped": ("=SUMIFS((B3:B5)+(B3:B5),A2:A4,1)", None),
+    "sumifs_union_skipped": ("=SUMIFS((B3:B5,C3:C5),A2:A4,1)", None),
+    "sumifs_function_call_skipped": ("=SUMIFS((OFFSET(B2,1,0,3,1)),A2:A4,1)", None),
+}
+
+
+def _err001_example(formula):
+    def build(book, s):
+        for sheet in (s, book.create_sheet("Q (1)")):
+            _column(sheet, "A", [3, 1, 2])
+            _column(sheet, "B", [30, 10, 20, 40])
+        for col, key in zip("ABC", [3, 1, 2], strict=True):
+            s[f"{col}7"] = key
+        for col, amount in zip("ABCD", [30, 10, 20, 40], strict=True):
+            s[f"{col}8"] = amount
+        s["F2"] = formula
+
+    return build
+
+
+@pytest.mark.parametrize("name", ERR001_EXAMPLES)
+def test_err001_examples(name):
+    formula, expected = ERR001_EXAMPLES[name]
+    findings = _err001(_err001_example(formula))
+    assert [(f.code, f.location) for f in findings] == ([("ERR001", "Model!F2")] if expected else [])
+    if expected:
+        assert (findings[0].detail, findings[0].direction) == expected
+
+
 def _err001(build) -> list:
     return lint(_snapshot(build), select=["ERR001"]).findings
 

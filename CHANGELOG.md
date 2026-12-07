@@ -97,6 +97,10 @@ return the reports `lint --json` and `compare --json` print
 - ERR006 no longer fails a workbook for text that reads like an Excel error.
   A cell typed in as `#REF!`, or a formula like `="#REF!"`, is text; only a
   value saved as an error counts. Same in the browser checker.
+- ERR001 missed two offsets: a `SUMIF` or `AVERAGEIF` whose sum range is a
+  single cell (`=SUMIF(A2:A4,1,B3)` adds from B3:B5), and a range in
+  parentheses (`=SUMIFS((B3:B5),A2:A4,1)`). Both are now checked, also in the
+  browser checker.
 
 ### Removed
 
