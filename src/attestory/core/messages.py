@@ -447,6 +447,19 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
             ),
             "Put the reference back, or confirm the fixed number is intended.",
         )
+    if kind == "lookup_key_changed":
+        label = data.get("header") or ""
+        key = (data.get("constants") or [""])[0]
+        return (
+            "Lookup key changed away from the row's label",
+            (
+                f"{_upper_first(where)}, labelled {label}, changed from "
+                f"{before.get('formula')} to {after.get('formula')}. Its "
+                f"{data.get('function')} now looks up {key} instead of {label}, so the "
+                f"row labelled {label} shows {key}'s value."
+            ),
+            f"Look up {label} again, or relabel the row if it should show {key}.",
+        )
     if kind == "input_rescaled":
         factor = data.get("detail") or "x1000"
         how = {
