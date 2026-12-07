@@ -145,7 +145,8 @@ only `file` and `error`; `lint_workbook` raises an exception instead.
 | `locations` | array of strings | when it covers several cells | Every cell it covers; `location` is the first. |
 | `moved_from` | string | when the cell moved | Where the cell was in the original, after rows or columns were inserted or deleted, or the sheet's old name. |
 | `constants` | array of strings | typed numbers added | The typed numbers added to the formula, as written. |
-| `references` | array of strings | references replaced, ranges that don't line up, subtotals counted twice, lint | References the formula no longer uses, or that a rule is about. For a subtotal counted twice: the cells counted twice through each subtotal in `locations`, in the same order. |
+| `references` | array of strings | references replaced or pointed elsewhere, signs flipped, ranges that don't line up, subtotals counted twice, lint | References the formula no longer uses, or that a rule is about. For `reads_empty_cells` and `reference_repointed`: the references the formula uses now; for `sign_flipped`: the terms whose sign flipped. For a subtotal counted twice: the cells counted twice through each subtotal in `locations`, in the same order. |
+| `instead_of` | array of strings | `reads_empty_cells`, `reference_repointed` | The references those in `references` replaced, in the same order. |
 | `range` | string | ranges | The range concerned (for example the range a total doesn't extend, or the neighbours whose pattern a formula breaks). |
 | `inserted` | string | totals that miss inserted lines | The inserted rows or columns (`4:4`, `C:C`). |
 | `narrowed_to` | string | narrowed ranges | The range the formula uses now. |
@@ -156,7 +157,7 @@ only `file` and `error`; `lint_workbook` raises an exception instead.
 | `request` | string | change list findings | The request's ID in the change list. |
 | `code` | string | lint findings | The lint rule's code (`ERR001`...). |
 | `function` | string | some lint findings | The function concerned (`SUMIFS`, `VLOOKUP`...). |
-| `detail` | string | some lint findings, rounded subtotals counted twice | A short detail, such as `ascending`; `rounded` when a subtotal counted twice rounds its sum. |
+| `detail` | string | some lint findings, rounded subtotals counted twice, signs flipped | A short detail, such as `ascending`; `rounded` when a subtotal counted twice rounds its sum; for `sign_flipped`, what is done with the term now: `added` or `subtracted`. |
 | `header` | string | `ranges_misaligned`, when there is one | The column header (for a range across a row, the row label) of the range paired with `range`, such as `Region`: the text at the top of the filled cells just above it. |
 | `direction` | string | `ranges_misaligned` | Where each cell of the paired range lies from the value it's matched with: `above`, `below`, `left` or `right`. |
 
@@ -242,7 +243,7 @@ Fails the check (`blocking`) unless noted. Each one is explained in
 |---|---|
 | `formula_replaced`, `formula_removed` | A formula replaced by a typed value, or deleted. |
 | `number_stored_as_text` | A number replaced by text that looks like one. |
-| `constant_added`, `reference_replaced`, `limit_added`, `range_narrowed`, `references_not_updated`, `total_misses_inserted` | A formula's inputs changed. |
+| `constant_added`, `reference_replaced`, `limit_added`, `range_narrowed`, `references_not_updated`, `total_misses_inserted`, `reads_empty_cells` | A formula's inputs changed. |
 | `error_hidden`, `lookup_made_approximate` | Errors hidden or lookups made approximate. |
 | `new_error`, `existing_error` (info) | Excel errors. |
 | `missing_sheet`, `existing_missing_sheet` (info) | Formulas that refer to a sheet that doesn't exist. |
@@ -254,5 +255,5 @@ Fails the check (`blocking`) unless noted. Each one is explained in
 | `rule_failed`, `rule_not_checked` | Your rules: failed, or couldn't be checked (INCOMPLETE). |
 | `no_baseline` | No original to compare with (INCOMPLETE). |
 | `request_done_wrong`, `request_not_done`, `edit_not_requested`, `change_list_removed`, `change_list_unreadable` | The change list. Only `request_done_wrong` fails. |
-| `formula_changed`, `formula_added`, `formula_deleted`, `value_changed`, `rows_inserted`, `rows_deleted`, `columns_inserted`, `columns_deleted`, `sheet_renamed`, `range_not_extended` | Changes listed for a look (`review`) or for information (`info`). |
+| `formula_changed`, `reference_repointed`, `sign_flipped`, `formula_added`, `formula_deleted`, `value_changed`, `rows_inserted`, `rows_deleted`, `columns_inserted`, `columns_deleted`, `sheet_renamed`, `range_not_extended` | Changes listed for a look (`review`) or for information (`info`). |
 | `ranges_misaligned`, `lookup_on_unsorted_data`, `circular_reference`, `spill_blocked`, `number_in_formula`, `numbers_stored_as_text`, `volatile_function`, `whole_line_in_array`, `sheet_name_in_text`, `result_not_saved`, `recent_function`, `error_shown` | Lint rules (each has a `code`); `compare` also fails a formula edit that introduces `ranges_misaligned` or `lookup_on_unsorted_data`. |

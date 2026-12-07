@@ -89,6 +89,24 @@ return the reports `lint --json` and `compare --json` print
   regenerated with `attestory demo`.
 - `docs/assets/terminal-receipt.png` → `docs/assets/terminal-report.png`.
 
+### New checks in `compare`
+
+- **A formula that now reads empty cells fails** (`reads_empty_cells`): its
+  only edit pointed a reference at cells that are empty, where it read a
+  value, so it calculates with 0. The usual cause is a reference copied along
+  a row after losing its `$` signs: `=C3*(1-Inputs!$B$3)` becomes
+  `=C3*(1-Inputs!C3)`. Part of the check "Formulas still use the cells they
+  did".
+- **A reference pointed at another filled cell, and a flipped sign, are
+  named for a look** (`reference_repointed`, `sign_flipped`), not failed:
+  fixing a wrong reference or sign looks the same as breaking a right one.
+  The finding says it in words: "It now reads Inputs!$B$3 (Tax rate) where
+  it read Inputs!$B$2 (Terminal growth)", "B6 is now subtracted where it was
+  added". Identical ones side by side are grouped. They used to be a plain
+  "formula changed".
+- Findings gain `instead_of`, the references a formula's new ones replaced
+  ([docs/JSON.md](docs/JSON.md)). Same in the browser checker.
+
 ### Fixed
 
 - The release workflow's smoke test looked for the report the 0.4 demo wrote

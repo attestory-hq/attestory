@@ -120,7 +120,7 @@ def test_narrowed_range_fails(formula, narrowed_to, total):
 
 @pytest.mark.parametrize(
     ("formula", "total"),
-    [("=SUM(B1:B13)", TOTAL), ("=AVERAGE(B2:B13)", TOTAL / 12), ("=SUM(C2:C13)", 0)],
+    [("=SUM(B1:B13)", TOTAL), ("=AVERAGE(B2:B13)", TOTAL / 12)],
 )
 def test_other_range_edits_stay_reviews(formula, total):
     report = audit_files(
@@ -131,6 +131,18 @@ def test_other_range_edits_stay_reviews(formula, total):
     assert report.outcome == "PASS"
     assert "range_narrowed" not in _kinds(report)
     assert report.headline.startswith("Checks passed, but 1 formula change needs a look")
+
+
+def test_a_total_moved_onto_empty_cells_fails():
+    """The total now adds up an empty column: it reads 0 though no amount changed."""
+    report = audit_files(
+        _book({"P": PNL}, {"P": PNL_CACHE}),
+        _book({"P": {**PNL, "B14": "=SUM(C2:C13)"}}, {"P": _results(0)}),
+    )
+
+    assert report.outcome == "FAIL"
+    [finding] = [f for f in report.findings if f.kind == "reads_empty_cells"]
+    assert (finding.references, finding.instead_of) == (["C2:C13"], ["B2:B13"])
 
 
 def test_added_constant_fails():

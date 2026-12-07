@@ -1095,7 +1095,7 @@ cases:
       cache:
         DCF: {B9: -171.57421875, B10: -111.511469845243, B11: -41.4299744242205}
     expected_outcome: FAIL
-    known_issue: A reference moved to another input cell is only a review finding (formula_changed).
+    known_issue: A reference moved to another input cell is a review finding (reference_repointed), not a FAIL; fixing a wrong reference looks the same.
 
   - id: finance_subtotal_counted_twice
     label: must-fail
@@ -1121,7 +1121,7 @@ cases:
       cache:
         Bridge: {B7: 370, B8: 0.185}
     expected_outcome: FAIL
-    known_issue: A flipped sign is only a review finding (formula_changed).
+    known_issue: A flipped sign is a review finding (sign_flipped), not a FAIL; correcting a wrong sign looks the same.
 
   - id: finance_tax_anchor_dropped
     label: must-fail
@@ -1134,7 +1134,7 @@ cases:
       cache:
         DCF: {C4: 22, C6: 18.5169598518643, D4: 24.2, D6: 18.6868402174778, E4: 26.62, E6: 18.8582791185555, F4: 29.282, F6: 19.0312908535881, B8: 88.854837931394, B9: 426.680571428572, B10: 277.313095295142, B11: 366.167933226536, B12: 88.854837931394}
     expected_outcome: FAIL
-    known_issue: References dropping $ in a whole row are one review group; nothing checks the cells they now read are empty.
+    expected_blocking: [reads_empty_cells, reads_empty_cells, reads_empty_cells, reads_empty_cells]
 
   - id: finance_script_relabelled
     label: must-pass
