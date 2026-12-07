@@ -136,3 +136,49 @@ def test_numeric_assertions_require_a_number_for_excel_style_references(
     [failure] = _rule_failures(tmp_path, {"b2": 5}, {"b2": "412000"}, rules)
     assert failure["location"] == "Revenue!B2"
     assert "holds text, not a number" in failure["explanation"]
+
+
+def _quarters(cells: dict) -> bytes:
+    import io
+
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    sheet.title = "P"
+    base = {"A1": "Q1", "B1": 100, "A2": "Q2", "B2": 200, "A3": "Q3", "B4": 400,
+            "A5": "Total", "B5": "=SUM(B1:B4)", "D1": "Notes"}
+    for ref, value in {**base, **cells}.items():
+        sheet[ref] = value
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
+def test_a_number_entered_as_text_in_an_empty_cell_fails():
+    """An agent writes "300" into the empty Q3 cell: the total leaves it out."""
+    from attestory.core import audit_files
+
+    report = audit_files(_quarters({}), _quarters({"B3": "300"}))
+
+    assert report.outcome == "FAIL"
+    [finding] = [f for f in report.findings if f.kind == "number_stored_as_text"]
+    assert (finding.location, finding.severity, finding.title) == (
+        "P!B3", "blocking", "Number entered as text"
+    )
+    assert finding.explanation.startswith("Cell B3 on the P sheet was empty.")
+
+
+@pytest.mark.parametrize(
+    "cells",
+    [
+        {"B3": 300},  # a number
+        {"B3": "00300"},  # an identifier
+        {"D2": "300"},  # no formula uses it, and the column has no numbers
+        {"C1": "2027"},  # a header starting a new column
+    ],
+)
+def test_other_new_values_in_empty_cells_pass(cells):
+    from attestory.core import audit_files
+
+    report = audit_files(_quarters({}), _quarters(cells))
+
+    assert report.outcome == "PASS", [(f.kind, f.location) for f in report.findings]
