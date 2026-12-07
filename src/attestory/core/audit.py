@@ -531,11 +531,87 @@ def _compare(layout: _Layout, candidate: WorkbookSnapshot) -> list[Finding]:
             continue
         if not _same_value(old, new) and not new.uncalculated:
             findings.append(make_finding("value_changed", location, INFO, **where))
+    findings = _rescaled_inputs(layout, candidate, findings)
     findings.extend(_neighbour_findings(layout, candidate, findings))
     findings.extend(_name_changes(layout, candidate))
     _assign_groups(findings)
     findings.extend(_partially_applied(layout, candidate, findings))
     return findings
+
+
+# A typed number changed by one of these factors, within half a percent, was
+# most likely typed in other units: thousands for units, 25 for 25%.
+_SCALES = (("x1000", 1000.0), ("/1000", 0.001), ("x100", 100.0), ("/100", 0.01))
+_SCALE_TOLERANCE = 0.005
+_MAX_RESCALED = 50  # more than this are looked at as one conversion, for review
+
+
+def _scale(old: Cell, new: Cell) -> str | None:
+    """How a typed number was rescaled: "x1000", "/1000", "x100" (a fraction
+    of 1 or less made whole, as 0.25 to 25) or "/100"; None otherwise."""
+    if old.is_formula or new.is_formula or old.value_type != "number" or new.value_type != "number":
+        return None
+    before, after = float(old.value), float(new.value)
+    if before == 0 or after == 0:
+        return None
+    ratio = after / before
+    for text, factor in _SCALES:
+        if abs(ratio / factor - 1) > _SCALE_TOLERANCE:
+            continue
+        if factor == 100.0 and abs(before) > 1:
+            continue
+        if factor == 0.01 and abs(after) > 1:
+            continue
+        return text
+    return None
+
+
+def _rescaled_inputs(
+    layout: _Layout, candidate: WorkbookSnapshot, findings: list[Finding]
+) -> list[Finding]:
+    """Typed numbers that formulas use, changed by x1000, /1000 (or x100,
+    /100 for a rate): blocking, unless the numbers next to them changed by
+    the same factor, as when a block is converted on purpose (for a look)."""
+    scaled: dict[str, str] = {}
+    for finding in findings:
+        if finding.kind == "value_changed":
+            old = layout.cells.get(finding.location, _NO_CELL)
+            new = candidate.cells.get(finding.location, _NO_CELL)
+            factor = _scale(old, new)
+            if factor is not None:
+                scaled[finding.location] = factor
+    if not scaled:
+        return findings
+    many = len(scaled) > _MAX_RESCALED
+    out = []
+    for finding in findings:
+        factor = scaled.get(finding.location) if finding.kind == "value_changed" else None
+        if factor is None:
+            out.append(finding)
+            continue
+        sheet, position = _position(finding.location)
+        block = many or position is None or any(
+            scaled.get(f"{sheet}!{get_column_letter(position[0] + dc)}{position[1] + dr}")
+            == factor
+            for dc, dr in ((1, 0), (-1, 0), (0, 1), (0, -1))
+            if position[0] + dc >= 1 and position[1] + dr >= 1
+        )
+        if not block and not reached(candidate, candidate, [finding.location]):
+            out.append(finding)  # no formula uses it: not an input
+            continue
+        out.append(
+            make_finding(
+                "input_rescaled",
+                finding.location,
+                REVIEW if block else BLOCKING,
+                detail=factor,
+                block=block,
+                before=finding.before,
+                after=finding.after,
+                moved_from=finding.moved_from,
+            )
+        )
+    return out
 
 
 _GROUPED_KINDS = {"formula_changed", "formula_added", "reference_repointed", "sign_flipped"}
@@ -1739,6 +1815,22 @@ def audit(
                     f"{len(retyped)} {'number was' if len(retyped) == 1 else 'numbers were'}"
                     " replaced by text."
                     if retyped
+                    else ""
+                ),
+            )
+        )
+        rescaled = [
+            f for f in comparison if f.kind == "input_rescaled" and f.severity == BLOCKING
+        ]
+        checks.append(
+            Check(
+                "units_kept",
+                "Typed numbers keep their units",
+                "failed" if rescaled else "passed",
+                detail=(
+                    f"{_count(len(rescaled), 'typed number was', 'typed numbers were')} "
+                    "scaled by 1,000 or 100."
+                    if rescaled
                     else ""
                 ),
             )
