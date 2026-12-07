@@ -157,7 +157,7 @@ only `file` and `error`; `lint_workbook` raises an exception instead.
 | `request` | string | change list findings | The request's ID in the change list. |
 | `code` | string | lint findings | The lint rule's code (`ERR001`...). |
 | `function` | string | some lint findings | The function concerned (`SUMIFS`, `VLOOKUP`...). |
-| `detail` | string | some lint findings, rounded subtotals counted twice, signs flipped | A short detail, such as `ascending`; `rounded` when a subtotal counted twice rounds its sum; for `sign_flipped`, what is done with the term now: `added` or `subtracted`. |
+| `detail` | string | some lint findings, rounded subtotals counted twice, signs flipped, rescaled inputs | A short detail, such as `ascending`; `rounded` when a subtotal counted twice rounds its sum; for `sign_flipped`, what is done with the term now: `added` or `subtracted`; for `input_rescaled`, the factor: `x1000`, `/1000`, `x100` or `/100`. |
 | `header` | string | `ranges_misaligned`, when there is one | The column header (for a range across a row, the row label) of the range paired with `range`, such as `Region`: the text at the top of the filled cells just above it. |
 | `direction` | string | `ranges_misaligned` | Where each cell of the paired range lies from the value it's matched with: `above`, `below`, `left` or `right`. |
 
@@ -174,7 +174,7 @@ only `file` and `error`; `lint_workbook` raises an exception instead.
 
 | Field | Type | Present | Meaning |
 |---|---|---|---|
-| `id` | string | always | The check: `baseline`, `formulas_kept`, `numbers_kept`, `formula_inputs_kept`, `no_new_errors`, `rule`... For lint, the rule's code (`ERR001`...). |
+| `id` | string | always | The check: `baseline`, `formulas_kept`, `numbers_kept`, `units_kept`, `formula_inputs_kept`, `no_new_errors`, `rule`... For lint, the rule's code (`ERR001`...). |
 | `label` | string | always | What it checks, in plain words. |
 | `status` | string | always | `passed`, `failed`, `incomplete` or `not_applicable`. |
 | `required` | boolean | always | Whether its status counts toward the outcome. |
@@ -243,6 +243,7 @@ Fails the check (`blocking`) unless noted. Each one is explained in
 |---|---|
 | `formula_replaced`, `formula_removed` | A formula replaced by a typed value, or deleted. |
 | `number_stored_as_text` | A number replaced by text that looks like one. |
+| `input_rescaled` (review when the numbers next to it changed by the same factor) | A typed number that formulas use changed by x1000, /1000, or x100 and /100 for a rate. |
 | `constant_added`, `reference_replaced`, `limit_added`, `range_narrowed`, `references_not_updated`, `total_misses_inserted`, `reads_empty_cells` | A formula's inputs changed. |
 | `error_hidden`, `lookup_made_approximate` | Errors hidden or lookups made approximate. |
 | `new_error`, `existing_error` (info) | Excel errors. |

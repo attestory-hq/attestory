@@ -447,6 +447,38 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
             ),
             "Put the reference back, or confirm the fixed number is intended.",
         )
+    if kind == "input_rescaled":
+        factor = data.get("detail") or "x1000"
+        how = {
+            "x1000": "1,000 times what it was",
+            "/1000": "a thousandth of what it was",
+            "x100": "100 times what it was",
+            "/100": "a hundredth of what it was",
+        }[factor]
+        changed = (
+            f"{_upper_first(where)} changed from "
+            f"{show(before.get('value'), before.get('value_type'))} to "
+            f"{show(after.get('value'), after.get('value_type'))}, {how}"
+        )
+        if data.get("block"):
+            return (
+                "Typed numbers rescaled",
+                (
+                    f"{changed}, as did the typed numbers next to it: the block may have "
+                    "been converted to other units on purpose. Formulas that use these "
+                    "cells now calculate with the new scale."
+                ),
+                "Confirm the whole block is meant to be in the new units.",
+            )
+        return (
+            "Typed number in other units" if "1000" in factor else "Rate typed in other units",
+            (
+                f"{changed}, and formulas use it. A number typed in other units "
+                "(thousands instead of units, 25 instead of 25%) scales every result "
+                "that depends on it."
+            ),
+            "Check its units, and type it the way the cells around it are typed.",
+        )
     if kind == "reads_empty_cells":
         news = data.get("references") or []
         olds = data.get("instead_of") or []
