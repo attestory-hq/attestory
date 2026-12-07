@@ -69,9 +69,26 @@ told from the formula.
 
 ### ERR002: a subtotal counted twice
 
-A total whose range includes a subtotal and the cells that subtotal already
-adds up, such as `=SUM(B2:B10)` over items in B2:B4 and B6:B9 with subtotals
-in B5 and B10. `SUBTOTAL(9, ...)` over `SUBTOTAL`s is fine: it skips them.
+A total whose range includes a subtotal and some or all of the cells that
+subtotal already adds up, such as `=SUM(B2:B10)` over items in B2:B4 and
+B6:B9 with subtotals in B5 and B10. The finding names the cells counted twice.
+`SUBTOTAL(9, ...)` over `SUBTOTAL`s is fine: it skips them.
+
+A subtotal is a cell that is only `=SUM(range)` or `=SUBTOTAL(9, range)`, or
+one of those in `ROUND`, `ROUNDUP` or `ROUNDDOWN` with a number of digits.
+Anything more, such as `=SUM(B2:B4)*1.1`, isn't taken for a subtotal.
+
+    =SUM(B2:B5)            flagged: B5 is =SUM(B2:B4)
+    =SUM(B3:B5)            flagged: B3:B4 counted twice
+    =SUM(B2:B5)-B5         not flagged: the subtotal is taken back out
+    =SUM(B2:B5)-B2         flagged: B3 and B4 are still counted twice
+    =SUM(B5:B6)            not flagged: the subtotal alone
+
+A subtotal taken back out is recognised only when the formula is plainly
+terms added and subtracted, the subtotal's range is in a `SUM` or `SUBTOTAL`
+added as a whole term, and the subtotal's cell is subtracted on its own as
+often as it is added. `=ROUND(SUM(B2:B5),0)-B5`, `=SUM(B2:B5)-(B5)` or
+`=SUM(B2:B5)-MAX(B5,0)` are still reported.
 
 ### ERR003: a typed number in a formula (off by default)
 
