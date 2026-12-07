@@ -12,6 +12,10 @@ from typer.testing import CliRunner
 from attestory.cli import app
 
 runner = CliRunner()
+DEMO_FILES = (
+    "Sales.xlsx", "Sales_fixed.xlsx", "Sales_report.html", "Sales_fixed_report.html",
+    "Q4_Forecast_before.xlsx", "Q4_Forecast_after.xlsx", "Q4_Forecast_report.html",
+)
 
 
 def _forecast(path: Path, total: object = "=SUM(B2:B3)", b2: object = 250000) -> Path:
@@ -215,9 +219,7 @@ def test_compare_and_demo_never_create_an_attestory_folder(files, tmp_path: Path
     created = set(tmp_path.rglob("*")) - before
     assert {path.relative_to(tmp_path).as_posix() for path in created} == {
         "out", "out/r.html",
-        "demo", "demo/Q4_Forecast_before.xlsx", "demo/Q4_Forecast_after.xlsx",
-        "demo/Q4_Forecast_report.html",
-        "attestory-demo", "attestory-demo/Q4_Forecast_before.xlsx",
-        "attestory-demo/Q4_Forecast_after.xlsx", "attestory-demo/Q4_Forecast_report.html",
+        *(f"{folder}/{name}" for folder in ("demo", "attestory-demo") for name in DEMO_FILES),
+        "demo", "attestory-demo",
     }
     assert not list(tmp_path.rglob(".attestory*"))

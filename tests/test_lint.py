@@ -109,6 +109,107 @@ def test_err001_index_match_over_ranges_that_dont_line_up():
     assert _found(build, "ERR001") == [("ERR001", "ranges_misaligned", "Model!D2")]
 
 
+def _err001(build) -> list:
+    return lint(_snapshot(build), select=["ERR001"]).findings
+
+
+def _regions(s, start=2, header="Region"):
+    if header is not None:
+        s[f"A{start - 1}"] = header
+    _column(s, "A", ["North", "South", "North", "East", "North"], start=start)
+    _column(s, "B", [10, 20, 30, 40, 50], start=start)
+
+
+def test_err001_names_the_criteria_header_and_the_offset_above():
+    def build(book, s):
+        _regions(s)
+        s["D2"] = '=SUMIFS(B3:B6,A2:A5,"North")'
+
+    [finding] = _err001(build)
+    assert (finding.header, finding.direction) == ("Region", "above")
+    assert finding.explanation.endswith(
+        "but the two start 1 row apart. Each value is matched with the Region one row above it. "
+        "Check whether that offset is intentional."
+    )
+    assert finding.next_step == (
+        "If it isn't intentional, make the ranges start and end on the same rows (or columns)."
+    )
+    [data] = lint(_snapshot(build), select=["ERR001"]).to_dict()["findings"]
+    assert (data["header"], data["direction"], data["detail"]) == ("Region", "above", "start 1 row apart")
+
+
+def test_err001_says_its_criteria_without_a_header():
+    def build(book, s):
+        _regions(s, start=1, header=None)  # data from row 1: nothing above it
+        s["D2"] = '=SUMIFS(B2:B5,A1:A4,"North")'
+        s["D3"] = '=SUMIFS(B2:B5,A1:A4,"North",B1:B4,">0")'
+
+    findings = _err001(build)
+    assert [f.header for f in findings] == [None, None]
+    assert "Each value is matched with its criteria one row above it." in findings[0].explanation
+    assert "header" not in lint(_snapshot(build), select=["ERR001"]).to_dict()["findings"][0]
+
+
+def test_err001_doesnt_take_a_value_or_a_number_for_a_header():
+    def build(book, s):
+        # Above the criteria range: "North", which is also one of its values.
+        _column(s, "A", ["North", "North", "South", "East"], start=2)
+        _column(s, "B", [1, 2, 3, 4], start=2)
+        s["D2"] = '=SUMIFS(B2:B4,A3:A5,"North")'
+        # Above this one: a number.
+        _column(s, "F", [2024, "x", "y", "z"], start=1)
+        _column(s, "G", [1, 2, 3, 4], start=1)
+        s["D3"] = '=SUMIFS(G1:G3,F2:F4,"x")'
+
+    findings = _err001(build)
+    assert [(f.location, f.header) for f in findings] == [("Model!D2", None), ("Model!D3", None)]
+
+
+def test_err001_offset_below_and_several_rows():
+    def build(book, s):
+        _regions(s)
+        s["D2"] = '=SUMIFS(B2:B4,A3:A5,"North")'  # criteria start lower: below
+        s["D3"] = '=SUMIFS(B5:B6,A2:A3,"North")'  # three rows apart, above
+
+    below, several = _err001(build)
+    assert (below.direction, below.header) == ("below", "Region")
+    assert "Each value is matched with the Region one row below it." in below.explanation
+    assert several.direction == "above" and several.detail == "start 3 rows apart"
+    assert "Each value is matched with the Region 3 rows above it." in several.explanation
+
+
+def test_err001_ranges_across_a_row_name_the_row_label_and_columns():
+    def build(book, s):
+        s["A1"], s["A2"] = "Quarter", "Sales"
+        for col, (quarter, sales) in zip("BCDE", [("Q1", 1), ("Q2", 2), ("Q3", 3), ("Q4", 4)], strict=True):
+            s[f"{col}1"], s[f"{col}2"] = quarter, sales
+        s["A4"] = '=SUMIFS(C2:E2,B1:D1,"Q1")'  # criteria one column to the left
+        s["A5"] = '=SUMIFS(B2:C2,D1:E1,"Q1")'  # two columns to the right
+
+    left, right = _err001(build)
+    assert (left.header, left.direction, left.detail) == ("Quarter", "left", "start 1 column apart")
+    assert "Each value is matched with the Quarter one column to the left of it." in left.explanation
+    assert (right.direction, right.detail) == ("right", "start 2 columns apart")
+    assert "the Quarter 2 columns to the right of it." in right.explanation
+
+
+def test_err001_index_match_says_which_value_it_returns():
+    def build(book, s):
+        _regions(s)
+        s["D2"] = '=INDEX(B3:B6,MATCH("South",A2:A5,0))'  # returns the row below the key
+        s["F1"] = 7  # a number, not a header
+        _column(s, "F", ["a", "b", "c"])
+        _column(s, "G", [1, 2, 3])
+        s["D3"] = '=INDEX(G2:G4,MATCH("b",F3:F5,0))'  # returns the row above the key
+
+    with_header, without = _err001(build)
+    assert (with_header.header, with_header.direction) == ("Region", "above")
+    assert "The value it returns is one row below the matching Region." in with_header.explanation
+    assert without.header is None and without.direction == "below"
+    assert "The value it returns is one row above the matching cell." in without.explanation
+    assert without.explanation.endswith("Check whether that offset is intentional.")
+
+
 # ------------------------------------------------------------------ ERR002
 
 

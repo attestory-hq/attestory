@@ -100,9 +100,11 @@ def lint_command(
 def print_lint_report(entry: dict) -> None:
     """One workbook's outcome, then every finding."""
     colour = "red" if entry["outcome"] == "FAIL" else "green"
+    # Paths aren't wrapped, so they can be copied whole.
     console.print(
         f"[bold {colour}]{entry['outcome']}[/bold {colour}] {escape_markup(entry['file'])}: "
-        f"{escape_markup(entry['headline'])}"
+        f"{escape_markup(entry['headline'])}",
+        soft_wrap=True,
     )
     for finding in entry["findings"]:
         mark = SEVERITY_COLOURS.get(finding["severity"], "dim")

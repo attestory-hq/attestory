@@ -241,8 +241,12 @@ def _orientation(box) -> str | None:
     return None
 
 
-def _misalignment(areas) -> tuple[str, str, str] | None:
-    """The first pair of ranges that don't start on the same row (or column).
+def _misalignment(areas):
+    """The first pair of ranges that don't start on the same row (or column):
+    (first range, other range, "start 1 row apart", offset, direction, other's
+    area). The offset is how many rows (or columns) the other range starts
+    after the first; the direction is where each paired cell lies from the
+    value it's matched with.
 
     Ranges of different sizes that start together still pair the right cells
     (SUMIF resizes its sum range; MATCH's positions still match INDEX's), so
@@ -252,16 +256,60 @@ def _misalignment(areas) -> tuple[str, str, str] | None:
     shape = _orientation(first)
     if shape is None:
         return None
-    for text, (_, box) in rest:
+    for text, area in rest:
+        box = area[1]
         if _orientation(box) != shape:
             continue
         if shape in {"column", "block"} and box[1] != first[1]:
-            rows = abs(box[1] - first[1])
-            return first_text, text, f"start {rows} row{'s' if rows != 1 else ''} apart"
+            offset = box[1] - first[1]
+            rows = abs(offset)
+            how = f"start {rows} row{'s' if rows != 1 else ''} apart"
+            return first_text, text, how, rows, "below" if offset > 0 else "above", area
         if shape == "row" and box[0] != first[0]:
-            cols = abs(box[0] - first[0])
-            return first_text, text, f"start {cols} column{'s' if cols != 1 else ''} apart"
+            offset = box[0] - first[0]
+            cols = abs(offset)
+            how = f"start {cols} column{'s' if cols != 1 else ''} apart"
+            return first_text, text, how, cols, "right" if offset > 0 else "left", area
     return None
+
+
+_LABEL_LENGTH = 40  # longer text isn't taken as a header
+_LABEL_WALK = 10000  # filled cells looked at above (or before) a range
+_LABEL_CHECKED = 50  # cells of the range compared with a label
+
+
+def _range_label(snapshot: WorkbookSnapshot, area, across: bool) -> str | None:
+    """The text label at the head of a range: the top cell of the filled cells
+    just above a column range (to the left of a row range, when ``across``).
+
+    None when that cell isn't short text, or when the same text is one of the
+    range's first values (a value, not a header).
+    """
+    sheet, box = area
+    step_col, step_row = (-1, 0) if across else (0, -1)
+    col, row = box[0] + step_col, box[1] + step_row
+    label = None
+    for _ in range(_LABEL_WALK):
+        if col < 1 or row < 1:
+            break
+        cell = snapshot.cells.get(f"{sheet}!{get_column_letter(col)}{row}")
+        if cell is None or cell.value_type == "empty":
+            break
+        label = cell
+        col, row = col + step_col, row + step_row
+    if label is None or label.value_type != "text":
+        return None
+    text = str(label.value).strip()
+    if not text or len(text) > _LABEL_LENGTH:
+        return None
+    for index in range(_LABEL_CHECKED):
+        col, row = (box[0] + index, box[1]) if across else (box[0], box[1] + index)
+        if col > box[2] or row > box[3]:
+            break
+        cell = snapshot.cells.get(f"{sheet}!{get_column_letter(col)}{row}")
+        if cell is not None and cell.value_type == "text" and str(cell.value).strip().lower() == text.lower():
+            return None
+    return text
 
 
 def _match_inside(argument: str, parsed: _Parsed) -> list[str] | None:
@@ -296,11 +344,13 @@ def _misaligned_ranges(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Find
                     continue  # a table read by row and column
                 problem = _misalignment(areas)
                 if problem:
-                    first, other, how = problem
+                    first, other, how, count, direction, other_area = problem
+                    header = _range_label(snapshot, other_area, direction in {"left", "right"})
                     findings.append(
                         make_finding(
                             "ranges_misaligned", location, BLOCKING, after=cell_state(cell),
                             range=first, references=[other], function=function, detail=how,
+                            count=count, direction=direction, header=header,
                         )
                     )
                     break

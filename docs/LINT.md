@@ -48,7 +48,11 @@ ignore = ["STR002"]
 `AVERAGEIF` pair their ranges cell by cell, and `INDEX(range, MATCH(key,
 other, 0))` returns from `range` the position found in `other`. When the
 ranges start on different rows (or, for ranges across a row, different
-columns), every value is matched with the wrong row, and Excel shows no error.
+columns), each value is matched with a cell a few rows away, and Excel shows
+no error. The finding says which way and how far, and names the other range's
+column header when it has one ("Each value is matched with the Region one row
+above it"), so you can tell a mistake from an offset you meant, such as each
+month compared with the one before.
 
     =SUMIFS(C3:C100, A2:A99, "North")       flagged: start 1 row apart
     =INDEX(B3:B50, MATCH(k, A2:A49, 0))     flagged

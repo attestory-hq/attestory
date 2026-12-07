@@ -2,8 +2,8 @@
 
 The page runs web/attestory-core.mjs, a JavaScript port of attestory.core
 that tests/test_js_parity.py keeps identical to the Python engine. The engine
-and two sample workbooks are inlined, so the page loads nothing from other
-sites (apart from its web font) and never sends workbooks anywhere.
+and the sample workbooks are inlined, so the page loads nothing from other
+sites and never sends workbooks anywhere.
 
     python scripts/build_web.py --out site/index.html
 """
@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import argparse
 import base64
-import io
 import json
 import re
 import sys
@@ -38,33 +37,28 @@ def inline_core() -> str:
     )
 
 
-def _sample_workbook(total: object, b2: int) -> bytes:
-    import openpyxl
-
-    book = openpyxl.Workbook()
-    sheet = book.active
-    sheet.title = "Revenue"
-    sheet["A1"], sheet["B1"] = "Segment", "ARR"
-    sheet["A2"], sheet["B2"] = "Enterprise", b2
-    sheet["A3"], sheet["B3"] = "Mid-Market", 162000
-    sheet["A4"], sheet["B4"] = "Total", total
-    buffer = io.BytesIO()
-    book.save(buffer)
-    return buffer.getvalue()
-
-
 def build_sample() -> dict:
-    """An approved forecast and an edit that hardcodes its total."""
-    original = _sample_workbook("=SUM(B2:B3)", 250000)
-    edited = _sample_workbook(412000, 250000)
+    """The page's samples (attestory.samples, as `attestory demo` writes them):
+    a workbook with one lint problem and its fixed version, and a forecast
+    before and after an edit that hardcodes its total."""
+    sys.path.insert(0, str(ROOT / "src"))
+    from attestory.samples import forecast_workbook, sales_workbook
+
+    encode = lambda data: base64.b64encode(data).decode("ascii")
     return {
+        "lint": {
+            "name": "Sales.xlsx",
+            "fixed_name": "Sales (fixed).xlsx",
+            "file": encode(sales_workbook()),
+            "fixed": encode(sales_workbook(fixed=True)),
+        },
         "meta": {
             "original": "Q4_Forecast.xlsx",
             "edited": "Q4_Forecast (AI edit).xlsx",
         },
         "files": {
-            "original": base64.b64encode(original).decode("ascii"),
-            "edited": base64.b64encode(edited).decode("ascii"),
+            "original": encode(forecast_workbook()),
+            "edited": encode(forecast_workbook(typed_total=True)),
         },
     }
 
