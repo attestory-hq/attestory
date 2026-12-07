@@ -107,6 +107,10 @@ return the reports `lint --json` and `compare --json` print
 - **A lookup key retyped away from its row's label fails**
   (`lookup_key_changed`): the row labelled Peer C looked up "Peer C" and now
   looks up "Peer B", so it shows Peer B's value under Peer C's label.
+- **A number typed as text into an empty cell fails**
+  (`number_stored_as_text`), when formulas use the cell and its column holds
+  numbers: `SUM` skips it, so the total leaves it out without an error. A
+  script writing `"300"` instead of `300` does this.
 - **A typed number in other units fails** (`input_rescaled`, new check
   `units_kept`): an input that formulas use changed by 1,000 times or a
   thousandth (revenue 1,250,000 typed as 1,250), or a rate by 100 times or a
