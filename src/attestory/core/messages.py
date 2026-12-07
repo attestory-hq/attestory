@@ -63,6 +63,11 @@ def _column_count(start: str, end: str) -> int:
     return index(end) - index(start) + 1
 
 
+# ranges_misaligned: where a paired cell lies, in words, and the other way.
+_SIDES = {"above": "above", "below": "below", "left": "to the left of", "right": "to the right of"}
+_OPPOSITE = {"above": "below", "below": "above", "left": "right", "right": "left"}
+
+
 def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
     """Return (title, explanation, next step) for a finding."""
     where = place(location)
@@ -480,20 +485,35 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
         )
     if kind == "ranges_misaligned":
         function, other, how = data.get("function"), (data.get("references") or [""])[0], data.get("detail")
+        direction, header, count = data.get("direction"), data.get("header"), data.get("count") or 1
+        across = direction in {"left", "right"}
+        span = f"{'one' if count == 1 else count} {'column' if across else 'row'}{'' if count == 1 else 's'}"
         if function == "INDEX/MATCH":
             role = (
                 f"INDEX returns from {data.get('range')} the position MATCH finds in {other}"
             )
+            # The value INDEX returns lies the other way from the cell MATCH finds.
+            side = _SIDES[_OPPOSITE.get(direction, "below")]
+            pairing = (
+                f"The value it returns is {span} {side} the matching "
+                f"{header if header else 'cell'}."
+            )
         else:
             role = f"{function} pairs {data.get('range')} with {other} cell by cell"
+            pairing = (
+                f"Each value is matched with {f'the {header}' if header else 'its criteria'} "
+                f"{span} {_SIDES[direction or 'above']} it."
+            )
         return (
             f"{function} ranges don't line up",
             (
                 f"{_upper_first(where)} has the formula {after.get('formula')}. {role}, but "
-                f"the two {how}, so each value is matched with the wrong row. Excel shows "
-                "no error; the result is just wrong."
+                f"the two {how}. {pairing} Check whether that offset is intentional."
             ),
-            "Make the ranges start and end on the same rows (or columns).",
+            (
+                "If it isn't intentional, make the ranges start and end on the same rows "
+                "(or columns)."
+            ),
         )
     if kind == "number_in_formula":
         numbers = data.get("constants") or []

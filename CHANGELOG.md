@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+### The first five minutes
+
+- **ERR001 says what it knows and leaves intent open.** Instead of "each value
+  is matched with the wrong row … the result is just wrong", it states the
+  offset and asks: "Each value is matched with the Region one row above it.
+  Check whether that offset is intentional." It names the other range's
+  column header when the cell at the head of the range is a text label
+  (otherwise "its criteria"), says above, below, to the left or to the right,
+  and counts the rows or columns. INDEX/MATCH says which value it returns
+  ("one row below the matching Region"). The next step starts "If it isn't
+  intentional, …". The finding's JSON gains `header` and `direction`
+  ([docs/JSON.md](docs/JSON.md)); nothing else changes.
+- **`attestory demo` starts with lint.** It checks a sample sales workbook
+  whose total's SUMIFS ranges start a row apart (FAIL, ERR001), checks it
+  fixed (PASS), then compares an edit as before (FAIL). It writes
+  `Sales.xlsx`, `Sales_fixed.xlsx` and an HTML report for each check.
+- **The browser checker:**
+  - "Try a sample" checks that sales workbook, and it's shown, already
+    checked, on the first visit.
+  - An ERR001 finding shows the formula with its two ranges in two colours,
+    and the offset in words.
+  - "See it fixed" checks the fixed sample, so the finding clears.
+  - "Check again" re-reads your own workbook after you fix it in Excel, in
+    Chrome and Edge, which can keep a handle to the file. Other browsers ask
+    you to drop it again.
+  - The comparison sample is under "Or see an edit compared".
+  - The page now makes no network request at all. It no longer loads its
+    web font, and a Content-Security-Policy blocks any request.
+- The GitHub Pages workflow installs the package before testing the page:
+  the tests it runs import the CLI, which it didn't install.
+
 ### Python API: two functions, the two commands
 
 The public API is now exactly `lint_workbook`, `compare_workbooks`,
