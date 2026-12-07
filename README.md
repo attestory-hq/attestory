@@ -28,8 +28,20 @@ FAIL Model.xlsx: 1 problem found. Review it before sharing this workbook.
 attestory lint Model.xlsx
 ```
 
+False alarm? [Tell us](https://github.com/attestory-hq/attestory/issues/new?template=false_alarm.yml): a finding
+that shouldn't fire is a bug, and a formula (or a small anonymised workbook)
+is enough to fix it.
+
 The checks run on your computer, with fixed rules and no AI: the same file
-always gives the same answer, and it's never uploaded.
+always gives the same answer, and it's never uploaded. Attestory is free and
+open source, all of it.
+
+## Contributing
+
+New lint rules are the easiest first change: read
+[CONTRIBUTING](https://github.com/attestory-hq/attestory/blob/main/CONTRIBUTING.md), follow
+[Writing a lint rule](https://github.com/attestory-hq/attestory/blob/main/docs/WRITING_A_RULE.md), and pick one from
+[Rule ideas](https://github.com/attestory-hq/attestory/blob/main/docs/RULE_IDEAS.md).
 
 ## What it finds
 
@@ -196,20 +208,26 @@ See [Using Attestory with AI tools](https://github.com/attestory-hq/attestory/bl
 **Can it check every save automatically?** The [desktop app](https://github.com/attestory-hq/attestory/blob/main/desktop/README.md),
 in preview, checks workbooks as you save them.
 
-**Does it keep a history of versions?** Not the free tools: each check reads
-the files you give it. A paid plan with version history is planned; see the
+**Does it keep a history of versions?** No: each check reads the files you
+give it and stores nothing. Version history in the desktop app is on the
 [roadmap](https://github.com/attestory-hq/attestory/blob/main/docs/ROADMAP.md).
+
+**Is there a paid version?** No. Everything is free and open source under
+Apache-2.0.
 
 **Do I need to code?** No. The command line needs one typed command, and the
 browser checker is drag and drop.
 
 ## Get involved
 
-- **Try it** on a workbook you know well, and tell us what it missed or got
-  wrong: [open an issue](https://github.com/attestory-hq/attestory/issues/new)
-  with the formula (a small sample workbook helps). The edits it's tested on
+- **Try it** on a workbook you know well, and tell us what it got wrong or
+  missed: [false alarm](https://github.com/attestory-hq/attestory/issues/new?template=false_alarm.yml),
+  [missed problem](https://github.com/attestory-hq/attestory/issues/new?template=missed_problem.yml) or
+  [rule idea](https://github.com/attestory-hq/attestory/issues/new?template=rule_idea.yml). The formula is usually
+  enough; a small anonymised workbook helps. The edits it's tested on
   are in the [labelled corpus](https://github.com/attestory-hq/attestory/blob/main/tests/fixtures/corpus/cases.yaml).
-- **Contribute**: see [CONTRIBUTING](https://github.com/attestory-hq/attestory/blob/main/CONTRIBUTING.md).
+- **Contribute**: see [CONTRIBUTING](https://github.com/attestory-hq/attestory/blob/main/CONTRIBUTING.md) and the
+  [code of conduct](https://github.com/attestory-hq/attestory/blob/main/CODE_OF_CONDUCT.md).
   Security issues: [SECURITY](https://github.com/attestory-hq/attestory/blob/main/SECURITY.md).
 - **Changes** between releases: [changelog](https://github.com/attestory-hq/attestory/blob/main/CHANGELOG.md).
 
