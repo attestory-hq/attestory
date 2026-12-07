@@ -611,14 +611,14 @@ function fromIso(text) {
 
 // ---------------------------------------------------------------- workbook
 
-export const SNAPSHOT_FORMAT = "attestory.workbook/1";
+export const SNAPSHOT_FORMAT = "attestory.workbook/2";
 const UNINSPECTED_PARTS = [["xl/externalLinks/", "links to other workbooks"], ["xl/pivotTables/", "pivot tables"],
   ["xl/vbaProject.bin", "macros (VBA)"], ["xl/connections.xml", "data connections or queries"]];
 const RESERVED_NAME = /^_xlnm\.(Print_Area|Print_Titles|Criteria|_FilterDatabase|Extract|Consolidate_Area|Sheet_Title)/;
 const SHEETRANGE_RE = /^(?:'((?:[^']|'')*)'|([^'^ ^!]*))!([$]?([A-Za-z]{1,3})?[$]?(\d+)?(?::[$]?([A-Za-z]{1,3})?[$]?(\d+)?)?)/;
 const ABSOLUTE_RE = /^[$]?([A-Za-z]{1,3})?[$]?(\d+)?(:[$]?([A-Za-z]{1,3})?[$]?(\d+)?)?$/;
 
-function rangeCells(sheet, ref) {
+function rangeBox(sheet, ref) {
   const m = ABSOLUTE_RE.exec(ref);
   if (!m) return null;
   const [, minCol, minRow, sep, maxCol, maxRow] = m;
@@ -634,14 +634,12 @@ function rangeCells(sheet, ref) {
   const r1 = Number(minRow);
   const c2 = maxCol ? columnIndex(maxCol) : c1;
   const r2 = maxRow ? Number(maxRow) : r1;
-  const out = [];
-  for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) out.push(`${sheet}!${columnLetter(c)}${r}`);
-  return out;
+  return [sheet, c1, r1, c2, r2];
 }
 
 function describeName(text, links = new Map()) {
   if (EXTERNAL_REFERENCE.test(text)) return {status: "external", refers_to: nameLinks(text, links)};
-  let cells = [];
+  const boxes = [];
   try {
     const tokens = tokenize(`=${text}`);
     if (tokens.length && tokens[0].type === T.OPERAND && tokens[0].subtype === T.RANGE) {
@@ -649,18 +647,101 @@ function describeName(text, links = new Map()) {
         if (part.subtype !== T.RANGE) continue;
         const m = SHEETRANGE_RE.exec(part.value);
         if (!m) return {status: "unsupported", refers_to: text};
-        const found = rangeCells(m[2] || m[1] || "", m[3]);
-        if (!found) return {status: "unsupported", refers_to: text};
-        // Not push(...found): a large range is more arguments than a call can take.
-        for (const cell of found) cells.push(cell);
+        const box = rangeBox(m[2] || m[1] || "", m[3]);
+        if (!box) return {status: "unsupported", refers_to: text};
+        boxes.push(box);
       }
     }
   } catch {
     return {status: "unsupported", refers_to: text};
   }
-  if (cells.length === 1) return {status: "single", location: cells[0]};
-  if (cells.length) return {status: "range", locations: [...new Set(cells)].sort()};
+  if (boxes.length) return describeBoxes(boxes);
   return {status: "unsupported", refers_to: text};
+}
+
+// ---------------------------------------------------------------- names over areas
+// Ports of attestory.core.locations: a name over cells is kept as canonical
+// areas, never as a list of its cells. A box is [sheet, c1, r1, c2, r2].
+
+export function canonicalBoxes(boxes) {
+  const bySheet = new Map();
+  for (const box of boxes) {
+    if (!bySheet.has(box[0])) bySheet.set(box[0], []);
+    bySheet.get(box[0]).push(box);
+  }
+  const runs = new Map();
+  for (const [sheet, items] of bySheet) {
+    // Columns between two consecutive edges are covered by the same boxes.
+    const edges = [...new Set(items.flatMap((b) => [b[1], b[3] + 1]))].sort((a, b) => a - b);
+    for (let i = 0; i + 1 < edges.length; i++) {
+      const [first, after] = [edges[i], edges[i + 1]];
+      const spans = items.filter((b) => b[1] <= first && b[3] >= after - 1).map((b) => [b[2], b[4]])
+        .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      const merged = [];
+      for (const [r1, r2] of spans) {
+        if (merged.length && r1 <= merged[merged.length - 1][1] + 1) {
+          merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], r2);
+        } else merged.push([r1, r2]);
+      }
+      for (const [r1, r2] of merged) {
+        const key = JSON.stringify([sheet, r1, r2]);
+        if (!runs.has(key)) runs.set(key, []);
+        runs.get(key).push([first, after - 1]);
+      }
+    }
+  }
+  const keys = [...runs.keys()].map((key) => [JSON.parse(key), runs.get(key)]);
+  keys.sort(([a], [b]) => compareCodePoints(a[0], b[0]) || a[1] - b[1] || a[2] - b[2]);
+  const out = [];
+  for (const [[sheet, r1, r2], strips] of keys) {
+    strips.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    let [start, end] = strips[0];
+    for (const [c1, c2] of strips.slice(1)) {
+      if (c1 === end + 1) end = c2;
+      else { out.push([sheet, start, r1, end, r2]); [start, end] = [c1, c2]; }
+    }
+    out.push([sheet, start, r1, end, r2]);
+  }
+  return out;
+}
+
+function areaText([sheet, c1, r1, c2, r2]) {
+  const first = `${columnLetter(c1)}${r1}`;
+  if (c1 === c2 && r1 === r2) return `${sheet}!${first}`;
+  return `${sheet}!${first}:${columnLetter(c2)}${r2}`;
+}
+
+const AREA_RE = /^([A-Z]{1,3})([1-9][0-9]*)(?::([A-Z]{1,3})([1-9][0-9]*))?$/;
+
+function parseNameArea(area) {
+  const at = area.lastIndexOf("!");
+  const m = AREA_RE.exec(area.slice(at + 1));
+  if (!m) return null;
+  const sheet = at >= 0 ? area.slice(0, at) : "";
+  const [c1, r1] = [columnIndex(m[1]), Number(m[2])];
+  if (m[3] === undefined) return [sheet, c1, r1, c1, r1];
+  return [sheet, c1, r1, columnIndex(m[3]), Number(m[4])];
+}
+
+const boxSize = (b) => (b[3] - b[1] + 1) * (b[4] - b[2] + 1);
+
+export function describeBoxes(boxes) {
+  const canonical = canonicalBoxes(boxes);
+  if (canonical.reduce((n, b) => n + boxSize(b), 0) === 1) return {status: "single", location: areaText(canonical[0])};
+  return {status: "range", areas: canonical.map(areaText)};
+}
+
+function nameBoxesOf(info) {
+  let texts;
+  if (info.status === "single") texts = [info.location];
+  else if (info.status === "range") texts = info.areas;
+  else return null;
+  const boxes = texts.map(parseNameArea);
+  return boxes.includes(null) ? null : boxes;
+}
+
+function nameCellCount(info) {
+  return (nameBoxesOf(info) || []).reduce((n, b) => n + boxSize(b), 0);
 }
 
 function textContent(node) {
@@ -1045,7 +1126,7 @@ function resolve(reference, sheets, definedNames) {
   const info = definedNames[keys[0]];
   if (info.status === "single") return [info.location, null];
   if (info.status === "range") {
-    return [null, `The name ${pyReprStr(reference)} covers ${info.locations.length} cells; rules need a name that refers to one cell.`];
+    return [null, `The name ${pyReprStr(reference)} covers ${nameCellCount(info)} cells; rules need a name that refers to one cell.`];
   }
   if (info.status === "external") return [null, `The name ${pyReprStr(reference)} refers to another workbook.`];
   return [null, `The name ${pyReprStr(reference)} isn't a simple cell reference.`];
@@ -1691,12 +1772,13 @@ class AxisMap {
   }
 
   mapSpan(start, end) {
-    const survivors = [];
-    for (let i = start; i <= end; i++) {
-      const mapped = this.mapIndex(i);
-      if (mapped !== null) survivors.push(mapped);
-    }
-    return survivors.length ? [survivors[0], survivors[survivors.length - 1]] : null;
+    // The first and last lines that weren't deleted, looked for from each end.
+    let first = null;
+    for (let i = start; i <= end && first === null; i++) first = this.mapIndex(i);
+    if (first === null) return null;
+    let last = null;
+    for (let i = end; i >= start && last === null; i--) last = this.mapIndex(i);
+    return [first, last];
   }
 }
 
@@ -2780,13 +2862,15 @@ class Evaluator {
   name(sheet, name, explicit) {
     let info = this.names.get(`${sheet}!${name}`.toUpperCase());
     if (info === undefined && !explicit) info = this.names.get(name.toUpperCase());
-    if (info === undefined || !["single", "range"].includes(info.status)) throw new Skip();
-    const targets = info.status === "single" ? [info.location] : info.locations;
-    const locations = targets.map((target) => {
-      const at = target.lastIndexOf("!");
-      if (!this.sheets.has(target.slice(0, at).toUpperCase())) throw new Skip();
-      return `${target.slice(0, at).toUpperCase()}!${target.slice(at + 1)}`;
-    });
+    const boxes = info === undefined ? null : nameBoxesOf(info);
+    // A name is read as the range it stands for, with the same limit.
+    if (!boxes || !boxes.length || nameCellCount(info) > MAX_RANGE_CELLS) throw new Skip();
+    const locations = [];
+    for (const [sheet, c1, r1, c2, r2] of boxes) {
+      const upper = sheet.toUpperCase();
+      if (!this.sheets.has(upper)) throw new Skip();
+      for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) locations.push(`${upper}!${columnLetter(c)}${r}`);
+    }
     if (locations.includes(this.own)) throw new Skip();
     return locations;
   }
@@ -3021,15 +3105,13 @@ function layoutOf(baseline, candidate) {
   return {cells, moved, findings, original, adjusted, names, renames, alignments};
 }
 
-// Sheet names are the same in any case, as Excel treats them.
-const foldSheet = (location) => {
-  const at = location.lastIndexOf("!");
-  return at < 0 ? location : `${location.slice(0, at).toUpperCase()}${location.slice(at)}`;
-};
-
 function nameTarget(info, key = "") {
-  if (info.status === "single") return JSON.stringify(["cells", [foldSheet(info.location)]]);
-  if (info.status === "range") return JSON.stringify(["cells", info.locations.map(foldSheet).sort(compareCodePoints)]);
+  const boxes = nameBoxesOf(info);
+  if (boxes !== null) {
+    // Sheet names are the same in any case; canonical boxes: same cells, same boxes.
+    const folded = canonicalBoxes(boxes.map(([sheet, ...rest]) => [sheet.toUpperCase(), ...rest]));
+    return JSON.stringify(["cells", folded.map(areaText)]);
+  }
   return JSON.stringify([info.status ?? null, nameDefinition(info.refers_to ?? null, key)]);
 }
 
@@ -3048,38 +3130,33 @@ function nameDefinition(text, key) {
   return normalized;
 }
 
-function movedLocation(location, layout) {
-  const at = location.lastIndexOf("!");
-  let sheet = location.slice(0, at);
-  const ref = location.slice(at + 1);
+// Port of attestory.core.audit._moved_box: moved, grown or shrunk as Excel
+// moves a name's range; null if all its cells were deleted.
+function movedBox([sheet, c1, r1, c2, r2], layout) {
   sheet = layout.renames.get(sheet) ?? sheet;
   const alignment = layout.alignments.get(sheet.toUpperCase());
-  const position = splitCellId(ref);
-  if (alignment === undefined || position === null) return `${sheet}!${ref}`;
-  const mapped = mapCell(alignment, ...position);
-  if (mapped === null) return null;
-  return `${sheet}!${columnLetter(mapped[0])}${mapped[1]}`;
+  if (alignment === undefined) return [sheet, c1, r1, c2, r2];
+  const cols = alignment.cols.mapSpan(c1, c2);
+  const rows = alignment.rows.mapSpan(r1, r2);
+  if (cols === null || rows === null) return null;
+  return [sheet, cols[0], rows[0], cols[1], rows[1]];
 }
 
 function nameText(info) {
   if (info.status === "single") return place(info.location);
   if (info.status === "range") {
-    const positions = info.locations.map((location) => {
-      const at = location.lastIndexOf("!");
-      return [location.slice(0, at), splitCellId(location.slice(at + 1))];
-    });
-    const sheets = new Set(positions.map(([sheet]) => sheet));
-    if (sheets.size === 1 && positions.every(([, p]) => p)) {
-      // Not Math.min(...cols): a large range is more arguments than a call can take.
+    const boxes = nameBoxesOf(info) || [];
+    const sheets = new Set(boxes.map(([sheet]) => sheet));
+    if (sheets.size === 1) {
       let [c1, r1, c2, r2] = [Infinity, Infinity, -Infinity, -Infinity];
-      for (const [, [col, row]] of positions) {
-        c1 = Math.min(c1, col); r1 = Math.min(r1, row); c2 = Math.max(c2, col); r2 = Math.max(r2, row);
+      for (const b of boxes) {
+        c1 = Math.min(c1, b[1]); r1 = Math.min(r1, b[2]); c2 = Math.max(c2, b[3]); r2 = Math.max(r2, b[4]);
       }
       const first = `${columnLetter(c1)}${r1}`;
       const last = `${columnLetter(c2)}${r2}`;
       return `cells ${first}:${last} on the ${[...sheets][0]} sheet`;
     }
-    return [...info.locations].sort(compareCodePoints).join(", ");
+    return [...info.areas].sort(compareCodePoints).join(", ");
   }
   return pyStr(info.refers_to ?? "");
 }
@@ -3118,15 +3195,11 @@ function nameChanges(layout, candidate) {
     matched.add(newKey);
     const now = names[newKey];
     let expected = old;
-    if (old.status === "single" || old.status === "range") {
-      const targets = old.status === "range" ? old.locations : [old.location];
-      const moved = targets.map((target) => movedLocation(target, layout));
-      if (moved.includes(null)) continue;
-      // The same cells: a name over a large range needn't be sorted again.
-      if (old.status === "range" && now.status === "range" && moved.length === now.locations.length
-          && moved.every((location, i) => location === now.locations[i])) continue;
-      expected = old.status === "single" ? {status: "single", location: moved[0]}
-        : {status: "range", locations: [...new Set(moved)].sort(compareCodePoints)};
+    const boxes = nameBoxesOf(old);
+    if (boxes !== null) {
+      const moved = boxes.map((box) => movedBox(box, layout));
+      if (moved.includes(null)) continue; // Deleted cells: formulas using it show #REF!.
+      expected = describeBoxes(moved);
     }
     if (nameTarget(expected, newKey) === nameTarget(now, newKey)) continue;
     findings.push(finding("name_redirected", newKey, BLOCKING,
@@ -3254,47 +3327,12 @@ function formulaInputs(sheet, formula, sheets, names, changed, boxes, ignoreInsi
   return inputs;
 }
 
-// Port of attestory.core.reach._name_boxes: the cells a name points to, as few
-// boxes as cover exactly them.
+// Port of attestory.core.reach._name_boxes: the name's areas (already as few
+// boxes as cover exactly its cells), sheets in upper case; null if a sheet is missing.
 function nameBoxes(info, sheets) {
-  if (!["single", "range"].includes(info.status)) return null;
-  const rows = new Map();
-  for (const location of info.status === "single" ? [info.location] : info.locations) {
-    const point = splitLocation(location);
-    if (point === null || !sheets.has(point[0])) return null;
-    const key = JSON.stringify([point[0], point[1]]);
-    if (!rows.has(key)) rows.set(key, []);
-    rows.get(key).push(point[2]);
-  }
-  // Runs of rows in each column, then columns side by side with the same run.
-  const columns = new Map();
-  for (const [key, found] of rows) {
-    const [sheet, col] = JSON.parse(key);
-    const sorted = [...new Set(found)].sort((a, b) => a - b);
-    let start = sorted[0];
-    sorted.forEach((row, i) => {
-      if (sorted[i + 1] !== row + 1) {
-        const run = JSON.stringify([sheet, start, row]);
-        if (!columns.has(run)) columns.set(run, []);
-        columns.get(run).push(col);
-        start = sorted[i + 1];
-      }
-    });
-  }
-  const runs = [...columns.keys()].map((key) => [JSON.parse(key), columns.get(key)]);
-  runs.sort(([a], [b]) => compareCodePoints(a[0], b[0]) || a[1] - b[1] || a[2] - b[2]);
-  const out = [];
-  for (const [[sheet, r1, r2], cols] of runs) {
-    cols.sort((a, b) => a - b);
-    let start = cols[0];
-    cols.forEach((col, i) => {
-      if (cols[i + 1] !== col + 1) {
-        out.push([sheet, [start, r1, col, r2]]);
-        start = cols[i + 1];
-      }
-    });
-  }
-  return out;
+  const boxes = nameBoxesOf(info);
+  if (boxes === null || boxes.some(([sheet]) => !sheets.has(sheet.toUpperCase()))) return null;
+  return boxes.map(([sheet, c1, r1, c2, r2]) => [sheet.toUpperCase(), [c1, r1, c2, r2]]);
 }
 
 function reached(baseline, candidate, edited) {
