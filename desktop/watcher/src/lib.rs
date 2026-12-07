@@ -5,12 +5,16 @@
 //! workbook is checked only once its saves have stopped for the quiet period,
 //! or straight away when Excel closes it, and only when the file on disk is a
 //! complete workbook. Everything here is plain logic with no app or window, so
-//! it is tested on its own.
+//! it is tested on its own, and the probe (`src/bin/probe.rs`) runs exactly
+//! this pipeline on a folder for tests/test_desktop_excel_saves.py.
 
 use std::collections::HashMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant, UNIX_EPOCH};
+
+use notify::event::{AccessKind, AccessMode, ModifyKind, RenameMode};
+use notify::{Event, EventKind};
 
 /// How long to wait before reading a file again when it was still being written.
 pub const RETRY_DELAY: Duration = Duration::from_secs(2);
@@ -170,7 +174,12 @@ pub fn is_complete_zip(bytes: &[u8]) -> bool {
 /// being read; `None` if it should be read again shortly.
 pub fn read_complete(path: &Path, max_bytes: u64) -> Result<Option<Vec<u8>>, String> {
     let Some(before) = fingerprint(path) else {
-        return Err("The workbook is gone.".into());
+        return match fs::metadata(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err("The workbook is gone.".into()),
+            // Mid-swap or locked (Windows can refuse even to describe a file
+            // that is being replaced): try again.
+            _ => Ok(None),
+        };
     };
     if before.0 > max_bytes {
         return Err("This workbook is too large to check.".into());
@@ -195,6 +204,115 @@ pub fn content_hash(bytes: &[u8]) -> u64 {
         hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
     hash
+}
+
+/// An Excel workbook, by its name: `.xlsx` or `.xlsm`, and not one of Excel's
+/// lock files (`~$Model.xlsx`) or a hidden file (`._Model.xlsx`).
+pub fn is_workbook(path: &Path) -> bool {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let lower = name.to_ascii_lowercase();
+    !name.starts_with("~$")
+        && !name.starts_with('.')
+        && (lower.ends_with(".xlsx") || lower.ends_with(".xlsm"))
+}
+
+/// Whether a path is inside this folder and not under a hidden folder (such
+/// as the `.sb-…` and `.TemporaryItems` folders Excel for Mac saves through).
+pub fn is_inside(folder: &Path, path: &Path) -> bool {
+    path.strip_prefix(folder).is_ok_and(|rest| {
+        rest.components().all(|c| match c {
+            Component::Normal(part) => !part.to_string_lossy().starts_with('.'),
+            _ => false,
+        })
+    })
+}
+
+/// What became of a workbook that was due to be read.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Read {
+    /// Completely written: check these bytes.
+    Ready { path: PathBuf, bytes: Vec<u8>, attempts: u32 },
+    /// Still being written, locked or mid-rename: it will be read again.
+    Retrying { path: PathBuf, attempts: u32 },
+    /// It will not be read until it changes again.
+    Skipped { path: PathBuf, reason: String },
+}
+
+/// File events in, workbooks ready to check out. The app and the probe both
+/// run this; neither decides anything about files on its own.
+#[derive(Debug, Default)]
+pub struct Pipeline {
+    pub debouncer: Debouncer,
+}
+
+impl Pipeline {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Take one file event. `tracked` says whether a path is in a watched
+    /// folder. Returns a rename from one workbook to another, which the app
+    /// treats as a move: it keeps the baseline, and calls `forget(from)`.
+    pub fn on_event(&mut self, event: &Event, tracked: impl Fn(&Path) -> bool, now: Instant) -> Option<(PathBuf, PathBuf)> {
+        let mut moved = None;
+        match event.kind {
+            // Opening and reading files (ours included) isn't a save.
+            EventKind::Access(AccessKind::Close(AccessMode::Write)) => {}
+            EventKind::Access(_) => return None,
+            // Timestamps, permissions, owners and extended attributes (macOS
+            // sets some after every save: Finder tags, quarantine, last used
+            // date) don't change the bytes. Taking them for saves checked the
+            // workbook twice, and restarted the wait of one being retried.
+            EventKind::Modify(ModifyKind::Metadata(_)) => return None,
+            EventKind::Modify(ModifyKind::Name(RenameMode::Both)) if event.paths.len() == 2 => {
+                let (from, to) = (&event.paths[0], &event.paths[1]);
+                // Excel saves by renaming the workbook to a temporary name and back,
+                // so only a rename from one workbook to another is a move.
+                if is_workbook(from) && is_workbook(to) && tracked(from) && tracked(to) {
+                    moved = Some((from.clone(), to.clone()));
+                }
+            }
+            _ => {}
+        }
+        for path in &event.paths {
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if name.starts_with("~$") {
+                if matches!(event.kind, EventKind::Remove(_)) {
+                    self.debouncer.lock_removed(path, now);
+                }
+            } else if is_workbook(path) && tracked(path) {
+                self.debouncer.record(path, now);
+            }
+        }
+        moved
+    }
+
+    /// Read the workbooks whose saves have stopped.
+    pub fn take_ready(&mut self, now: Instant, quiet: Duration, tracked: impl Fn(&Path) -> bool, max_bytes: u64) -> Vec<Read> {
+        let mut out = Vec::new();
+        for (path, attempts) in self.debouncer.take_due(now, quiet) {
+            if !path.is_file() || !tracked(&path) {
+                continue; // deleted, or moved out; a rename event already kept its baseline
+            }
+            match read_complete(&path, max_bytes) {
+                Ok(Some(bytes)) => out.push(Read::Ready { path, bytes, attempts }),
+                Ok(None) => {
+                    // Still being written: look again shortly.
+                    let attempts = attempts + 1;
+                    if self.debouncer.retry(&path, Instant::now(), quiet, attempts) {
+                        out.push(Read::Retrying { path, attempts });
+                    } else {
+                        out.push(Read::Skipped { path, reason: "It was still being written after many tries.".into() });
+                    }
+                }
+                // Renamed away between looking and reading (the backup swap):
+                // the rename back is an event of its own.
+                Err(_) if !path.exists() => {}
+                Err(reason) => out.push(Read::Skipped { path, reason }),
+            }
+        }
+        out
+    }
 }
 
 #[cfg(test)]
@@ -312,6 +430,123 @@ mod tests {
         assert_eq!(read_complete(&half, 1 << 20).unwrap(), None);
         assert!(read_complete(&good, 4).is_err());
         assert!(read_complete(&dir.join("Missing.xlsx"), 1 << 20).is_err());
+    }
+
+    fn ev(kind: EventKind, paths: &[&str]) -> Event {
+        paths.iter().fold(Event::new(kind), |e, path| e.add_path(p(path)))
+    }
+
+    fn in_f(path: &Path) -> bool {
+        is_inside(Path::new("/f"), path)
+    }
+
+    fn pending(pipeline: &mut Pipeline, now: Instant) -> Vec<PathBuf> {
+        pipeline.debouncer.take_due(now + QUIET, QUIET).into_iter().map(|(p, _)| p).collect()
+    }
+
+    #[test]
+    fn a_windows_save_marks_only_the_workbook() {
+        use notify::event::{CreateKind, DataChange, RemoveKind};
+        let t0 = Instant::now();
+        let mut pipe = Pipeline::new();
+        let rename = |m| EventKind::Modify(ModifyKind::Name(m));
+        let events = [
+            ev(EventKind::Create(CreateKind::File), &["/f/~$Model.xlsx"]),
+            ev(EventKind::Create(CreateKind::File), &["/f/~DF9A2B.tmp"]),
+            ev(EventKind::Modify(ModifyKind::Data(DataChange::Any)), &["/f/~DF9A2B.tmp"]),
+            ev(EventKind::Access(AccessKind::Close(AccessMode::Write)), &["/f/~DF9A2B.tmp"]),
+            // Backup swap: the workbook to a backup name, the new file over it.
+            ev(rename(RenameMode::Both), &["/f/Model.xlsx", "/f/~RF1234.TMP"]),
+            ev(rename(RenameMode::From), &["/f/~DF9A2B.tmp"]),
+            ev(rename(RenameMode::To), &["/f/Model.xlsx"]),
+            ev(rename(RenameMode::Both), &["/f/~DF9A2B.tmp", "/f/Model.xlsx"]),
+            ev(EventKind::Remove(RemoveKind::File), &["/f/~RF1234.TMP"]),
+            // Windows reports a replaced file as modified, with no detail.
+            ev(EventKind::Modify(ModifyKind::Any), &["/f/Model.xlsx"]),
+        ];
+        for e in &events {
+            assert_eq!(pipe.on_event(e, in_f, t0), None, "no move in {e:?}");
+        }
+        assert_eq!(pending(&mut pipe, t0), vec![p("/f/Model.xlsx")]);
+    }
+
+    #[test]
+    fn a_mac_save_through_a_hidden_folder_marks_only_the_workbook() {
+        use notify::event::CreateKind;
+        let t0 = Instant::now();
+        let mut pipe = Pipeline::new();
+        let events = [
+            ev(EventKind::Create(CreateKind::Folder), &["/f/.sb-123456"]),
+            ev(EventKind::Create(CreateKind::File), &["/f/.sb-123456/Model.xlsx"]),
+            ev(EventKind::Modify(ModifyKind::Name(RenameMode::Both)), &["/f/.sb-123456/Model.xlsx", "/f/Model.xlsx"]),
+            ev(EventKind::Modify(ModifyKind::Name(RenameMode::Any)), &["/f/Model.xlsx"]),
+        ];
+        for e in &events {
+            // A rename from a hidden folder is a save, not a move to keep a baseline for.
+            assert_eq!(pipe.on_event(e, in_f, t0), None);
+        }
+        assert_eq!(pending(&mut pipe, t0), vec![p("/f/Model.xlsx")]);
+    }
+
+    #[test]
+    fn attribute_changes_and_reads_are_not_saves() {
+        use notify::event::{AccessKind as A, MetadataKind};
+        let t0 = Instant::now();
+        let mut pipe = Pipeline::new();
+        for kind in [
+            MetadataKind::Any,
+            MetadataKind::AccessTime,
+            MetadataKind::WriteTime,
+            MetadataKind::Permissions,
+            MetadataKind::Ownership,
+            MetadataKind::Extended,
+        ] {
+            pipe.on_event(&ev(EventKind::Modify(ModifyKind::Metadata(kind)), &["/f/Model.xlsx"]), in_f, t0);
+        }
+        pipe.on_event(&ev(EventKind::Access(A::Open(AccessMode::Read)), &["/f/Model.xlsx"]), in_f, t0);
+        pipe.on_event(&ev(EventKind::Access(A::Close(AccessMode::Read)), &["/f/Model.xlsx"]), in_f, t0);
+        assert!(pipe.debouncer.is_empty());
+    }
+
+    #[test]
+    fn a_rename_between_workbooks_is_a_move() {
+        let t0 = Instant::now();
+        let mut pipe = Pipeline::new();
+        let e = ev(EventKind::Modify(ModifyKind::Name(RenameMode::Both)), &["/f/Old.xlsx", "/f/New.xlsx"]);
+        assert_eq!(pipe.on_event(&e, in_f, t0), Some((p("/f/Old.xlsx"), p("/f/New.xlsx"))));
+    }
+
+    #[test]
+    fn closing_excel_makes_the_workbook_due() {
+        use notify::event::RemoveKind;
+        let t0 = Instant::now();
+        let mut pipe = Pipeline::new();
+        pipe.on_event(&ev(EventKind::Modify(ModifyKind::Any), &["/f/Model.xlsx"]), in_f, t0);
+        pipe.on_event(&ev(EventKind::Remove(RemoveKind::File), &["/f/~$Model.xlsx"]), in_f, t0);
+        assert_eq!(pipe.debouncer.take_due(t0, QUIET).len(), 1);
+    }
+
+    #[test]
+    fn temporary_and_hidden_files_are_not_workbooks() {
+        for name in ["~$Model.xlsx", "~DF9A2B.tmp", "~RF1234.TMP", "Model.xlsx.tmp", "._Model.xlsx", ".~lock.Model.xlsx#"] {
+            assert!(!is_workbook(Path::new(name)), "{name}");
+        }
+        assert!(is_workbook(Path::new("Model.xlsx")) && is_workbook(Path::new("Macro.XLSM")));
+        assert!(!is_inside(Path::new("/f"), Path::new("/f/.sb-123456/Model.xlsx")));
+        assert!(!is_inside(Path::new("/f"), Path::new("/f/.TemporaryItems/folders.501/Model.xlsx")));
+        assert!(is_inside(Path::new("/f"), Path::new("/f/sub/Model.xlsx")));
+    }
+
+    #[test]
+    fn a_locked_workbook_is_retried_not_skipped() {
+        let dir = std::env::temp_dir().join(format!("attestory-locked-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        // A folder by the workbook's name can't be read as a file: an error
+        // that isn't "not found", as a sharing violation isn't.
+        let locked = dir.join("Locked.xlsx");
+        fs::create_dir_all(&locked).unwrap();
+        assert_eq!(read_complete(&locked, 1 << 20), Ok(None));
+        assert!(read_complete(&dir.join("Gone.xlsx"), 1 << 20).is_err());
     }
 
     #[test]

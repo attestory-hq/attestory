@@ -102,7 +102,7 @@ npm run build   # make an installer in src-tauri/target/release/bundle/
 
 Both commands first copy `web/attestory-core.mjs` into `ui/vendor/`
 (`npm run sync-core`); that copy isn't committed, so the app can't drift from
-the browser checker. `cargo test` in `src-tauri/` runs the app's own tests.
+the browser checker. `cargo test` in `src-tauri/` and in `watcher/` runs the app's own tests.
 
 ## How it's built
 
@@ -115,9 +115,14 @@ the browser checker. `cargo test` in `src-tauri/` runs the app's own tests.
   hidden folders), reads a workbook the user chose, and runs the tray icon.
   Closing the window keeps the app in the tray; quit from the tray menu.
 - `src-tauri/src/checker.rs`: watching folders, asking the window to check a
-  save, and the tray, popover and notifications. `watch.rs` decides when a
-  file is ready (quiet period, lock files, complete zip); `store.rs` keeps
-  baselines and results.
+  save, and the tray, popover and notifications. `store.rs` keeps baselines
+  and results.
+- `watcher/`: decides when a saved file is ready to check (which events are
+  saves, Excel's temporary and lock files, the quiet period, locked or
+  half-written files), with no app or window, so it builds and is tested
+  anywhere (`cargo test` in `watcher/`). Its `attestory-watch-probe` runs it
+  on one folder for `tests/test_desktop_excel_saves.py`, which replays the
+  save sequences of Excel for Windows and Mac with plain file operations.
 - `src-tauri/icons/tray/`: the four tray icons, built into the app; drawn by
   `node scripts/make-tray-icons.mjs`.
 - `src-tauri/icons/source.png`: the icon all sizes are made from

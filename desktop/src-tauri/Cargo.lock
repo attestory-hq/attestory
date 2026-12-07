@@ -211,6 +211,7 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 name = "attestory-desktop"
 version = "0.1.0"
 dependencies = [
+ "attestory-watcher",
  "notify",
  "serde",
  "serde_json",
@@ -220,6 +221,13 @@ dependencies = [
  "tauri-plugin-notification",
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
+]
+
+[[package]]
+name = "attestory-watcher"
+version = "0.1.0"
+dependencies = [
+ "notify",
 ]
 
 [[package]]
