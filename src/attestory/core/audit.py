@@ -60,6 +60,7 @@ from attestory.core.formulas import (
     normalize_formula,
     replaced_references,
     sheet_references,
+    swapped_terms,
 )
 from attestory.core.locations import (
     Box,
@@ -103,7 +104,11 @@ class Finding:
     # to the formula.
     constants: list[str] | None = None
     # reference_replaced: the references the formula no longer uses.
+    # reads_empty_cells, reference_repointed: the references it uses now;
+    # sign_flipped: the terms whose sign flipped.
     references: list[str] | None = None
+    # reads_empty_cells, reference_repointed: the references those replaced.
+    instead_of: list[str] | None = None
     # range_not_extended: the range, and the inserted rows or columns it skips.
     # inconsistent_with_neighbours: the neighbours whose pattern it breaks.
     # range_narrowed: the range the formula used, and what it uses now.
@@ -234,6 +239,7 @@ def make_finding(kind: str, location: str, severity: str, **data) -> Finding:
         moved_from=data.get("moved_from"),
         constants=data.get("constants"),
         references=data.get("references"),
+        instead_of=data.get("instead_of"),
         range=data.get("range"),
         inserted=data.get("inserted"),
         narrowed_to=data.get("narrowed_to"),
@@ -507,7 +513,9 @@ def _compare(layout: _Layout, candidate: WorkbookSnapshot) -> list[Finding]:
             expected = old.normalized_formula or old.formula
             actual = new.normalized_formula or new.formula
             if expected != actual:
-                findings.append(_formula_change(layout, location, expected, actual, where))
+                findings.append(
+                    _formula_change(layout, location, expected, actual, where, candidate)
+                )
                 continue
         elif new.is_formula:
             findings.append(make_finding("formula_added", location, INFO, **where))
@@ -530,7 +538,7 @@ def _compare(layout: _Layout, candidate: WorkbookSnapshot) -> list[Finding]:
     return findings
 
 
-_GROUPED_KINDS = {"formula_changed", "formula_added"}
+_GROUPED_KINDS = {"formula_changed", "formula_added", "reference_repointed", "sign_flipped"}
 
 
 def _position(location: str) -> tuple[str, tuple[int, int] | None]:
@@ -1131,7 +1139,12 @@ def as_written(references: list[str], formula: str | None) -> list[str]:
 
 
 def _formula_change(
-    layout: _Layout, location: str, expected: str, actual: str, where: dict
+    layout: _Layout,
+    location: str,
+    expected: str,
+    actual: str,
+    where: dict,
+    candidate: WorkbookSnapshot,
 ) -> Finding:
     if actual == layout.original.get(location):
         # The formula text is exactly what it was, but the cells it referred
@@ -1191,7 +1204,132 @@ def _formula_change(
             narrowed_to=new_range,
             **where,
         )
+    swapped = _swapped_terms_finding(layout, candidate, location, expected, actual, where)
+    if swapped is not None:
+        return swapped
     return make_finding("formula_changed", location, REVIEW, **where)
+
+
+_MAX_SWAP_CELLS = 10_000  # larger ranges aren't looked into
+_LABEL_LENGTH = 40
+
+
+def _operand_cells(operand: str, own_sheet: str, sheets: dict[str, str]) -> list[str] | None:
+    """The cells a reference covers, as "Sheet!A1"; None for names, whole
+    rows or columns, other workbooks and ranges too large to look into."""
+    split = split_operand(operand)
+    if split is None:
+        return None
+    sheet = sheets.get(split[0]) if split[0] is not None else own_sheet
+    parsed = parse_reference(split[1])
+    if sheet is None or parsed is None or parsed[0][0] != "cell":
+        return None
+    box = range_box(parsed) if len(parsed) == 2 else range_box(parsed * 2)
+    if box is None or (box[2] - box[0] + 1) * (box[3] - box[1] + 1) > _MAX_SWAP_CELLS:
+        return None
+    return [
+        f"{sheet}!{get_column_letter(col)}{row}"
+        for row in range(box[1], box[3] + 1)
+        for col in range(box[0], box[2] + 1)
+    ]
+
+
+def _filled(cell: Cell | None) -> bool:
+    return cell is not None and cell.value_type != "empty"
+
+
+def _row_label(cells: dict[str, Cell], location: str) -> str | None:
+    """The text a cell is labelled with: the first filled cell to its left,
+    when that is short text (``Tax rate`` for the rate in B3)."""
+    sheet, position = _position(location)
+    if position is None:
+        return None
+    col, row = position
+    for left in range(col - 1, 0, -1):
+        cell = cells.get(f"{sheet}!{get_column_letter(left)}{row}")
+        if not _filled(cell):
+            continue
+        text = str(cell.value).strip() if cell.value_type == "text" else ""
+        return text if text and len(text) <= _LABEL_LENGTH else None
+    return None
+
+
+def _swapped_terms_finding(
+    layout: _Layout,
+    candidate: WorkbookSnapshot,
+    location: str,
+    expected: str,
+    actual: str,
+    where: dict,
+) -> Finding | None:
+    """A formula edited only by pointing references at other cells or by
+    flipping signs. A reference that now reads only empty cells, where it read
+    a value, fails; pointing it at other filled cells or flipping a sign is
+    for a look, as fixing a wrong reference or sign looks the same."""
+    terms = swapped_terms(expected, actual)
+    if terms is None:
+        return None
+    swaps, flips = terms
+    sheets = {sheet.upper(): sheet for sheet in candidate.sheets}
+    own_sheet = location.rpartition("!")[0]
+    empty: list[tuple[str, str, list[str]]] = []
+    repointed: list[tuple[str, str, list[str], list[str]]] = []
+    for old_ref, new_ref in dict.fromkeys(swaps):
+        old_cells = _operand_cells(old_ref, own_sheet, sheets)
+        new_cells = _operand_cells(new_ref, own_sheet, sheets)
+        if old_cells is None or new_cells is None:
+            return None
+        if not set(old_cells).isdisjoint(new_cells):
+            continue  # only its $ signs changed, or a range grew, shrank or shifted
+        if any(_filled(layout.cells.get(c)) for c in old_cells) and not any(
+            _filled(candidate.cells.get(c)) for c in new_cells
+        ):
+            empty.append((old_ref, new_ref, old_cells))
+        else:
+            repointed.append((old_ref, new_ref, old_cells, new_cells))
+    before_formula = where["before"].get("formula")
+    after_formula = where["after"].get("formula")
+    if empty:
+        values = []
+        for _, _, old_cells in empty:
+            filled = [layout.cells[c] for c in old_cells if _filled(layout.cells.get(c))]
+            values.append(cell_state(filled[0]) if len(old_cells) == 1 else None)
+        return make_finding(
+            "reads_empty_cells",
+            location,
+            BLOCKING,
+            references=as_written([new for _, new, _ in empty], after_formula),
+            instead_of=as_written([old for old, _, _ in empty], before_formula),
+            previous_values=values,
+            **where,
+        )
+    if repointed:
+        return make_finding(
+            "reference_repointed",
+            location,
+            REVIEW,
+            references=as_written([new for _, new, _, _ in repointed], after_formula),
+            instead_of=as_written([old for old, _, _, _ in repointed], before_formula),
+            labels=[
+                _row_label(candidate.cells, new_cells[0]) if len(new_cells) == 1 else None
+                for _, _, _, new_cells in repointed
+            ],
+            previous_labels=[
+                _row_label(layout.cells, old_cells[0]) if len(old_cells) == 1 else None
+                for _, _, old_cells, _ in repointed
+            ],
+            **where,
+        )
+    if flips:
+        return make_finding(
+            "sign_flipped",
+            location,
+            REVIEW,
+            references=as_written([term for term, _ in flips], after_formula),
+            detail=flips[0][1],
+            **where,
+        )
+    return None
 
 
 _FORMULA_INPUT_KINDS = {
@@ -1200,6 +1338,7 @@ _FORMULA_INPUT_KINDS = {
     "limit_added",
     "reference_replaced",
     "range_narrowed",
+    "reads_empty_cells",
 }
 
 

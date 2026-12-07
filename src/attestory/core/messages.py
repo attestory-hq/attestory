@@ -447,6 +447,66 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
             ),
             "Put the reference back, or confirm the fixed number is intended.",
         )
+    if kind == "reads_empty_cells":
+        news = data.get("references") or []
+        olds = data.get("instead_of") or []
+        values = data.get("previous_values") or []
+        if len(news) == 1:
+            value = values[0] if values else None
+            shown = f" ({show(value.get('value'), value.get('value_type'))})" if value else ""
+            reads = f"It now reads {news[0]}, which is empty, where it read {olds[0]}{shown}."
+        else:
+            reads = (
+                f"It now reads {', '.join(news)}, which are empty, where it read "
+                f"{', '.join(olds)}."
+            )
+        return (
+            "Formula now reads an empty cell" if len(news) == 1 else "Formula now reads empty cells",
+            (
+                f"{_upper_first(where)} changed from {before.get('formula')} to "
+                f"{after.get('formula')}. {reads} An empty cell counts as 0, so the "
+                "result changed though no input did. Dropped $ signs often do this "
+                "when a formula is copied along a row or down a column."
+            ),
+            f"Point it back at {', '.join(olds)}, or fill in {', '.join(news)}.",
+        )
+    if kind == "reference_repointed":
+        news = data.get("references") or []
+        olds = data.get("instead_of") or []
+        labels = data.get("labels") or [None] * len(news)
+        previous = data.get("previous_labels") or [None] * len(olds)
+
+        def named(references, names):
+            return ", ".join(
+                f"{reference} ({name})" if name else reference
+                for reference, name in zip(references, names, strict=False)
+            )
+
+        return (
+            "Formula reads a different cell",
+            (
+                f"{_upper_first(where)} changed from {before.get('formula')} to "
+                f"{after.get('formula')}. It now reads {named(news, labels)} where it read "
+                f"{named(olds, previous)}. Fixing a wrong reference looks the same as "
+                "breaking a right one, so this needs a look."
+            ),
+            f"Check that {', '.join(news)} is what it should read.",
+        )
+    if kind == "sign_flipped":
+        terms = data.get("references") or []
+        now = data.get("detail") or "subtracted"
+        was = "added" if now == "subtracted" else "subtracted"
+        listed = ", ".join(terms)
+        return (
+            "Sign flipped in a formula",
+            (
+                f"{_upper_first(where)} changed from {before.get('formula')} to "
+                f"{after.get('formula')}: {listed} is now {now} where it was {was}. "
+                "The rest of the formula is unchanged. Correcting a wrong sign looks "
+                "the same as breaking a right one, so this needs a look."
+            ),
+            f"Check that {listed} should be {now}.",
+        )
     if (
         kind == "formula_replaced"
         and after.get("value_type") == "text"
