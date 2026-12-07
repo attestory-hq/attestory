@@ -27,6 +27,7 @@ Issues = "https://github.com/attestory-hq/attestory/issues"
 dev = [
     "pytest>=8.0.0",
     "ruff>=0.6.0",
+    "xlsxwriter>=3.0.0",
 ]
 
 [project.scripts]

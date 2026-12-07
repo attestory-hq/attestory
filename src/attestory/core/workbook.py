@@ -34,26 +34,6 @@ from attestory.core.formulas import (
 
 SNAPSHOT_FORMAT = "attestory.workbook/1"
 
-EXCEL_ERRORS = frozenset(
-    {
-        "#NULL!",
-        "#DIV/0!",
-        "#VALUE!",
-        "#REF!",
-        "#NAME?",
-        "#NUM!",
-        "#N/A",
-        "#GETTING_DATA",
-        "#SPILL!",
-        "#CALC!",
-        "#FIELD!",
-        "#DATA!",
-        "#BLOCKED!",
-        "#UNKNOWN!",
-        "#CONNECT!",
-        "#BUSY!",
-    }
-)
 
 # Package parts that hold content this snapshot does not inspect.
 _UNINSPECTED_PARTS = {
@@ -135,9 +115,9 @@ def _value(cell) -> tuple[object, str]:
     raw = cell.value
     if raw is None:
         return None, "empty"
-    if getattr(cell, "data_type", None) == "e" or (
-        isinstance(raw, str) and raw in EXCEL_ERRORS
-    ):
+    # Only the stored type makes an error: text that reads "#REF!", typed in
+    # or returned by a formula, is text.
+    if getattr(cell, "data_type", None) == "e":
         return str(raw), "error"
     if isinstance(raw, bool):
         return raw, "bool"
