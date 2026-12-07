@@ -57,10 +57,15 @@ month compared with the one before.
     =SUMIFS(C3:C100, A2:A99, "North")       flagged: start 1 row apart
     =INDEX(B3:B50, MATCH(k, A2:A49, 0))     flagged
     =SUMIF(A2:A100, "North", B2:B90)        not flagged: SUMIF resizes from B2
+    =SUMIF(A2:A100, "North", B3)            flagged: SUMIF adds from B3:B101
+    =SUMIFS((C3:C100), A2:A99, "North")     flagged, like the first
 
 Ranges of different sizes that start together still pair the right cells, so
-they aren't reported. Names, whole expressions and other workbooks are
-skipped, since their cells can't be told from the formula.
+they aren't reported. `SUMIF` and `AVERAGEIF` read their sum range from its
+first cell, as many cells as the criteria range, so a single cell there is
+checked as that range. Parentheses around a range are read through. Names,
+whole expressions and other workbooks are skipped, since their cells can't be
+told from the formula.
 
 ### ERR002: a subtotal counted twice
 

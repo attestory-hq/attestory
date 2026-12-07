@@ -4815,6 +4815,41 @@ function pairedRanges(name, args) {
   return [];
 }
 
+// Port of attestory.core.lint._unwrapped: the argument without parentheses
+// around all of it.
+function unwrapped(argument) {
+  let text = argument.trim();
+  while (text.startsWith("(") && closesAtEnd(text)) text = text.slice(1, -1).trim();
+  return text;
+}
+
+function closesAtEnd(text) {
+  let depth = 0;
+  let quote = null;
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index];
+    if (quote) {
+      if (char === quote) quote = null; // a doubled quote closes and reopens
+    } else if (char === "'" || char === '"') {
+      quote = char;
+    } else if (char === "(") {
+      depth += 1;
+    } else if (char === ")") {
+      depth -= 1;
+      if (depth === 0) return index === text.length - 1;
+    }
+  }
+  return false;
+}
+
+// Port of attestory.core.lint._sum_range_as_read: SUMIF and AVERAGEIF read
+// their sum range from its top-left cell, as many cells as the criteria range.
+function sumRangeAsRead(criteria, sumRange) {
+  const [c1, r1, c2, r2] = criteria[1];
+  const [sheet, [col, row]] = sumRange;
+  return [sheet, [col, row, col + c2 - c1, row + r2 - r1]];
+}
+
 function orientation(b) {
   const width = b[2] - b[0] + 1;
   const height = b[3] - b[1] + 1;
@@ -4902,8 +4937,9 @@ function misalignedRanges(snapshot, parsed) {
         }
       }
       for (const [fn, texts] of groups) {
-        const areas = texts.map((t) => [t, lintArea(t, sheet, snapshot)]);
+        const areas = texts.map((t) => [t, lintArea(unwrapped(t), sheet, snapshot)]);
         if (areas.some(([, area]) => area === null)) continue;
+        if (fn === "SUMIF" || fn === "AVERAGEIF") areas[1] = [areas[1][0], sumRangeAsRead(areas[0][1], areas[1][1])];
         if (fn === "INDEX/MATCH" && orientation(areas[0][1][1]) === "block") continue;
         const problem = misalignment(areas);
         if (problem) {
