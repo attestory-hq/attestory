@@ -334,6 +334,35 @@ def _input_cases() -> list[tuple]:
     ]
 
 
+def _swap_cases() -> list[tuple]:
+    """References pointed elsewhere and signs flipped (tests/test_swapped_terms.py)."""
+    inputs = {"A1": "WACC", "B1": 0.09, "A2": "Terminal growth", "B2": 0.02, "A3": "Tax rate", "B3": 0.25}
+    years = {"A1": "Year", "B1": 2026, "C1": 2027, "D1": 2028, "B2": 100, "C2": 110, "D2": 121}
+    bridge = {"A2": "Operating income", "B2": 400, "A6": "Adjustments", "B6": 30, "B3": 5}
+
+    def model(cells):
+        return _sheets({"Inputs": inputs, "Model": cells})
+
+    anchored = {**years, **{f"{c}4": f"={c}2*(1-Inputs!$B$3)" for c in "BCD"}}
+    dropped = {**years, **{f"{c}4": f"={c}2*(1-Inputs!{c}3)" for c in "BCD"}}
+    column = {f"B{r}": r for r in range(1, 6)}
+    return [
+        ("swap_reads_empty_cells", model(anchored), model(dropped), None),
+        ("swap_reads_empty_range", model({"B9": "=SUM(Inputs!B1:B3)"}), model({"B9": "=SUM(Inputs!D1:D3)"}), None),
+        ("swap_repointed_labelled", model({"B9": "=100*(1+Inputs!$B$2)/(Inputs!$B$1-Inputs!$B$2)"}),
+         model({"B9": "=100*(1+Inputs!$B$3)/(Inputs!$B$1-Inputs!$B$3)"}), None),
+        ("swap_repointed_between_empty", model({"B9": "=Inputs!D7*2"}), model({"B9": "=Inputs!D8*2"}), None),
+        ("swap_range_extended", model({"B9": "=SUM(Inputs!B1:B2)"}), model({"B9": "=SUM(Inputs!B1:B3)"}), None),
+        ("swap_range_shifted", model({"B9": "=SUM(Inputs!B1:B2)"}), model({"B9": "=SUM(Inputs!B2:B3)"}), None),
+        ("swap_sign_infix", model({**bridge, "B7": "=B2+B6"}), model({**bridge, "B7": "=B2-B6"}), None),
+        ("swap_sign_prefix", model({**bridge, "B7": "=-B6"}), model({**bridge, "B7": "=B6"}), None),
+        ("swap_sign_function", model({**bridge, "B7": "=B2-SUM(B3:B6)"}), model({**bridge, "B7": "=B2+SUM(B3:B6)"}), None),
+        ("swap_sign_and_repoint", model({**bridge, "B7": "=B2+B6"}), model({**bridge, "B7": "=B3-B6"}), None),
+        ("swap_repoint_grouped", model({**column, **{f"C{r}": f"=B{r}*Inputs!$B$2" for r in range(1, 6)}}),
+         model({**column, **{f"C{r}": f"=B{r}*Inputs!$B$3" for r in range(1, 6)}}), None),
+    ]
+
+
 def _replacement_cases() -> list[tuple]:
     """A cell reference replaced by a typed number, and edits that aren't."""
     inputs = {"A1": "Inputs", "A2": "Tax", "B2": 0.3, "A3": "Growth", "B3": 0.15}
@@ -719,6 +748,7 @@ def _cases(tmp_path: Path) -> list[dict]:
     cases.extend(_layout_cases())
     cases.extend(_input_cases())
     cases.extend(_replacement_cases())
+    cases.extend(_swap_cases())
     saved = _libreoffice_saved(tmp_path)
     if saved is not None:
         book = openpyxl.load_workbook(io.BytesIO(saved))
