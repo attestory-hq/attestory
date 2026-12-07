@@ -157,6 +157,8 @@ only `file` and `error`; `lint_workbook` raises an exception instead.
 | `code` | string | lint findings | The lint rule's code (`ERR001`...). |
 | `function` | string | some lint findings | The function concerned (`SUMIFS`, `VLOOKUP`...). |
 | `detail` | string | some lint findings | A short detail, such as `ascending`. |
+| `header` | string | `ranges_misaligned`, when there is one | The column header (for a range across a row, the row label) of the range paired with `range`, such as `Region`: the text at the top of the filled cells just above it. |
+| `direction` | string | `ranges_misaligned` | Where each cell of the paired range lies from the value it's matched with: `above`, `below`, `left` or `right`. |
 
 ### cell state
 

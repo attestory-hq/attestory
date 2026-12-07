@@ -1086,6 +1086,10 @@ function span(location) {
   return [sheet, `${noun} ${start === end ? start : `${start} to ${end}`}`, axis, n];
 }
 
+// Port of attestory.core.messages._SIDES / _OPPOSITE.
+const MISALIGNED_SIDES = {above: "above", below: "below", left: "to the left of", right: "to the right of"};
+const MISALIGNED_OPPOSITE = {above: "below", below: "above", left: "right", right: "left"};
+
 function describe(kind, location, data) {
   let where = place(location);
   if (data.moved_from) where += ` (previously ${splitSheet(data.moved_from)[1]})`;
@@ -1284,12 +1288,25 @@ function describe(kind, location, data) {
     case "ranges_misaligned": {
       const fn = data.function;
       const other = (data.references || [""])[0];
-      const role = fn === "INDEX/MATCH"
-        ? `INDEX returns from ${pyStr(data.range)} the position MATCH finds in ${other}`
-        : `${fn} pairs ${pyStr(data.range)} with ${other} cell by cell`;
+      const direction = data.direction;
+      const header = data.header;
+      const count = data.count || 1;
+      const across = direction === "left" || direction === "right";
+      const span = `${count === 1 ? "one" : count} ${across ? "column" : "row"}${count === 1 ? "" : "s"}`;
+      let role;
+      let pairing;
+      if (fn === "INDEX/MATCH") {
+        role = `INDEX returns from ${pyStr(data.range)} the position MATCH finds in ${other}`;
+        // The value INDEX returns lies the other way from the cell MATCH finds.
+        const side = MISALIGNED_SIDES[MISALIGNED_OPPOSITE[direction] ?? "below"];
+        pairing = `The value it returns is ${span} ${side} the matching ${header ? header : "cell"}.`;
+      } else {
+        role = `${fn} pairs ${pyStr(data.range)} with ${other} cell by cell`;
+        pairing = `Each value is matched with ${header ? `the ${header}` : "its criteria"} ${span} ${MISALIGNED_SIDES[direction || "above"]} it.`;
+      }
       return [`${fn} ranges don't line up`,
-        `${upperFirst(where)} has the formula ${get(after, "formula")}. ${role}, but the two ${data.detail}, so each value is matched with the wrong row. Excel shows no error; the result is just wrong.`,
-        "Make the ranges start and end on the same rows (or columns)."];
+        `${upperFirst(where)} has the formula ${get(after, "formula")}. ${role}, but the two ${data.detail}. ${pairing} Check whether that offset is intentional.`,
+        "If it isn't intentional, make the ranges start and end on the same rows (or columns)."];
     }
     case "number_in_formula": {
       const numbers = data.constants || [];
@@ -2867,6 +2884,8 @@ function finding(kind, location, severity, data = {}) {
   if (data.request !== undefined && data.request !== null) f.request = data.request;
   if (data.function) f.function = data.function;
   if (data.detail) f.detail = data.detail;
+  if (data.header) f.header = data.header;
+  if (data.direction) f.direction = data.direction;
   return f;
 }
 
@@ -4809,22 +4828,59 @@ function orientation(b) {
   return null;
 }
 
+// Port of attestory.core.lint._misalignment: [first, other, how, count,
+// direction, other's area].
 function misalignment(areas) {
   const [firstText, [, first]] = areas[0];
   const shape = orientation(first);
   if (shape === null) return null;
-  for (const [text, [, b]] of areas.slice(1)) {
+  for (const [text, area] of areas.slice(1)) {
+    const b = area[1];
     if (orientation(b) !== shape) continue;
     if ((shape === "column" || shape === "block") && b[1] !== first[1]) {
-      const rows = Math.abs(b[1] - first[1]);
-      return [firstText, text, `start ${rows} row${rows !== 1 ? "s" : ""} apart`];
+      const offset = b[1] - first[1];
+      const rows = Math.abs(offset);
+      return [firstText, text, `start ${rows} row${rows !== 1 ? "s" : ""} apart`, rows, offset > 0 ? "below" : "above", area];
     }
     if (shape === "row" && b[0] !== first[0]) {
-      const cols = Math.abs(b[0] - first[0]);
-      return [firstText, text, `start ${cols} column${cols !== 1 ? "s" : ""} apart`];
+      const offset = b[0] - first[0];
+      const cols = Math.abs(offset);
+      return [firstText, text, `start ${cols} column${cols !== 1 ? "s" : ""} apart`, cols, offset > 0 ? "right" : "left", area];
     }
   }
   return null;
+}
+
+const LABEL_LENGTH = 40;
+const LABEL_WALK = 10000;
+const LABEL_CHECKED = 50;
+
+// Port of attestory.core.lint._range_label: the text label at the head of a
+// range, or null.
+function rangeLabel(snapshot, area, across) {
+  const [sheet, box] = area;
+  const [stepCol, stepRow] = across ? [-1, 0] : [0, -1];
+  let col = box[0] + stepCol;
+  let row = box[1] + stepRow;
+  let label = null;
+  for (let i = 0; i < LABEL_WALK; i++) {
+    if (col < 1 || row < 1) break;
+    const cell = snapshot.cells[`${sheet}!${columnLetter(col)}${row}`];
+    if (cell === undefined || cell.value_type === "empty") break;
+    label = cell;
+    col += stepCol;
+    row += stepRow;
+  }
+  if (label === null || label.value_type !== "text") return null;
+  const text = String(label.value).trim();
+  if (!text || text.length > LABEL_LENGTH) return null;
+  for (let index = 0; index < LABEL_CHECKED; index++) {
+    const [c, r] = across ? [box[0] + index, box[1]] : [box[0], box[1] + index];
+    if (c > box[2] || r > box[3]) break;
+    const cell = snapshot.cells[`${sheet}!${columnLetter(c)}${r}`];
+    if (cell !== undefined && cell.value_type === "text" && String(cell.value).trim().toLowerCase() === text.toLowerCase()) return null;
+  }
+  return text;
 }
 
 function matchInside(argument, parsed) {
@@ -4855,9 +4911,11 @@ function misalignedRanges(snapshot, parsed) {
         if (fn === "INDEX/MATCH" && orientation(areas[0][1][1]) === "block") continue;
         const problem = misalignment(areas);
         if (problem) {
-          const [first, other, how] = problem;
+          const [first, other, how, count, direction, otherArea] = problem;
+          const header = rangeLabel(snapshot, otherArea, direction === "left" || direction === "right");
           out.push(finding("ranges_misaligned", location, BLOCKING,
-            {after: state(cell), range: first, references: [other], function: fn, detail: how}));
+            {after: state(cell), range: first, references: [other], function: fn, detail: how,
+             count, direction, header}));
           break;
         }
       }

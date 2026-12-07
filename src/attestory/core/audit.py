@@ -120,6 +120,11 @@ class Finding:
     code: str | None = None
     function: str | None = None
     detail: str | None = None
+    # ranges_misaligned: the text label at the head of the range paired with
+    # the first one (its column header), and where each paired cell lies
+    # from the value it's matched with: above, below, left or right.
+    header: str | None = None
+    direction: str | None = None
 
 
 @dataclass
@@ -231,6 +236,8 @@ def make_finding(kind: str, location: str, severity: str, **data) -> Finding:
         request=data.get("request"),
         function=data.get("function"),
         detail=data.get("detail"),
+        header=data.get("header"),
+        direction=data.get("direction"),
     )
 
 

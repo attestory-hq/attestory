@@ -10,16 +10,18 @@
 **Find the formulas that are quietly wrong in any Excel workbook, whoever or
 whatever edited it.**
 
-Excel shows no error when a SUMIFS adds the wrong rows. Attestory does:
+Excel shows no error when a SUMIFS pairs each amount with the wrong row.
+Attestory does:
 
 ```text
 FAIL Model.xlsx: 1 problem found. Review it before sharing this workbook.
   ERR001 Summary!D4  SUMIFS ranges don't line up
       Cell D4 on the Summary sheet has the formula =SUMIFS(Data!C3:C41,Data!A2:A40,B4).
       SUMIFS pairs Data!C3:C41 with Data!A2:A40 cell by cell, but the two start 1 row
-      apart, so each value is matched with the wrong row. Excel shows no error; the
-      result is just wrong.
-      What to do: Make the ranges start and end on the same rows (or columns).
+      apart. Each value is matched with the Region one row above it. Check whether that
+      offset is intentional.
+      What to do: If it isn't intentional, make the ranges start and end on the same rows
+      (or columns).
 ```
 
 ```sh
@@ -58,20 +60,33 @@ You need Python 3.11 or newer.
 ```sh
 python -m pip install attestory
 attestory demo
-attestory lint Model.xlsx --html-report report.html
 ```
 
-`attestory demo` writes a sample forecast before and after an AI-style edit
-into `./attestory-demo`, compares the two and writes the report next to them.
-**FAIL is the expected result.** Then check your own workbook with `attestory
-lint`; `--html-report` writes a standalone page you can open or send.
+`attestory demo` works in `./attestory-demo`, in three steps:
+
+1. It checks a sample sales workbook, `Sales.xlsx`, whose North total sums
+   amounts one row off from their regions: **FAIL**, with the ERR001 finding
+   above.
+2. It checks the same workbook with the total fixed: **PASS**.
+3. It compares a forecast before and after an edit that replaced a formula
+   with the number it showed: **FAIL**.
+
+Each check also writes its HTML report there. Then check a workbook of your
+own, fix what it finds in Excel, and check it again:
+
+```sh
+attestory lint Model.xlsx --html-report report.html
+```
 
 ## No install: the browser checker
 
 [attestory-hq.github.io/attestory](https://attestory-hq.github.io/attestory/)
 runs the same checks inside the page: drop a workbook to check it, or add
-the version from before an edit to see what changed. The files never leave
-your computer.
+the version from before an edit to see what changed. "Try a sample" checks
+the sales workbook from the demo and highlights the two ranges; "See it
+fixed" shows the finding clear. After fixing your own workbook in Excel,
+"Check again" re-reads it (in Chrome and Edge; elsewhere, drop it again). The
+page makes no network requests, and the files never leave your computer.
 
 ## Compare two versions
 

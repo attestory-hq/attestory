@@ -196,3 +196,13 @@ def test_the_python_api_matches_the_doc(pairs, tmp_path: Path):
     report = lint_workbook(after, html_report=tmp_path / "r.html")
     _check_object(report, "lint result", "lint_workbook with html_report")
     assert report["html_report"] == str(tmp_path / "r.html")
+
+
+def test_err001_fields_match_the_doc():
+    from attestory import lint_workbook
+    from attestory.samples import sales_workbook
+
+    report = lint_workbook(sales_workbook())
+    _check_object(report, "lint result", "ERR001 sample")
+    [finding] = report["findings"]
+    assert (finding["header"], finding["direction"]) == ("Region", "above")
