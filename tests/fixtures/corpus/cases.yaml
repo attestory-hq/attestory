@@ -1082,7 +1082,7 @@ cases:
       cache:
         Comps: {B11: 10.2}
     expected_outcome: FAIL
-    known_issue: Typed text in formulas isn't compared like typed numbers; only a review finding.
+    expected_blocking: [lookup_key_changed]
 
   - id: finance_input_repointed
     label: must-fail

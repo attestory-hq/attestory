@@ -381,6 +381,25 @@ def _rescale_cases() -> list[tuple]:
     ]
 
 
+def _lookup_key_cases() -> list[tuple]:
+    """Lookup keys retyped (tests/test_lookup_keys.py)."""
+    peers = {"A1": "Peer", "A2": "Peer A", "B2": 8.5, "A3": "Peer B", "B3": 10.2, "A4": "Peer C", "B4": 9.1}
+
+    def book(formula, label="Peer C"):
+        return _sheets({"Comps": {**peers, "A11": label, "B11": formula}})
+
+    xl = '=_xlfn.XLOOKUP("{}",A2:A4,B2:B4)'
+    vl = '=VLOOKUP("{}",A2:B4,2,FALSE)'
+    return [
+        ("key_away_from_label", book(xl.format("Peer C")), book(xl.format("Peer B")), None),
+        ("key_match_in_index", book('=INDEX(B2:B4,MATCH("Peer C",A2:A4,0))'),
+         book('=INDEX(B2:B4,MATCH("Peer B",A2:A4,0))'), None),
+        ("key_label_case", book(vl.format("PEER C"), "peer c"), book(vl.format("Peer B"), "peer c"), None),
+        ("key_fixed_to_label", book(vl.format("Peer B")), book(vl.format("Peer C")), None),
+        ("key_unlabelled", book(vl.format("Peer C"), "Selected"), book(vl.format("Peer B"), "Selected"), None),
+    ]
+
+
 def _replacement_cases() -> list[tuple]:
     """A cell reference replaced by a typed number, and edits that aren't."""
     inputs = {"A1": "Inputs", "A2": "Tax", "B2": 0.3, "A3": "Growth", "B3": 0.15}
@@ -768,6 +787,7 @@ def _cases(tmp_path: Path) -> list[dict]:
     cases.extend(_replacement_cases())
     cases.extend(_swap_cases())
     cases.extend(_rescale_cases())
+    cases.extend(_lookup_key_cases())
     saved = _libreoffice_saved(tmp_path)
     if saved is not None:
         book = openpyxl.load_workbook(io.BytesIO(saved))

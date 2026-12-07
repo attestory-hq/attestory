@@ -59,6 +59,7 @@ from attestory.core.formulas import (
     hidden_errors,
     normalize_formula,
     replaced_references,
+    retyped_lookup_keys,
     sheet_references,
     swapped_terms,
 )
@@ -1280,6 +1281,21 @@ def _formula_change(
             narrowed_to=new_range,
             **where,
         )
+    keys = retyped_lookup_keys(expected, actual)
+    label = _row_label(candidate.cells, location) if keys else None
+    if label is not None:
+        # The row is labelled with what it looked up; now it looks up something else.
+        for function, old_key, new_key in keys:
+            if old_key.casefold() == label.casefold() != new_key.casefold():
+                return make_finding(
+                    "lookup_key_changed",
+                    location,
+                    BLOCKING,
+                    function=function,
+                    constants=[new_key],
+                    header=label,
+                    **where,
+                )
     swapped = _swapped_terms_finding(layout, candidate, location, expected, actual, where)
     if swapped is not None:
         return swapped
@@ -1415,6 +1431,7 @@ _FORMULA_INPUT_KINDS = {
     "reference_replaced",
     "range_narrowed",
     "reads_empty_cells",
+    "lookup_key_changed",
 }
 
 
@@ -1843,7 +1860,7 @@ def audit(
                 "failed" if altered else "passed",
                 detail=(
                     f"{_count(len(altered), 'change makes', 'changes make')} formulas "
-                    "calculate from different cells or a typed number."
+                    "calculate from different cells or typed values."
                     if altered
                     else ""
                 ),
