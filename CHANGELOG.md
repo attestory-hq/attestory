@@ -104,6 +104,11 @@ return the reports `lint --json` and `compare --json` print
   it read Inputs!$B$2 (Terminal growth)", "B6 is now subtracted where it was
   added". Identical ones side by side are grouped. They used to be a plain
   "formula changed".
+- **A typed number in other units fails** (`input_rescaled`, new check
+  `units_kept`): an input that formulas use changed by 1,000 times or a
+  thousandth (revenue 1,250,000 typed as 1,250), or a rate by 100 times or a
+  hundredth (0.25 typed as 25). Numbers next to it changing by the same
+  factor (a block converted on purpose) are for a look instead.
 - Findings gain `instead_of`, the references a formula's new ones replaced
   ([docs/JSON.md](docs/JSON.md)). Same in the browser checker.
 

@@ -1357,6 +1357,20 @@ function describe(kind, location, data) {
         `${upperFirst(where)} changed from ${get(before, "formula")} to ${get(after, "formula")}. It no longer uses ${references.map(pyStr).join(", ")}, and now has the typed number${constants.length !== 1 ? "s" : ""} ${constants.map(pyStr).join(", ")} instead. A fixed number doesn't change when the input it replaced does, a common way to force a result.`,
         "Put the reference back, or confirm the fixed number is intended."];
     }
+    case "input_rescaled": {
+      const factor = data.detail || "x1000";
+      const how = {"x1000": "1,000 times what it was", "/1000": "a thousandth of what it was",
+        "x100": "100 times what it was", "/100": "a hundredth of what it was"}[factor];
+      const changed = `${upperFirst(where)} changed from ${show(before.value, before.value_type)} to ${show(after.value, after.value_type)}, ${how}`;
+      if (data.block) {
+        return ["Typed numbers rescaled",
+          `${changed}, as did the typed numbers next to it: the block may have been converted to other units on purpose. Formulas that use these cells now calculate with the new scale.`,
+          "Confirm the whole block is meant to be in the new units."];
+      }
+      return [factor.includes("1000") ? "Typed number in other units" : "Rate typed in other units",
+        `${changed}, and formulas use it. A number typed in other units (thousands instead of units, 25 instead of 25%) scales every result that depends on it.`,
+        "Check its units, and type it the way the cells around it are typed."];
+    }
     case "reads_empty_cells": {
       const news = data.references || [];
       const olds = data.instead_of || [];
@@ -3640,6 +3654,8 @@ function compare(layout, candidate) {
       findings.push(finding("value_changed", location, INFO, where));
     }
   }
+  const rescaled = rescaledInputs(layout, candidate, findings);
+  findings.splice(0, findings.length, ...rescaled);
   pushAll(findings, neighbourFindings(layout, candidate, findings));
   pushAll(findings, nameChanges(layout, candidate));
   assignGroups(findings);
@@ -3975,6 +3991,47 @@ function cellsText(positions) {
   if (positions.length > 1 && ((rows.size === 1 && span(cols) === positions.length - 1)
     || (cols.size === 1 && span(rows) === positions.length - 1))) return `${ids[0]}:${ids[ids.length - 1]}`;
   return ids.join(", ");
+}
+
+// Ports of attestory.core.audit._scale and _rescaled_inputs.
+const SCALES = [["x1000", 1000], ["/1000", 0.001], ["x100", 100], ["/100", 0.01]];
+const SCALE_TOLERANCE = 0.005;
+const MAX_RESCALED = 50;
+
+function scaleOf(old, now) {
+  if (isFormula(old) || isFormula(now) || old.value_type !== "number" || now.value_type !== "number") return null;
+  const [before, after] = [Number(old.value), Number(now.value)];
+  if (before === 0 || after === 0) return null;
+  const ratio = after / before;
+  for (const [text, factor] of SCALES) {
+    if (Math.abs(ratio / factor - 1) > SCALE_TOLERANCE) continue;
+    if (factor === 100 && Math.abs(before) > 1) continue;
+    if (factor === 0.01 && Math.abs(after) > 1) continue;
+    return text;
+  }
+  return null;
+}
+
+function rescaledInputs(layout, candidate, findings) {
+  const scaled = new Map();
+  for (const f of findings) {
+    if (f.kind !== "value_changed") continue;
+    const factor = scaleOf(layout.cells[f.location] ?? NO_CELL, candidate.cells[f.location] ?? NO_CELL);
+    if (factor !== null) scaled.set(f.location, factor);
+  }
+  if (!scaled.size) return findings;
+  const many = scaled.size > MAX_RESCALED;
+  return findings.map((f) => {
+    const factor = f.kind === "value_changed" ? scaled.get(f.location) : undefined;
+    if (factor === undefined) return f;
+    const [sheet, position] = positionOf(f.location);
+    const block = many || position === null || [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dc, dr]) =>
+      position[0] + dc >= 1 && position[1] + dr >= 1
+      && scaled.get(`${sheet}!${columnLetter(position[0] + dc)}${position[1] + dr}`) === factor);
+    if (!block && !reached(candidate, candidate, [f.location]).size) return f; // no formula uses it
+    return finding("input_rescaled", f.location, block ? REVIEW : BLOCKING,
+      {detail: factor, block, before: f.before, after: f.after, moved_from: f.moved_from});
+  });
 }
 
 function neighbourFindings(layout, candidate, findings) {
@@ -4913,6 +4970,9 @@ function auditSnapshots(baseline, candidate, rules = null, {artifact = null, cha
     const retyped = comparison.filter((f) => f.kind === "number_stored_as_text");
     checks.push({id: "numbers_kept", label: "No numbers turned into text", status: retyped.length ? "failed" : "passed",
       required: true, detail: retyped.length ? `${count(retyped.length, "number was", "numbers were")} replaced by text.` : ""});
+    const rescaled = comparison.filter((f) => f.kind === "input_rescaled" && f.severity === BLOCKING);
+    checks.push({id: "units_kept", label: "Typed numbers keep their units", status: rescaled.length ? "failed" : "passed",
+      required: true, detail: rescaled.length ? `${count(rescaled.length, "typed number was", "typed numbers were")} scaled by 1,000 or 100.` : ""});
     const altered = comparison.filter(alters);
     checks.push({id: "formula_inputs_kept", label: "Formulas still use the cells they did", status: altered.length ? "failed" : "passed",
       required: true, detail: altered.length

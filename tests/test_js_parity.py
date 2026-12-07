@@ -363,6 +363,24 @@ def _swap_cases() -> list[tuple]:
     ]
 
 
+def _rescale_cases() -> list[tuple]:
+    """Typed numbers in other units (tests/test_rescaled_inputs.py)."""
+    model = {"A1": "Revenue", "B1": 1250000, "C1": 900000, "D1": "=B1+C1",
+             "A2": "Tax rate", "B2": 0.25, "A4": "Net", "B4": "=D1*(1-B2)", "F9": 5000}
+
+    def book(cells):
+        return _sheets({"P": cells})
+
+    return [
+        ("rescale_thousands", book(model), book({**model, "B1": 1250}), None),
+        ("rescale_rounded", book(model), book({**model, "B1": 1251}), None),
+        ("rescale_rate", book(model), book({**model, "B2": 25}), None),
+        ("rescale_block", book(model), book({**model, "B1": 1250, "C1": 900}), None),
+        ("rescale_unused", book(model), book({**model, "F9": 5}), None),
+        ("rescale_not_a_rate", book(model), book({**model, "F9": 500000}), None),
+    ]
+
+
 def _replacement_cases() -> list[tuple]:
     """A cell reference replaced by a typed number, and edits that aren't."""
     inputs = {"A1": "Inputs", "A2": "Tax", "B2": 0.3, "A3": "Growth", "B3": 0.15}
@@ -749,6 +767,7 @@ def _cases(tmp_path: Path) -> list[dict]:
     cases.extend(_input_cases())
     cases.extend(_replacement_cases())
     cases.extend(_swap_cases())
+    cases.extend(_rescale_cases())
     saved = _libreoffice_saved(tmp_path)
     if saved is not None:
         book = openpyxl.load_workbook(io.BytesIO(saved))
