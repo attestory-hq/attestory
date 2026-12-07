@@ -1270,6 +1270,11 @@ function describe(kind, location, data) {
         `${upperFirst(where)} uses ${pyStr(data.range)}, which ends next to the cells inserted at ${pyStr(data.inserted)}. Those cells hold values the range doesn't include, so a total or lookup may be missing them.`,
         "Extend the range if the inserted cells should be included."];
     case "number_stored_as_text":
+      if (before.value_type === "empty") {
+        return ["Number entered as text",
+          `${upperFirst(where)} was empty. It now holds ${show(after.value, after.value_type)}, which looks like a number but is text, and formulas use it. SUM and most formulas skip text, so totals that depend on this cell leave it out without showing an error.`,
+          "Enter it as a number, without quotes or text formatting."];
+      }
       return ["Number replaced by text",
         `${upperFirst(where)} held the number ${show(before.value, before.value_type)}. It now holds ${show(after.value, after.value_type)}, which looks like a number but is text. SUM and most formulas skip text, so totals that depend on this cell change without showing an error.`,
         "Enter it as a number, without quotes or text formatting."];
@@ -3707,7 +3712,7 @@ function compare(layout, candidate) {
       findings.push(finding("value_changed", location, INFO, where));
     }
   }
-  const rescaled = rescaledInputs(layout, candidate, findings);
+  const rescaled = newTextNumbers(layout, candidate, rescaledInputs(layout, candidate, findings));
   findings.splice(0, findings.length, ...rescaled);
   pushAll(findings, neighbourFindings(layout, candidate, findings));
   pushAll(findings, nameChanges(layout, candidate));
@@ -4085,6 +4090,41 @@ function rescaledInputs(layout, candidate, findings) {
     return finding("input_rescaled", f.location, block ? REVIEW : BLOCKING,
       {detail: factor, block, before: f.before, after: f.after, moved_from: f.moved_from});
   });
+}
+
+// Ports of attestory.core.audit._identifier and _new_text_numbers.
+function isIdentifier(text) {
+  const t = text.trim();
+  return t.startsWith("0") && t.length > 1 && /[0-9]/.test(t[1]);
+}
+
+function newTextNumbers(layout, candidate, findings) {
+  const numericText = (cell) => !isFormula(cell) && cell.value_type === "text" && looksNumeric(cell.value)
+    && !isIdentifier(pyStr(cell.value));
+  const typed = findings.filter((f) => f.kind === "value_changed"
+    && (layout.cells[f.location] ?? NO_CELL).value_type === "empty"
+    && numericText(candidate.cells[f.location])).map((f) => f.location);
+  if (!typed.length) return findings;
+  const numbers = new Map();
+  const texts = new Map();
+  for (const [location, cell] of Object.entries(candidate.cells)) {
+    const [sheet, position] = positionOf(location);
+    if (position === null) continue;
+    const key = JSON.stringify([sheet, position[0]]);
+    if (cell.value_type === "number") numbers.set(key, (numbers.get(key) || 0) + 1);
+    else if (numericText(cell)) texts.set(key, (texts.get(key) || 0) + 1);
+  }
+  const flagged = new Set();
+  for (const location of typed) {
+    const [sheet, position] = positionOf(location);
+    if (position === null) continue;
+    const key = JSON.stringify([sheet, position[0]]);
+    const n = numbers.get(key) || 0;
+    if (n >= 3 && n >= 2 * (texts.get(key) || 0) && reached(candidate, candidate, [location]).size) flagged.add(location);
+  }
+  return findings.map((f) => (f.kind === "value_changed" && flagged.has(f.location)
+    ? finding("number_stored_as_text", f.location, BLOCKING, {before: f.before, after: f.after, moved_from: f.moved_from})
+    : f));
 }
 
 function neighbourFindings(layout, candidate, findings) {

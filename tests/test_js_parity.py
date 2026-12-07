@@ -400,6 +400,21 @@ def _lookup_key_cases() -> list[tuple]:
     ]
 
 
+def _new_text_number_cases() -> list[tuple]:
+    """Numbers entered as text into empty cells (tests/test_number_stored_as_text.py)."""
+    base = {"A1": "Q1", "B1": 100, "A2": "Q2", "B2": 200, "A3": "Q3", "B4": 400,
+            "A5": "Total", "B5": "=SUM(B1:B4)", "D1": "Notes"}
+
+    def book(cells):
+        return _sheets({"P": {**base, **cells}})
+
+    return [
+        (f"new_text_{name}", book({}), book(cells), None)
+        for name, cells in [("number", {"B3": "300"}), ("typed", {"B3": 300}), ("identifier", {"B3": "00300"}),
+                            ("unused", {"D2": "300"}), ("header", {"C1": "2027"})]
+    ]
+
+
 def _replacement_cases() -> list[tuple]:
     """A cell reference replaced by a typed number, and edits that aren't."""
     inputs = {"A1": "Inputs", "A2": "Tax", "B2": 0.3, "A3": "Growth", "B3": 0.15}
@@ -788,6 +803,7 @@ def _cases(tmp_path: Path) -> list[dict]:
     cases.extend(_swap_cases())
     cases.extend(_rescale_cases())
     cases.extend(_lookup_key_cases())
+    cases.extend(_new_text_number_cases())
     saved = _libreoffice_saved(tmp_path)
     if saved is not None:
         book = openpyxl.load_workbook(io.BytesIO(saved))

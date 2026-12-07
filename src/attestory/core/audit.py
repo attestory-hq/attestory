@@ -28,6 +28,7 @@ Rules (``must_be_formula`` and ``assertions``) add more checks.
 from __future__ import annotations
 
 import math
+from collections import defaultdict
 from dataclasses import asdict, dataclass, field, replace
 
 from openpyxl.formula.translate import Translator, TranslatorError
@@ -533,6 +534,7 @@ def _compare(layout: _Layout, candidate: WorkbookSnapshot) -> list[Finding]:
         if not _same_value(old, new) and not new.uncalculated:
             findings.append(make_finding("value_changed", location, INFO, **where))
     findings = _rescaled_inputs(layout, candidate, findings)
+    findings = _new_text_numbers(layout, candidate, findings)
     findings.extend(_neighbour_findings(layout, candidate, findings))
     findings.extend(_name_changes(layout, candidate))
     _assign_groups(findings)
@@ -613,6 +615,72 @@ def _rescaled_inputs(
             )
         )
     return out
+
+
+def _identifier(text: str) -> bool:
+    """Digits with a leading zero ("00123"): an identifier, not a number."""
+    text = text.strip()
+    return text.startswith("0") and len(text) > 1 and text[1:2].isdigit()
+
+
+def _new_text_numbers(
+    layout: _Layout, candidate: WorkbookSnapshot, findings: list[Finding]
+) -> list[Finding]:
+    """Text that reads as a number, typed into an empty cell that formulas
+    use, in a column of numbers: SUM and most formulas skip it without an
+    error. Blocking, as a number turned into text is (number_stored_as_text)."""
+    typed = [
+        f.location
+        for f in findings
+        if f.kind == "value_changed"
+        and layout.cells.get(f.location, _NO_CELL).value_type == "empty"
+        and not candidate.cells[f.location].is_formula
+        and candidate.cells[f.location].value_type == "text"
+        and looks_numeric(candidate.cells[f.location].value)
+        and not _identifier(str(candidate.cells[f.location].value))
+    ]
+    if not typed:
+        return findings
+    # Numbers and numeric texts in each column, as lint's STR002 counts them.
+    numbers: dict[tuple[str, int], int] = defaultdict(int)
+    texts: dict[tuple[str, int], int] = defaultdict(int)
+    for location, cell in candidate.cells.items():
+        sheet, position = _position(location)
+        if position is None:
+            continue
+        if cell.value_type == "number":
+            numbers[(sheet, position[0])] += 1
+        elif (
+            not cell.is_formula
+            and cell.value_type == "text"
+            and looks_numeric(cell.value)
+            and not _identifier(str(cell.value))
+        ):
+            texts[(sheet, position[0])] += 1
+    flagged = set()
+    for location in typed:
+        sheet, position = _position(location)
+        column = (sheet, position[0]) if position else None
+        if (
+            column is not None
+            and numbers[column] >= 3
+            and numbers[column] >= 2 * texts[column]
+            and reached(candidate, candidate, [location])
+        ):
+            flagged.add(location)
+    return [
+        make_finding(
+            "number_stored_as_text",
+            f.location,
+            BLOCKING,
+            before=f.before,
+            after=f.after,
+            moved_from=f.moved_from,
+        )
+        if f.kind == "value_changed" and f.location in flagged
+        else f
+        for f in findings
+    ]
 
 
 _GROUPED_KINDS = {"formula_changed", "formula_added", "reference_repointed", "sign_flipped"}

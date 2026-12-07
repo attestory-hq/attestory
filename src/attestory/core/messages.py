@@ -266,6 +266,18 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
             ),
             "Extend the range if the inserted cells should be included.",
         )
+    if kind == "number_stored_as_text" and before.get("value_type") == "empty":
+        return (
+            "Number entered as text",
+            (
+                f"{_upper_first(where)} was empty. It now holds "
+                f"{show(after.get('value'), after.get('value_type'))}, which looks like a "
+                "number but is text, and formulas use it. SUM and most formulas skip "
+                "text, so totals that depend on this cell leave it out without showing "
+                "an error."
+            ),
+            "Enter it as a number, without quotes or text formatting.",
+        )
     if kind == "number_stored_as_text":
         return (
             "Number replaced by text",
