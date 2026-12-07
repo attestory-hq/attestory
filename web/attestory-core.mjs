@@ -1054,6 +1054,13 @@ function resolve(reference, sheets, definedNames) {
 // ---------------------------------------------------------------- messages
 
 const upperFirst = (text) => text.slice(0, 1).toUpperCase() + text.slice(1);
+// Port of attestory.core.messages._first_few: "B5", "B5 and B9", "B5, B9 and
+// B12", or the first three "and 4 more".
+function firstFew(items) {
+  if (items.length > 4) return `${items.slice(0, 3).join(", ")} and ${items.length - 3} more`;
+  if (items.length > 1) return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+  return items.length ? items[0] : "";
+}
 
 const sentence = (text) => (/[.!?]$/.test(text) ? text : `${text}.`);
 
@@ -1155,12 +1162,17 @@ function describe(kind, location, data) {
     case "subtotal_counted_twice":
     case "existing_subtotal_counted_twice": {
       const locations = data.locations || [];
-      // Only the cells shown: a total can include hundreds of subtotals.
-      const subtotals = locations.slice(0, 4).map((item) => splitSheet(item)[1]);
       const many = locations.length !== 1;
-      const listed = locations.length > 4 ? `${subtotals.slice(0, 3).join(", ")} and ${locations.length - 3} more`
-        : many ? `${subtotals.slice(0, -1).join(", ")} and ${subtotals[subtotals.length - 1]}` : subtotals[0];
-      const explanation = `${upperFirst(where)} adds up ${pyStr(data.range)}, which includes the subtotal${many ? "s" : ""} in ${listed} as well as the cells ${many ? "they add" : "it adds"} up, so those amounts are counted twice.`;
+      const listed = firstFew(locations.map((item) => splitSheet(item)[1]));
+      // The cells counted twice: all or part of what the subtotals add up.
+      const overlaps = [...new Set(data.references || [])];
+      const cells = overlaps.length
+        ? `${firstFew(overlaps)}, which ${many ? "they add" : "it adds"} up too`
+        : `the cells ${many ? "they add" : "it adds"} up`;
+      let explanation = `${upperFirst(where)} adds up ${pyStr(data.range)}, which includes the subtotal${many ? "s" : ""} in ${listed} as well as ${cells}, so those amounts are counted twice.`;
+      if (data.detail === "rounded") {
+        explanation += `${many ? " Some of these subtotals round their sums" : ` ${listed} rounds its sum`}, so the amount counted twice can differ slightly from what those cells add up to.`;
+      }
       if (kind === "existing_subtotal_counted_twice") {
         return ["Subtotal already counted twice", `${explanation} The original workbook already did this.`,
           "Check the total is meant to include the subtotal."];
@@ -3825,6 +3837,7 @@ function errors(layout, candidate) {
 // Port of attestory.core.audit._missing_sheets.
 // Port of attestory.core.subtotals.
 const SUBTOTAL_SUMS = new Set(["9", "109"]);
+const ROUNDING = new Set(["ROUND(", "ROUNDUP(", "ROUNDDOWN("]);
 const COLUMN_SCAN = 64;
 
 function summedArea(operand, ownSheet) {
@@ -3851,8 +3864,41 @@ const functionName = (token) => {
 
 const addsUp = (formula) => { const text = formula.toUpperCase(); return text.includes("SUM(") || text.includes("SUBTOTAL("); };
 
+// Index of the token that closes the function or parenthesis opened at start.
+function closing(tokens, start) {
+  let depth = 0;
+  for (let index = start; index < tokens.length; index++) {
+    const token = tokens[index];
+    if (token.type === T.FUNC || token.type === T.PAREN) {
+      depth += token.subtype === T.OPEN ? 1 : -1;
+      if (depth === 0) return index;
+    }
+  }
+  return null;
+}
+
+// Port of attestory.core.subtotals._unrounded: the call inside ROUND(call,
+// digits) (or ROUNDUP, ROUNDDOWN), or null.
+function unrounded(tokens) {
+  if (!ROUNDING.has(functionName(tokens[0])) || closing(tokens, 0) !== tokens.length - 1) return null;
+  const body = tokens.slice(1, -1);
+  if (!body.length || body[0].type !== T.FUNC || body[0].subtype !== T.OPEN) return null;
+  const end = closing(body, 0);
+  if (end === null) return null;
+  const rest = body.slice(end + 1);
+  if (rest.length && rest[0].type === T.SEP && rest[0].subtype === T.ARG) {
+    let digits = rest.slice(1);
+    if (digits.length && digits[0].type === T.OP_PRE && digits[0].value === "-") digits = digits.slice(1);
+    if (digits.length === 1 && digits[0].type === T.OPERAND && digits[0].subtype === T.NUMBER) return body.slice(0, end + 1);
+  }
+  return null;
+}
+
 function subtotalOf(formula, ownSheet, tokens = addsUp(formula) ? plainTokens(formula) : null) {
   if (!tokens || !tokens.length || tokens[0].type !== T.FUNC || tokens[tokens.length - 1].type !== T.FUNC) return null;
+  let rounded = false;
+  const inner = unrounded(tokens);
+  if (inner !== null) { tokens = inner; rounded = true; }
   const name = functionName(tokens[0]);
   const body = tokens.slice(1, -1);
   let kind;
@@ -3863,7 +3909,7 @@ function subtotalOf(formula, ownSheet, tokens = addsUp(formula) ? plainTokens(fo
   else return null;
   if (operand.type !== T.OPERAND || operand.subtype !== T.RANGE) return null;
   const area = summedArea(operand.value, ownSheet);
-  return area === null ? null : [kind, area[0], area[1]];
+  return area === null ? null : [kind, area[0], area[1], rounded];
 }
 
 function summedRanges(formula, ownSheet, tokens = addsUp(formula) ? plainTokens(formula) : null) {
@@ -3900,6 +3946,93 @@ function summedRanges(formula, ownSheet, tokens = addsUp(formula) ? plainTokens(
   return found;
 }
 
+// Port of attestory.core.subtotals._terms: [[1 or -1, tokens]] when the
+// formula is a sum and difference of terms, else null.
+function additiveTerms(tokens) {
+  const terms = [];
+  let sign = 1;
+  let current = [];
+  let depth = 0;
+  for (const token of tokens) {
+    if (token.type === T.FUNC || token.type === T.PAREN) {
+      depth += token.subtype === T.OPEN ? 1 : -1;
+    } else if (depth === 0 && token.type === T.OP_IN) {
+      if (token.value === "+" || token.value === "-") {
+        terms.push([sign, current]);
+        sign = token.value === "+" ? 1 : -1;
+        current = [];
+        continue;
+      }
+      if (!["*", "/", "^"].includes(token.value)) return null;
+    }
+    current.push(token);
+  }
+  terms.push([sign, current]);
+  const signed = [];
+  for (let [termSign, term] of terms) {
+    while (term.length && term[0].type === T.OP_PRE) {
+      if (term[0].value === "-") termSign = -termSign;
+      term = term.slice(1);
+    }
+    if (!term.length) return null;
+    signed.push([termSign, term]);
+  }
+  return signed;
+}
+
+const holds = ([sheet, [c1, r1, c2, r2]], [pSheet, col, row]) =>
+  sheet === pSheet && c1 <= col && col <= c2 && r1 <= row && row <= r2;
+
+// Port of attestory.core.subtotals._cancelled: whether the formula takes the
+// subtotal at point ([upper-case sheet, column, row]) back out as often as it
+// adds it up.
+function cancelled(tokens, ownSheet, point) {
+  const terms = additiveTerms(tokens);
+  if (terms === null) return false;
+  let references = 0;
+  for (const token of tokens) {
+    if (token.type === T.OPERAND && token.subtype === T.RANGE) {
+      const area = summedArea(token.value, ownSheet);
+      if (area !== null && holds(area, point)) references += 1;
+    }
+  }
+  let counted = 0;
+  let accounted = 0;
+  for (const [sign, term] of terms) {
+    if (term.length === 1 && term[0].type === T.OPERAND && term[0].subtype === T.RANGE) {
+      const area = summedArea(term[0].value, ownSheet);
+      if (area !== null && area[0] === point[0]
+        && area[1][0] === point[1] && area[1][2] === point[1] && area[1][1] === point[2] && area[1][3] === point[2]) {
+        counted += sign;
+        accounted += 1;
+      }
+    } else if (sign === 1 && term[0].type === T.FUNC && ["SUM(", "SUBTOTAL("].includes(functionName(term[0]))
+      && closing(term, 0) === term.length - 1) {
+      for (const [, sheet, area] of summedRanges("", ownSheet, term)) {
+        if (holds([sheet, area], point)) { counted += 1; accounted += 1; }
+      }
+    }
+  }
+  return accounted === references && counted === 0;
+}
+
+// Port of attestory.core.subtotals._overlap_text.
+function overlapText(text, [c1, r1, c2, r2]) {
+  const prefix = text.includes("!") ? text.slice(0, text.lastIndexOf("!") + 1) : "";
+  const start = `${columnLetter(c1)}${r1}`;
+  const end = `${columnLetter(c2)}${r2}`;
+  return prefix + (start === end ? start : `${start}:${end}`);
+}
+
+// Port of attestory.core.subtotals.double_count_data.
+function doubleCountData(pairs) {
+  const first = new Map();
+  for (const [, subtotal, overlap, rounded] of pairs) if (!first.has(subtotal)) first.set(subtotal, [overlap, rounded]);
+  const data = {locations: [...first.keys()], references: [...first.values()].map(([overlap]) => overlap)};
+  if ([...first.values()].some(([, rounded]) => rounded)) data.detail = "rounded";
+  return data;
+}
+
 function doubleCounted(formulas) {
   // Subtotals by sheet and column, then by the sheet and columns they add up.
   const byColumn = new Map();
@@ -3912,13 +4045,13 @@ function doubleCounted(formulas) {
     const point = splitCellId(location.slice(at + 1));
     const found = point && formulaTokens ? subtotalOf("", sheet, formulaTokens) : null;
     if (found === null) continue;
-    const [kind, targetSheet, area] = found;
+    const [kind, targetSheet, area, rounded] = found;
     const key = `${sheet.toUpperCase()}!${point[0]}`;
     if (!byColumn.has(key)) byColumn.set(key, new Map());
     const groups = byColumn.get(key);
     const group = `${targetSheet}!${area[0]}:${area[2]}`;
     if (!groups.has(group)) groups.set(group, {sheet: targetSheet, c1: area[0], c2: area[2], entries: []});
-    groups.get(group).entries.push([point[1], location, kind, area]);
+    groups.get(group).entries.push([point[1], location, kind, area, rounded]);
     if (!columns.has(sheet.toUpperCase())) columns.set(sheet.toUpperCase(), new Set());
     columns.get(sheet.toUpperCase()).add(point[0]);
   }
@@ -3949,17 +4082,22 @@ function doubleCounted(formulas) {
         const groups = byColumn.get(`${rangeSheet}!${col}`);
         if (!groups) continue;
         for (const group of groups.values()) {
-          if (group.sheet !== rangeSheet || group.c1 < c1 || group.c2 > c2) continue;
+          // The subtotal adds up some of the range's columns...
+          if (group.sheet !== rangeSheet || group.c2 < c1 || group.c1 > c2) continue;
           for (let i = firstAtLeast(group.rows, r1); i < group.entries.length && group.rows[i] <= r2; i++) {
-            const [row, subtotal, subKind, subBox] = group.entries[i];
+            const [row, subtotal, subKind, subBox, rounded] = group.entries[i];
             if (subtotal === location || (kind === "subtotal" && subKind === "subtotal")) continue;
-            if (r1 <= subBox[1] && subBox[3] <= r2) found.push([row, col, subtotal]);
+            // ...and some of its rows.
+            if (subBox[3] < r1 || subBox[1] > r2) continue;
+            if (cancelled(formulaTokens, sheet, [rangeSheet, col, row])) continue;
+            const overlap = [Math.max(c1, subBox[0]), Math.max(r1, subBox[1]), Math.min(c2, subBox[2]), Math.min(r2, subBox[3])];
+            found.push([row, col, subtotal, overlapText(text, overlap), rounded]);
           }
         }
       }
       // Row by row, as the cells are stored.
       found.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-      for (const [, , subtotal] of found) pairs.push([text, subtotal]);
+      for (const [, , subtotal, overlap, rounded] of found) pairs.push([text, subtotal, overlap, rounded]);
     }
     if (pairs.length) result.set(location, pairs);
   }
@@ -3988,9 +4126,8 @@ function doubleCountsOf(layout, candidate) {
     ];
     for (const [kind, severity, items] of groups) {
       if (!items.length) continue;
-      const subtotals = [...new Set(items.map(([, subtotal]) => subtotal))];
       out.push(finding(kind, location, severity,
-        {after: state(candidate.cells[location]), range: items[0][0], locations: subtotals}));
+        {after: state(candidate.cells[location]), range: items[0][0], ...doubleCountData(items)}));
     }
   }
   return out;
@@ -4961,8 +5098,7 @@ function subtotalsCountedTwice(snapshot) {
   const formulas = {};
   for (const [location, , cell] of formulaCells(snapshot)) formulas[location] = cell.formula;
   return [...doubleCounted(formulas)].map(([location, pairs]) => finding("subtotal_counted_twice", location, BLOCKING, {
-    after: state(snapshot.cells[location]), range: pairs[0][0],
-    locations: [...new Set(pairs.map(([, subtotal]) => subtotal))],
+    after: state(snapshot.cells[location]), range: pairs[0][0], ...doubleCountData(pairs),
   }));
 }
 

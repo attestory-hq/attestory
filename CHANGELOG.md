@@ -101,6 +101,12 @@ return the reports `lint --json` and `compare --json` print
   single cell (`=SUMIF(A2:A4,1,B3)` adds from B3:B5), and a range in
   parentheses (`=SUMIFS((B3:B5),A2:A4,1)`). Both are now checked, also in the
   browser checker.
+- ERR002 (and `compare`'s subtotal check) reports a total that counts only
+  part of a subtotal's cells twice (`=SUM(B3:B5)` over `B5: =SUM(B2:B4)`)
+  and subtotals in `ROUND`, `ROUNDUP` or `ROUNDDOWN`, and no longer reports
+  a total that takes the subtotal back out (`=SUM(B2:B5)-B5`). The finding
+  names the cells counted twice in `references`, and says when a subtotal is
+  rounded (`detail: "rounded"`). Same in the browser checker.
 
 ### Removed
 

@@ -145,7 +145,7 @@ only `file` and `error`; `lint_workbook` raises an exception instead.
 | `locations` | array of strings | when it covers several cells | Every cell it covers; `location` is the first. |
 | `moved_from` | string | when the cell moved | Where the cell was in the original, after rows or columns were inserted or deleted, or the sheet's old name. |
 | `constants` | array of strings | typed numbers added | The typed numbers added to the formula, as written. |
-| `references` | array of strings | references replaced, ranges that don't line up, lint | References the formula no longer uses, or that a rule is about. |
+| `references` | array of strings | references replaced, ranges that don't line up, subtotals counted twice, lint | References the formula no longer uses, or that a rule is about. For a subtotal counted twice: the cells counted twice through each subtotal in `locations`, in the same order. |
 | `range` | string | ranges | The range concerned (for example the range a total doesn't extend, or the neighbours whose pattern a formula breaks). |
 | `inserted` | string | totals that miss inserted lines | The inserted rows or columns (`4:4`, `C:C`). |
 | `narrowed_to` | string | narrowed ranges | The range the formula uses now. |
@@ -156,7 +156,7 @@ only `file` and `error`; `lint_workbook` raises an exception instead.
 | `request` | string | change list findings | The request's ID in the change list. |
 | `code` | string | lint findings | The lint rule's code (`ERR001`...). |
 | `function` | string | some lint findings | The function concerned (`SUMIFS`, `VLOOKUP`...). |
-| `detail` | string | some lint findings | A short detail, such as `ascending`. |
+| `detail` | string | some lint findings, rounded subtotals counted twice | A short detail, such as `ascending`; `rounded` when a subtotal counted twice rounds its sum. |
 | `header` | string | `ranges_misaligned`, when there is one | The column header (for a range across a row, the row label) of the range paired with `range`, such as `Region`: the text at the top of the filled cells just above it. |
 | `direction` | string | `ranges_misaligned` | Where each cell of the paired range lies from the value it's matched with: `above`, `below`, `left` or `right`. |
 
