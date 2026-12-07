@@ -80,7 +80,7 @@ def test_rows_inserted_without_adjusting_formulas_fail():
     assert "formula_changed" not in _kinds(report)
     check = next(c for c in report.checks if c.id == "formula_inputs_kept")
     assert check.status == "failed"
-    assert check.detail == "3 changes make formulas calculate from different cells or a typed number."
+    assert check.detail == "3 changes make formulas calculate from different cells or typed values."
     assert "result_out_of_date" not in _kinds(report)
 
 

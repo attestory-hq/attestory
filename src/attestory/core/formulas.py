@@ -729,6 +729,46 @@ def approximate_lookups(
     return changed
 
 
+_LOOKUPS = {"MATCH", "XMATCH", "VLOOKUP", "HLOOKUP", "XLOOKUP"}
+
+
+def retyped_lookup_keys(
+    old_formula: str | None, new_formula: str | None
+) -> list[tuple[str, str, str]]:
+    """Lookups whose typed text key changed, when that is the whole edit.
+
+    ``=XLOOKUP("Peer C",A2:A6,B2:B6)`` -> ``=XLOOKUP("Peer B",A2:A6,B2:B6)``
+    returns ``[("XLOOKUP", "Peer C", "Peer B")]``, the keys without quotes.
+    Calls are compared in order, when the formula has as many as before.
+    """
+    old, new = _edit_tokens(old_formula), _edit_tokens(new_formula)
+    gaps = _gaps(old, new) if old is not None and new is not None else None
+    if not gaps or not all(
+        len(gap_old) == len(gap_new) == 1
+        and gap_old[0][:2] == gap_new[0][:2] == ("OPERAND", "TEXT")
+        for gap_old, gap_new in gaps
+    ):
+        return []
+    old_calls, new_calls = function_calls(old_formula), function_calls(new_formula)
+    if old_calls is None or new_calls is None:
+        return []
+    before, after = _by_name(old_calls, _LOOKUPS), _by_name(new_calls, _LOOKUPS)
+    changed = []
+    for name in sorted(_LOOKUPS):
+        if len(before.get(name, [])) != len(after.get(name, [])):
+            continue
+        for was, now in zip(before.get(name, []), after.get(name, []), strict=True):
+            old_key, new_key = (args[0].strip() if args else "" for args in (was, now))
+            if (
+                old_key != new_key
+                and len(old_key) >= 2 and old_key[0] == old_key[-1] == '"'
+                and len(new_key) >= 2 and new_key[0] == new_key[-1] == '"'
+                and was[1:] == now[1:]
+            ):
+                changed.append((name, old_key[1:-1].replace('""', '"'), new_key[1:-1].replace('""', '"')))
+    return changed
+
+
 _PLUS = ("OPERATOR-INFIX", "", "+")
 _MINUS = ("OPERATOR-INFIX", "", "-")
 _NEGATE = ("OPERATOR-PREFIX", "", "-")

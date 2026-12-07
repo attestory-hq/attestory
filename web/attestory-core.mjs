@@ -1357,6 +1357,13 @@ function describe(kind, location, data) {
         `${upperFirst(where)} changed from ${get(before, "formula")} to ${get(after, "formula")}. It no longer uses ${references.map(pyStr).join(", ")}, and now has the typed number${constants.length !== 1 ? "s" : ""} ${constants.map(pyStr).join(", ")} instead. A fixed number doesn't change when the input it replaced does, a common way to force a result.`,
         "Put the reference back, or confirm the fixed number is intended."];
     }
+    case "lookup_key_changed": {
+      const label = data.header || "";
+      const key = (data.constants || [""])[0];
+      return ["Lookup key changed away from the row's label",
+        `${upperFirst(where)}, labelled ${label}, changed from ${get(before, "formula")} to ${get(after, "formula")}. Its ${data.function} now looks up ${key} instead of ${label}, so the row labelled ${label} shows ${key}'s value.`,
+        `Look up ${label} again, or relabel the row if it should show ${key}.`];
+    }
     case "input_rescaled": {
       const factor = data.detail || "x1000";
       const how = {"x1000": "1,000 times what it was", "/1000": "a thousandth of what it was",
@@ -2389,6 +2396,42 @@ function tokenGaps(old, now) {
   return gaps;
 }
 
+// Port of attestory.core.formulas.retyped_lookup_keys: lookups whose typed
+// text key changed, when that is the whole edit.
+const LOOKUPS = ["HLOOKUP", "MATCH", "VLOOKUP", "XLOOKUP", "XMATCH"];
+
+function retypedLookupKeys(oldFormula, newFormula) {
+  const old = editTokens(oldFormula);
+  const now = editTokens(newFormula);
+  const gaps = old !== null && now !== null ? tokenGaps(old, now) : null;
+  if (!gaps || !gaps.length || !gaps.every(([gapOld, gapNew]) => gapOld.length === 1 && gapNew.length === 1
+      && gapOld[0][0] === T.OPERAND && gapOld[0][1] === T.TEXT && gapNew[0][0] === T.OPERAND && gapNew[0][1] === T.TEXT)) {
+    return [];
+  }
+  const oldCalls = callsOf(oldFormula);
+  const newCalls = callsOf(newFormula);
+  if (oldCalls === null || newCalls === null) return [];
+  const names = new Set(LOOKUPS);
+  const before = callsByName(oldCalls, names);
+  const after = callsByName(newCalls, names);
+  const quoted = (key) => key.length >= 2 && key.startsWith('"') && key.endsWith('"');
+  const changed = [];
+  for (const name of LOOKUPS) {
+    const was = before.get(name) || [];
+    const now2 = after.get(name) || [];
+    if (was.length !== now2.length) continue;
+    was.forEach((a, i) => {
+      const b = now2[i];
+      const [oldKey, newKey] = [a.length ? a[0].trim() : "", b.length ? b[0].trim() : ""];
+      const rest = a.length === b.length && a.slice(1).every((arg, j) => arg === b[j + 1]);
+      if (oldKey !== newKey && quoted(oldKey) && quoted(newKey) && rest) {
+        changed.push([name, oldKey.slice(1, -1).replaceAll('""', '"'), newKey.slice(1, -1).replaceAll('""', '"')]);
+      }
+    });
+  }
+  return changed;
+}
+
 // Port of attestory.core.formulas.swapped_terms: references swapped one for
 // one, and terms whose sign flipped, when that is the whole edit.
 function swappedTerms(oldFormula, newFormula) {
@@ -3293,7 +3336,7 @@ function nameChanges(layout, candidate) {
 const alters = (f) => FORMULA_INPUT_KINDS.has(f.kind)
   || (["name_redirected", "name_removed", "inconsistent_with_neighbours"].includes(f.kind) && f.severity === BLOCKING);
 
-const FORMULA_INPUT_KINDS = new Set(["references_not_updated", "constant_added", "limit_added", "reference_replaced", "range_narrowed", "reads_empty_cells"]);
+const FORMULA_INPUT_KINDS = new Set(["references_not_updated", "constant_added", "limit_added", "reference_replaced", "range_narrowed", "reads_empty_cells", "lookup_key_changed"]);
 
 // Port of attestory.core.audit._as_written.
 function asWritten(references, formula) {
@@ -3327,6 +3370,16 @@ function formulaChange(layout, location, expected, actual, where, candidate) {
   const narrowed = narrowedRanges(expected, actual);
   if (narrowed.length) {
     return finding("range_narrowed", location, BLOCKING, {...where, range: narrowed[0][0], narrowed_to: narrowed[0][1]});
+  }
+  const keys = retypedLookupKeys(expected, actual);
+  const label = keys.length ? rowLabel(candidate.cells, location) : null;
+  if (label !== null) {
+    // The row is labelled with what it looked up; now it looks up something else.
+    for (const [fn, oldKey, newKey] of keys) {
+      if (fold(oldKey) === fold(label) && fold(label) !== fold(newKey)) {
+        return finding("lookup_key_changed", location, BLOCKING, {...where, function: fn, constants: [newKey], header: label});
+      }
+    }
   }
   const swapped = swappedTermsFinding(layout, candidate, location, expected, actual, where);
   if (swapped !== null) return swapped;
@@ -4976,7 +5029,7 @@ function auditSnapshots(baseline, candidate, rules = null, {artifact = null, cha
     const altered = comparison.filter(alters);
     checks.push({id: "formula_inputs_kept", label: "Formulas still use the cells they did", status: altered.length ? "failed" : "passed",
       required: true, detail: altered.length
-        ? `${count(altered.length, "change makes", "changes make")} formulas calculate from different cells or a typed number.` : ""});
+        ? `${count(altered.length, "change makes", "changes make")} formulas calculate from different cells or typed values.` : ""});
     const missed = comparison.filter((f) => f.kind === "total_misses_inserted");
     checks.push({id: "totals_include_new_lines", label: "Totals include the lines inserted into them",
       status: missed.length ? "failed" : "passed", required: true, detail: missed.length

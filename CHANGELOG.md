@@ -104,6 +104,9 @@ return the reports `lint --json` and `compare --json` print
   it read Inputs!$B$2 (Terminal growth)", "B6 is now subtracted where it was
   added". Identical ones side by side are grouped. They used to be a plain
   "formula changed".
+- **A lookup key retyped away from its row's label fails**
+  (`lookup_key_changed`): the row labelled Peer C looked up "Peer C" and now
+  looks up "Peer B", so it shows Peer B's value under Peer C's label.
 - **A typed number in other units fails** (`input_rescaled`, new check
   `units_kept`): an input that formulas use changed by 1,000 times or a
   thousandth (revenue 1,250,000 typed as 1,250), or a rate by 100 times or a
