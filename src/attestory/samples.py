@@ -46,7 +46,9 @@ def sales_workbook(*, fixed: bool = False) -> bytes:
     sheet["E2"] = SALES_TOTAL_FIXED if fixed else SALES_TOTAL
     buffer = io.BytesIO()
     book.save(buffer)
-    return _with_result(buffer.getvalue(), "xl/worksheets/sheet1.xml", "E2", _north_total(fixed))
+    return _repeatable(
+        _with_result(buffer.getvalue(), "xl/worksheets/sheet1.xml", "E2", _north_total(fixed))
+    )
 
 
 def forecast_workbook(*, typed_total: bool = False) -> bytes:
@@ -60,7 +62,28 @@ def forecast_workbook(*, typed_total: bool = False) -> bytes:
     sheet["A4"], sheet["B4"] = "Total", 412000 if typed_total else "=SUM(B2:B3)"
     buffer = io.BytesIO()
     book.save(buffer)
-    return buffer.getvalue()
+    return _repeatable(buffer.getvalue())
+
+
+_SAVED = (2026, 1, 1, 0, 0, 0)
+_TIMESTAMP = re.compile(rb"(<dcterms:(?:created|modified)[^>]*>)[^<]*(</dcterms:)")
+
+
+def _repeatable(data: bytes) -> bytes:
+    """The same bytes every time: openpyxl stamps the zip entries and the
+    document's created and modified dates with the time it saves."""
+    source = zipfile.ZipFile(io.BytesIO(data))
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as target:
+        for item in source.infolist():
+            contents = source.read(item.filename)
+            if item.filename == "docProps/core.xml":
+                contents = _TIMESTAMP.sub(rb"\g<1>2026-01-01T00:00:00Z\g<2>", contents)
+            fixed = zipfile.ZipInfo(item.filename, date_time=_SAVED)
+            fixed.compress_type = zipfile.ZIP_DEFLATED
+            fixed.external_attr = item.external_attr
+            target.writestr(fixed, contents)
+    return output.getvalue()
 
 
 def _with_result(data: bytes, part: str, cell: str, value: int) -> bytes:
