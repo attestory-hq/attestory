@@ -107,6 +107,17 @@ return the reports `lint --json` and `compare --json` print
   a total that takes the subtotal back out (`=SUM(B2:B5)-B5`). The finding
   names the cells counted twice in `references`, and says when a subtotal is
   rounded (`detail: "rounded"`). Same in the browser checker.
+- `compare` failed an edit that inserted a row inside a named range: Excel
+  grows the name over the new row, and that was reported as the name pointed
+  elsewhere (`name_redirected`). A name's range now grows and shrinks with
+  inserted and deleted rows and columns as in Excel; a name left at its old
+  size is still reported. Same in the browser checker.
+- Names over large ranges are read as their ranges, not cell by cell: a
+  filter or print-area name over hundreds of thousands of cells no longer
+  costs seconds and hundreds of megabytes, in Python or in the browser. A
+  formula that uses a name over more than 10,000 cells isn't recalculated,
+  as for a range that size. A name over several areas is shown as its areas
+  ("Data!B2:B5, Data!D2") rather than every cell.
 
 ### Removed
 

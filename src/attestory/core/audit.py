@@ -61,7 +61,14 @@ from attestory.core.formulas import (
     replaced_references,
     sheet_references,
 )
-from attestory.core.locations import resolve
+from attestory.core.locations import (
+    Box,
+    area_text,
+    canonical_boxes,
+    describe_boxes,
+    name_boxes,
+    resolve,
+)
 from attestory.core.messages import describe, place
 from attestory.core.reach import reached
 from attestory.core.subtotals import double_count_data, double_counted
@@ -984,17 +991,13 @@ def _neighbour_findings(
 
 
 def _name_target(info: dict, key: str = "") -> tuple:
-    # Sheet names are the same in any case, as Excel treats them.
-    if info.get("status") == "single":
-        return ("cells", (_fold_sheet(info["location"]),))
-    if info.get("status") == "range":
-        return ("cells", tuple(sorted(_fold_sheet(location) for location in info["locations"])))
+    boxes = name_boxes(info)
+    if boxes is not None:
+        # Sheet names are the same in any case, as Excel treats them; the
+        # boxes are canonical, so the same cells give the same boxes.
+        folded = canonical_boxes([(sheet.upper(), *rest) for sheet, *rest in boxes])
+        return ("cells", tuple(area_text(box) for box in folded))
     return (info.get("status"), _definition(info.get("refers_to"), key))
-
-
-def _fold_sheet(location: str) -> str:
-    sheet, bang, ref = location.rpartition("!")
-    return f"{sheet.upper()}{bang}{ref}"
 
 
 def _definition(text: str | None, key: str) -> str | None:
@@ -1013,37 +1016,33 @@ def _definition(text: str | None, key: str) -> str | None:
     return normalized
 
 
-def _moved_location(location: str, layout: _Layout) -> str | None:
-    """Where a cell of the original is in the edited workbook; None if deleted."""
-    sheet, _, ref = location.rpartition("!")
+def _moved_box(box: Box, layout: _Layout) -> Box | None:
+    """Where an area of the original is in the edited workbook, moved, grown
+    or shrunk as Excel moves a name's range when lines are inserted or
+    deleted; None if all its cells were deleted."""
+    sheet, c1, r1, c2, r2 = box
     sheet = layout.renames.get(sheet, sheet)
     alignment = layout.alignments.get(sheet.upper())
-    position = split_cell_id(ref)
-    if alignment is None or position is None:
-        return f"{sheet}!{ref}"
-    mapped = alignment.map_cell(*position)
-    if mapped is None:
+    if alignment is None:
+        return sheet, c1, r1, c2, r2
+    cols = alignment.cols.map_span(c1, c2)
+    rows = alignment.rows.map_span(r1, r2)
+    if cols is None or rows is None:
         return None
-    column, row = mapped
-    return f"{sheet}!{get_column_letter(column)}{row}"
+    return sheet, cols[0], rows[0], cols[1], rows[1]
 
 
 def _name_text(info: dict) -> str:
     if info.get("status") == "single":
         return place(info["location"])
     if info.get("status") == "range":
-        positions = [
-            (location.rpartition("!")[0], split_cell_id(location.rpartition("!")[2]))
-            for location in info["locations"]
-        ]
-        sheets = {sheet for sheet, _ in positions}
-        if len(sheets) == 1 and all(position for _, position in positions):
-            cols = [position[0] for _, position in positions]
-            rows = [position[1] for _, position in positions]
-            first = f"{get_column_letter(min(cols))}{min(rows)}"
-            last = f"{get_column_letter(max(cols))}{max(rows)}"
+        boxes = name_boxes(info) or []
+        sheets = {box[0] for box in boxes}
+        if len(sheets) == 1:
+            first = f"{get_column_letter(min(b[1] for b in boxes))}{min(b[2] for b in boxes)}"
+            last = f"{get_column_letter(max(b[3] for b in boxes))}{max(b[4] for b in boxes)}"
             return f"cells {first}:{last} on the {sheets.pop()} sheet"
-        return ", ".join(sorted(info["locations"]))
+        return ", ".join(sorted(info["areas"]))
     return str(info.get("refers_to", ""))
 
 
@@ -1094,18 +1093,12 @@ def _name_changes(layout: _Layout, candidate: WorkbookSnapshot) -> list[Finding]
         matched.add(new_key)
         new = candidate.defined_names[new_key]
         expected = old
-        if old.get("status") in {"single", "range"}:
-            targets = old["locations"] if old["status"] == "range" else [old["location"]]
-            moved = [_moved_location(target, layout) for target in targets]
+        boxes = name_boxes(old)
+        if boxes is not None:
+            moved = [_moved_box(box, layout) for box in boxes]
             if None in moved:
                 continue  # Deleted cells: formulas using it show #REF!.
-            if old["status"] == "range" and new.get("status") == "range" and moved == new["locations"]:
-                continue  # The same cells: a name over a large range needn't be sorted again.
-            expected = (
-                {"status": "single", "location": moved[0]}
-                if old["status"] == "single"
-                else {"status": "range", "locations": sorted(set(moved))}
-            )
+            expected = describe_boxes(moved)  # type: ignore[arg-type]
         if _name_target(expected, new_key) == _name_target(new, new_key):
             continue
         findings.append(
