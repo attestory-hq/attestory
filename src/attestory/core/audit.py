@@ -64,7 +64,7 @@ from attestory.core.formulas import (
 from attestory.core.locations import resolve
 from attestory.core.messages import describe, place
 from attestory.core.reach import reached
-from attestory.core.subtotals import double_counted
+from attestory.core.subtotals import double_count_data, double_counted
 from attestory.core.values import looks_numeric
 from attestory.core.workbook import Cell, WorkbookSnapshot
 
@@ -1317,16 +1317,15 @@ def _double_counts(layout: _Layout | None, candidate: WorkbookSnapshot) -> list[
     )
     findings = []
     for location, pairs in current.items():
-        before = {subtotal for _, subtotal in earlier.get(location, [])}
-        new = [(text, subtotal) for text, subtotal in pairs if subtotal not in before]
-        old = [(text, subtotal) for text, subtotal in pairs if subtotal in before]
+        before = {pair[1] for pair in earlier.get(location, [])}
+        new = [pair for pair in pairs if pair[1] not in before]
+        old = [pair for pair in pairs if pair[1] in before]
         for kind, severity, items in (
             ("subtotal_counted_twice", BLOCKING, new),
             ("existing_subtotal_counted_twice", INFO, old),
         ):
             if not items:
                 continue
-            subtotals = list(dict.fromkeys(subtotal for _, subtotal in items))
             findings.append(
                 make_finding(
                     kind,
@@ -1334,7 +1333,7 @@ def _double_counts(layout: _Layout | None, candidate: WorkbookSnapshot) -> list[
                     severity,
                     after=cell_state(candidate.cells[location]),
                     range=items[0][0],
-                    locations=subtotals,
+                    **double_count_data(items),
                 )
             )
     return findings

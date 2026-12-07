@@ -286,6 +286,65 @@ def test_err002_total_that_adds_a_subtotal_twice():
     ]
 
 
+# B2:B4 = 30, 10, 20 and the subtotal B5 (=SUM(B2:B4) unless given); the
+# total in F2. Expected: None, or (cells counted twice, detail) for a finding
+# at F2 about the subtotal B5.
+ERR002_EXAMPLES = {
+    "sum_over_items_and_subtotal": (None, "=SUM(B2:B5)", (["B2:B4"], None)),  # 120
+    "subtotal_subtracted_once": (None, "=SUM(B2:B5)-B5", None),  # 60
+    "subtotal_subtracted_then_a_constant": (None, "=SUM(B2:B5)-B5+2", None),  # 62
+    "subtotal_subtracted_first": (None, "=-B5+SUM(B2:B5)", None),
+    "subtotal_subtracted_with_its_sheet": (None, "=SUM(B2:B5)-Model!B5", None),
+    "part_of_the_items": (None, "=SUM(B3:B5)", (["B3:B4"], None)),  # 90: B3, B4 twice
+    "rounded_subtotal": ("=ROUND(SUM(B2:B4),0)", "=SUM(B2:B5)", (["B2:B4"], "rounded")),
+    "rounded_subtotal_subtracted": ("=ROUND(SUM(B2:B4),0)", "=SUM(B2:B5)-B5", None),
+    "subtotal_alone": (None, "=SUM(B5:B6)", None),  # 60
+    "an_item_subtracted": (None, "=SUM(B2:B5)-B2", (["B2:B4"], None)),  # 90: B3, B4 twice
+    "subtotal_added_back": (None, "=SUM(B2:B5)+B5-B5", (["B2:B4"], None)),
+    "subtotal_summed_twice": (None, "=SUM(B2:B5,B5)-B5", (["B2:B4"], None)),
+    "half_the_subtotal_subtracted": (None, "=SUM(B2:B5)-B5*0.5", (["B2:B4"], None)),
+    "a_cell_spelled_alike_subtracted": (None, "=SUM(B2:B5)-B50", (["B2:B4"], None)),
+    "subtotal_over_subtotal": ("=SUBTOTAL(9,B2:B4)", "=SUBTOTAL(9,B2:B5)", None),
+    "subtotal_over_rounded_subtotal": ("=ROUND(SUBTOTAL(9,B2:B4),0)", "=SUBTOTAL(9,B2:B5)", None),
+    # Not a subtotal: the sum is only part of what B5 works out.
+    "marked_up_sum": ("=SUM(B2:B4)*1.1", "=SUM(B2:B5)", None),
+    "rounded_sum_plus_one": ("=ROUND(SUM(B2:B4),0)+1", "=SUM(B2:B5)", None),
+}
+
+
+def _err002_example(subtotal, total):
+    def build(book, s):
+        _column(s, "B", [30, 10, 20, subtotal or "=SUM(B2:B4)"])
+        s["F2"] = total
+
+    return build
+
+
+@pytest.mark.parametrize("name", ERR002_EXAMPLES)
+def test_err002_examples(name):
+    subtotal, total, expected = ERR002_EXAMPLES[name]
+    findings = lint(_snapshot(_err002_example(subtotal, total)), select=["ERR002"]).findings
+    assert [(f.code, f.location, f.locations) for f in findings] == (
+        [("ERR002", "Model!F2", ["Model!B5"])] if expected else []
+    )
+    if expected:
+        assert (findings[0].references, findings[0].detail) == expected
+
+
+def test_err002_says_which_cells_are_counted_twice():
+    def explanation(subtotal, total):
+        return lint(_snapshot(_err002_example(subtotal, total)), select=["ERR002"]).findings[0].explanation
+
+    assert explanation(None, "=SUM(B3:B5)") == (
+        "Cell F2 on the Model sheet adds up B3:B5, which includes the subtotal in B5 as well as "
+        "B3:B4, which it adds up too, so those amounts are counted twice. The total comes "
+        "out higher than the items it lists."
+    )
+    rounded = explanation("=ROUND(SUM(B2:B4),0)", "=SUM(B2:B5)")
+    assert "includes the subtotal in B5 as well as B2:B4, which it adds up too" in rounded
+    assert "B5 rounds its sum, so the amount counted twice can differ slightly" in rounded
+
+
 # ------------------------------------------------------------------ ERR003
 
 
