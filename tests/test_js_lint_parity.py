@@ -68,6 +68,8 @@ def _cases(tmp_path: Path) -> list[dict]:
     builds["clean"] = cases._clean
     for name, (formula, _) in cases.ERR001_EXAMPLES.items():
         builds[f"err001_example_{name}"] = cases._err001_example(formula)
+    for name, (subtotal, total, _) in cases.ERR002_EXAMPLES.items():
+        builds[f"err002_example_{name}"] = cases._err002_example(subtotal, total)
     options = [{"select": ["ALL"]}, {}, {"select": ["ERR", "STR001"], "ignore": ["ERR006"]}]
     out = []
     for name, build in sorted(builds.items()):

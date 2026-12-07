@@ -14,6 +14,16 @@ def _upper_first(text: str) -> str:
     return text[:1].upper() + text[1:]
 
 
+def _first_few(items: list[str]) -> str:
+    """"B5", "B5 and B9", "B5, B9 and B12", or the first three "and 4 more":
+    a total can include hundreds of subtotals."""
+    if len(items) > 4:
+        return ", ".join(items[:3]) + f" and {len(items) - 3} more"
+    if len(items) > 1:
+        return ", ".join(items[:-1]) + f" and {items[-1]}"
+    return items[0] if items else ""
+
+
 def _sentence(text: str) -> str:
     return text if text[-1:] in {".", "!", "?"} else text + "."
 
@@ -205,20 +215,25 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
         )
     if kind in {"subtotal_counted_twice", "existing_subtotal_counted_twice"}:
         locations = data.get("locations") or []
-        # Only the cells shown: a total can include hundreds of subtotals.
-        subtotals = [split_sheet(item)[1] for item in locations[:4]]
         many = len(locations) != 1
-        if len(locations) > 4:
-            listed = ", ".join(subtotals[:3]) + f" and {len(locations) - 3} more"
-        elif many:
-            listed = ", ".join(subtotals[:-1]) + f" and {subtotals[-1]}"
-        else:
-            listed = subtotals[0]
+        listed = _first_few([split_sheet(item)[1] for item in locations])
+        # The cells counted twice: all or part of what the subtotals add up.
+        overlaps = list(dict.fromkeys(data.get("references") or []))
+        cells = (
+            f"{_first_few(overlaps)}, which {'they add' if many else 'it adds'} up too"
+            if overlaps
+            else f"the cells {'they add' if many else 'it adds'} up"
+        )
         explanation = (
             f"{_upper_first(where)} adds up {data.get('range')}, which includes the "
-            f"subtotal{'s' if many else ''} in {listed} as well as the cells "
-            f"{'they add' if many else 'it adds'} up, so those amounts are counted twice."
+            f"subtotal{'s' if many else ''} in {listed} as well as {cells}, so those "
+            "amounts are counted twice."
         )
+        if data.get("detail") == "rounded":
+            explanation += (
+                (" Some of these subtotals round their sums" if many else f" {listed} rounds its sum")
+                + ", so the amount counted twice can differ slightly from what those cells add up to."
+            )
         if kind == "existing_subtotal_counted_twice":
             return (
                 "Subtotal already counted twice",

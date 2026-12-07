@@ -56,6 +56,8 @@ def doubled(report) -> list[tuple[str, str, list[str]]]:
         # Financing lines and their subtotal, with an empty row.
         ("=SUM(B6:B9)", ["Costs!B8"]),
         ("=SUBTOTAL(9,B2:B8)", ["Costs!B5", "Costs!B8"]),
+        # The subtotal B5 and part of its lines: B3 and B4 are counted twice.
+        ("=SUM(B3:B5)", ["Costs!B5"]),
     ],
 )
 def test_a_new_total_over_subtotals_fails(total, subtotals):
@@ -105,7 +107,6 @@ def test_an_existing_double_count_is_information():
         "=B5+B8",  # only the subtotals
         "=SUM(B5,B8)",
         "=SUM(B2:B4)+SUM(B6:B7)",  # only the lines
-        "=SUM(B3:B5)",  # holds the subtotal B5 but only part of its lines
         "=SUM(C2:C8)",  # another column
         "=AVERAGE(B2:B8)",  # not a sum
     ],
@@ -150,7 +151,10 @@ def test_other_sheets_and_large_ranges():
         "Summary!A2": "=SUM(Data!B5:B9)",  # misses B2's lines
     }
     assert double_counted(formulas) == {
-        "Summary!A1": [("Data!A1:BZ100", "Data!B2"), ("Data!A1:BZ100", "Data!Z9")]
+        "Summary!A1": [
+            ("Data!A1:BZ100", "Data!B2", "Data!B3:B4", False),
+            ("Data!A1:BZ100", "Data!Z9", "Data!Z1:Z8", False),
+        ]
     }
 
 

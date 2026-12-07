@@ -61,7 +61,7 @@ from attestory.core.formulas import (
     replaced_references,
     tokens_of,
 )
-from attestory.core.subtotals import double_counted, plain_tokens
+from attestory.core.subtotals import double_count_data, double_counted, plain_tokens
 from attestory.core.values import looks_numeric
 from attestory.core.workbook import Cell, WorkbookSnapshot
 
@@ -404,8 +404,7 @@ def _subtotals_counted_twice(snapshot: WorkbookSnapshot) -> list[Finding]:
     return [
         make_finding(
             "subtotal_counted_twice", location, BLOCKING,
-            after=cell_state(snapshot.cells[location]), range=pairs[0][0],
-            locations=list(dict.fromkeys(subtotal for _, subtotal in pairs)),
+            after=cell_state(snapshot.cells[location]), range=pairs[0][0], **double_count_data(pairs),
         )
         for location, pairs in counted.items()
     ]
