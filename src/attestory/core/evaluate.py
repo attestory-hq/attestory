@@ -22,6 +22,7 @@ from openpyxl.utils import column_index_from_string, get_column_letter
 
 from attestory.core.align import parse_reference, split_operand
 from attestory.core.formulas import tokens_of
+from attestory.core.locations import name_boxes, name_cell_count
 from attestory.core.workbook import Cell, WorkbookSnapshot
 
 MAX_RANGE_CELLS = 10_000
@@ -345,15 +346,19 @@ class _Evaluator:
         info = self.names.get(f"{sheet}!{name}".upper())
         if info is None and not explicit:
             info = self.names.get(name.upper())
-        if info is None or info.get("status") not in {"single", "range"}:
+        boxes = name_boxes(info) if info is not None else None
+        # A name is read as the range it stands for, with the same limit.
+        if not boxes or name_cell_count(info) > MAX_RANGE_CELLS:
             raise _Skip
-        targets = [info["location"]] if info["status"] == "single" else info["locations"]
         locations = []
-        for target in targets:
-            target_sheet, _, ref = target.rpartition("!")
+        for target_sheet, c1, r1, c2, r2 in boxes:
             if target_sheet.upper() not in self.sheets:
                 raise _Skip
-            locations.append((target_sheet.upper(), ref))
+            locations.extend(
+                (target_sheet.upper(), f"{get_column_letter(col)}{row}")
+                for row in range(r1, r2 + 1)
+                for col in range(c1, c2 + 1)
+            )
         if self.own in locations:
             raise _Skip
         return locations

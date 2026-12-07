@@ -292,6 +292,9 @@ def _input_cases() -> list[tuple]:
     consistent = {"B4": 300, "B5": 600, "B6": 5, "B7": 103.33333333333333, "B8": 100, "B9": 1,
                   "B10": 33.333333333333336, "B11": 150}
     data_names = {"Data": "S!$B$2:$B$3", "Rate": "S!$C$1"}
+    sales = {"A1": "Sales", "B2": 10, "B3": 20, "B4": 30, "B5": 40, "B7": "=SUM(Data)"}
+    sales_inserted = {"A1": "Sales", "B2": 10, "B3": 20, "B4": 5, "B5": 30, "B6": 40, "B8": "=SUM(Data)"}
+    sales_deleted = {"A1": "Sales", "B2": 10, "B3": 30, "B4": 40, "B6": "=SUM(Data)"}
     return [
         ("formula_to_text", book(growth, {"E1": 0.2}), book(growth, text={"E1"}), None),
         ("text_like_formula_unchanged", book(growth, text={"E1"}), book(growth, text={"E1"}), None),
@@ -305,6 +308,18 @@ def _input_cases() -> list[tuple]:
          book(inserted_tax, {"B6": 700}, {"TaxRate": "S!$B$2"}), None),
         ("name_follows_deleted_row", book(inserted_tax, {"B6": 700}, {"TaxRate": "S!$B$2"}),
          book(tax, {"B5": 700}, {"TaxRate": "S!$B$1"}), None),
+        ("name_grows_with_inserted_row",
+         book(sales, {"B7": 100}, {"Data": "S!$B$2:$B$5"}),
+         book(sales_inserted, {"B8": 105}, {"Data": "S!$B$2:$B$6"}), None),
+        ("name_shrinks_with_deleted_row",
+         book(sales, {"B7": 100}, {"Data": "S!$B$2:$B$5"}),
+         book(sales_deleted, {"B6": 80}, {"Data": "S!$B$2:$B$4"}), None),
+        ("name_left_behind_by_inserted_row",
+         book(sales, {"B7": 100}, {"Data": "S!$B$2:$B$5"}),
+         book(sales_inserted, {"B8": 70}, {"Data": "S!$B$2:$B$5"}), None),
+        ("name_over_several_areas",
+         book({**sales, "D2": 1, "D3": 2}, {"B7": 103}, {"Data": "S!$B$2:$B$5,S!$D$2:$D$3,S!$B$3"}),
+         book({**sales, "D2": 1, "D3": 2}, {"B7": 101}, {"Data": "S!$B$2:$B$5,S!$D$2"}), None),
         ("name_follows_renamed_sheet", book(tax, {"B5": 700}, {"TaxRate": "S!$B$1"}),
          book(tax, {"B5": 700}, {"TaxRate": "Tax!$B$1"}, title="Tax"), None),
         ("name_removed_in_use", book(tax, {"B5": 700}, {"TaxRate": "S!$B$1"}),
