@@ -144,7 +144,7 @@ only `file` and `error`; `lint_workbook` raises an exception instead.
 | `after` | [cell state](#cell-state) | when there is a cell or name after | The edited workbook's cell or name. |
 | `locations` | array of strings | when it covers several cells | Every cell it covers; `location` is the first. |
 | `moved_from` | string | when the cell moved | Where the cell was in the original, after rows or columns were inserted or deleted, or the sheet's old name. |
-| `constants` | array of strings | typed numbers added | The typed numbers added to the formula, as written. |
+| `constants` | array of strings | typed numbers added, lookup keys changed | The typed numbers added to the formula, as written; for `lookup_key_changed`, the key it looks up now. |
 | `references` | array of strings | references replaced or pointed elsewhere, signs flipped, ranges that don't line up, subtotals counted twice, lint | References the formula no longer uses, or that a rule is about. For `reads_empty_cells` and `reference_repointed`: the references the formula uses now; for `sign_flipped`: the terms whose sign flipped. For a subtotal counted twice: the cells counted twice through each subtotal in `locations`, in the same order. |
 | `instead_of` | array of strings | `reads_empty_cells`, `reference_repointed` | The references those in `references` replaced, in the same order. |
 | `range` | string | ranges | The range concerned (for example the range a total doesn't extend, or the neighbours whose pattern a formula breaks). |
@@ -158,7 +158,7 @@ only `file` and `error`; `lint_workbook` raises an exception instead.
 | `code` | string | lint findings | The lint rule's code (`ERR001`...). |
 | `function` | string | some lint findings | The function concerned (`SUMIFS`, `VLOOKUP`...). |
 | `detail` | string | some lint findings, rounded subtotals counted twice, signs flipped, rescaled inputs | A short detail, such as `ascending`; `rounded` when a subtotal counted twice rounds its sum; for `sign_flipped`, what is done with the term now: `added` or `subtracted`; for `input_rescaled`, the factor: `x1000`, `/1000`, `x100` or `/100`. |
-| `header` | string | `ranges_misaligned`, when there is one | The column header (for a range across a row, the row label) of the range paired with `range`, such as `Region`: the text at the top of the filled cells just above it. |
+| `header` | string | `ranges_misaligned` when there is one, `lookup_key_changed` | The column header (for a range across a row, the row label) of the range paired with `range`, such as `Region`: the text at the top of the filled cells just above it. For `lookup_key_changed`: the label of the formula's row, which its key used to match. |
 | `direction` | string | `ranges_misaligned` | Where each cell of the paired range lies from the value it's matched with: `above`, `below`, `left` or `right`. |
 
 ### cell state
@@ -244,7 +244,7 @@ Fails the check (`blocking`) unless noted. Each one is explained in
 | `formula_replaced`, `formula_removed` | A formula replaced by a typed value, or deleted. |
 | `number_stored_as_text` | A number replaced by text that looks like one. |
 | `input_rescaled` (review when the numbers next to it changed by the same factor) | A typed number that formulas use changed by x1000, /1000, or x100 and /100 for a rate. |
-| `constant_added`, `reference_replaced`, `limit_added`, `range_narrowed`, `references_not_updated`, `total_misses_inserted`, `reads_empty_cells` | A formula's inputs changed. |
+| `constant_added`, `reference_replaced`, `limit_added`, `range_narrowed`, `references_not_updated`, `total_misses_inserted`, `reads_empty_cells`, `lookup_key_changed` | A formula's inputs changed. |
 | `error_hidden`, `lookup_made_approximate` | Errors hidden or lookups made approximate. |
 | `new_error`, `existing_error` (info) | Excel errors. |
 | `missing_sheet`, `existing_missing_sheet` (info) | Formulas that refer to a sheet that doesn't exist. |
