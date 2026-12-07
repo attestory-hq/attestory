@@ -612,8 +612,6 @@ function fromIso(text) {
 // ---------------------------------------------------------------- workbook
 
 export const SNAPSHOT_FORMAT = "attestory.workbook/1";
-export const EXCEL_ERRORS = new Set(["#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A",
-  "#GETTING_DATA", "#SPILL!", "#CALC!", "#FIELD!", "#DATA!", "#BLOCKED!", "#UNKNOWN!", "#CONNECT!", "#BUSY!"]);
 const UNINSPECTED_PARTS = [["xl/externalLinks/", "links to other workbooks"], ["xl/pivotTables/", "pivot tables"],
   ["xl/vbaProject.bin", "macros (VBA)"], ["xl/connections.xml", "data connections or queries"]];
 const RESERVED_NAME = /^_xlnm\.(Print_Area|Print_Titles|Criteria|_FilterDatabase|Extract|Consolidate_Area|Sheet_Title)/;
@@ -696,11 +694,9 @@ function cast(raw, type, style, ctx) {
 }
 
 function classify(result) {
-  // attestory.core.workbook._value
+  // attestory.core.workbook._value: only the stored type (t="e") makes an error.
   if (result.value == null) return [null, "empty"];
-  if (result.type === "error" || (typeof result.value === "string" && EXCEL_ERRORS.has(result.value))) {
-    return [String(result.value), "error"];
-  }
+  if (result.type === "error") return [String(result.value), "error"];
   return [result.value, result.type];
 }
 
