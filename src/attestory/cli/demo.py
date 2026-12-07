@@ -1,48 +1,43 @@
-"""attestory demo: a sample edit, compared, in one command."""
+"""attestory demo: lint a sample workbook, lint it fixed, then compare an edit."""
 
 from pathlib import Path
 
-import openpyxl
 import typer
 from rich.markup import escape as escape_markup
 from rich.panel import Panel
 
-from attestory.api import compare_workbooks
+from attestory.api import compare_workbooks, lint_workbook
 from attestory.cli.common import EXIT_ERROR, console
 from attestory.cli.compare import print_report
+from attestory.cli.lint import print_lint_report
+from attestory.samples import (
+    SALES_TOTAL,
+    SALES_TOTAL_FIXED,
+    forecast_workbook,
+    sales_workbook,
+)
 
+SALES = "Sales.xlsx"
+SALES_FIXED = "Sales_fixed.xlsx"
+SALES_REPORT = "Sales_report.html"
+SALES_FIXED_REPORT = "Sales_fixed_report.html"
 BEFORE = "Q4_Forecast_before.xlsx"
 AFTER = "Q4_Forecast_after.xlsx"
 REPORT = "Q4_Forecast_report.html"
-
-
-def write_forecast(path: Path, *, typed_total: bool) -> None:
-    """A small forecast whose total is =SUM(B2:B3), or the number it shows."""
-    workbook = openpyxl.Workbook()
-    sheet = workbook.active
-    sheet.title = "Revenue"
-    sheet["A1"] = "Segment"
-    sheet["B1"] = "Revenue"
-    sheet["A2"] = "Enterprise"
-    sheet["B2"] = 250000
-    sheet["A3"] = "Mid-Market"
-    sheet["B3"] = 162000
-    sheet["A4"] = "Total"
-    sheet["B4"] = 412000 if typed_total else "=SUM(B2:B3)"
-    workbook.save(path)
 
 
 def demo_command(
     directory: Path = typer.Option(
         Path("./attestory-demo"),
         "--dir",
-        help="Empty folder to write the sample workbooks and report to.",
+        help="Empty folder to write the sample workbooks and reports to.",
     ),
 ):
-    """Write a sample workbook before and after an AI-style edit, and compare them.
+    """Check a sample workbook, check it fixed, then compare a sample edit.
 
-    The edit replaces the total's formula with the number it showed, so the
-    expected result is FAIL.
+    The sample's total uses SUMIFS ranges that start a row apart, so the first
+    check FAILs and the fixed workbook passes. The edit replaces a total's
+    formula with the number it showed, so the comparison FAILs too.
     """
     target = directory.expanduser().resolve()
     if target.exists() and (not target.is_dir() or any(target.iterdir())):
@@ -52,23 +47,49 @@ def demo_command(
         )
         raise typer.Exit(EXIT_ERROR)
     target.mkdir(parents=True, exist_ok=True)
-    before, after = target / BEFORE, target / AFTER
-    write_forecast(before, typed_total=False)
-    write_forecast(after, typed_total=True)
-
-    report = compare_workbooks(before, after, html_report=target / REPORT)
     # Paths as the user typed them: shorter, and still valid from here.
-    shown = {name: escape_markup(str(directory / name)) for name in (BEFORE, AFTER, REPORT)}
-    print_report(report, directory / BEFORE, directory / AFTER)
+    shown = {name: directory / name for name in (
+        SALES, SALES_FIXED, SALES_REPORT, SALES_FIXED_REPORT, BEFORE, AFTER, REPORT,
+    )}
+
+    # 1. One workbook on its own: a total whose ranges don't line up.
+    (target / SALES).write_bytes(sales_workbook())
+    _step(1, f"Check a workbook on its own: attestory lint {shown[SALES]}")
+    report = lint_workbook(target / SALES, html_report=target / SALES_REPORT)
+    print_lint_report({**report, "file": str(shown[SALES]), "html_report": str(shown[SALES_REPORT])})
+
+    # 2. The same workbook, fixed.
+    (target / SALES_FIXED).write_bytes(sales_workbook(fixed=True))
+    _step(
+        2,
+        f"Fix the total ({SALES_TOTAL} becomes {SALES_TOTAL_FIXED}) and check again: "
+        f"attestory lint {shown[SALES_FIXED]}",
+    )
+    report = lint_workbook(target / SALES_FIXED, html_report=target / SALES_FIXED_REPORT)
+    print_lint_report({
+        **report, "file": str(shown[SALES_FIXED]), "html_report": str(shown[SALES_FIXED_REPORT]),
+    })
+
+    # 3. An edit: a formula replaced by the number it showed.
+    (target / BEFORE).write_bytes(forecast_workbook())
+    (target / AFTER).write_bytes(forecast_workbook(typed_total=True))
+    _step(3, f"Compare a workbook before and after an edit: attestory compare {shown[BEFORE]} {shown[AFTER]}")
+    report = compare_workbooks(target / BEFORE, target / AFTER, html_report=target / REPORT)
+    print_report(report, shown[BEFORE], shown[AFTER])
+    console.print(f"  Report: {escape_markup(str(shown[REPORT]))}", soft_wrap=True)
+
+    console.print()
     console.print(
         Panel.fit(
-            "Expected result: [bold red]FAIL[/bold red]. The edit replaced the formula "
-            "in Revenue!B4 (=SUM(B2:B3)) with the number it showed, 412000.",
+            "Expected: the first check [bold red]FAIL[/bold red]s (ERR001: the SUMIFS ranges "
+            "start a row apart), the fixed workbook [bold green]PASS[/bold green]es, and the "
+            "edit [bold red]FAIL[/bold red]s (a formula replaced by the number it showed).\n"
+            "Next: attestory lint on a workbook of your own.",
             title="Attestory demo",
         )
     )
-    # Paths aren't wrapped, so they can be copied whole.
-    console.print(f"Open the report: [bold]{shown[REPORT]}[/bold]", soft_wrap=True)
-    console.print(
-        f"Run it yourself: attestory compare {shown[BEFORE]} {shown[AFTER]}", soft_wrap=True
-    )
+
+
+def _step(number: int, text: str) -> None:
+    console.print()
+    console.print(f"[bold]{number}. {escape_markup(text)}[/bold]", soft_wrap=True)
