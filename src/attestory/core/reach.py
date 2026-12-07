@@ -27,6 +27,7 @@ from attestory.core.align import (
     split_operand,
 )
 from attestory.core.formulas import tokens_of
+from attestory.core.locations import name_boxes
 from attestory.core.workbook import WorkbookSnapshot
 
 # Functions whose result reads cells their arguments don't name.
@@ -115,34 +116,12 @@ def formula_inputs(
 
 
 def _name_boxes(info: dict, sheets: set[str]) -> list[tuple[str, _Box]] | None:
-    """The cells a name points to, as few boxes as cover exactly them: a name
-    over a range lists every cell, and formulas that use it are many."""
-    if info.get("status") not in {"single", "range"}:
+    """The boxes a name points to (its areas, already as few as cover exactly
+    its cells), with sheets in upper case; None if a sheet isn't in the workbook."""
+    boxes = name_boxes(info)
+    if boxes is None or any(sheet.upper() not in sheets for sheet, *_ in boxes):
         return None
-    rows: dict[tuple[str, int], list[int]] = defaultdict(list)
-    for location in [info["location"]] if info["status"] == "single" else info["locations"]:
-        point = split_location(location)
-        if point is None or point[0] not in sheets:
-            return None
-        rows[(point[0], point[1])].append(point[2])
-    # Runs of rows in each column, then columns side by side with the same run.
-    columns: dict[tuple[str, int, int], list[int]] = defaultdict(list)
-    for (sheet, col), found in rows.items():
-        found = sorted(set(found))
-        start = found[0]
-        for previous, row in zip(found, found[1:] + [None]):
-            if row != previous + 1:
-                columns[(sheet, start, previous)].append(col)
-                start = row
-    boxes = []
-    for (sheet, r1, r2), cols in sorted(columns.items()):
-        cols.sort()
-        start = cols[0]
-        for previous, col in zip(cols, cols[1:] + [None]):
-            if col != previous + 1:
-                boxes.append((sheet, (start, r1, previous, r2)))
-                start = col
-    return boxes
+    return [(sheet.upper(), (c1, r1, c2, r2)) for sheet, c1, r1, c2, r2 in boxes]
 
 
 def names_by_key(snapshot: WorkbookSnapshot) -> dict[str, dict]:

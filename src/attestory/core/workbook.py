@@ -17,7 +17,7 @@ from typing import BinaryIO
 
 import openpyxl
 from openpyxl.formula.tokenizer import TokenizerError
-from openpyxl.utils import get_column_letter, range_boundaries
+from openpyxl.utils import range_boundaries
 from openpyxl.utils.cell import column_index_from_string, coordinate_from_string
 from openpyxl.utils.exceptions import CellCoordinatesException
 from openpyxl.xml.functions import fromstring
@@ -31,8 +31,9 @@ from attestory.core.formulas import (
     name_links,
     normalize_formula,
 )
+from attestory.core.locations import describe_boxes
 
-SNAPSHOT_FORMAT = "attestory.workbook/1"
+SNAPSHOT_FORMAT = "attestory.workbook/2"
 
 
 # Package parts that hold content this snapshot does not inspect.
@@ -209,20 +210,18 @@ def _describe_name(defined_name, links: dict[str, str] | None = None) -> dict:
     if EXTERNAL_REFERENCE.search(text):
         return {"status": "external", "refers_to": name_links(text, links or {})}
     try:
-        cells = []
+        boxes = []
         for sheet, ref in defined_name.destinations:
             min_col, min_row, max_col, max_row = range_boundaries(ref)
-            for row in range(min_row, max_row + 1):
-                for col in range(min_col, max_col + 1):
-                    cells.append(f"{sheet}!{get_column_letter(col)}{row}")
+            if None in (min_col, min_row, max_col, max_row):
+                raise ValueError(ref)  # whole rows or columns
+            boxes.append((sheet, min_col, min_row, max_col, max_row))
     except (AttributeError, TypeError, ValueError, TokenizerError):
         # TokenizerError: text another app garbled, such as ROWS(#NAME!CANADA).
         return {"status": "unsupported", "refers_to": text}
-    if len(cells) == 1:
-        return {"status": "single", "location": cells[0]}
-    if cells:
-        return {"status": "range", "locations": sorted(set(cells))}
-    return {"status": "unsupported", "refers_to": text}
+    if not boxes:
+        return {"status": "unsupported", "refers_to": text}
+    return describe_boxes(boxes)
 
 
 def _read_bytes(source: str | Path | bytes | BinaryIO) -> bytes:

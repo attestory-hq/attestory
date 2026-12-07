@@ -75,15 +75,15 @@ class AxisMap:
         return None  # deleted
 
     def map_span(self, start: int, end: int) -> tuple[int, int] | None:
-        """Map an inclusive span the way Excel shrinks or grows a range."""
-        survivors = [
-            mapped
-            for mapped in (self.map_index(i) for i in range(start, end + 1))
-            if mapped is not None
-        ]
-        if not survivors:
+        """Map an inclusive span the way Excel shrinks or grows a range: its
+        first and last lines that weren't deleted, looked for from each end."""
+        first = next(
+            (m for m in map(self.map_index, range(start, end + 1)) if m is not None), None
+        )
+        if first is None:
             return None
-        return survivors[0], survivors[-1]
+        last = next(m for m in map(self.map_index, range(end, start - 1, -1)) if m is not None)
+        return first, last
 
 
 @dataclass
