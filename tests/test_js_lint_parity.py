@@ -30,8 +30,10 @@ def _book(build) -> bytes:
 
 
 def _errors(book, s):
-    """Error values as Excel saves them (openpyxl stores the text as an error)."""
+    """Error values as Excel saves them, t="e" (openpyxl types only the classic
+    seven codes as errors by itself, so #SPILL! is typed by hand)."""
     s["A1"], s["A2"], s["A3"], s["A4"] = "#DIV/0!", "#SPILL!", "#DIV/0!", "#N/A"
+    s["A2"].data_type = "e"
     s["B1"] = "=A1*2"
     other = book.create_sheet("Other")
     other["C3"] = "#REF!"

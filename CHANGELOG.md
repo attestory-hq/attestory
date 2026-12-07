@@ -94,6 +94,9 @@ return the reports `lint --json` and `compare --json` print
 - The release workflow's smoke test looked for the report the 0.4 demo wrote
   in `.attestory/reports/`; it now checks the 0.5 demo's report and runs
   `compare` and `lint`. Without this, publishing 0.5.0 would fail.
+- ERR006 no longer fails a workbook for text that reads like an Excel error.
+  A cell typed in as `#REF!`, or a formula like `="#REF!"`, is text; only a
+  value saved as an error counts. Same in the browser checker.
 
 ### Removed
 
