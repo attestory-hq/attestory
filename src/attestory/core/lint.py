@@ -230,6 +230,43 @@ def _paired_ranges(name: str, arguments: list[str]) -> list[str]:
     return []
 
 
+def _unwrapped(argument: str) -> str:
+    """The argument without parentheses around all of it: "((B3:B5))" is
+    B3:B5. "(B3:B5)*2" and "(B3:B5)+(C3:C5)" are kept as they are, and a union
+    or function call inside is still no plain range, so it's still skipped."""
+    text = argument.strip()
+    while text.startswith("(") and _closes_at_end(text):
+        text = text[1:-1].strip()
+    return text
+
+
+def _closes_at_end(text: str) -> bool:
+    """Whether the parenthesis that opens ``text`` closes at its last character
+    (parentheses in quoted sheet names and text don't count)."""
+    depth, quote = 0, None
+    for index, char in enumerate(text):
+        if quote:
+            if char == quote:
+                quote = None  # a doubled quote closes and reopens
+        elif char in "'\"":
+            quote = char
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return index == len(text) - 1
+    return False
+
+
+def _sum_range_as_read(criteria, sum_range):
+    """SUMIF and AVERAGEIF read their sum range from its top-left cell, as many
+    rows and columns as the criteria range: SUMIF(A2:A4, k, B3) adds from B3:B5."""
+    c1, r1, c2, r2 = criteria[1]
+    sheet, (col, row, _, _) = sum_range
+    return sheet, (col, row, col + c2 - c1, row + r2 - r1)
+
+
 def _orientation(box) -> str | None:
     width, height = box[2] - box[0] + 1, box[3] - box[1] + 1
     if width == 1 and height > 1:
@@ -337,9 +374,11 @@ def _misaligned_ranges(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Find
                     if match and len(match) >= 2:
                         groups.append(("INDEX/MATCH", [arguments[0], match[1]]))
             for function, texts in groups:
-                areas = [(t, _area(t, sheet, snapshot)) for t in texts]
+                areas = [(t, _area(_unwrapped(t), sheet, snapshot)) for t in texts]
                 if any(area is None for _, area in areas):
                     continue  # names, expressions, other workbooks: can't tell
+                if function in {"SUMIF", "AVERAGEIF"}:
+                    areas[1] = (areas[1][0], _sum_range_as_read(areas[0][1], areas[1][1]))
                 if function == "INDEX/MATCH" and _orientation(areas[0][1][1]) == "block":
                     continue  # a table read by row and column
                 problem = _misalignment(areas)
