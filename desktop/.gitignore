@@ -1,4 +1,5 @@
 node_modules/
 ui/vendor/
 src-tauri/target/
+watcher/target/
 src-tauri/gen/
