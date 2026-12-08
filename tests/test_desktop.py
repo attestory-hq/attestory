@@ -39,7 +39,7 @@ def test_the_window_imports_only_the_synced_core():
                 target.startswith("./") and "/" not in target[2:] and (ui / target[2:]).is_file()
             ), f"{script.name} imports {target}"
     app = (ui / "app.js").read_text(encoding="utf-8")
-    assert "./receipt.js" in app
+    assert "./report.js" in app
 
 
 def test_the_app_has_no_network_access():
@@ -56,3 +56,36 @@ def test_the_app_has_no_network_access():
     assert capabilities["permissions"] == ["core:default", "dialog:allow-open"]
     cargo = (DESKTOP / "src-tauri" / "Cargo.toml").read_text(encoding="utf-8")
     assert "reqwest" not in cargo and "tauri-plugin-http" not in cargo
+
+
+# Plugins that would let the app (or its windows) reach the network or read
+# and write files beyond the workbooks the app side reads itself.
+_FORBIDDEN_PLUGINS = ("http", "fs", "shell", "websocket", "upload", "updater", "sql", "persisted-scope", "deep-link")
+_ALLOWED_PLUGINS = {"dialog", "notification", "opener", "single-instance"}
+
+
+def test_no_plugin_grants_network_or_broad_file_access():
+    tauri = DESKTOP / "src-tauri"
+    cargo = (tauri / "Cargo.toml").read_text(encoding="utf-8")
+    plugins = set(re.findall(r"^tauri-plugin-([a-z-]+)\s*=", cargo, re.MULTILINE))
+    assert plugins <= _ALLOWED_PLUGINS, f"unexpected plugins: {sorted(plugins - _ALLOWED_PLUGINS)}"
+    for crate in ("reqwest", "ureq", "hyper", "surf", "isahc", "attohttpc", "tungstenite"):
+        assert not re.search(rf"^{crate}\s*=", cargo, re.MULTILINE), crate
+    package = json.loads((DESKTOP / "package.json").read_text(encoding="utf-8"))
+    for name in {**package.get("dependencies", {}), **package.get("devDependencies", {})}:
+        assert not any(name == f"@tauri-apps/plugin-{p}" for p in _FORBIDDEN_PLUGINS), name
+
+    # The windows get the app's own commands and the open dialog, nothing
+    # more: not the opener's URLs or paths, not files, not the network.
+    capabilities = sorted((tauri / "capabilities").glob("*.json"))
+    assert [c.name for c in capabilities] == ["default.json"]
+    for capability in capabilities:
+        granted = json.loads(capability.read_text(encoding="utf-8"))["permissions"]
+        names = [g if isinstance(g, str) else g["identifier"] for g in granted]
+        assert set(names) <= {"core:default", "dialog:allow-open"}, names
+        assert all(isinstance(g, str) for g in granted), "no scoped permissions"
+
+    config = json.loads((tauri / "tauri.conf.json").read_text(encoding="utf-8"))
+    assert not set(config.get("plugins", {})) & set(_FORBIDDEN_PLUGINS)
+    asset = config["app"]["security"].get("assetProtocol", {})
+    assert not asset.get("enable"), "the asset protocol would let windows read files"
