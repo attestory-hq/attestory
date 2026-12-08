@@ -5,14 +5,21 @@
 //!   to compare its saves with. Deleted when the workbook is closed, and any
 //!   left over (the app quit or crashed) at start-up.
 //! - `reports/`: the newest [`KEEP_REPORTS`] reports, standalone HTML pages.
+//! - `pinned/`: for each pinned workbook, its baseline: the last version
+//!   whose check passed (at first, the version when it was pinned), and
+//!   `index.json` saying which file is whose. Deleted when it's unpinned.
 //!
 //! Nothing else: no history and no list of workbooks. Results live in memory
 //! while a workbook is in use. The preview's `watch/` folder (baselines, an
 //! index, receipts) is migrated once: its receipts become reports, the rest
 //! is deleted.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use serde::{Deserialize, Serialize};
 
 use crate::watch::content_hash;
 
@@ -21,6 +28,20 @@ pub const KEEP_REPORTS: usize = 100;
 
 pub struct Store {
     dir: PathBuf,
+    /// The pinned index is read and written from the window's commands and
+    /// the watching thread.
+    pins: Mutex<()>,
+}
+
+/// A pinned workbook's baseline.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PinEntry {
+    /// The copy's file name in `pinned/`.
+    pub file: String,
+    /// Hash of its bytes.
+    pub hash: u64,
+    /// When it became the baseline, in milliseconds since 1970.
+    pub set_ms: u64,
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -57,7 +78,7 @@ pub struct Migrated {
 
 impl Store {
     pub fn open(dir: &Path) -> Store {
-        Store { dir: dir.to_path_buf() }
+        Store { dir: dir.to_path_buf(), pins: Mutex::new(()) }
     }
 
     pub fn session_dir(&self) -> PathBuf {
@@ -129,6 +150,91 @@ impl Store {
                 let _ = fs::remove_file(path);
             }
         }
+    }
+
+    // -------------------------------------------------------------- pinned baselines
+
+    pub fn pins_dir(&self) -> PathBuf {
+        self.dir.join("pinned")
+    }
+
+    /// The index, read leniently: an entry that doesn't parse is dropped,
+    /// and a file that isn't JSON is an empty index.
+    fn pin_index(&self) -> BTreeMap<String, PinEntry> {
+        let text = fs::read_to_string(self.pins_dir().join("index.json")).unwrap_or_default();
+        let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(&text) else {
+            return BTreeMap::new();
+        };
+        map.into_iter()
+            .filter_map(|(path, entry)| Some((path, serde_json::from_value::<PinEntry>(entry).ok()?)))
+            .filter(|(_, entry)| plain_name(&entry.file))
+            .collect()
+    }
+
+    fn save_pin_index(&self, index: &BTreeMap<String, PinEntry>) -> Result<(), String> {
+        let text = serde_json::to_vec_pretty(index).map_err(|e| e.to_string())?;
+        write_atomic(&self.pins_dir().join("index.json"), &text)
+    }
+
+    pub fn pin_entry(&self, workbook: &Path) -> Option<PinEntry> {
+        let _guard = self.pins.lock().unwrap();
+        self.pin_index().remove(&*workbook.to_string_lossy())
+    }
+
+    pub fn pin_bytes(&self, workbook: &Path) -> Option<Vec<u8>> {
+        let entry = self.pin_entry(workbook)?;
+        fs::read(self.pins_dir().join(entry.file)).ok()
+    }
+
+    /// Make these bytes the workbook's baseline: when it's pinned, when a
+    /// check against the baseline passes, and on "Reset baseline".
+    pub fn set_pin_baseline(&self, workbook: &Path, bytes: &[u8], ms: u64) -> Result<PinEntry, String> {
+        let _guard = self.pins.lock().unwrap();
+        let file = format!("{:016x}.xlsx", content_hash(workbook.to_string_lossy().as_bytes()));
+        write_atomic(&self.pins_dir().join(&file), bytes)?;
+        let entry = PinEntry { file, hash: content_hash(bytes), set_ms: ms };
+        let mut index = self.pin_index();
+        index.insert(workbook.to_string_lossy().into_owned(), entry.clone());
+        self.save_pin_index(&index)?;
+        Ok(entry)
+    }
+
+    /// A pinned workbook was renamed: its baseline goes with it.
+    pub fn move_pin(&self, from: &Path, to: &Path) -> Result<(), String> {
+        let _guard = self.pins.lock().unwrap();
+        let mut index = self.pin_index();
+        let Some(entry) = index.remove(&*from.to_string_lossy()) else { return Ok(()) };
+        let file = format!("{:016x}.xlsx", content_hash(to.to_string_lossy().as_bytes()));
+        fs::rename(self.pins_dir().join(&entry.file), self.pins_dir().join(&file)).map_err(|e| e.to_string())?;
+        index.insert(to.to_string_lossy().into_owned(), PinEntry { file, ..entry });
+        self.save_pin_index(&index)
+    }
+
+    /// Keep the baselines of these workbooks only: the others were unpinned.
+    pub fn retain_pins(&self, pinned: &[PathBuf]) -> Result<(), String> {
+        let _guard = self.pins.lock().unwrap();
+        let mut index = self.pin_index();
+        let keep: Vec<String> = pinned.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+        let gone: Vec<String> = index.keys().filter(|p| !keep.contains(p)).cloned().collect();
+        for path in &gone {
+            if let Some(entry) = index.remove(path) {
+                let _ = fs::remove_file(self.pins_dir().join(entry.file));
+            }
+        }
+        // Copies no entry names (a crash between writing one and the index).
+        if let Ok(entries) = fs::read_dir(self.pins_dir()) {
+            let named: Vec<&str> = index.values().map(|e| e.file.as_str()).collect();
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name != "index.json" && !named.contains(&name.as_str()) {
+                    let _ = fs::remove_file(entry.path());
+                }
+            }
+        }
+        if gone.is_empty() {
+            return Ok(());
+        }
+        self.save_pin_index(&index)
     }
 
     // -------------------------------------------------------------- migration
@@ -222,6 +328,49 @@ mod tests {
         assert_eq!(report_name("/w/Q4 Forecast (v2).xlsx", 7), "Q4_Forecast__v2_-7.html");
         assert_eq!(report_name("/w/../..xlsx", 7), "_-7.html");
         assert!(!report_name("C:\\a\\b/c<d>.xlsx", 1).contains(['<', '>', '/']));
+    }
+
+    #[test]
+    fn a_pinned_baseline_is_kept_moved_and_removed() {
+        let (dir, s) = temp_store("pins");
+        let (a, b) = (Path::new("/w/Budget.xlsx"), Path::new("/x/Budget.xlsx"));
+        assert!(s.pin_entry(a).is_none());
+        let first = s.set_pin_baseline(a, b"v1", 10).unwrap();
+        s.set_pin_baseline(b, b"other", 11).unwrap();
+        assert_eq!(s.pin_bytes(a).unwrap(), b"v1");
+        assert_eq!(first, PinEntry { file: first.file.clone(), hash: content_hash(b"v1"), set_ms: 10 });
+        // A later pass replaces it.
+        s.set_pin_baseline(a, b"v2", 20).unwrap();
+        assert_eq!((s.pin_bytes(a).unwrap(), s.pin_entry(a).unwrap().set_ms), (b"v2".to_vec(), 20));
+        // Survives a restart.
+        let s = Store::open(&dir);
+        assert_eq!(s.pin_bytes(b).unwrap(), b"other");
+        // Renamed.
+        let renamed = Path::new("/w/Budget 2027.xlsx");
+        s.move_pin(a, renamed).unwrap();
+        assert!(s.pin_entry(a).is_none());
+        assert_eq!(s.pin_bytes(renamed).unwrap(), b"v2");
+        // Unpinned (and a stray copy) removed.
+        fs::write(s.pins_dir().join("stray.xlsx"), b"x").unwrap();
+        s.retain_pins(&[renamed.to_path_buf()]).unwrap();
+        assert!(s.pin_entry(b).is_none());
+        assert_eq!(fs::read_dir(s.pins_dir()).unwrap().count(), 2, "the index and one baseline");
+    }
+
+    #[test]
+    fn a_broken_pinned_index_is_read_as_empty_or_in_part() {
+        let (_dir, s) = temp_store("pinindex");
+        fs::create_dir_all(s.pins_dir()).unwrap();
+        fs::write(s.pins_dir().join("index.json"), b"{nope").unwrap();
+        assert!(s.pin_entry(Path::new("/w/A.xlsx")).is_none());
+        fs::write(
+            s.pins_dir().join("index.json"),
+            br#"{"/w/A.xlsx": {"file": "a.xlsx", "hash": 1, "set_ms": 2}, "/w/B.xlsx": 7, "/w/C.xlsx": {"file": "../x", "hash": 1, "set_ms": 2}}"#,
+        )
+        .unwrap();
+        assert_eq!(s.pin_entry(Path::new("/w/A.xlsx")).unwrap().file, "a.xlsx");
+        assert!(s.pin_entry(Path::new("/w/B.xlsx")).is_none());
+        assert!(s.pin_entry(Path::new("/w/C.xlsx")).is_none(), "only plain file names");
     }
 
     #[test]

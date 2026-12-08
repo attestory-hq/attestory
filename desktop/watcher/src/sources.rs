@@ -30,6 +30,33 @@ pub const RECENT_FOR: Duration = Duration::from_secs(5 * 60);
 pub const LOCK_SEARCH_DEPTH: usize = 8;
 pub const LOCK_SEARCH_ENTRIES: usize = 200_000;
 
+/// Where the sources look: the locations (watched with their subfolders),
+/// and the pinned workbooks, wherever they are.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Scope {
+    pub locations: Vec<PathBuf>,
+    pub pinned: Vec<PathBuf>,
+}
+
+impl Scope {
+    /// Locations only, nothing pinned.
+    pub fn of(locations: &[PathBuf]) -> Scope {
+        Scope { locations: locations.to_vec(), pinned: Vec::new() }
+    }
+
+    /// Whether Excel's lock file belongs to a pinned workbook: in the same
+    /// folder, named for it (exactly, or with its first two characters replaced).
+    pub fn pinned_lock(&self, lock: &Path) -> bool {
+        let Some(name) = lock.file_name().and_then(|n| n.to_str()) else { return false };
+        self.pinned.iter().any(|pin| {
+            pin.parent() == lock.parent()
+                && pin.file_name().and_then(|n| n.to_str()).is_some_and(|pinned| {
+                    matches!(match_lock(name, &[pinned.to_string()]), LockMatch::Exact(_) | LockMatch::Shortened(_))
+                })
+        })
+    }
+}
+
 /// What a workbook's saves are compared with.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Baseline {
@@ -45,6 +72,9 @@ pub enum Baseline {
     /// edit is checked against (JSON), if one was sent. `request` tells two
     /// requests with the same files apart, so each is copied afresh.
     Earlier { before: PathBuf, when: String, change_list: Option<String>, request: u64 },
+    /// Compare each save with the pinned baseline: the last version of a
+    /// pinned workbook whose check passed, kept by the app in `pinned/`.
+    Pinned,
 }
 
 /// A source saying a workbook is active.
@@ -65,6 +95,8 @@ pub enum Signal {
     Claim(Claim),
     /// This source no longer holds the workbook.
     Release(PathBuf),
+    /// The workbook was renamed or moved: the same workbook, a new path.
+    Moved { from: PathBuf, to: PathBuf },
 }
 
 /// Something that knows which workbooks are in use. Every method has a
@@ -75,10 +107,11 @@ pub trait WorkbookSource: Send {
     /// For the log.
     fn name(&self) -> &'static str;
 
-    /// (Re)start with these locations: at start-up, when the user changes
-    /// them, and after file events were lost. Claim what is active already,
-    /// release what no longer is. Never read workbooks here.
-    fn start(&mut self, _locations: &[PathBuf], _now: Instant) -> Vec<Signal> {
+    /// (Re)start with this scope: at start-up, when the user changes the
+    /// locations or pins, and after file events were lost. Claim what is
+    /// active already, release what no longer is. Never read workbooks here
+    /// that nothing touched.
+    fn start(&mut self, _scope: &Scope, _now: Instant) -> Vec<Signal> {
         Vec::new()
     }
 
@@ -110,6 +143,8 @@ pub enum Update {
     Active(Claim),
     /// Forget this workbook.
     Inactive(PathBuf),
+    /// The workbook was renamed or moved: carry what is known about it over.
+    Moved { from: PathBuf, to: PathBuf },
 }
 
 /// The sources, first one first: when two claim the same workbook, the one
@@ -126,13 +161,15 @@ impl Sources {
     }
 
     /// The app's sources, in order: open in Excel, then sent by an agent
-    /// (through `inbox`), then written by a program. A request about a
-    /// workbook a program just wrote upgrades it to a comparison; a
-    /// workbook open in Excel stays Excel's.
+    /// (through `inbox`), then pinned, then written by a program. A request
+    /// about a workbook a program just wrote upgrades it to a comparison; a
+    /// workbook open in Excel stays Excel's; a pinned workbook another
+    /// source lets go of is pinned again at once.
     pub fn standard(inbox: &Path, max_bytes: u64) -> Self {
         Self::new(vec![
             Box::new(ExcelLockFiles::new()),
             Box::new(crate::requests::AgentRequests::new(inbox, max_bytes)),
+            Box::new(crate::pins::PinnedFiles::new()),
             Box::new(RecentWrites::new()),
         ])
     }
@@ -150,8 +187,8 @@ impl Sources {
         self.held.values().map(|(_, claim)| claim)
     }
 
-    pub fn start(&mut self, locations: &[PathBuf], now: Instant) -> Vec<Update> {
-        self.each(|source| source.start(locations, now))
+    pub fn start(&mut self, scope: &Scope, now: Instant) -> Vec<Update> {
+        self.each(|source| source.start(scope, now))
     }
 
     pub fn on_event(&mut self, event: &Event, now: Instant) -> Vec<Update> {
@@ -188,6 +225,18 @@ impl Sources {
                     self.held.insert(claim.path.clone(), (from, claim.clone()));
                     updates.push(Update::Active(claim));
                 }
+            }
+            Signal::Moved { from: old, to } => {
+                // The holder keeps it under its new name; the others forget the old one.
+                if let Some((holder, claim)) = self.held.remove(&old) {
+                    self.held.insert(to.clone(), (holder, Claim { path: to.clone(), ..claim }));
+                }
+                for (i, source) in self.sources.iter_mut().enumerate() {
+                    if i != from {
+                        source.forget(&old);
+                    }
+                }
+                updates.push(Update::Moved { from: old, to });
             }
             Signal::Release(path) => {
                 if self.held.get(&path).is_some_and(|(holder, _)| *holder == from) {
@@ -328,7 +377,7 @@ enum Found {
 /// Excel doesn't make one for a workbook opened read-only.
 #[derive(Debug, Default)]
 pub struct ExcelLockFiles {
-    locations: Vec<PathBuf>,
+    scope: Scope,
     /// Each lock file and the workbook it belongs to.
     locks: HashMap<PathBuf, PathBuf>,
     /// Lock files whose workbook wasn't found yet (Excel can make the lock
@@ -417,10 +466,20 @@ impl WorkbookSource for ExcelLockFiles {
         "Excel lock files"
     }
 
-    fn start(&mut self, locations: &[PathBuf], _now: Instant) -> Vec<Signal> {
-        self.locations = locations.to_vec();
+    fn start(&mut self, scope: &Scope, _now: Instant) -> Vec<Signal> {
+        self.scope = scope.clone();
         let mut out = Vec::new();
-        let there: HashSet<PathBuf> = find_locks(locations).into_iter().collect();
+        let mut there: HashSet<PathBuf> = find_locks(&scope.locations).into_iter().collect();
+        // Pinned workbooks outside the locations: their own folder, names only.
+        let folders: HashSet<&Path> = scope.pinned.iter().filter_map(|p| p.parent()).collect();
+        for folder in folders {
+            for name in names_in(folder) {
+                let lock = folder.join(name);
+                if is_excel_lock(&lock) && scope.pinned_lock(&lock) && lock.is_file() {
+                    there.insert(lock);
+                }
+            }
+        }
         let known: Vec<PathBuf> = self.locks.keys().chain(self.unmatched.iter()).cloned().collect();
         for lock in known {
             if !there.contains(&lock) {
@@ -443,7 +502,8 @@ impl WorkbookSource for ExcelLockFiles {
             return out;
         }
         for path in &event.paths {
-            if !in_locations(&self.locations, path) {
+            let pinned = self.scope.pinned_lock(path) || self.scope.pinned.contains(path);
+            if !in_locations(&self.scope.locations, path) && !pinned {
                 continue;
             }
             if is_excel_lock(path) {
@@ -512,10 +572,10 @@ impl WorkbookSource for RecentWrites {
         "recent writes"
     }
 
-    fn start(&mut self, locations: &[PathBuf], _now: Instant) -> Vec<Signal> {
-        self.locations = locations.to_vec();
+    fn start(&mut self, scope: &Scope, _now: Instant) -> Vec<Signal> {
+        self.locations = scope.locations.clone();
         let gone: Vec<PathBuf> =
-            self.last_write.keys().filter(|p| !in_locations(locations, p)).cloned().collect();
+            self.last_write.keys().filter(|p| !in_locations(&scope.locations, p)).cloned().collect();
         let mut out = Vec::new();
         for path in gone {
             self.last_write.remove(&path);
@@ -706,7 +766,7 @@ mod tests {
         fs::write(dir.join("Quarterly.xlsx"), b"x").unwrap();
         let mut excel = ExcelLockFiles::new();
         let t0 = Instant::now();
-        assert!(excel.start(std::slice::from_ref(&dir), t0).is_empty());
+        assert!(excel.start(&Scope::of(std::slice::from_ref(&dir)), t0).is_empty());
 
         // Opened: the lock file appears.
         let lock = dir.join("~$Model.xlsx");
@@ -738,7 +798,7 @@ mod tests {
         let dir = temp("new");
         let mut excel = ExcelLockFiles::new();
         let t0 = Instant::now();
-        excel.start(std::slice::from_ref(&dir), t0);
+        excel.start(&Scope::of(std::slice::from_ref(&dir)), t0);
         let lock = dir.join("~$Book1.xlsx");
         fs::write(&lock, b"owner").unwrap();
         assert!(excel.on_event(&ev(EventKind::Create(CreateKind::File), &lock), t0).is_empty());
@@ -757,7 +817,7 @@ mod tests {
         }
         assert_eq!(find_locks(std::slice::from_ref(&dir)), vec![dir.join("sub").join("~$Model.xlsx")]);
         let mut excel = ExcelLockFiles::new();
-        let signals = excel.start(std::slice::from_ref(&dir), Instant::now());
+        let signals = excel.start(&Scope::of(std::slice::from_ref(&dir)), Instant::now());
         assert_eq!(signals, vec![ExcelLockFiles::claim(&dir.join("sub").join("Model.xlsx"), Found::AtStart)]);
         // Started again (events were lost) after the workbook closed, and
         // another opened meanwhile.
@@ -765,7 +825,7 @@ mod tests {
         fs::write(dir.join("Other.xlsx"), b"x").unwrap();
         fs::write(dir.join("~$Other.xlsx"), b"owner").unwrap();
         assert_eq!(
-            excel.start(std::slice::from_ref(&dir), Instant::now()),
+            excel.start(&Scope::of(std::slice::from_ref(&dir)), Instant::now()),
             vec![Signal::Release(dir.join("sub").join("Model.xlsx")), ExcelLockFiles::claim(&dir.join("Other.xlsx"), Found::Later)]
         );
     }
@@ -776,7 +836,7 @@ mod tests {
         let book = dir.join("Agent.xlsx");
         let mut recent = RecentWrites::new();
         let t0 = Instant::now();
-        recent.start(std::slice::from_ref(&dir), t0);
+        recent.start(&Scope::of(std::slice::from_ref(&dir)), t0);
         let write = ev(EventKind::Modify(ModifyKind::Data(DataChange::Any)), &book);
         assert!(recent.on_event(&write, t0).is_empty());
         let claims = recent.on_saved(&book, t0 + Duration::from_secs(30));
@@ -871,7 +931,7 @@ mod tests {
         fs::write(&book, b"x").unwrap();
         let mut sources = Sources::new(vec![Box::new(ExcelLockFiles::new()), Box::new(RecentWrites::new())]);
         let t0 = Instant::now();
-        assert!(sources.start(std::slice::from_ref(&dir), t0).is_empty());
+        assert!(sources.start(&Scope::of(std::slice::from_ref(&dir)), t0).is_empty());
         sources.on_event(&ev(EventKind::Create(CreateKind::File), &book), t0);
         let updates = sources.on_saved(&book, t0);
         assert!(matches!(&updates[..], [Update::Active(c)] if c.label == RecentWrites::LABEL));

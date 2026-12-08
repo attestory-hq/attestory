@@ -42,6 +42,12 @@ pub struct Settings {
     pub quiet_seconds: Option<u64>,
     /// The first-run window was shown.
     pub welcomed: bool,
+    /// Pinned workbooks: checked whenever they change, open or not, against
+    /// the last version that passed.
+    pub pinned: Vec<String>,
+    /// "Only alert me about pinned workbooks": the tray colour and
+    /// notifications follow pinned workbooks only.
+    pub pinned_only_alerts: bool,
     /// The preview's tracked folders, read from an old settings file and
     /// added to the locations once.
     #[serde(skip)]
@@ -86,6 +92,8 @@ pub fn parse_settings(text: &str) -> Settings {
         paused_all: map.get("paused_all").and_then(Value::as_bool).unwrap_or(false),
         quiet_seconds: map.get("quiet_seconds").and_then(Value::as_u64),
         welcomed: map.get("welcomed").and_then(Value::as_bool).unwrap_or(false),
+        pinned: strings(map.get("pinned")).unwrap_or_default(),
+        pinned_only_alerts: map.get("pinned_only_alerts").and_then(Value::as_bool).unwrap_or(false),
         old_folders,
     }
 }
@@ -153,6 +161,57 @@ pub fn without_location(settings: Settings, defaults: &[PathBuf], path: &str) ->
     Settings { locations: Some(strings_of(list)), ..settings }
 }
 
+/// Pin a workbook (once).
+pub fn with_pin(settings: Settings, path: &str) -> Settings {
+    let mut pinned = settings.pinned.clone();
+    if !pinned.iter().any(|p| p == path) {
+        pinned.push(path.to_string());
+    }
+    Settings { pinned, ..settings }
+}
+
+pub fn without_pin(settings: Settings, path: &str) -> Settings {
+    let pinned = settings.pinned.iter().filter(|p| *p != path).cloned().collect();
+    Settings { pinned, ..settings }
+}
+
+/// A pinned workbook was renamed: the pin follows it.
+pub fn with_pin_moved(settings: Settings, from: &str, to: &str) -> Settings {
+    let pinned = settings.pinned.iter().map(|p| if p == from { to.to_string() } else { p.clone() }).collect();
+    Settings { pinned, ..settings }
+}
+
+/// What the app was asked to do when launched, or launched again: from the
+/// command line, or from a file manager's menu.
+#[derive(Debug, PartialEq)]
+pub enum LaunchAction {
+    /// `--pin <path>`: pin the workbook.
+    Pin(PathBuf),
+    /// `--check <path>`: check the workbook now and show the report.
+    Check(PathBuf),
+}
+
+/// `--pin <path>` and `--check <path>`, any number of them, in order. A path
+/// that isn't absolute is taken from `cwd`. Anything else is ignored.
+pub fn parse_launch_args(args: &[String], cwd: &Path) -> Vec<LaunchAction> {
+    let mut actions = Vec::new();
+    let mut words = args.iter();
+    while let Some(word) = words.next() {
+        let (flag, inline) = match word.split_once('=') {
+            Some((flag, value)) => (flag, Some(value.to_string())),
+            None => (word.as_str(), None),
+        };
+        if flag != "--pin" && flag != "--check" {
+            continue;
+        }
+        let Some(value) = inline.or_else(|| words.next().cloned()).filter(|v| !v.is_empty()) else { continue };
+        let path = Path::new(&value);
+        let path = if path.is_absolute() { path.to_path_buf() } else { cwd.join(path) };
+        actions.push(if flag == "--pin" { LaunchAction::Pin(path) } else { LaunchAction::Check(path) });
+    }
+    actions
+}
+
 fn strings_of(paths: Vec<PathBuf>) -> Vec<String> {
     paths.into_iter().map(|p| p.to_string_lossy().into_owned()).collect()
 }
@@ -208,6 +267,7 @@ pub struct SettingsView {
     missing: Vec<String>,
     paused: bool,
     quiet_seconds: u64,
+    pinned_only_alerts: bool,
     /// windows, macos or linux.
     platform: &'static str,
 }
@@ -221,6 +281,7 @@ fn settings_view(app: &AppHandle, settings: &Settings) -> SettingsView {
         missing,
         paused: settings.paused_all,
         quiet_seconds: settings.quiet().as_secs(),
+        pinned_only_alerts: settings.pinned_only_alerts,
         platform: std::env::consts::OS,
     }
 }
@@ -264,6 +325,37 @@ fn set_paused(app: AppHandle, paused: bool) -> Result<SettingsView, String> {
 #[tauri::command]
 fn set_quiet_seconds(app: AppHandle, seconds: u64) -> Result<SettingsView, String> {
     changed(&app, |s| Settings { quiet_seconds: Some(seconds), ..s })
+}
+
+#[tauri::command]
+fn set_pinned_only_alerts(app: AppHandle, on: bool) -> Result<SettingsView, String> {
+    let view = changed(&app, |s| Settings { pinned_only_alerts: on, ..s })?;
+    checker::refresh(&app);
+    Ok(view)
+}
+
+/// Do what a launch asked for: pin, or check and show the report.
+fn launched(app: &AppHandle, args: &[String], cwd: &Path) {
+    for action in parse_launch_args(args, cwd) {
+        let result = match &action {
+            LaunchAction::Pin(path) => checker::pin_path(app, path).map(|()| {
+                use tauri_plugin_notification::NotificationExt;
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let _ = app
+                    .notification()
+                    .builder()
+                    .title(format!("Pinned {name}"))
+                    .body("Attestory checks it whenever it changes, against the last version that passed.")
+                    .show();
+            }),
+            LaunchAction::Check(path) => checker::open_check(app, path),
+        };
+        if let Err(error) = result {
+            eprintln!("Attestory: {action:?}: {error}");
+            use tauri_plugin_notification::NotificationExt;
+            let _ = app.notification().builder().title("Attestory").body(error).show();
+        }
+    }
 }
 
 /// The workbook's bytes, for a check the user starts in the window.
@@ -329,7 +421,15 @@ fn prepare(app: &AppHandle) -> Result<Settings, String> {
 pub fn run() {
     tauri::Builder::default()
         // Launching Attestory again shows the running app instead of a second one.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main_window(app)))
+        // Launching Attestory again (from a file manager's menu, say) passes
+        // its arguments here: --pin and --check.
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            let actions = parse_launch_args(&args, Path::new(&cwd));
+            if actions.is_empty() {
+                show_main_window(app);
+            }
+            launched(app, &args, Path::new(&cwd));
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
@@ -340,6 +440,7 @@ pub fn run() {
             reset_locations,
             set_paused,
             set_quiet_seconds,
+            set_pinned_only_alerts,
             read_workbook,
             try_notification,
             close_welcome,
@@ -349,7 +450,11 @@ pub fn run() {
             checker::active_status,
             checker::open_report,
             checker::tray_summary,
-            checker::tray_action
+            checker::tray_action,
+            checker::pin,
+            checker::unpin,
+            checker::reset_baseline,
+            checker::take_check_request
         ])
         .setup(|app| {
             let settings = prepare(app.handle()).unwrap_or_else(|e| {
@@ -359,7 +464,7 @@ pub fn run() {
             app.manage(Checker::new(app.handle())?);
             WebviewWindowBuilder::new(app, "popover", WebviewUrl::App("popover.html".into()))
                 .title("Attestory")
-                .inner_size(380.0, 300.0)
+                .inner_size(380.0, 380.0)
                 .resizable(false)
                 .decorations(false)
                 .always_on_top(true)
@@ -433,6 +538,10 @@ pub fn run() {
                 update(app.handle(), |s| Settings { welcomed: true, ..s })?;
             }
             checker::start(app.handle());
+            // Launched with --pin or --check.
+            let args: Vec<String> = std::env::args().skip(1).collect();
+            let cwd = std::env::current_dir().unwrap_or_default();
+            launched(app.handle(), &args, &cwd);
             Ok(())
         })
         // Closing the window keeps Attestory running in the tray / menu bar.
@@ -493,6 +602,8 @@ mod tests {
             paused_all: true,
             quiet_seconds: Some(12),
             welcomed: true,
+            pinned: vec!["/w/Budget.xlsx".into()],
+            pinned_only_alerts: true,
             old_folders: vec![],
         };
         save_settings(&path, &settings).unwrap();
@@ -540,6 +651,46 @@ mod tests {
         assert_eq!(s.locations.as_ref().unwrap().len(), 3, "inside a location already");
         let s = without_location(s, &defaults, "/u/Desktop");
         assert_eq!(locations_of(&s, &defaults), vec![PathBuf::from("/u/Documents"), PathBuf::from("/data/Models")]);
+    }
+
+    #[test]
+    fn pins_are_kept_once_removed_and_follow_a_rename() {
+        let dir = temp_dir("pins");
+        let path = dir.join("settings.json");
+        let s = with_pin(with_pin(Settings::default(), "/w/A.xlsx"), "/w/A.xlsx");
+        let s = with_pin(s, "/w/B.xlsx");
+        assert_eq!(s.pinned, vec!["/w/A.xlsx", "/w/B.xlsx"]);
+        assert!(!s.pinned_only_alerts, "off by default");
+        save_settings(&path, &s).unwrap();
+        let s = load_settings(&path);
+        assert_eq!(s.pinned, vec!["/w/A.xlsx", "/w/B.xlsx"], "kept across restarts");
+        let s = with_pin_moved(s, "/w/A.xlsx", "/w/A 2027.xlsx");
+        assert_eq!(s.pinned, vec!["/w/A 2027.xlsx", "/w/B.xlsx"]);
+        let s = without_pin(s, "/w/B.xlsx");
+        save_settings(&path, &s).unwrap();
+        assert_eq!(load_settings(&path).pinned, vec!["/w/A 2027.xlsx"]);
+        // Odd values don't break the file.
+        let odd = parse_settings(r#"{"pinned": [1, "/w/C.xlsx", null], "pinned_only_alerts": "yes"}"#);
+        assert_eq!((odd.pinned, odd.pinned_only_alerts), (vec!["/w/C.xlsx".to_string()], false));
+    }
+
+    #[test]
+    fn pin_and_check_arguments_are_read_from_a_launch() {
+        let cwd = Path::new("/home/u/Documents");
+        let args = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let abs = if cfg!(windows) { "C:\\w\\Budget.xlsx" } else { "/w/Budget.xlsx" };
+        assert_eq!(
+            parse_launch_args(&args(&["attestory", "--pin", abs, "--check", "Model.xlsx", "--check=Other.xlsx"]), cwd),
+            vec![
+                LaunchAction::Pin(PathBuf::from(abs)),
+                LaunchAction::Check(cwd.join("Model.xlsx")),
+                LaunchAction::Check(cwd.join("Other.xlsx")),
+            ]
+        );
+        assert!(parse_launch_args(&args(&["attestory"]), cwd).is_empty());
+        assert!(parse_launch_args(&args(&["--pin"]), cwd).is_empty(), "no path");
+        assert!(parse_launch_args(&args(&["--pin="]), cwd).is_empty());
+        assert!(parse_launch_args(&args(&["--verbose", "x.xlsx", "-psn_0_12345"]), cwd).is_empty(), "other words ignored");
     }
 
     #[test]

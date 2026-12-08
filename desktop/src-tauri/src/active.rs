@@ -4,6 +4,13 @@
 //! active. This keeps, for each one: the copy its saves are compared with,
 //! the save being checked, and the latest result. It decides nothing about
 //! files and has no window: `checker.rs` feeds it and shows what it says.
+//!
+//! A pinned workbook is always here. Its saves are compared with its pinned
+//! baseline (kept by the store in `pinned/`): alone when it's only pinned,
+//! or as a second comparison when another source holds it (open in Excel,
+//! just edited by an agent) and that source's copy differs from the
+//! baseline. A comparison with the baseline that passes makes the checked
+//! version the new baseline.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -13,6 +20,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::store::Store;
+use crate::watch::content_hash;
 use crate::watch::sources::{Baseline, Claim, Update};
 
 /// How long the window has to answer a check before it's tried once more.
@@ -22,11 +30,14 @@ pub const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 pub const COPY_ATTEMPTS: u32 = 20;
 pub const NO_COPY_NOTE: &str = "Attestory couldn't keep a copy of it as it was opened: checked on its own.";
 pub const NO_BEFORE_NOTE: &str = "Attestory couldn't copy the version before the edit: checked on its own.";
+pub const NO_PIN_NOTE: &str = "Pinned, but no earlier version is kept to compare with: checked on its own.";
+/// How a comparison with the pinned baseline is named in a report.
+pub const PINNED_WITH: &str = "the last version that passed (pinned baseline)";
 
 /// The copy a workbook's saves are compared with.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Copy {
-    /// Nothing to compare with (a program saved it).
+    /// Nothing to compare with (a program saved it), or the pinned baseline.
     None,
     /// To be read: Excel has just opened it. How many reads failed so far.
     Wanted(u32),
@@ -37,21 +48,27 @@ pub enum Copy {
 }
 
 /// The latest check of a workbook.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Check {
     /// PASS, FAIL, INCOMPLETE, or ERROR when it couldn't be checked.
     pub outcome: String,
     pub headline: String,
     /// A line of figures, such as "10 formulas • 1 cell edited".
+    #[serde(default)]
     pub summary: String,
     /// Problems and things worth a look.
+    #[serde(default)]
     pub issues: u32,
     /// The report's file name in `reports/`.
+    #[serde(default)]
     pub report: Option<String>,
+    #[serde(default)]
     pub checked_ms: u64,
     /// The time as the window wrote it, in the user's own format.
+    #[serde(default)]
     pub checked_label: String,
     /// Why there was nothing to compare with, when there wasn't.
+    #[serde(default)]
     pub note: Option<String>,
 }
 
@@ -83,13 +100,27 @@ pub struct Book {
     pub baseline: Baseline,
     pub since_ms: u64,
     pub copy: Copy,
+    /// Hash of the copy's bytes, to tell whether it's the pinned baseline.
+    pub copy_hash: Option<u64>,
     pub last: Option<Check>,
+    /// The comparison with the pinned baseline, when it was a second one.
+    pub last_pinned: Option<Check>,
+    pub pinned: bool,
     /// The problems the latest check found, to tell new ones from old.
     pub known: BTreeSet<String>,
-    /// Its source let go of it: it's forgotten once nothing is left to check.
+    /// Its source let go of it: it's forgotten once nothing is left to check
+    /// (a pinned workbook stays, and only its session copy goes).
     pub closing: bool,
     /// Size and time when last read, to notice saves missed by lost events.
     pub seen: Option<(u64, u64)>,
+}
+
+/// What a save is compared with, decided when it's queued.
+#[derive(Clone, Debug, PartialEq)]
+enum Original {
+    None,
+    Session(String),
+    Pinned,
 }
 
 /// A save waiting for the window.
@@ -103,6 +134,9 @@ struct Pending {
     /// The id it was first sent under: a retry answers for both.
     first_id: u64,
     retried: bool,
+    original: Original,
+    /// The request as sent; its id is the pending check's.
+    request: Request,
 }
 
 /// What the window is asked to check.
@@ -120,6 +154,13 @@ pub struct Request {
     /// The change list the edit is checked against, as JSON text, when an
     /// agent sent one.
     pub change_list: Option<String>,
+    /// The comparison above is with the pinned baseline.
+    pub primary_is_pin: bool,
+    /// Also compare with the pinned baseline (`check_bytes` "pinned"): the
+    /// workbook is pinned and its baseline isn't the copy above.
+    pub pinned_compare: bool,
+    /// When the pinned baseline was set, for the report.
+    pub pinned_since_ms: Option<u64>,
 }
 
 /// What a finished check changed.
@@ -129,6 +170,9 @@ pub struct Finished {
     pub outcome: String,
     /// Problems this save brought that the check before didn't find.
     pub new: Vec<Problem>,
+    /// The checked bytes, when the comparison with the pinned baseline
+    /// passed: they're the new baseline.
+    pub new_baseline: Option<Vec<u8>>,
 }
 
 /// A check the window didn't answer in time.
@@ -156,6 +200,10 @@ pub struct Active {
     /// The last time the window asked for a check's bytes or answered one:
     /// checks waiting their turn behind a busy window aren't late.
     window_seen: Option<Instant>,
+    /// Pinned workbooks, with their baseline's hash and when it was set.
+    pins: BTreeMap<PathBuf, Option<(u64, u64)>>,
+    /// Session copies no workbook uses any more: deleted at the next sweep.
+    orphans: Vec<String>,
 }
 
 impl Active {
@@ -175,14 +223,47 @@ impl Active {
         self.pending.values().map(|p| p.path.as_path()).min()
     }
 
-    /// A source said a workbook became active, or stopped being active.
+    /// The pinned workbooks and their baselines (hash, when set), as settings
+    /// and the store say. Workbooks no longer pinned lose their pinned result.
+    pub fn set_pins(&mut self, pins: BTreeMap<PathBuf, Option<(u64, u64)>>) {
+        for (path, book) in self.books.iter_mut() {
+            book.pinned = pins.contains_key(path);
+            if !book.pinned {
+                book.last_pinned = None;
+            }
+        }
+        self.pins = pins;
+    }
+
+    /// A pinned workbook's baseline changed (a pass, or "Reset baseline").
+    pub fn set_pin_baseline(&mut self, path: &Path, hash: u64, set_ms: u64) {
+        if let Some(info) = self.pins.get_mut(path) {
+            *info = Some((hash, set_ms));
+        }
+    }
+
+    pub fn pin_baseline(&self, path: &Path) -> Option<(u64, u64)> {
+        self.pins.get(path).copied().flatten()
+    }
+
+    /// "Reset baseline": the current version is accepted, earlier results go.
+    pub fn reset(&mut self, path: &Path) {
+        if let Some(book) = self.books.get_mut(path) {
+            book.last = None;
+            book.last_pinned = None;
+            book.known.clear();
+        }
+    }
+
+    /// A source said a workbook became active, stopped being active, or moved.
     pub fn update(&mut self, update: Update, now_ms: u64) {
         match update {
             Update::Active(Claim { path, label, baseline, .. }) => {
                 let copy = match baseline {
                     Baseline::CopyNow { .. } | Baseline::Earlier { .. } => Copy::Wanted(0),
-                    Baseline::Alone { .. } => Copy::None,
+                    Baseline::Alone { .. } | Baseline::Pinned => Copy::None,
                 };
+                let pinned = self.pins.contains_key(&path);
                 match self.books.get_mut(&path) {
                     // Taken over by another source (a program's workbook now
                     // open in Excel): its saves are now compared as that one says.
@@ -191,8 +272,11 @@ impl Active {
                         book.label = label;
                         book.closing = false;
                         if !same {
+                            if let Copy::Kept(name) = std::mem::replace(&mut book.copy, copy) {
+                                self.orphans.push(name);
+                            }
                             book.baseline = baseline;
-                            book.copy = copy;
+                            book.copy_hash = None;
                             book.known.clear();
                         }
                     }
@@ -204,7 +288,10 @@ impl Active {
                                 baseline,
                                 since_ms: now_ms,
                                 copy,
+                                copy_hash: None,
                                 last: None,
+                                last_pinned: None,
+                                pinned,
                                 known: BTreeSet::new(),
                                 closing: false,
                                 seen: None,
@@ -216,6 +303,21 @@ impl Active {
             Update::Inactive(path) => {
                 if let Some(book) = self.books.get_mut(&path) {
                     book.closing = true;
+                }
+            }
+            Update::Moved { from, to } => {
+                if let Some(book) = self.books.remove(&from) {
+                    self.books.insert(to.clone(), book);
+                }
+                if let Some(info) = self.pins.remove(&from) {
+                    self.pins.insert(to.clone(), info);
+                }
+                for pending in self.pending.values_mut() {
+                    if pending.path == from {
+                        pending.path = to.clone();
+                        pending.request.path = to.to_string_lossy().into_owned();
+                        pending.request.name = name_of(&to);
+                    }
                 }
             }
         }
@@ -243,6 +345,7 @@ impl Active {
             Ok(Some(bytes)) => match store.keep_copy(path, &bytes) {
                 Ok(name) => {
                     book.seen = seen;
+                    book.copy_hash = Some(content_hash(&bytes));
                     Copy::Kept(name)
                 }
                 Err(e) => Copy::Failed(e),
@@ -259,65 +362,97 @@ impl Active {
     /// A save of an active workbook settled and was read: what to ask the
     /// window. `None` if the workbook isn't active.
     pub fn saved(&mut self, path: &Path, bytes: Vec<u8>, seen: Option<(u64, u64)>, now: Instant) -> Option<Request> {
-        let book = self.books.get_mut(path)?;
-        book.seen = seen;
+        let (original, request) = self.plan(path)?;
+        if let Some(book) = self.books.get_mut(path) {
+            book.seen = seen;
+        }
         // A newer save replaces one still waiting for its check.
         self.pending.retain(|_, p| p.path != path);
         self.next_id += 1;
         let id = self.next_id;
-        self.pending.insert(id, Pending { path: path.to_path_buf(), bytes, sent: now, started: None, first_id: id, retried: false });
-        Some(self.request(id))
+        let request = Request { id, ..request };
+        self.pending.insert(
+            id,
+            Pending { path: path.to_path_buf(), bytes, sent: now, started: None, first_id: id, retried: false, original, request: request.clone() },
+        );
+        Some(request)
     }
 
-    fn request(&self, id: u64) -> Request {
-        let pending = &self.pending[&id];
-        let book = &self.books[&pending.path];
-        let (compare, compared_with, note) = match (&book.copy, &book.baseline) {
+    /// What a save of this workbook is compared with, now.
+    fn plan(&self, path: &Path) -> Option<(Original, Request)> {
+        let book = self.books.get(path)?;
+        let (mut compare, mut compared_with, mut note) = match (&book.copy, &book.baseline) {
             (Copy::Kept(_), Baseline::CopyNow { when }) => (true, Some(format!("the version {when}")), None),
             (Copy::Kept(_), Baseline::Earlier { when, .. }) => (true, Some(format!("the version {when}")), None),
             (_, Baseline::Alone { note }) => (false, None, Some(note.to_string())),
             (_, Baseline::Earlier { .. }) => (false, None, Some(NO_BEFORE_NOTE.to_string())),
+            (_, Baseline::Pinned) => (false, None, Some(NO_PIN_NOTE.to_string())),
             _ => (false, None, Some(NO_COPY_NOTE.to_string())),
         };
-        let change_list = match (&book.copy, &book.baseline) {
+        let mut change_list = match (&book.copy, &book.baseline) {
             (Copy::Kept(_), Baseline::Earlier { change_list, .. }) => change_list.clone(),
             _ => None,
         };
-        Request {
-            id,
-            path: pending.path.to_string_lossy().into_owned(),
-            name: name_of(&pending.path),
+        let mut original = match &book.copy {
+            Copy::Kept(name) if compare => Original::Session(name.clone()),
+            _ => Original::None,
+        };
+        let pin = if book.pinned { self.pin_baseline(path) } else { None };
+        let (mut primary_is_pin, mut pinned_compare) = (false, false);
+        match pin {
+            // Nothing else to compare with: the pinned baseline is the comparison.
+            Some(_) if !compare => {
+                compare = true;
+                original = Original::Pinned;
+                compared_with = Some(PINNED_WITH.to_string());
+                note = None;
+                change_list = None;
+                primary_is_pin = true;
+            }
+            // The copy compared with is the pinned baseline: one comparison does for both.
+            Some((hash, _)) if book.copy_hash == Some(hash) => primary_is_pin = true,
+            Some(_) => pinned_compare = true,
+            None => {}
+        }
+        let request = Request {
+            id: 0,
+            path: path.to_string_lossy().into_owned(),
+            name: name_of(path),
             compare,
             compared_with,
             note,
             change_list,
-        }
+            primary_is_pin,
+            pinned_compare,
+            pinned_since_ms: pin.map(|(_, ms)| ms),
+        };
+        Some((original, request))
     }
 
     /// The check this id answers, if it still waits.
     pub fn request_of(&self, id: u64) -> Option<Request> {
-        self.answering(id).map(|id| self.request(id))
+        self.answering(id).map(|id| self.pending[&id].request.clone())
     }
 
     /// Checks the window hasn't answered, for when it (re)loads.
     pub fn requests(&self) -> Vec<Request> {
         let mut ids: Vec<u64> = self.pending.keys().copied().collect();
         ids.sort();
-        ids.into_iter().map(|id| self.request(id)).collect()
+        ids.into_iter().map(|id| self.pending[&id].request.clone()).collect()
     }
 
-    /// The bytes the window checks: the save, or the copy it's compared with
-    /// (empty if there is none).
-    pub fn bytes(&mut self, store: &Store, id: u64, original: bool, now: Instant) -> Result<Vec<u8>, String> {
+    /// The bytes the window checks: "edited" (the save), "original" (the copy
+    /// it's compared with) or "pinned" (the pinned baseline); empty when
+    /// there is none.
+    pub fn bytes(&mut self, store: &Store, id: u64, which: &str, now: Instant) -> Result<Vec<u8>, String> {
         self.window_seen = Some(now);
         let pending = self.pending.get_mut(&id).ok_or("This check was replaced by a newer save.")?;
         pending.started.get_or_insert(now);
         let pending = &self.pending[&id];
-        if !original {
-            return Ok(pending.bytes.clone());
-        }
-        Ok(match self.books.get(&pending.path).map(|b| &b.copy) {
-            Some(Copy::Kept(name)) => store.copy_bytes(name).unwrap_or_default(),
+        Ok(match (which, &pending.original) {
+            ("edited", _) => pending.bytes.clone(),
+            ("original", Original::Session(name)) => store.copy_bytes(name).unwrap_or_default(),
+            ("original", Original::Pinned) | ("pinned", _) => store.pin_bytes(&pending.path).unwrap_or_default(),
             _ => Vec::new(),
         })
     }
@@ -334,14 +469,38 @@ impl Active {
     /// The window's answer. `None` if the check was replaced by a newer
     /// save: that one's answer counts.
     pub fn finish(&mut self, id: u64, check: Check, problems: &[Problem], now: Instant) -> Option<Finished> {
+        self.finish_both(id, check, problems, None, now)
+    }
+
+    /// The window's answer, with the second comparison (with the pinned
+    /// baseline) when one was asked for.
+    pub fn finish_both(
+        &mut self,
+        id: u64,
+        check: Check,
+        problems: &[Problem],
+        pinned: Option<(Check, Vec<Problem>)>,
+        now: Instant,
+    ) -> Option<Finished> {
         self.window_seen = Some(now);
         let pending = self.pending.remove(&self.answering(id)?)?;
         let book = self.books.get_mut(&pending.path)?;
-        let new = new_problems(&book.known, problems);
-        book.known = problems.iter().map(|p| p.key.clone()).collect();
+        let plan = &pending.request;
+        let pinned = pinned.filter(|_| plan.pinned_compare);
+        // Problems of both comparisons; those with the baseline are told apart.
+        let mut found: Vec<Problem> = problems.to_vec();
+        if let Some((_, pinned_problems)) = &pinned {
+            found.extend(pinned_problems.iter().map(|p| Problem { key: format!("pinned|{}", p.key), ..p.clone() }));
+        }
+        let new = new_problems(&book.known, &found);
+        book.known = found.iter().map(|p| p.key.clone()).collect();
+        let passed = (plan.primary_is_pin && check.outcome == "PASS")
+            || pinned.as_ref().is_some_and(|(c, _)| c.outcome == "PASS");
         let outcome = check.outcome.clone();
         book.last = Some(check);
-        Some(Finished { path: pending.path, outcome, new })
+        book.last_pinned = pinned.map(|(c, _)| c);
+        let new_baseline = (passed && book.pinned).then_some(pending.bytes);
+        Some(Finished { path: pending.path, outcome, new, new_baseline })
     }
 
     /// A save that couldn't be read (locked too long, too large).
@@ -387,8 +546,9 @@ impl Active {
             } else {
                 self.next_id += 1;
                 let again = self.next_id;
-                self.pending.insert(again, Pending { sent: now, started: None, retried: true, ..pending });
-                Some(self.request(again))
+                let request = Request { id: again, ..pending.request.clone() };
+                self.pending.insert(again, Pending { sent: now, started: None, retried: true, request: request.clone(), ..pending });
+                Some(request)
             };
             let headline = if retry.is_some() {
                 "Couldn't be checked: no answer in 30 seconds. Trying once more."
@@ -404,8 +564,12 @@ impl Active {
     }
 
     /// Forget workbooks whose source let go of them once no save of theirs
-    /// is waiting (`waiting`) or being checked, and delete their copies.
+    /// is waiting (`waiting`) or being checked, and delete their copies. A
+    /// pinned workbook stays (its pin claims it again); only its copy goes.
     pub fn sweep(&mut self, store: &Store, waiting: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
+        for name in self.orphans.drain(..) {
+            store.drop_copy(&name);
+        }
         let done: Vec<PathBuf> = self
             .books
             .iter()
@@ -413,8 +577,15 @@ impl Active {
             .map(|(path, _)| path.clone())
             .collect();
         for path in &done {
-            if let Some(Book { copy: Copy::Kept(name), .. }) = self.books.remove(path) {
+            let book = self.books.get_mut(path).expect("listed above");
+            if let Copy::Kept(name) = std::mem::replace(&mut book.copy, Copy::None) {
                 store.drop_copy(&name);
+            }
+            if book.pinned {
+                book.copy_hash = None;
+                book.closing = false;
+            } else {
+                self.books.remove(path);
             }
         }
         done
@@ -422,7 +593,11 @@ impl Active {
 
     /// Reports shown for workbooks in use: never pruned.
     pub fn reports_in_use(&self) -> Vec<String> {
-        self.books.values().filter_map(|b| b.last.as_ref()?.report.clone()).collect()
+        self.books
+            .values()
+            .flat_map(|b| [b.last.as_ref(), b.last_pinned.as_ref()])
+            .filter_map(|c| c?.report.clone())
+            .collect()
     }
 }
 
@@ -486,13 +661,13 @@ mod tests {
         assert!(request.compare);
         assert_eq!(request.compared_with.as_deref(), Some("the version as it was when Excel opened it"));
         assert_eq!(request.note, None);
-        assert_eq!(active.bytes(&store, request.id, true, t0).unwrap(), b"as opened");
-        assert_eq!(active.bytes(&store, request.id, false, t0).unwrap(), b"saved");
+        assert_eq!(active.bytes(&store, request.id, "original", t0).unwrap(), b"as opened");
+        assert_eq!(active.bytes(&store, request.id, "edited", t0).unwrap(), b"saved");
         assert_eq!(active.busy(), Some(path.as_path()));
 
         // A newer save replaces the one waiting.
         let newer = active.saved(&path, b"saved again".to_vec(), None, t0).unwrap();
-        assert!(active.bytes(&store, request.id, false, t0).is_err());
+        assert!(active.bytes(&store, request.id, "edited", t0).is_err());
         assert_eq!(active.finish(request.id, check("PASS"), &[], t0), None);
         let finished = active.finish(newer.id, check("FAIL"), &[problem("ERR001|A1", "blocking")], t0).unwrap();
         assert_eq!(finished.new.len(), 1);
@@ -520,7 +695,7 @@ mod tests {
         let request = active.saved(&path, b"v1".to_vec(), None, Instant::now()).unwrap();
         assert!(!request.compare);
         assert_eq!(request.note.as_deref(), Some("Saved by a program, not open in Excel: checked on its own."));
-        assert_eq!(active.bytes(&store, request.id, true, Instant::now()).unwrap(), b"");
+        assert_eq!(active.bytes(&store, request.id, "original", Instant::now()).unwrap(), b"");
 
         // Then opened in Excel: from now on compared with a copy.
         active.update(excel("/w/Agent.xlsx"), 2);
@@ -567,7 +742,7 @@ mod tests {
         assert!(request.compare);
         assert_eq!(request.compared_with.as_deref(), Some("the version before the edit, as claude sent it"));
         assert_eq!(request.change_list.as_deref(), Some("{\"requests\":[]}"));
-        assert_eq!(active.bytes(&store, request.id, true, t).unwrap(), b"before");
+        assert_eq!(active.bytes(&store, request.id, "original", t).unwrap(), b"before");
 
         // A second request about the same files is copied afresh.
         active.update(agent("/w/Agent.xlsx", "/tmp/before.xlsx", 2, None), 3);
@@ -625,7 +800,7 @@ mod tests {
         active.update(program("/w/M.xlsx"), 1);
         let t0 = Instant::now();
         let first = active.saved(&path, b"v".to_vec(), None, t0).unwrap();
-        active.bytes(&store, first.id, false, t0).unwrap(); // the window starts on it
+        active.bytes(&store, first.id, "edited", t0).unwrap(); // the window starts on it
         assert!(active.timeouts(t0 + CHECK_TIMEOUT - Duration::from_secs(1), 2).is_empty());
 
         let late = active.timeouts(t0 + CHECK_TIMEOUT, 3);
@@ -651,7 +826,7 @@ mod tests {
         let t0 = Instant::now();
         let first = active.saved(&a, b"a".to_vec(), None, t0).unwrap();
         let queued = active.saved(&b, b"b".to_vec(), None, t0).unwrap();
-        active.bytes(&store, first.id, false, t0).unwrap();
+        active.bytes(&store, first.id, "edited", t0).unwrap();
         // A's check is slow: retried at 30 s. B waits its turn behind it.
         let t30 = t0 + CHECK_TIMEOUT;
         let late = active.timeouts(t30, 2);
@@ -678,5 +853,132 @@ mod tests {
         let last = active.books[Path::new("/w/M.xlsx")].last.clone().unwrap();
         assert!(last.needs_attention());
         assert_eq!(last.headline, "Couldn't be checked. It was still being written after many tries.");
+    }
+
+    fn pin_claim(path: &str) -> Update {
+        Update::Active(Claim { path: path.into(), label: "Pinned".into(), baseline: Baseline::Pinned, check_now: false })
+    }
+
+    /// A store with a pinned baseline for `path`, and an Active that knows it.
+    fn pinned_setup(name: &str, path: &Path, baseline: &[u8]) -> (Store, Active) {
+        let (_dir, store) = temp_store(name);
+        let entry = store.set_pin_baseline(path, baseline, 5).unwrap();
+        let mut active = Active::new();
+        active.set_pins(BTreeMap::from([(path.to_path_buf(), Some((entry.hash, entry.set_ms)))]));
+        (store, active)
+    }
+
+    #[test]
+    fn a_pinned_workbook_is_compared_with_its_baseline_which_moves_only_on_a_pass() {
+        let path = PathBuf::from("/w/Budget.xlsx");
+        let (store, mut active) = pinned_setup("pinpass", &path, b"v1");
+        active.update(pin_claim("/w/Budget.xlsx"), 1);
+        let t = Instant::now();
+
+        let failing = active.saved(&path, b"bad".to_vec(), None, t).unwrap();
+        assert!(failing.compare && failing.primary_is_pin && !failing.pinned_compare);
+        assert_eq!(failing.compared_with.as_deref(), Some(PINNED_WITH));
+        assert_eq!(failing.pinned_since_ms, Some(5));
+        assert_eq!(active.bytes(&store, failing.id, "original", t).unwrap(), b"v1");
+        let finished = active.finish(failing.id, check("FAIL"), &[problem("formula_replaced|S!B4", "blocking")], t).unwrap();
+        assert_eq!(finished.new_baseline, None, "a failure never becomes the baseline");
+
+        let passing = active.saved(&path, b"good".to_vec(), None, t).unwrap();
+        let finished = active.finish(passing.id, check("PASS"), &[], t).unwrap();
+        assert_eq!(finished.new_baseline.as_deref(), Some(&b"good"[..]));
+
+        // Incomplete isn't a pass either.
+        let unsure = active.saved(&path, b"unsure".to_vec(), None, t).unwrap();
+        assert_eq!(active.finish(unsure.id, check("INCOMPLETE"), &[], t).unwrap().new_baseline, None);
+    }
+
+    #[test]
+    fn open_in_excel_a_pinned_workbook_is_compared_twice_only_when_the_versions_differ() {
+        let path = PathBuf::from("/w/Budget.xlsx");
+        let (store, mut active) = pinned_setup("pintwice", &path, b"v1");
+        active.update(pin_claim("/w/Budget.xlsx"), 1);
+        let t = Instant::now();
+
+        // Opened as the baseline itself: one comparison does for both.
+        active.update(excel("/w/Budget.xlsx"), 2);
+        active.copy_read(&store, &path, Ok(Some(b"v1".to_vec())), None);
+        let one = active.saved(&path, b"v2".to_vec(), None, t).unwrap();
+        assert!(one.compare && one.primary_is_pin && !one.pinned_compare);
+        assert_eq!(one.compared_with.as_deref(), Some("the version as it was when Excel opened it"));
+        let finished = active.finish(one.id, check("PASS"), &[], t).unwrap();
+        assert_eq!(finished.new_baseline.as_deref(), Some(&b"v2"[..]));
+        let hash = content_hash(b"v2");
+        active.set_pin_baseline(&path, hash, 9);
+
+        // Now the version as opened (v1) and the baseline (v2) differ: both.
+        let two = active.saved(&path, b"v3".to_vec(), None, t).unwrap();
+        assert!(two.compare && !two.primary_is_pin && two.pinned_compare);
+        assert_eq!(active.bytes(&store, two.id, "original", t).unwrap(), b"v1");
+        store.set_pin_baseline(&path, b"v2", 9).unwrap();
+        assert_eq!(active.bytes(&store, two.id, "pinned", t).unwrap(), b"v2");
+        let pinned = (check("FAIL"), vec![problem("formula_removed|S!C9", "blocking")]);
+        let finished = active.finish_both(two.id, check("PASS"), &[], Some(pinned), t).unwrap();
+        assert_eq!(finished.new_baseline, None, "the comparison with the baseline failed");
+        assert_eq!(finished.new.iter().map(|p| p.key.as_str()).collect::<Vec<_>>(), vec!["pinned|formula_removed|S!C9"]);
+        assert_eq!(active.books[&path].last.as_ref().unwrap().outcome, "PASS");
+        assert_eq!(active.books[&path].last_pinned.as_ref().unwrap().outcome, "FAIL");
+
+        let three = active.saved(&path, b"v4".to_vec(), None, t).unwrap();
+        let finished = active.finish_both(three.id, check("FAIL"), &[], Some((check("PASS"), vec![])), t).unwrap();
+        assert_eq!(finished.new_baseline.as_deref(), Some(&b"v4"[..]), "it passed against the baseline");
+    }
+
+    #[test]
+    fn a_closed_pinned_workbook_stays_and_only_its_session_copy_goes() {
+        let path = PathBuf::from("/w/Budget.xlsx");
+        let (store, mut active) = pinned_setup("pinsweep", &path, b"v1");
+        active.update(pin_claim("/w/Budget.xlsx"), 1);
+        active.update(excel("/w/Budget.xlsx"), 2);
+        active.copy_read(&store, &path, Ok(Some(b"v1".to_vec())), None);
+        let Copy::Kept(copy) = active.books[&path].copy.clone() else { panic!() };
+        active.update(Update::Inactive(path.clone()), 3);
+        assert_eq!(active.sweep(&store, |_| false), vec![path.clone()]);
+        assert!(active.books.contains_key(&path), "still pinned");
+        assert!(store.copy_bytes(&copy).is_none(), "the session copy is deleted");
+        active.update(pin_claim("/w/Budget.xlsx"), 4);
+        let request = active.saved(&path, b"v2".to_vec(), None, Instant::now()).unwrap();
+        assert!(request.primary_is_pin);
+
+        // Unpinned: then it's forgotten like any other.
+        active.set_pins(BTreeMap::new());
+        active.update(Update::Inactive(path.clone()), 5);
+        active.finish(request.id, check("PASS"), &[], Instant::now());
+        active.sweep(&store, |_| false);
+        assert!(active.books.is_empty());
+    }
+
+    #[test]
+    fn a_renamed_pinned_workbook_keeps_its_results_and_baseline() {
+        let path = PathBuf::from("/w/Budget.xlsx");
+        let (_store, mut active) = pinned_setup("pinmove", &path, b"v1");
+        active.update(pin_claim("/w/Budget.xlsx"), 1);
+        let t = Instant::now();
+        let request = active.saved(&path, b"v2".to_vec(), None, t).unwrap();
+        let renamed = PathBuf::from("/w/Budget 2027.xlsx");
+        active.update(Update::Moved { from: path.clone(), to: renamed.clone() }, 2);
+        assert!(!active.books.contains_key(&path));
+        assert_eq!(active.request_of(request.id).unwrap().name, "Budget 2027.xlsx");
+        let finished = active.finish(request.id, check("PASS"), &[], t).unwrap();
+        assert_eq!(finished.path, renamed);
+        assert!(active.books[&renamed].pinned);
+        assert!(active.pin_baseline(&renamed).is_some());
+    }
+
+    #[test]
+    fn reset_baseline_clears_the_results() {
+        let path = PathBuf::from("/w/Budget.xlsx");
+        let (_store, mut active) = pinned_setup("pinreset", &path, b"v1");
+        active.update(pin_claim("/w/Budget.xlsx"), 1);
+        let t = Instant::now();
+        let request = active.saved(&path, b"bad".to_vec(), None, t).unwrap();
+        active.finish(request.id, check("FAIL"), &[problem("k", "blocking")], t);
+        active.reset(&path);
+        let book = &active.books[&path];
+        assert!(book.last.is_none() && book.known.is_empty());
     }
 }
