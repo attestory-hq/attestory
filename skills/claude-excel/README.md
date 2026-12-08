@@ -9,6 +9,12 @@ workbooks inside Excel, starting with Claude for Excel. It runs no code
 2. change only the cells listed for those requests;
 3. record what it did and report it, without claiming the work is verified.
 
+When an agent edits the file on disk instead (Claude Code, a script), the
+skill also has it keep a copy before editing and run
+`attestory notify edited.xlsx --before original.xlsx --source claude` after
+saving, which checks the edit and shows it in the desktop app if it's
+running.
+
 Attestory then checks the saved file against that list: in the
 [browser checker](https://attestory-hq.github.io/attestory/), with `attestory compare`, or in the desktop app
 (in preview) as you save.

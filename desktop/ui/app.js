@@ -37,12 +37,13 @@ function enqueue(request) {
   queue = queue.then(() => checkSave(request)).catch(() => {});
 }
 
-async function checkSave({id, path, name, compare, compared_with: comparedWith, note}) {
+async function checkSave({id, path, name, compare, compared_with: comparedWith, note, change_list: changeListText}) {
   const checkedLabel = when(Date.now());
   try {
     const original = compare ? new Uint8Array(await invoke("check_bytes", {id, which: "original"})) : null;
     const edited = new Uint8Array(await invoke("check_bytes", {id, which: "edited"}));
-    const {report, facts} = await checkSaved(original, edited, {artifact: name});
+    const changeList = changeListText ? JSON.parse(changeListText) : null;
+    const {report, facts} = await checkSaved(original, edited, {artifact: name, changeList});
     const html = reportDocument(report, facts, {name, path, checkedAt: checkedLabel, comparedWith, note});
     await invoke("finish_check", {id, outcome: report.outcome, headline: report.headline,
       summary: summaryLine(report, facts), problems: problems(report), issues: issueCount(report), report: html, checkedLabel});

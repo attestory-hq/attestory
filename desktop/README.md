@@ -28,6 +28,17 @@ Only workbooks in use right now, in the app's locations:
   says "Saved by a program, not open in Excel: checked on its own." It stays
   listed until 5 minutes after its last write, then it's forgotten. If Excel
   opens it meanwhile, it's treated as open in Excel from then on.
+- **Sent by an agent.** An AI agent or script that ran
+  `attestory notify edited.xlsx --before original.xlsx --source claude`
+  (or `attestory.notify_app`) left a request in the app's `inbox/` folder.
+  The app copies `before` into `session/` at once, then checks the edited
+  workbook straight away, wherever it is, compared with that copy and with
+  the change list if one was sent ("Edited by claude"). Without `--before`
+  it's checked on its own. It stays listed until 5 minutes after the request
+  or its last write. A request about a workbook already listed as saved by a
+  program turns that entry into the comparison; a workbook open in Excel
+  stays compared with the version as opened. See
+  [Agents and scripts](#agents-and-scripts).
 
 Nothing else is ever read or copied. The app watches its locations for file
 events only: it lists folder names once at start-up to find lock files that
@@ -115,19 +126,53 @@ Attestory again shows the running app instead of starting a second one.
 - **Linux** watches each folder of a location separately, and large trees
   can exceed the system's limit on watches.
 
+## Agents and scripts
+
+`attestory notify` (from the Python package) checks an edit the way
+`attestory compare` does, prints the result with the same exit codes, and,
+when this app is running, tells it about the edit:
+
+```sh
+cp Model.xlsx /tmp/Model-before.xlsx   # before editing
+# … the agent edits and saves Model.xlsx …
+attestory notify Model.xlsx --before /tmp/Model-before.xlsx --source claude
+```
+
+There is no socket and no network: the two share a folder.
+
+- The app writes `app-running.json` (time and version) every 30 seconds
+  and deletes it when you quit. `notify` writes a request only if that
+  file is under 90 seconds old; otherwise it prints "The Attestory app
+  isn't running: nothing sent."
+- A request is one JSON file in `inbox/`, written under a hidden name and
+  renamed when complete ([format](../docs/JSON.md#desktop-app-request)).
+  The app reads the inbox on file events and every 2 seconds, deletes each
+  request it uses, and moves one it can't use to `inbox/rejected/` with the
+  reason in a `.reason.txt` file (the newest 50 are kept). Requests over 10
+  minutes old are rejected, so a request left by an app that crashed isn't
+  acted on much later.
+- `ATTESTORY_APP_DIR` sets the app's data folder, for both the app and
+  `notify` (tests use it).
+
 ## What it stores, and where
 
-All in the app's private data folder:
+All in the app's private data folder (or `ATTESTORY_APP_DIR` when set):
 `%APPDATA%\io.github.attestory-hq.attestory` on Windows,
 `~/Library/Application Support/io.github.attestory-hq.attestory` on macOS,
-`~/.local/share/io.github.attestory-hq.attestory` on Linux.
+`$XDG_DATA_HOME/io.github.attestory-hq.attestory` (by default
+`~/.local/share/io.github.attestory-hq.attestory`) on Linux. This is
+Tauri's `app_data_dir` for the app's identifier,
+`io.github.attestory-hq.attestory`.
 
 - `settings.json`: the locations (if you changed them), pause, the quiet
   period, and whether the first-run window was shown.
-- `session/`: a copy of each workbook open in Excel, as it was opened.
-  Deleted when the workbook closes; any left over (the app quit or crashed)
-  is deleted at start-up.
+- `session/`: a copy of each workbook open in Excel, as it was opened, and
+  of each `before` an agent sent. Deleted when the workbook is forgotten;
+  any left over (the app quit or crashed) is deleted at start-up.
 - `reports/`: the newest 100 reports.
+- `inbox/`: requests from `attestory notify`, deleted once read;
+  `inbox/rejected/` keeps the newest 50 that couldn't be used, with why.
+- `app-running.json`: the heartbeat `notify` reads.
 
 Nothing else: results live in memory while a workbook is in use, and there
 is no history or list of workbooks. **Nothing inside the locations**: the
@@ -201,7 +246,8 @@ app's own tests.
     sequences of Excel for Windows and Mac.
   - `src/sources.rs` decides which workbooks are in use: the
     `WorkbookSource` trait, `ExcelLockFiles`, `RecentWrites`, and the
-    default locations.
+    default locations. `src/requests.rs` is `AgentRequests`: reading,
+    checking and rejecting inbox requests, and the heartbeat.
 - `src-tauri/icons/tray/`: the four tray icons, drawn by
   `node scripts/make-tray-icons.mjs`.
 
@@ -209,9 +255,9 @@ app's own tests.
 
 A source says which workbooks are in use; everything else (reading,
 copying, checking, the list, the tray, notifications) is the same for every
-source. Today's are `ExcelLockFiles` (open in Excel) and `RecentWrites`
-(saved by a program). Agent requests, pinned workbooks or asking Excel
-directly would each be one more.
+source. Today's are `ExcelLockFiles` (open in Excel), `AgentRequests`
+(sent by an agent, `requests.rs`) and `RecentWrites` (saved by a program).
+Pinned workbooks or asking Excel directly would each be one more.
 
 1. In `watcher/src/sources.rs`, implement `WorkbookSource`. Every method
    has a default that does nothing; implement those you need:
@@ -224,12 +270,20 @@ directly would each be one more.
    - `tick(now)`: twice a second, for expiry.
    - `forget(path)`: the source holding a workbook let go of it; drop it.
 
-   Each returns `Signal::Claim(Claim { path, label, baseline })` or
-   `Signal::Release(path)`. `label` is shown next to the workbook.
-   `baseline` is `Baseline::CopyNow { when }` (copy the workbook now and
-   compare its saves with the copy; `when` finishes "Compared with the
-   version …") or `Baseline::Alone { note }` (check each save on its own;
-   `note` says why in the result).
+   Each returns `Signal::Claim(Claim { path, label, baseline, check_now })`
+   or `Signal::Release(path)`. `label` is shown next to the workbook.
+   `baseline` is one of:
+   - `Baseline::CopyNow { when }`: copy the workbook now and compare its
+     saves with the copy; `when` finishes "Compared with the version …".
+   - `Baseline::Earlier { before, when, change_list, request }`: copy
+     another file now (the version before an edit) and compare with it,
+     and with the change list (JSON) if there is one. `request` tells
+     requests about the same files apart, so each is copied afresh.
+   - `Baseline::Alone { note }`: check each save on its own; `note` says
+     why in the result.
+
+   `check_now` checks the workbook at once, without waiting for a save
+   event, even outside the locations.
 2. Add it to `Sources::standard()`. The order is precedence: when two
    sources claim the same workbook, the one earlier in the list holds it,
    and when the holder releases it, every source forgets it.
@@ -237,7 +291,56 @@ directly would each be one more.
    end of `sources.rs` do, and with `Sources` to check how it combines with
    the others.
 
-A source that needs to give its own earlier version (an agent request
-saying what the workbook was before) would add a `Baseline` variant and
-handle it in `src-tauri/src/active.rs`: that is the one place that turns a
-claim into what a save is compared with.
+`src-tauri/src/active.rs` is the one place that turns a claim into what a
+save is compared with; a new kind of baseline is handled there.
+
+## Manual test checklist
+
+On a real Windows PC and Mac with Excel. Set the quiet period to 5 seconds
+in the window first.
+
+1. **First run.** The welcome window lists Desktop, Documents, Downloads
+   and OneDrive; on a Mac, the folder permission prompts appear. "Turn on
+   notifications" shows one. It doesn't come back at the next start. The
+   tray icon is gray: "no workbook in use".
+2. **A local workbook** in Documents: opening it lists it as "Open in
+   Excel" with a copy in `session/`. Typing a number over a formula and
+   saving turns the icon red and notifies with the file and the cell; the
+   report says "Compared with the version as it was when Excel opened it".
+   Saving again unchanged: no notification. Undo and save: green, quiet.
+   Closing it removes it and its copy.
+3. **A OneDrive workbook with AutoSave**: one check after you stop typing,
+   not one per AutoSave. Note whether Excel makes a `~$` file there; if
+   not, it shows as "Saved by a program".
+4. **A long file name** (100+ characters): still "Open in Excel". Two
+   names that differ only in their first two characters: neither is listed,
+   and the log says why.
+5. **A read-only open**: not listed (Excel makes no lock file).
+6. **Two `Budget.xlsx` in different folders**: two rows, two copies; each
+   turns red, and leaves, on its own.
+7. **Open before the app starts**: listed at once, "Compared with the
+   version open in Excel when Attestory started". Leftover session copies
+   from a crash are gone after the next start.
+8. **A script writes a new `.xlsx`** on the Desktop: "Saved by a program",
+   linted, with the note "checked on its own" and a notification if it has
+   a problem. Five minutes after its last write it leaves the list.
+9. **An agent: copy, edit, notify.** With the app running, in a terminal:
+   1. `cp Model.xlsx /tmp/Model-before.xlsx`
+   2. Edit `Model.xlsx` with a script (type a number over a formula) and
+      save it.
+   3. `attestory notify Model.xlsx --before /tmp/Model-before.xlsx --source claude`
+      prints FAIL with the cell, exits 1, and ends with "Sent to the
+      Attestory app."
+   4. Delete `/tmp/Model-before.xlsx` straight away.
+
+   Within about 2 seconds the app lists `Model.xlsx` as "Edited by claude"
+   with a red result and a notification naming the cell; the report says
+   "Compared with the version before the edit, as claude sent it". The
+   inbox is empty, and the copy of "before" is in `session/`. Add
+   `--change-list requests.yaml`: the report has a "Requested changes"
+   section. Run it on a workbook already listed as "Saved by a program":
+   the same row becomes "Edited by claude", not a second one. Five minutes
+   later the row is gone. Quit the app from the tray, then run `notify`
+   again: "The Attestory app isn't running: nothing sent." Put a file
+   `bad.json` containing `{}` in `inbox/`: within 2 seconds it's in
+   `inbox/rejected/` with `bad.json.reason.txt`.
