@@ -22,7 +22,7 @@ use notify::event::{AccessKind, AccessMode, ModifyKind};
 use notify::{Event, EventKind};
 use serde_json::{json, Map, Value};
 
-use crate::sources::{Baseline, Claim, Signal, WorkbookSource, RECENT_FOR};
+use crate::sources::{Baseline, Claim, Scope, Signal, WorkbookSource, RECENT_FOR};
 
 /// The request format this app reads.
 pub const FORMAT_VERSION: u64 = 1;
@@ -352,7 +352,7 @@ impl WorkbookSource for AgentRequests {
         "agent requests"
     }
 
-    fn start(&mut self, _locations: &[PathBuf], now: Instant) -> Vec<Signal> {
+    fn start(&mut self, _scope: &Scope, now: Instant) -> Vec<Signal> {
         self.scan(now)
     }
 
@@ -582,7 +582,7 @@ mod tests {
         fs::write(&before, b"b").unwrap();
         let mut sources = standard(&inbox);
         let t0 = Instant::now();
-        assert!(sources.start(std::slice::from_ref(&location), t0).is_empty());
+        assert!(sources.start(&Scope::of(std::slice::from_ref(&location)), t0).is_empty());
 
         // A program wrote it: one entry, checked on its own.
         sources.on_event(&Event::new(EventKind::Create(CreateKind::File)).add_path(after.clone()), t0);
@@ -615,7 +615,7 @@ mod tests {
         fs::write(inbox.join("old.json"), request_json(&after, None, now_ms() - 20 * 60 * 1000)).unwrap();
         let mut sources = standard(&inbox);
         let t0 = Instant::now();
-        assert!(sources.start(&[], t0).is_empty(), "the old one is rejected");
+        assert!(sources.start(&Scope::default(), t0).is_empty(), "the old one is rejected");
         assert!(inbox.join("rejected").join("old.json").exists());
 
         fs::write(inbox.join("new.json"), request_json(&after, None, now_ms())).unwrap();
@@ -633,7 +633,7 @@ mod tests {
         fs::write(dir.join("~$Model.xlsx"), b"owner").unwrap();
         let mut sources = standard(&inbox);
         let t0 = Instant::now();
-        assert_eq!(sources.start(std::slice::from_ref(&dir), t0).len(), 1);
+        assert_eq!(sources.start(&Scope::of(std::slice::from_ref(&dir)), t0).len(), 1);
         fs::create_dir_all(&inbox).unwrap();
         fs::write(inbox.join("r.json"), request_json(&book, None, now_ms())).unwrap();
         assert!(sources.tick(t0 + SCAN_EVERY).is_empty());

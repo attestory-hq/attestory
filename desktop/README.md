@@ -39,6 +39,8 @@ Only workbooks in use right now, in the app's locations:
   program turns that entry into the comparison; a workbook open in Excel
   stays compared with the version as opened. See
   [Agents and scripts](#agents-and-scripts).
+- **Pinned.** The few workbooks you care about most, wherever they are. See
+  [Pinned workbooks](#pinned-workbooks).
 
 Nothing else is ever read or copied. The app watches its locations for file
 events only: it lists folder names once at start-up to find lock files that
@@ -73,14 +75,73 @@ checks workbooks in use whose file changed.
 
 Hovering shows the status, workbook and time, for example
 `Attestory — PASS • Q4_Forecast.xlsx • 4 Dec 2026, 14:02`. Clicking the icon
-opens a list of the workbooks in use (open in Excel or saved by a program),
-each with its latest result and a link to its report. Right-clicking opens
+opens a list of the workbooks in use: pinned ones first, then those open
+in Excel, sent by an agent or saved by a program, each with its latest
+result, a link to its report, and Pin or Unpin. Right-clicking opens
 the menu: *Open Attestory*, *Open Latest Report*, *Pause Checking*, *Quit*.
 Linux tray icons only have the menu.
 
 A notification appears only when a save brings a new problem or a change
 worth a look, one the check before didn't find. It names the file and the
-first cell. A pass stays quiet, and so does a problem saved again.
+first cell. A pass stays quiet, and so does a problem saved again. With
+"Only alert me about pinned workbooks" on (off by default), the tray colour
+and notifications follow pinned workbooks only; the others are still
+checked and listed.
+
+## Pinned workbooks
+
+Pin a workbook with **Pin** on its row in the window or the popover, by
+dropping it onto the window, or with `--pin <path>` (see below). Pinning is
+free and needs no setup.
+
+- **Checked whenever it changes**, open or not, in a location or not. The
+  app watches the workbook's folder (without its subfolders) for that file
+  and its lock file only.
+- **Against the last version that passed.** When you pin it, its current
+  version becomes the baseline, kept in `pinned/`. Each save is linted and
+  compared with the baseline. A save whose comparison passes becomes the
+  new baseline; one that fails or can't be fully checked never does.
+  **Reset baseline** accepts the current version as it is.
+- **Open in Excel**, it's compared with the version as opened, as any open
+  workbook. If the baseline is a different version (it was edited since it
+  last passed), it's also compared with the baseline, and the row shows both
+  results, each with its report. When they're the same version, one
+  comparison does for both. Edited by an agent with `attestory notify`, the
+  same.
+- **Renamed** in the same folder (the old name disappears and a workbook
+  with the same content appears within 5 seconds), the pin and its baseline
+  follow. **Deleted** or moved elsewhere, it's shown as "Pinned • not
+  found" and stays pinned; when it's back, it's checked against the
+  baseline.
+- **Unpin** deletes its baseline.
+
+**From the command line or a file manager:** `attestory-desktop --pin
+<path>` pins a workbook and `--check <path>` shows the window and checks it
+on its own. Paths may be relative to the current folder. When the app is
+already running, the new launch hands its arguments to it and exits.
+
+**Not yet: "Pin in Attestory" and "Check with Attestory" in Explorer and
+Finder.** The app handles the arguments those menu items would pass, but
+adding the items needs work that can't be done or tested here:
+
+- *Windows:* the classic menu ("Show more options" on Windows 11) takes
+  per-user registry keys under
+  `HKCU\Software\Classes\SystemFileAssociations\.xlsx\shell` (and `.xlsm`)
+  whose command runs `"<path to attestory-desktop.exe>" --pin "%1"`. They'd
+  be written by the NSIS installer (a `bundle.windows.nsis.installerHooks`
+  script) and the MSI (a WiX fragment), removed on uninstall, and by the
+  portable `.exe` itself on first run, since it has no installer. The
+  top-level Windows 11 menu needs an `IExplorerCommand` handler in a signed
+  MSIX (sparse) package, so it waits for signing
+  ([#123](https://github.com/attestory-hq/attestory/issues/123)).
+- *macOS:* Finder has no menu entries that only need a plist. A Quick Action
+  would run `open -n -a Attestory --args --pin "$f"` (a second launch,
+  which hands the arguments over through the single-instance plugin's local
+  socket). It would have to be built as an Automator workflow or Shortcut,
+  installed in `~/Library/Services` by the app or the `.dmg`, and tested on
+  a signed build, because Gatekeeper and the folder permissions apply to it.
+  A Finder Sync extension would be the native route; Tauri doesn't build app
+  extensions.
 
 **Reports** are standalone HTML pages that load nothing, opened in your
 browser. They aren't signed.
@@ -165,7 +226,8 @@ Tauri's `app_data_dir` for the app's identifier,
 `io.github.attestory-hq.attestory`.
 
 - `settings.json`: the locations (if you changed them), pause, the quiet
-  period, and whether the first-run window was shown.
+  period, the pinned workbooks, "Only alert me about pinned workbooks", and
+  whether the first-run window was shown.
 - `session/`: a copy of each workbook open in Excel, as it was opened, and
   of each `before` an agent sent. Deleted when the workbook is forgotten;
   any left over (the app quit or crashed) is deleted at start-up.
@@ -173,6 +235,9 @@ Tauri's `app_data_dir` for the app's identifier,
 - `inbox/`: requests from `attestory notify`, deleted once read;
   `inbox/rejected/` keeps the newest 50 that couldn't be used, with why.
 - `app-running.json`: the heartbeat `notify` reads.
+- `pinned/`: each pinned workbook's baseline (the last version that
+  passed) and `index.json` saying which is whose. Kept across restarts;
+  deleted when you unpin it.
 
 Nothing else: results live in memory while a workbook is in use, and there
 is no history or list of workbooks. **Nothing inside the locations**: the
@@ -247,7 +312,8 @@ app's own tests.
   - `src/sources.rs` decides which workbooks are in use: the
     `WorkbookSource` trait, `ExcelLockFiles`, `RecentWrites`, and the
     default locations. `src/requests.rs` is `AgentRequests`: reading,
-    checking and rejecting inbox requests, and the heartbeat.
+    checking and rejecting inbox requests, and the heartbeat. `src/pins.rs`
+    is `PinnedFiles`: pinned workbooks, their renames and disappearances.
 - `src-tauri/icons/tray/`: the four tray icons, drawn by
   `node scripts/make-tray-icons.mjs`.
 
@@ -256,14 +322,16 @@ app's own tests.
 A source says which workbooks are in use; everything else (reading,
 copying, checking, the list, the tray, notifications) is the same for every
 source. Today's are `ExcelLockFiles` (open in Excel), `AgentRequests`
-(sent by an agent, `requests.rs`) and `RecentWrites` (saved by a program).
-Pinned workbooks or asking Excel directly would each be one more.
+(sent by an agent, `requests.rs`), `PinnedFiles` (`pins.rs`) and
+`RecentWrites` (saved by a program). Asking Excel directly would be one
+more.
 
 1. In `watcher/src/sources.rs`, implement `WorkbookSource`. Every method
    has a default that does nothing; implement those you need:
-   - `start(locations, now)`: at start-up, when locations change and after
-     lost events. Claim what is in use already, release what isn't. Never
-     read workbooks here.
+   - `start(scope, now)`: at start-up, when locations or pins change and
+     after lost events. `scope` has the locations and the pinned
+     workbooks. Claim what is in use already, release what isn't. Never
+     read workbooks here that nothing touched.
    - `on_event(event, now)`: each file event in the locations.
    - `on_saved(path, now)`: a workbook's save has settled and is about to
      be checked.
@@ -281,6 +349,10 @@ Pinned workbooks or asking Excel directly would each be one more.
      requests about the same files apart, so each is copied afresh.
    - `Baseline::Alone { note }`: check each save on its own; `note` says
      why in the result.
+   - `Baseline::Pinned`: compare with the pinned baseline the app keeps.
+
+   A source may also return `Signal::Moved { from, to }` when a workbook it
+   holds was renamed: what's known about it carries over.
 
    `check_now` checks the workbook at once, without waiting for a save
    event, even outside the locations.
@@ -344,3 +416,17 @@ in the window first.
    again: "The Attestory app isn't running: nothing sent." Put a file
    `bad.json` containing `{}` in `inbox/`: within 2 seconds it's in
    `inbox/rejected/` with `bad.json.reason.txt`.
+10. **Pinned.** Drop a workbook from a folder that isn't a location (a USB
+    drive, say) onto the window: it's listed first as "Pinned", in the
+    popover's Pinned section too. Without opening it, have a script type a
+    number over a formula: red, a notification, "Compared with the last
+    version that passed". Fix it: green, and the baseline date moves.
+    Open it in Excel, edit and save: compared with the version as opened.
+    Save once more after an earlier failed save: the row shows the second
+    result "Against the last version that passed". Rename it in Explorer or
+    Finder: still pinned under the new name. Delete it: "Pinned • not
+    found" after 5 seconds; put it back: checked again. "Reset baseline"
+    clears its results. Turn on "Only alert me about pinned workbooks", then
+    break an unpinned open workbook: no notification, and the tray follows
+    the pinned ones only. Run `attestory-desktop --pin other.xlsx` while the
+    app runs: it's pinned, and the second launch exits.
