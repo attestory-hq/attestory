@@ -16,6 +16,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -66,6 +67,9 @@ pub struct Checker {
     /// A workbook to check in the window ("Check with Attestory", `--check`),
     /// until the window takes it.
     check_request: Mutex<Option<String>>,
+    /// Something shown changed: the tray and the windows are redrawn by the
+    /// checker's loop, at most every [`REDRAW_EVERY`].
+    refresh_due: AtomicBool,
 }
 
 /// The tray's menu items whose text or state changes.
@@ -90,6 +94,7 @@ impl Checker {
             active: Mutex::new(Active::new()),
             tx: Mutex::new(None),
             check_request: Mutex::new(None),
+            refresh_due: AtomicBool::new(false),
         })
     }
 
@@ -136,6 +141,7 @@ pub fn start(app: &AppHandle) {
         let mut settings = Settings::default();
         let mut locations: Vec<PathBuf> = Vec::new();
         let mut last_refresh = Instant::now();
+        let mut last_redraw = Instant::now().checked_sub(REDRAW_EVERY).unwrap_or_else(Instant::now);
         let mut reload = true;
         loop {
             if reload {
@@ -235,6 +241,10 @@ pub fn start(app: &AppHandle) {
             };
             if !forgotten.is_empty() {
                 refresh(&app);
+            }
+            if last_redraw.elapsed() >= REDRAW_EVERY && app.state::<Checker>().refresh_due.swap(false, Ordering::Relaxed) {
+                last_redraw = Instant::now();
+                redraw(&app);
             }
         }
     });
@@ -509,8 +519,19 @@ pub fn notification(name: &str, new: &[Problem]) -> Option<(String, String)> {
     Some((title, format!("{} at {}.{more}", first.title, first.location)))
 }
 
-/// Set the tray icon, its hover text and menu, and tell the windows to redraw.
+/// Something the tray or the windows show changed. They're redrawn by the
+/// checker's loop, at most every [`REDRAW_EVERY`]: with hundreds of workbooks
+/// in use at once, redrawing for every save and check kept the loop from
+/// copying workbooks as Excel opened them, and the window from checking.
 pub fn refresh(app: &AppHandle) {
+    app.state::<Checker>().refresh_due.store(true, Ordering::Relaxed);
+}
+
+/// The longest wait for a redraw is about this, or [`TICK`] when the loop is idle.
+const REDRAW_EVERY: Duration = Duration::from_millis(250);
+
+/// Set the tray icon, its hover text and menu, and tell the windows to redraw.
+fn redraw(app: &AppHandle) {
     let settings = settings_path(app).map(|p| load_settings(&p)).unwrap_or_default();
     let checker = app.state::<Checker>();
     let books = statuses(&checker.active.lock().unwrap());

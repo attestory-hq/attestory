@@ -1,6 +1,8 @@
 // The small window that opens when you click the tray icon: the workbooks
 // in use, each with its latest result and report. The figures come from the
 // app side.
+import {coalesced} from "./redraw.js";
+
 const {invoke} = window.__TAURI__.core;
 const {listen} = window.__TAURI__.event;
 const $ = (id) => document.getElementById(id);
@@ -59,6 +61,7 @@ async function render() {
 }
 
 $("open").addEventListener("click", () => invoke("tray_action", {action: "open", path: null}).catch(() => {}));
-await listen("status-changed", () => render().catch(() => {}));
+// Drawn at most four times a second, however many saves come in (redraw.js).
+await listen("status-changed", coalesced(() => render().catch(() => {})));
 setInterval(() => render().catch(() => {}), 30_000); // keeps "min ago" current
 render().catch(() => {});
