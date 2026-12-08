@@ -5,10 +5,13 @@ from __future__ import annotations
 import re
 
 # Text that reads as a number: optional sign or parentheses, currency symbol,
-# thousands separators, decimals, exponent and percent.
+# thousands separators, decimals, exponent and percent. Spaces are allowed
+# only after a part that is there, and the number must start right after,
+# so a long run of spaces can be split one way only: with a space allowed
+# between every optional part, "(4 Characters)" after 71 spaces took 4 s.
 _NUMERIC_TEXT = re.compile(
-    r"^\s*[-+\u2212(]?\s*[$\u20ac\u00a3\u00a5]?\s*"
-    r"(\d{1,3}(,\d{3})+|\d+)?(\.\d+)?([eE][-+]?\d+)?\s*%?\s*\)?\s*$"
+    r"^\s*(?:[-+\u2212(]\s*)?(?:[$\u20ac\u00a3\u00a5]\s*)?(?=[\d.eE])"
+    r"(\d{1,3}(,\d{3})+|\d+)?(\.\d+)?([eE][-+]?\d+)?(?:\s*%)?(?:\s*\))?\s*$"
 )
 
 
