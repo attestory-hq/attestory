@@ -132,6 +132,11 @@ brackets, is how they're meant to be used and isn't reported. One on unsorted
 data returns values from the wrong row without an error. An empty argument
 (`MATCH(k, A2:A9,)`) means 0, an exact match.
 
+Keys are compared as Excel compares them: numbers (dates and times by the
+number stored, in the workbook's own date system, 1900 or 1904), then text
+ignoring case, then `TRUE`/`FALSE`. Formatting a key as a date doesn't change
+whether the keys are in order.
+
 ### ERR006: Excel errors
 
 Cells showing `#REF!`, `#DIV/0!`, `#VALUE!`, `#NAME?`, `#NUM!`, `#NULL!` or

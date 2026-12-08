@@ -530,26 +530,33 @@ _APPROXIMATE = {
 
 
 _EPOCH = dt.datetime(1899, 12, 30)
+_EPOCH_1904 = dt.datetime(1904, 1, 1)
 
 
-def _serial(iso: str) -> float | None:
-    """An ISO date, time or date-time as Excel stores it: days since 1899-12-30."""
+def _serial(iso: str, date1904: bool = False) -> float | None:
+    """The number Excel stores for a date-formatted cell the reader turned into
+    an ISO date, time or date-time: the inverse of openpyxl's from_excel, in
+    the workbook's date system, fractions (times of day) kept."""
     try:
         if "T" in iso or "-" in iso:
             moment = dt.datetime.fromisoformat(iso if "T" in iso or " " in iso else iso + "T00:00:00")
-            return (moment - _EPOCH).total_seconds() / 86400
+            days = (moment - (_EPOCH_1904 if date1904 else _EPOCH)).total_seconds() / 86400
+            # from_excel reads 1900-system serials below 60 a day later (Excel
+            # counts a 29 February 1900 that didn't exist): take that day back.
+            return days - 1 if not date1904 and days < 61 else days
         clock = dt.time.fromisoformat(iso)
     except ValueError:
         return None
     return (clock.hour * 3600 + clock.minute * 60 + clock.second + clock.microsecond / 1e6) / 86400
 
 
-def _order_key(cell: Cell):
-    """Excel's sort order for lookups: numbers, then text (ignoring case), then TRUE/FALSE."""
+def _order_key(cell: Cell, date1904: bool = False):
+    """Excel's sort order for lookups: numbers (a date as the number stored, so
+    formatting doesn't matter), then text (ignoring case), then TRUE/FALSE."""
     if cell.value_type == "number":
         return (0, cell.value)
     if cell.value_type == "date":
-        serial = _serial(str(cell.value))
+        serial = _serial(str(cell.value), date1904)
         return None if serial is None else (0, serial)
     if cell.value_type == "text":
         return (1, str(cell.value).lower())
@@ -558,13 +565,13 @@ def _order_key(cell: Cell):
     return None
 
 
-def _line(cells: dict, axis: str, fixed: int, start: int, end: int) -> list:
+def _line(cells: dict, axis: str, fixed: int, start: int, end: int, date1904: bool = False) -> list:
     """(position, sort key) of the filled cells of one column or row, in order."""
     if axis == "column":
         found = sorted((pos for pos in cells if pos[0] == fixed and start <= pos[1] <= end), key=lambda p: p[1])
     else:
         found = sorted(pos for pos in cells if pos[1] == fixed and start <= pos[0] <= end)
-    keyed = [(pos, _order_key(cells[pos])) for pos in found]
+    keyed = [(pos, _order_key(cells[pos], date1904)) for pos in found]
     return [(pos, key) for pos, key in keyed if key is not None]
 
 
@@ -606,7 +613,7 @@ def _approximate_lookups(snapshot: WorkbookSnapshot, grid, parsed: _Parsed) -> l
             else:
                 continue
             if key not in lines:
-                lines[key] = _line(grid.get(data_sheet, {}), *key[1:])
+                lines[key] = _line(grid.get(data_sheet, {}), *key[1:], snapshot.date1904)
             keyed = lines[key]
             wrong = _out_of_order([key for _, key in keyed], mode in descending)
             if wrong is None:

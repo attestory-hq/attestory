@@ -61,6 +61,19 @@ def _recorded_builds() -> dict:
     return builds
 
 
+def _dated(keys, others, formula, calendar):
+    def build(book, s):
+        book.epoch = calendar
+        for ref, (number, number_format) in keys.items():
+            s[ref] = number
+            s[ref].number_format = number_format
+        for ref, value in others.items():
+            s[ref] = value
+        s["D1"] = formula
+
+    return build
+
+
 def _cases(tmp_path: Path) -> list[dict]:
     builds = _recorded_builds()
     builds["errors"] = _errors
@@ -69,6 +82,11 @@ def _cases(tmp_path: Path) -> list[dict]:
     builds["fee_waived"] = cases._fees("=B4*0")
     builds["fee_fixed_rate"] = cases._fees("=B4*0.05")
     builds["fee_waived_beside_an_error"] = cases._fees("=B4*0", error=True)
+    import test_lookup_date_systems as dates
+
+    for epoch, calendar in dates.EPOCHS.items():
+        for name, (keys, others, formula, _) in dates.CASES.items():
+            builds[f"dates_{epoch}_{name}"] = _dated(keys, others, formula, calendar)
     for name, (formula, _) in cases.ERR001_EXAMPLES.items():
         builds[f"err001_example_{name}"] = cases._err001_example(formula)
     for name, (subtotal, total, _) in cases.ERR002_EXAMPLES.items():

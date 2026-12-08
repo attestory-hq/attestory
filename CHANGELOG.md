@@ -180,6 +180,13 @@ attestory notify edited.xlsx --before original.xlsx --source claude
   outcome was PASS while the finding was `blocking` and the headline said
   "1 problem found". `attestory compare` still fails an edit that types a
   number over an input.
+- **ERR005 reads date keys in the workbook's date system.** In a workbook
+  using the 1904 date system, a date-formatted lookup key was compared as if
+  it counted from 1900, 1,462 days too high: sorted keys mixing dates and
+  plain numbers were reported as unsorted, and some unsorted ones were missed.
+  Dates before 1 March 1900 were also a day off. Keys are now compared by the
+  number the file stores, in lint, compare and the browser checker; the
+  workbook snapshot records `date1904`.
 - **"Report", not "receipt".** The HTML page the checks write is called a
   report: its title is "… (Attestory report)", its heading "Workbook check
   report" and its footer "Keep this report with the exact file…".
