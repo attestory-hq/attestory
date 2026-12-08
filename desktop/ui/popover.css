@@ -8,11 +8,16 @@ body { font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; color: v
 .pill { font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; white-space: nowrap; }
 .pill.pass { color: var(--pass); background: var(--passbg); } .pill.fail { color: var(--fail); background: var(--failbg); }
 .pill.busy { color: var(--busy); background: var(--busybg); } .pill.idle { color: var(--idle); background: var(--idlebg); }
-.line { margin: 0; padding: 1px 14px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-#where { -webkit-line-clamp: 1; word-break: break-all; }
-.line:empty { display: none; }
+#books { list-style: none; margin: 0; padding: 0 14px; overflow-y: auto; flex: 1; }
+#books li { padding: 7px 0; border-top: 1px solid var(--line); }
+#books li:first-child { border-top: 0; }
+.name { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.name b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.detail { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.small { font-size: 12px; }
+.st { font-weight: 600; } .st.pass { color: var(--pass); } .st.fail { color: var(--fail); } .st.busy { color: var(--busy); } .st.idle { color: var(--idle); }
+.line { margin: 0; padding: 4px 14px; flex: 1; }
 .muted { color: var(--muted); }
-.buttons { display: flex; gap: 8px; margin-top: auto; padding: 10px 14px 4px; border-top: 1px solid var(--line); }
+.buttons { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); }
 button { flex: 1; white-space: nowrap; font: inherit; font-weight: 600; padding: 6px 10px; border: 1px solid #cfd3d8; border-radius: 6px; background: #f7f8f9; color: var(--ink); cursor: pointer; }
-button:disabled { opacity: .45; cursor: default; }
-button.link { flex: none; align-self: center; border: 0; background: none; color: var(--muted); font-weight: 400; padding: 2px 6px 8px; }
+button.link { flex: none; border: 0; background: none; color: #1a5fb4; font-weight: 600; padding: 0 2px; }

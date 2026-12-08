@@ -64,6 +64,47 @@ return the reports `lint --json` and `compare --json` print
   [error output](docs/JSON.md#compare-error) instead of the report with an
   `error` added.
 
+### Desktop app: checks the workbooks in use
+
+The desktop app ([desktop/README.md](desktop/README.md)) no longer watches
+folders you add or keeps a baseline of every workbook in them. It checks
+only workbooks in use, and forgets them afterwards. No folders to set up,
+no history, no network.
+
+- **Open in Excel.** Found from the lock file Excel keeps next to an open
+  workbook (`~$Model.xlsx`), also when it was opened before the app started.
+  The app copies the workbook as opened into its private `session/` folder.
+  Each save, once the saves stop, is compared with that copy and linted, in
+  one result. When Excel closes the workbook, a pending save is checked,
+  then the copy is deleted and the workbook forgotten.
+- **Saved by a program.** A `.xlsx` or `.xlsm` an AI agent or a script
+  wrote, with no lock file, is linted once the write settles ("Saved by a
+  program, not open in Excel: checked on its own"). It's listed until 5
+  minutes after its last write.
+- **Locations, not tracked folders.** Your Desktop, Documents and Downloads
+  folders and every synced OneDrive or SharePoint folder, by default. You
+  can add and remove locations. They're watched for file events only: a
+  workbook nothing touches is never read.
+- **Notifications** only when a save brings a problem or a change worth a
+  look that the check before didn't find, naming the file and the first
+  cell. A pass stays quiet.
+- **The tray popover** lists the workbooks in use with their latest result
+  and report.
+- **A first-run window**, shown once: what the app does, its locations, the
+  macOS folder permissions, and turning on notifications.
+- **Checks in the background.** If the hidden window doesn't answer a check
+  within 30 seconds, the workbook shows "Couldn't be checked" and the check
+  is retried once. On macOS 14 and later, the hidden window isn't slowed
+  down.
+- **Removed:** tracked folders, pausing a single folder, the workbook list,
+  baselines and approvals ("Approve as Saved"). The app keeps the newest
+  100 reports (it kept 500 receipts).
+- **Upgrading from a preview build** happens silently: tracked folders are
+  added to the locations, receipts move to `reports/`, and baselines are
+  deleted. An unreadable settings file falls back to the defaults.
+- New sources of workbooks plug in behind one Rust trait,
+  `WorkbookSource` ("Adding a source" in desktop/README.md).
+
 ### Changed
 
 - **"Report", not "receipt".** The HTML page the checks write is called a

@@ -15,21 +15,20 @@
 
   <main>
     <section>
-      <h2>Watching</h2>
-      <p class="muted">Each save in a tracked folder is checked against the last good version, once the saves stop.
-        A save that passes becomes the new baseline; one that doesn't stays here until you approve it.
-        Receipts and baselines are kept in the app's own folder, never next to your workbooks.</p>
+      <h2>Workbooks in use</h2>
+      <p class="muted">Attestory checks workbooks open in Excel each time they're saved, compared with how they were when opened.
+        It also checks workbooks a program or an AI agent saved in the last 5 minutes, on their own.
+        It forgets each workbook when it's closed, or 5 minutes after a program last wrote it.</p>
       <div class="actions">
-        <label><input id="watching" type="checkbox"> Watch tracked folders</label>
-        <label>Check after saves stop for <input id="quiet" type="number" min="2" max="600" step="1"> seconds</label>
-        <span id="watch-status" class="muted" role="status"></span>
+        <label><input id="paused" type="checkbox"> Pause checking</label>
+        <span id="active-status" class="muted" role="status"></span>
       </div>
-      <ul id="watched" class="rows"></ul>
+      <ul id="active" class="rows"></ul>
     </section>
 
     <section>
       <h2>Check a saved workbook</h2>
-      <p class="muted">Choose the workbook as it was before the edit, and as it was saved after. Or choose only the edited one to check it on its own for formula mistakes.</p>
+      <p class="muted">Choose the workbook as it was before the edit, and as it was saved after. Or choose only the edited one to check it on its own.</p>
       <div class="pair">
         <button id="pick-original" type="button">Original…</button>
         <span id="name-original" class="file">No file chosen</span>
@@ -40,19 +39,20 @@
         <button id="check" type="button" class="primary" disabled>Check</button>
         <span id="status" class="muted" role="status"></span>
       </div>
-      <div id="receipt"></div>
+      <div id="report"></div>
     </section>
 
     <section>
-      <h2>Tracked folders</h2>
-      <p class="muted">Folders whose workbooks Attestory watches, such as a OneDrive or SharePoint folder synced to this computer.</p>
-      <ul id="folders" class="rows"></ul>
-      <button id="add-folder" type="button">Add folder…</button>
-    </section>
-
-    <section>
-      <h2>Workbooks</h2>
-      <ul id="workbooks" class="rows"></ul>
+      <h2>Where Attestory looks</h2>
+      <p class="muted">Workbooks in these folders and the folders inside them. Attestory only notices files as they're opened or written; it never reads the others.</p>
+      <ul id="locations" class="rows"></ul>
+      <div class="actions">
+        <button id="add-location" type="button">Add location…</button>
+        <button id="reset-locations" type="button" hidden>Use the usual locations</button>
+      </div>
+      <div class="actions">
+        <label>Check after saves stop for <input id="quiet" type="number" min="2" max="600" step="1"> seconds</label>
+      </div>
     </section>
   </main>
 </body>

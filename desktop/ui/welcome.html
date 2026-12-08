@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Welcome to Attestory</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="welcome.js"></script>
+</head>
+<body class="welcome">
+  <header>
+    <h1>Attestory</h1>
+  </header>
+  <main>
+    <section>
+      <p>Attestory checks the Excel workbooks you're working on each time they're saved: those open in Excel, and those a program or an AI agent saved in the last 5 minutes.
+        It runs only on this computer, keeps no history and uses no network.</p>
+    </section>
+    <section>
+      <h2>Where it looks</h2>
+      <p class="muted">Workbooks in these folders and the folders inside them. It only notices files as they're opened or written; it never reads the others.</p>
+      <p id="mac-note" class="note" hidden>macOS will ask whether Attestory may access your Desktop, Documents and Downloads folders. Allow it, or Attestory can't see workbooks there.</p>
+      <ul id="locations" class="rows"></ul>
+      <button id="add-location" type="button">Add location…</button>
+    </section>
+    <section>
+      <h2>Notifications</h2>
+      <p class="muted">Attestory tells you when a save brings a new problem, naming the file and the first cell. A save that passes stays quiet.</p>
+      <div class="actions">
+        <button id="notify" type="button">Turn on notifications</button>
+        <span id="notify-status" class="muted" role="status"></span>
+      </div>
+    </section>
+    <div class="actions">
+      <button id="done" type="button" class="primary">Done</button>
+      <span class="muted">Attestory keeps running in the menu bar or system tray.</span>
+    </div>
+  </main>
+</body>
+</html>

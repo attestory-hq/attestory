@@ -1,14 +1,14 @@
-//! Checking tracked workbooks when they're saved (#120) and saying so (#121).
+//! Checking the workbooks in use each time they're saved, and saying so.
 //!
-//! A background thread watches the tracked folders. When a workbook's saves
-//! have stopped (`desktop/watcher`) and it differs from its baseline (`store.rs`),
-//! the thread reads it once and asks the window to check it: the checks run
-//! in the window, in `web/attestory-core.mjs`, exactly as for a workbook the
-//! user picks. The window sends back the outcome and the receipt; this side
-//! stores them, advances the baseline on a PASS, updates the tray and, when
-//! something needs a look, shows a notification. A PASS stays quiet.
+//! A background thread watches the locations for file events only. The
+//! sources (`desktop/watcher/src/sources.rs`) say which workbooks are in use;
+//! `active.rs` keeps their copies and results. When an active workbook's
+//! saves have stopped (`desktop/watcher`), the thread reads it once and asks
+//! the window to check it: the checks run in the window, in
+//! `web/attestory-core.mjs`. The window sends back the result and the
+//! report; this side stores the report, updates the tray and, when the save
+//! brought a new problem, shows a notification. A pass stays quiet.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::Mutex;
@@ -23,100 +23,41 @@ use tauri::{AppHandle, Emitter, Manager, Wry};
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
-use crate::store::{self, Check, Light, Next, Store};
-use crate::watch::{fingerprint, is_inside, lost_events, read_complete, Debouncer, Folders, Pipeline, Read};
-use crate::{load_settings, scan, settings_path, update, Settings, MAX_WORKBOOK_BYTES};
+use crate::active::{name_of, Active, Check, Problem};
+use crate::store::{Store, KEEP_REPORTS};
+use crate::watch::sources::{in_locations, Sources, Update};
+use crate::watch::{fingerprint, lost_events, read_complete, Folders, Pipeline, Read};
+use crate::{data_dir, defaults, load_settings, locations_of, settings_path, update, Settings, MAX_WORKBOOK_BYTES};
 
 const ICON_IDLE: &[u8] = include_bytes!("../icons/tray/idle.png");
 const ICON_BUSY: &[u8] = include_bytes!("../icons/tray/busy.png");
 const ICON_PASS: &[u8] = include_bytes!("../icons/tray/pass.png");
 const ICON_FAIL: &[u8] = include_bytes!("../icons/tray/fail.png");
 
-/// Receipts kept in the app's data folder.
-const KEEP_RECEIPTS: usize = 500;
 const TICK: Duration = Duration::from_millis(500);
-/// How often watched folders are checked for having gone or come back.
-const FOLDER_REFRESH: Duration = Duration::from_secs(5);
+/// How often locations are checked for having gone or come back.
+const LOCATION_REFRESH: Duration = Duration::from_secs(5);
+/// How many active workbooks the popover lists.
+const POPOVER_ROWS: usize = 5;
 
 pub enum Msg {
     Fs(Event),
-    /// The watcher may have missed changes: look at the folders again.
+    /// The watcher may have missed changes: look again.
     Rescan,
-    /// Tracked folders, pauses or the quiet period changed.
+    /// Locations, pause or the quiet period changed.
     Settings,
 }
 
-/// A workbook read from disk, waiting for the window to check it.
-struct Pending {
-    path: String,
-    bytes: Vec<u8>,
-}
-
 pub struct Checker {
-    store: Mutex<Store>,
-    pending: Mutex<HashMap<u64, Pending>>,
-    next_id: Mutex<u64>,
+    store: Store,
+    active: Mutex<Active>,
     tx: Mutex<Option<Sender<Msg>>>,
-    /// Tracked folders that aren't there now (a drive unplugged, a share offline).
-    missing: Mutex<Vec<String>>,
 }
 
 /// The tray's menu items whose text or state changes.
 pub struct TrayItems {
-    pub receipt: MenuItem<Wry>,
-    pub approve: MenuItem<Wry>,
+    pub report: MenuItem<Wry>,
     pub pause: MenuItem<Wry>,
-}
-
-#[derive(Clone, Serialize)]
-pub struct CheckRequest {
-    id: u64,
-    path: String,
-    name: String,
-}
-
-#[derive(Serialize)]
-pub struct WorkbookStatus {
-    path: String,
-    name: String,
-    baseline_ms: u64,
-    last: Option<Check>,
-    needs_attention: bool,
-}
-
-/// What the tray popover shows.
-#[derive(Serialize)]
-pub struct TraySummary {
-    /// idle, busy, pass or fail: the tray icon's state.
-    light: &'static str,
-    /// "PASS • 0 issues", "Checking…", "Paused"…
-    label: String,
-    path: Option<String>,
-    name: Option<String>,
-    checked_ms: Option<u64>,
-    headline: String,
-    summary: String,
-    has_receipt: bool,
-    can_approve: bool,
-    watching: bool,
-    folders: usize,
-}
-
-#[derive(Serialize)]
-pub struct WatchStatus {
-    watching: bool,
-    quiet_seconds: u64,
-    /// Tracked folders that aren't there now.
-    missing_folders: Vec<String>,
-    checking: Vec<String>,
-    workbooks: Vec<WorkbookStatus>,
-}
-
-fn name_of(path: &str) -> String {
-    Path::new(path)
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| path.to_string())
 }
 
 fn now_ms() -> u64 {
@@ -126,32 +67,9 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// Whether a path is inside a tracked folder that isn't paused, and not under a hidden folder.
-pub fn is_tracked(settings: &Settings, path: &Path) -> bool {
-    settings.folders.iter().filter(|f| !f.paused).any(|folder| is_inside(Path::new(&folder.path), path))
-}
-
-/// A file name safe for a receipt, from the workbook's name.
-pub fn receipt_name(path: &str, ms: u64) -> String {
-    let stem = Path::new(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let safe: String = stem
-        .chars()
-        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
-        .take(80)
-        .collect();
-    format!("{}-{ms}.html", if safe.is_empty() { "workbook" } else { &safe })
-}
-
 impl Checker {
     pub fn new(app: &AppHandle) -> Result<Checker, String> {
-        let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("watch");
-        Ok(Checker {
-            store: Mutex::new(Store::open(&dir)),
-            pending: Mutex::new(HashMap::new()),
-            next_id: Mutex::new(1),
-            tx: Mutex::new(None),
-            missing: Mutex::new(Vec::new()),
-        })
+        Ok(Checker { store: Store::open(&data_dir(app)?), active: Mutex::new(Active::new()), tx: Mutex::new(None) })
     }
 
     pub fn send(&self, msg: Msg) {
@@ -180,25 +98,26 @@ pub fn start(app: &AppHandle) {
         }) {
             Ok(w) => w,
             Err(e) => {
-                eprintln!("Attestory: can't watch folders: {e}");
+                eprintln!("Attestory: can't watch for saves: {e}");
                 return;
             }
         };
         let mut folders = Folders::new();
-        let mut last_refresh = Instant::now();
+        let mut sources = Sources::standard();
         let mut pipeline = Pipeline::new();
         let mut settings = Settings::default();
+        let mut locations: Vec<PathBuf> = Vec::new();
+        let mut last_refresh = Instant::now();
         let mut reload = true;
         loop {
             if reload {
                 reload = false;
                 settings = settings_path(&app).map(|p| load_settings(&p)).unwrap_or_default();
-                folders.set(&mut watcher, wanted_folders(&settings));
-                note_missing(&app, &folders);
-                forget_untracked(&app, &settings);
-                if settings.watching() {
-                    rescan(&app, &settings, &mut pipeline.debouncer);
-                } else {
+                locations = locations_of(&settings, &defaults(&app));
+                folders.set(&mut watcher, locations.clone());
+                let updates = sources.start(&locations, Instant::now());
+                apply(&app, &mut pipeline, updates);
+                if !settings.watching() {
                     pipeline.debouncer.clear();
                 }
                 refresh(&app);
@@ -206,166 +125,263 @@ pub fn start(app: &AppHandle) {
             match rx.recv_timeout(TICK) {
                 Ok(Msg::Fs(event)) => {
                     folders.on_event(&mut watcher, &event);
-                    on_event(&app, &settings, &mut pipeline, event);
+                    let now = Instant::now();
+                    let tracked = |p: &Path| in_locations(&locations, p);
+                    if settings.watching() {
+                        pipeline.on_event(&event, tracked, now);
+                    }
+                    let updates = sources.on_event(&event, now);
+                    apply(&app, &mut pipeline, updates);
                 }
-                Ok(Msg::Rescan) if settings.watching() => {
-                    eprintln!("Attestory: file events may have been lost; looking at the folders again");
-                    rescan(&app, &settings, &mut pipeline.debouncer);
+                Ok(Msg::Rescan) => {
+                    eprintln!("Attestory: file events may have been lost; looking again");
+                    let updates = sources.start(&locations, Instant::now());
+                    apply(&app, &mut pipeline, updates);
+                    catch_up(&app, &mut pipeline);
                 }
-                Ok(Msg::Rescan) => {}
                 Ok(Msg::Settings) => reload = true,
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => break,
             }
-            if !settings.watching() {
-                pipeline.debouncer.clear();
-                continue;
-            }
-            if last_refresh.elapsed() >= FOLDER_REFRESH {
-                last_refresh = Instant::now();
-                // A folder back after going away: its watch is new, and saves
-                // made meanwhile were never seen.
+            let now = Instant::now();
+            if last_refresh.elapsed() >= LOCATION_REFRESH {
+                last_refresh = now;
+                // A location back after going away (a drive, a share): its watch
+                // is new, and Excel may have opened or closed workbooks meanwhile.
                 if !folders.refresh(&mut watcher).is_empty() {
-                    rescan(&app, &settings, &mut pipeline.debouncer);
+                    let updates = sources.start(&locations, now);
+                    apply(&app, &mut pipeline, updates);
+                    catch_up(&app, &mut pipeline);
                 }
-                note_missing(&app, &folders);
             }
-            let tracked = |p: &Path| is_tracked(&settings, p);
-            for read in pipeline.take_ready(Instant::now(), settings.quiet(), tracked, MAX_WORKBOOK_BYTES) {
-                match read {
-                    Read::Ready { path, bytes, .. } => queue(&app, &path, bytes),
-                    Read::Retrying { .. } => {}
-                    Read::Skipped { path, reason } => unreadable(&app, &path, &reason),
+            let updates = sources.tick(now);
+            apply(&app, &mut pipeline, updates);
+            make_copies(&app);
+            if settings.watching() {
+                let tracked = |p: &Path| in_locations(&locations, p);
+                for read in pipeline.take_ready(now, settings.quiet(), tracked, MAX_WORKBOOK_BYTES) {
+                    match read {
+                        Read::Ready { path, bytes, .. } => {
+                            // The last save of a workbook just closed is its own
+                            // final check, not a new program's write.
+                            let closing = app.state::<Checker>().active.lock().unwrap().is_closing(&path);
+                            if !closing {
+                                let updates = sources.on_saved(&path, Instant::now());
+                                apply(&app, &mut pipeline, updates);
+                            }
+                            ask(&app, &path, bytes);
+                        }
+                        Read::Retrying { .. } => {}
+                        Read::Skipped { path, reason } => unreadable(&app, &path, &reason),
+                    }
                 }
+            } else {
+                pipeline.debouncer.clear();
+            }
+            timeouts(&app);
+            let forgotten = {
+                let checker = app.state::<Checker>();
+                let mut active = checker.active.lock().unwrap();
+                active.sweep(&checker.store, |p| pipeline.debouncer.contains(p))
+            };
+            if !forgotten.is_empty() {
+                refresh(&app);
             }
         }
     });
 }
 
-/// The folders to watch: those tracked and not paused.
-fn wanted_folders(settings: &Settings) -> Vec<PathBuf> {
-    if !settings.watching() {
-        return Vec::new();
+/// Workbooks that became active or stopped being active.
+fn apply(app: &AppHandle, pipeline: &mut Pipeline, updates: Vec<Update>) {
+    if updates.is_empty() {
+        return;
     }
-    settings.folders.iter().filter(|f| !f.paused).map(|f| PathBuf::from(&f.path)).collect()
-}
-
-/// Keep the list of folders that aren't there now, for the window and the
-/// tray; redraw when it changes.
-fn note_missing(app: &AppHandle, folders: &Folders) {
-    let missing: Vec<String> = folders.missing().iter().map(|p| p.to_string_lossy().into_owned()).collect();
     let checker = app.state::<Checker>();
-    let changed = {
-        let mut current = checker.missing.lock().unwrap();
-        let changed = *current != missing;
-        *current = missing;
-        changed
-    };
-    if changed {
-        refresh(app);
+    {
+        let mut active = checker.active.lock().unwrap();
+        for update in updates {
+            match &update {
+                Update::Active(claim) => eprintln!("Attestory: {} — {}", claim.path.display(), claim.label),
+                Update::Inactive(path) => {
+                    eprintln!("Attestory: {} — no longer in use", path.display());
+                    // Closed with a save still settling: check it now.
+                    if pipeline.debouncer.contains(path) {
+                        pipeline.debouncer.force(path, Instant::now());
+                    }
+                }
+            }
+            active.update(update, now_ms());
+        }
     }
-}
-
-/// A save that couldn't be read: say so in the window, the tray and a
-/// notification, instead of leaving the old result showing.
-fn unreadable(app: &AppHandle, path: &Path, reason: &str) {
-    eprintln!("Attestory: skipped {}: {reason}", path.display());
-    let key = path.to_string_lossy().into_owned();
-    let checker = app.state::<Checker>();
-    let _ = checker.store.lock().unwrap().mark_unreadable(&key, reason, now_ms());
-    let _ = app
-        .notification()
-        .builder()
-        .title(format!("Couldn't check {}", name_of(&key)))
-        .body(reason)
-        .show();
     refresh(app);
 }
 
-/// Workbooks in folders no longer tracked lose their baselines.
-fn forget_untracked(app: &AppHandle, settings: &Settings) {
-    let folders: Vec<&str> = settings.folders.iter().map(|f| f.path.as_str()).collect();
+/// Copy workbooks just opened in Excel, as they are, to compare saves with.
+fn make_copies(app: &AppHandle) {
     let checker = app.state::<Checker>();
-    let mut store = checker.store.lock().unwrap();
-    let _ = store.retain(|path| folders.iter().any(|f| Path::new(path).starts_with(f)));
+    let wanted = checker.active.lock().unwrap().copies_wanted();
+    for path in wanted {
+        let read = read_complete(&path, MAX_WORKBOOK_BYTES);
+        let seen = fingerprint(&path);
+        checker.active.lock().unwrap().copy_read(&checker.store, &path, read, seen);
+    }
 }
 
-/// At start-up and when folders change: read workbooks that are new or
-/// changed since the app last looked, so they get a baseline or a check.
-fn rescan(app: &AppHandle, settings: &Settings, debouncer: &mut Debouncer) {
+/// After lost events: workbooks in use whose file changed since they were
+/// last read are checked again.
+fn catch_up(app: &AppHandle, pipeline: &mut Pipeline) {
     let checker = app.state::<Checker>();
-    let store = checker.store.lock().unwrap();
-    let now = Instant::now();
-    for workbook in scan(settings) {
-        let path = Path::new(&workbook.path);
-        if !store.seen_unchanged(&workbook.path, fingerprint(path)) {
-            debouncer.force(path, now);
+    let active = checker.active.lock().unwrap();
+    for (path, book) in &active.books {
+        if book.seen.is_some() && fingerprint(path) != book.seen {
+            pipeline.debouncer.force(path, Instant::now());
         }
     }
 }
 
-fn on_event(app: &AppHandle, settings: &Settings, pipeline: &mut Pipeline, event: Event) {
-    if !settings.watching() {
-        return;
-    }
-    let tracked = |p: &Path| is_tracked(settings, p);
-    let Some((from, to)) = pipeline.on_event(&event, tracked, Instant::now()) else {
-        return;
-    };
+/// A completely written save of a workbook in use: ask the window to check it.
+fn ask(app: &AppHandle, path: &Path, bytes: Vec<u8>) {
     let checker = app.state::<Checker>();
-    let moved = checker
-        .store
-        .lock()
-        .unwrap()
-        .rename(&from.to_string_lossy(), &to.to_string_lossy())
-        .unwrap_or(false);
-    if moved {
-        pipeline.debouncer.forget(&from);
+    let request = checker.active.lock().unwrap().saved(path, bytes, fingerprint(path), Instant::now());
+    if let Some(request) = request {
+        let _ = app.emit("check-requested", request);
         refresh(app);
     }
 }
 
-/// A completely written workbook: set its baseline, or ask the window to check it.
-fn queue(app: &AppHandle, path: &Path, bytes: Vec<u8>) {
-    let key = path.to_string_lossy().into_owned();
+/// A save that couldn't be read: say so in the list, instead of leaving the
+/// old result showing.
+fn unreadable(app: &AppHandle, path: &Path, reason: &str) {
+    eprintln!("Attestory: skipped {}: {reason}", path.display());
     let checker = app.state::<Checker>();
-    let next = checker.store.lock().unwrap().consider(&key, &bytes, fingerprint(path));
-    match next {
-        Ok(Next::Check) => {
-            let id = {
-                let mut next_id = checker.next_id.lock().unwrap();
-                *next_id += 1;
-                *next_id
-            };
-            {
-                // A newer save replaces one still waiting for its check.
-                let mut pending = checker.pending.lock().unwrap();
-                pending.retain(|_, p| p.path != key);
-                pending.insert(id, Pending { path: key.clone(), bytes });
-            }
-            let _ = app.emit("check-requested", CheckRequest { id, name: name_of(&key), path: key });
-            refresh(app);
-        }
-        Ok(Next::BaselineSet) | Ok(Next::Unchanged) => refresh(app),
-        Err(e) => eprintln!("Attestory: couldn't store the baseline of {key}: {e}"),
+    if checker.active.lock().unwrap().unreadable(path, reason, now_ms()) {
+        refresh(app);
     }
+}
+
+/// Checks the window didn't answer in time: tried once more, then shown as
+/// couldn't be checked.
+fn timeouts(app: &AppHandle) {
+    let checker = app.state::<Checker>();
+    let late = checker.active.lock().unwrap().timeouts(Instant::now(), now_ms());
+    if late.is_empty() {
+        return;
+    }
+    for timed_out in late {
+        match timed_out.retry {
+            Some(request) => {
+                eprintln!("Attestory: the window didn't answer the check of {} in 30 s; trying once more", timed_out.path.display());
+                let _ = app.emit("check-requested", request);
+            }
+            None => eprintln!("Attestory: the window didn't answer the check of {} in 30 s, twice; giving up", timed_out.path.display()),
+        }
+    }
+    refresh(app);
 }
 
 // ------------------------------------------------------------------ tray
 
-/// Set the tray icon, its hover text and menu from the stored results, and
-/// tell the window to redraw.
+/// The tray's four states.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Light {
+    Idle,
+    Busy,
+    Pass,
+    Fail,
+}
+
+/// One workbook in use, for the window and the popover.
+#[derive(Clone, Serialize)]
+pub struct BookStatus {
+    path: String,
+    name: String,
+    /// "Open in Excel", "Saved by a program".
+    label: &'static str,
+    since_ms: u64,
+    checking: bool,
+    last: Option<Check>,
+}
+
+fn statuses(active: &Active) -> Vec<BookStatus> {
+    let mut list: Vec<BookStatus> = active
+        .books
+        .iter()
+        .map(|(path, book)| BookStatus {
+            path: path.to_string_lossy().into_owned(),
+            name: name_of(path),
+            label: book.label,
+            since_ms: book.since_ms,
+            checking: active.checking(path),
+            last: book.last.clone(),
+        })
+        .collect();
+    // The latest activity first.
+    list.sort_by_key(|b| (std::cmp::Reverse(b.last.as_ref().map(|c| c.checked_ms).unwrap_or(b.since_ms)), b.name.clone()));
+    list
+}
+
+/// The tray icon and its hover text.
+pub fn light(books: &[BookStatus], paused: bool) -> (Light, String) {
+    if paused {
+        return (Light::Idle, "Attestory — Paused".into());
+    }
+    if let Some(book) = books.iter().find(|b| b.checking) {
+        return (Light::Busy, format!("Attestory — Checking {}…", book.name));
+    }
+    let checked: Vec<(&BookStatus, &Check)> = books.iter().filter_map(|b| b.last.as_ref().map(|c| (b, c))).collect();
+    if let Some((book, check)) = checked.iter().find(|(_, c)| c.needs_attention()) {
+        let more = checked.iter().filter(|(_, c)| c.needs_attention()).count() - 1;
+        let more = if more > 0 { format!(" (+{more} more)") } else { String::new() };
+        return (Light::Fail, format!("Attestory — {} • {}{more} • {}", outcome_label(check), book.name, check.checked_label));
+    }
+    if let Some((book, check)) = checked.first() {
+        return (Light::Pass, format!("Attestory — {} • {} • {}", outcome_label(check), book.name, check.checked_label));
+    }
+    let what = match books.len() {
+        0 => "no workbook in use".to_string(),
+        1 => "1 workbook in use".to_string(),
+        n => format!("{n} workbooks in use"),
+    };
+    (Light::Idle, format!("Attestory — {what}"))
+}
+
+/// "PASS", "PASS (1 to review)", "FAIL (2 issues)"…
+pub fn outcome_label(check: &Check) -> String {
+    let issues = |n: u32| format!("{n} {}", if n == 1 { "issue" } else { "issues" });
+    match check.outcome.as_str() {
+        "PASS" if check.issues == 0 => "PASS".to_string(),
+        "PASS" => format!("PASS ({} to review)", check.issues),
+        "FAIL" => format!("FAIL ({})", issues(check.issues)),
+        "INCOMPLETE" => "Not fully checked".to_string(),
+        _ => "Couldn't be checked".to_string(),
+    }
+}
+
+/// The notification for a save that brought new problems, naming the file
+/// and the first cell: `None` when nothing is new.
+pub fn notification(name: &str, new: &[Problem]) -> Option<(String, String)> {
+    let first = new.iter().find(|p| p.severity == "blocking").or_else(|| new.first())?;
+    let title = if first.severity == "blocking" {
+        format!("{name}: a new problem")
+    } else {
+        format!("{name}: a change worth a look")
+    };
+    let more = match new.len() - 1 {
+        0 => String::new(),
+        1 => " And 1 more in the report.".to_string(),
+        n => format!(" And {n} more in the report."),
+    };
+    Some((title, format!("{} at {}.{more}", first.title, first.location)))
+}
+
+/// Set the tray icon, its hover text and menu, and tell the windows to redraw.
 pub fn refresh(app: &AppHandle) {
     let settings = settings_path(app).map(|p| load_settings(&p)).unwrap_or_default();
     let checker = app.state::<Checker>();
-    let busy = checker.pending.lock().unwrap().values().map(|p| p.path.clone()).min();
-    let (light, tooltip, attention, receipt) = {
-        let store = checker.store.lock().unwrap();
-        let (light, tooltip) = store::status(&store.index, busy.as_deref(), settings.watching(), settings.folders.len());
-        (light, tooltip, store::latest_attention(&store.index), store::latest_receipt(&store.index))
-    };
+    let books = statuses(&checker.active.lock().unwrap());
+    let (state, tooltip) = light(&books, !settings.watching());
     if let Some(tray) = app.tray_by_id("main") {
-        let bytes = match light {
+        let bytes = match state {
             Light::Idle => ICON_IDLE,
             Light::Busy => ICON_BUSY,
             Light::Pass => ICON_PASS,
@@ -374,61 +390,37 @@ pub fn refresh(app: &AppHandle) {
         if let Ok(icon) = Image::from_bytes(bytes) {
             let _ = tray.set_icon(Some(icon));
         }
-        let missing = checker.missing.lock().unwrap().len();
-        let tooltip = match missing {
-            0 => tooltip,
-            1 => format!("{tooltip} — a tracked folder isn't there"),
-            n => format!("{tooltip} — {n} tracked folders aren't there"),
-        };
         let _ = tray.set_tooltip(Some(&tooltip));
     }
     if let Some(items) = app.try_state::<TrayItems>() {
-        let _ = items.receipt.set_enabled(receipt.is_some());
-        let _ = items.approve.set_enabled(attention.is_some());
-        let _ = items.approve.set_text(match &attention {
-            Some(path) => format!("Approve {} as Saved", name_of(path)),
-            None => "Approve Current Version".to_string(),
-        });
-        let _ = items.pause.set_text(if settings.watching() { "Pause Watching" } else { "Resume Watching" });
+        let _ = items.report.set_enabled(latest_report(&books).is_some());
+        let _ = items.pause.set_text(if settings.watching() { "Pause Checking" } else { "Resume Checking" });
     }
     let _ = app.emit("status-changed", ());
 }
 
-pub fn open_latest_receipt(app: &AppHandle) -> Result<(), String> {
+fn latest_report(books: &[BookStatus]) -> Option<String> {
+    books
+        .iter()
+        .filter_map(|b| b.last.as_ref())
+        .filter(|c| c.report.is_some())
+        .max_by_key(|c| c.checked_ms)
+        .and_then(|c| c.report.clone())
+}
+
+fn open_report_file(app: &AppHandle, name: Option<String>) -> Result<(), String> {
     let checker = app.state::<Checker>();
-    let (dir, receipt) = {
-        let store = checker.store.lock().unwrap();
-        (store.receipts_dir(), store::latest_receipt(&store.index))
-    };
-    let receipt = receipt.ok_or("No receipt yet.")?;
-    app.opener()
-        .open_path(dir.join(receipt).to_string_lossy(), None::<&str>)
-        .map_err(|e| e.to_string())
+    let path = name.and_then(|n| checker.store.report_path(&n)).ok_or("No report for this workbook yet.")?;
+    app.opener().open_path(path.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
 }
 
-pub fn approve_path(app: &AppHandle, path: &str) -> Result<(), String> {
-    let current = read_complete(Path::new(path), MAX_WORKBOOK_BYTES)?
-        .ok_or("The workbook is being saved. Try again in a moment.")?;
-    let checker = app.state::<Checker>();
-    checker.store.lock().unwrap().approve(path, &current)?;
-    refresh(app);
-    Ok(())
+pub fn open_latest_report(app: &AppHandle) -> Result<(), String> {
+    let books = statuses(&app.state::<Checker>().active.lock().unwrap());
+    open_report_file(app, latest_report(&books))
 }
 
-pub fn approve_latest(app: &AppHandle) -> Result<(), String> {
-    let path = {
-        let checker = app.state::<Checker>();
-        let store = checker.store.lock().unwrap();
-        store::latest_attention(&store.index)
-    };
-    approve_path(app, &path.ok_or("Nothing to approve.")?)
-}
-
-pub fn toggle_watching(app: &AppHandle) -> Result<(), String> {
-    update(app, |mut s| {
-        s.paused_all = !s.paused_all;
-        s
-    })?;
+pub fn toggle_paused(app: &AppHandle) -> Result<(), String> {
+    update(app, |s| Settings { paused_all: !s.paused_all, ..s })?;
     app.state::<Checker>().send(Msg::Settings);
     Ok(())
 }
@@ -437,32 +429,17 @@ pub fn toggle_watching(app: &AppHandle) -> Result<(), String> {
 
 /// Checks the window hasn't finished, for when it (re)loads.
 #[tauri::command]
-pub fn pending_checks(app: AppHandle) -> Vec<CheckRequest> {
-    let checker = app.state::<Checker>();
-    let pending = checker.pending.lock().unwrap();
-    let mut list: Vec<CheckRequest> = pending
-        .iter()
-        .map(|(id, p)| CheckRequest { id: *id, path: p.path.clone(), name: name_of(&p.path) })
-        .collect();
-    list.sort_by_key(|c| c.id);
-    list
+pub fn pending_checks(app: AppHandle) -> Vec<crate::active::Request> {
+    app.state::<Checker>().active.lock().unwrap().requests()
 }
 
-/// The bytes the window checks: the saved version read from disk, or its
-/// baseline (empty if there is none).
+/// The bytes the window checks: the save ("edited"), or the copy it is
+/// compared with ("original"; empty if there is none).
 #[tauri::command]
 pub fn check_bytes(app: AppHandle, id: u64, which: String) -> Result<Response, String> {
     let checker = app.state::<Checker>();
-    let path = {
-        let pending = checker.pending.lock().unwrap();
-        let p = pending.get(&id).ok_or("This check was replaced by a newer save.")?;
-        if which == "edited" {
-            return Ok(Response::new(p.bytes.clone()));
-        }
-        p.path.clone()
-    };
-    let baseline = checker.store.lock().unwrap().baseline_bytes(&path).unwrap_or_default();
-    Ok(Response::new(baseline))
+    let bytes = checker.active.lock().unwrap().bytes(&checker.store, id, which == "original", Instant::now())?;
+    Ok(Response::new(bytes))
 }
 
 #[tauri::command]
@@ -473,141 +450,116 @@ pub fn finish_check(
     outcome: String,
     headline: String,
     summary: Option<String>,
-    notice: Option<String>,
+    problems: Option<Vec<Problem>>,
     issues: u32,
-    receipt: Option<String>,
+    report: Option<String>,
     checked_label: String,
 ) -> Result<(), String> {
     let checker = app.state::<Checker>();
-    let Some(pending) = checker.pending.lock().unwrap().remove(&id) else {
-        return Ok(()); // replaced by a newer save; its own check follows
-    };
     let ms = now_ms();
     let outcome = match outcome.as_str() {
         "PASS" | "FAIL" | "INCOMPLETE" => outcome,
         _ => "ERROR".to_string(),
     };
-    let receipt_file = {
-        let mut store = checker.store.lock().unwrap();
-        let receipt_file = match receipt {
-            Some(html) => {
-                let name = receipt_name(&pending.path, ms);
-                let dir = store.receipts_dir();
-                std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-                std::fs::write(dir.join(&name), html).map_err(|e| e.to_string())?;
-                Some(name)
-            }
-            None => None,
-        };
-        let check = Check {
-            outcome: outcome.clone(),
-            headline: headline.clone(),
-            summary: summary.unwrap_or_default(),
-            issues,
-            receipt: receipt_file.clone(),
-            checked_ms: ms,
-            checked_label,
-            candidate_hash: crate::watch::content_hash(&pending.bytes),
-            approved: false,
-        };
-        store.record(&pending.path, &pending.bytes, check)?;
-        store.prune_receipts(KEEP_RECEIPTS);
-        receipt_file
+    let request = checker.active.lock().unwrap().request_of(id);
+    let Some(crate::active::Request { path, note, .. }) = request else {
+        return Ok(()); // replaced by a newer save, or retried: that one's answer counts
     };
-    if outcome != store::PASS {
-        let title = match outcome.as_str() {
-            "FAIL" => format!("{} needs a look", name_of(&pending.path)),
-            "INCOMPLETE" => format!("{} wasn't fully checked", name_of(&pending.path)),
-            _ => format!("Couldn't check {}", name_of(&pending.path)),
-        };
-        // The first problem and its cell, when there is one.
-        let first = notice.map(|n| format!(" {n}")).unwrap_or_default();
-        let body = if receipt_file.is_some() {
-            format!("{headline}{first} Open the receipt from the Attestory menu.")
-        } else {
-            format!("{headline}{first}")
-        };
-        let _ = app.notification().builder().title(title).body(body).show();
+    let report = match report {
+        Some(html) => Some(checker.store.write_report(&path, ms, &html)?),
+        None => None,
+    };
+    let check = Check { outcome, headline, summary: summary.unwrap_or_default(), issues, report, checked_ms: ms, checked_label, note };
+    let problems = problems.unwrap_or_default();
+    let finished = {
+        let mut active = checker.active.lock().unwrap();
+        let finished = active.finish(id, check, &problems, Instant::now());
+        checker.store.prune_reports(KEEP_REPORTS, &active.reports_in_use());
+        finished
+    };
+    if let Some(finished) = finished {
+        if let Some((title, body)) = notification(&name_of(&finished.path), &finished.new) {
+            let _ = app.notification().builder().title(title).body(body).show();
+        }
     }
     refresh(&app);
     Ok(())
 }
 
+#[derive(Serialize)]
+pub struct ActiveStatus {
+    paused: bool,
+    workbooks: Vec<BookStatus>,
+}
+
 #[tauri::command]
-pub fn watch_status(app: AppHandle) -> WatchStatus {
+pub fn active_status(app: AppHandle) -> ActiveStatus {
     let settings = settings_path(&app).map(|p| load_settings(&p)).unwrap_or_default();
-    let checker = app.state::<Checker>();
-    let checking: Vec<String> = checker.pending.lock().unwrap().values().map(|p| p.path.clone()).collect();
-    let store = checker.store.lock().unwrap();
-    let mut workbooks: Vec<WorkbookStatus> = store
-        .index
-        .workbooks
-        .iter()
-        .map(|(path, entry)| WorkbookStatus {
-            path: path.clone(),
-            name: name_of(path),
-            baseline_ms: entry.baseline_ms,
-            needs_attention: entry.last.as_ref().is_some_and(|c| c.needs_attention()),
-            last: entry.last.clone(),
-        })
-        .collect();
-    workbooks.sort_by_key(|w| {
-        (
-            !w.needs_attention,
-            std::cmp::Reverse(w.last.as_ref().map(|c| c.checked_ms).unwrap_or(0)),
-            w.name.clone(),
-        )
-    });
-    let missing_folders = checker.missing.lock().unwrap().clone();
-    WatchStatus { watching: settings.watching(), quiet_seconds: settings.quiet().as_secs(), missing_folders, checking, workbooks }
+    let workbooks = statuses(&app.state::<Checker>().active.lock().unwrap());
+    ActiveStatus { paused: !settings.watching(), workbooks }
+}
+
+#[tauri::command]
+pub fn open_report(app: AppHandle, path: String) -> Result<(), String> {
+    let name = {
+        let checker = app.state::<Checker>();
+        let active = checker.active.lock().unwrap();
+        active.books.get(Path::new(&path)).and_then(|b| b.last.as_ref()?.report.clone())
+    };
+    open_report_file(&app, name)
+}
+
+/// What the tray popover shows.
+#[derive(Serialize)]
+pub struct TraySummary {
+    /// idle, busy, pass or fail: the tray icon's state.
+    light: &'static str,
+    /// "PASS • 0 issues", "Checking…", "Paused"…
+    label: String,
+    paused: bool,
+    workbooks: Vec<BookStatus>,
+    /// Workbooks in use not listed.
+    more: usize,
 }
 
 #[tauri::command]
 pub fn tray_summary(app: AppHandle) -> TraySummary {
     let settings = settings_path(&app).map(|p| load_settings(&p)).unwrap_or_default();
-    let checker = app.state::<Checker>();
-    let busy = checker.pending.lock().unwrap().values().map(|p| p.path.clone()).min();
-    let store = checker.store.lock().unwrap();
-    let (light, _) = store::status(&store.index, busy.as_deref(), settings.watching(), settings.folders.len());
-    let latest = store::headline_check(&store.index);
-    let label = match (light, latest) {
+    let mut books = statuses(&app.state::<Checker>().active.lock().unwrap());
+    let (state, _) = light(&books, !settings.watching());
+    let headline = books.iter().filter_map(|b| b.last.as_ref()).find(|c| c.needs_attention()).or_else(|| books.iter().find_map(|b| b.last.as_ref()));
+    let label = match (state, headline) {
         (Light::Busy, _) => "Checking…".to_string(),
         (Light::Idle, _) if !settings.watching() => "Paused".to_string(),
-        (_, Some((_, check))) => store::outcome_label(check).replacen(" (", " • ", 1).replace(')', ""),
-        _ => "Watching".to_string(),
+        (_, Some(check)) => outcome_label(check).replacen(" (", " • ", 1).replace(')', ""),
+        _ => "Ready".to_string(),
     };
-    let path = busy.clone().or_else(|| latest.map(|(p, _)| p.clone()));
-    let shown = latest.filter(|(p, _)| busy.is_none() || busy.as_ref() == Some(*p)).map(|(_, c)| c);
+    let more = books.len().saturating_sub(POPOVER_ROWS);
+    books.truncate(POPOVER_ROWS);
     TraySummary {
-        light: match light {
+        light: match state {
             Light::Idle => "idle",
             Light::Busy => "busy",
             Light::Pass => "pass",
             Light::Fail => "fail",
         },
         label,
-        name: path.as_deref().map(name_of),
-        path,
-        checked_ms: shown.map(|c| c.checked_ms),
-        headline: shown.map(|c| c.headline.clone()).unwrap_or_default(),
-        summary: shown.map(|c| c.summary.clone()).unwrap_or_default(),
-        has_receipt: store::latest_receipt(&store.index).is_some(),
-        can_approve: store::latest_attention(&store.index).is_some(),
-        watching: settings.watching(),
-        folders: settings.folders.iter().filter(|f| !f.paused).count(),
+        paused: !settings.watching(),
+        workbooks: books,
+        more,
     }
 }
 
-/// The popover's buttons, which do what the tray menu does.
+/// The popover's buttons.
 #[tauri::command]
-pub fn tray_action(app: AppHandle, action: String) -> Result<(), String> {
+pub fn tray_action(app: AppHandle, action: String, path: Option<String>) -> Result<(), String> {
     if let Some(popover) = app.get_webview_window("popover") {
         let _ = popover.hide();
     }
-    match action.as_str() {
-        "receipt" => open_latest_receipt(&app),
-        "approve" => approve_latest(&app),
-        "open" => {
+    match (action.as_str(), path) {
+        ("report", Some(path)) => open_report(app, path),
+        ("report", None) => open_latest_report(&app),
+        ("open", _) => {
             crate::show_main_window(&app);
             Ok(())
         }
@@ -657,56 +609,75 @@ pub fn popover_position(icon: (f64, f64, f64, f64), popover: (f64, f64), screen:
     (px, py.clamp(sy, (sy + sh - ph).max(sy)))
 }
 
-#[tauri::command]
-pub fn approve(app: AppHandle, path: String) -> Result<(), String> {
-    approve_path(&app, &path)
-}
-
-#[tauri::command]
-pub fn open_receipt(app: AppHandle, path: String) -> Result<(), String> {
-    let checker = app.state::<Checker>();
-    let file = {
-        let store = checker.store.lock().unwrap();
-        let receipt = store.entry(&path).and_then(|e| e.last.as_ref()?.receipt.clone());
-        store.receipts_dir().join(receipt.ok_or("No receipt for this workbook yet.")?)
-    };
-    app.opener().open_path(file.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub fn set_watching(app: AppHandle, watching: bool) -> Result<Settings, String> {
-    let settings = update(&app, |mut s| {
-        s.paused_all = !watching;
-        s
-    })?;
-    app.state::<Checker>().send(Msg::Settings);
-    Ok(settings)
-}
-
-#[tauri::command]
-pub fn set_quiet_seconds(app: AppHandle, seconds: u64) -> Result<Settings, String> {
-    let settings = update(&app, |mut s| {
-        s.quiet_seconds = Some(seconds);
-        s
-    })?;
-    app.state::<Checker>().send(Msg::Settings);
-    Ok(settings)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{with_folder, with_paused};
+
+    fn book(name: &str, checking: bool, last: Option<(&str, u32, u64)>) -> BookStatus {
+        BookStatus {
+            path: format!("/w/{name}"),
+            name: name.into(),
+            label: "Open in Excel",
+            since_ms: 1,
+            checking,
+            last: last.map(|(outcome, issues, ms)| Check {
+                outcome: outcome.into(),
+                issues,
+                checked_ms: ms,
+                checked_label: format!("t{ms}"),
+                ..Check::default()
+            }),
+        }
+    }
 
     #[test]
-    fn only_unpaused_folders_and_no_hidden_subfolders_are_tracked() {
-        let settings = with_paused(with_folder(with_folder(Settings::default(), "/a"), "/b"), "/b", true);
-        assert!(is_tracked(&settings, Path::new("/a/M.xlsx")));
-        assert!(is_tracked(&settings, Path::new("/a/sub/M.xlsx")));
-        assert!(!is_tracked(&settings, Path::new("/a/.git/M.xlsx")));
-        assert!(!is_tracked(&settings, Path::new("/b/M.xlsx")));
-        assert!(!is_tracked(&settings, Path::new("/ab/M.xlsx")));
-        assert!(!is_tracked(&settings, Path::new("/a/../c/M.xlsx")));
+    fn the_tray_shows_checking_then_problems_then_passes() {
+        assert_eq!(light(&[], false), (Light::Idle, "Attestory — no workbook in use".into()));
+        assert_eq!(light(&[book("A.xlsx", false, None)], false).1, "Attestory — 1 workbook in use");
+        assert_eq!(light(&[book("A.xlsx", true, None)], true).0, Light::Idle, "paused");
+        let pass = book("Q4.xlsx", false, Some(("PASS", 0, 5)));
+        assert_eq!(light(std::slice::from_ref(&pass), false), (Light::Pass, "Attestory — PASS • Q4.xlsx • t5".into()));
+        let fail = book("Budget.xlsx", false, Some(("FAIL", 2, 3)));
+        let error = book("Other.xlsx", false, Some(("ERROR", 0, 2)));
+        assert_eq!(
+            light(&[pass.clone(), fail, error], false),
+            (Light::Fail, "Attestory — FAIL (2 issues) • Budget.xlsx (+1 more) • t3".into())
+        );
+        assert_eq!(light(&[pass, book("B.xlsx", true, None)], false).0, Light::Busy);
+    }
+
+    #[test]
+    fn a_notification_names_the_file_and_the_first_cell() {
+        let p = |key: &str, title: &str, location: &str, severity: &str| Problem {
+            key: key.into(),
+            title: title.into(),
+            location: location.into(),
+            severity: severity.into(),
+        };
+        assert_eq!(notification("M.xlsx", &[]), None, "nothing new: quiet");
+        let review = p("formula_changed|S!C9", "Formula changed", "S!C9", "review");
+        assert_eq!(
+            notification("M.xlsx", std::slice::from_ref(&review)),
+            Some(("M.xlsx: a change worth a look".into(), "Formula changed at S!C9.".into()))
+        );
+        let blocking = p("formula_replaced|Revenue!B4", "Formula replaced by a typed value", "Revenue!B4", "blocking");
+        assert_eq!(
+            notification("Q4 Forecast.xlsx", &[review, blocking]),
+            Some((
+                "Q4 Forecast.xlsx: a new problem".into(),
+                "Formula replaced by a typed value at Revenue!B4. And 1 more in the report.".into()
+            ))
+        );
+    }
+
+    #[test]
+    fn outcome_labels() {
+        let c = |outcome: &str, issues| Check { outcome: outcome.into(), issues, ..Check::default() };
+        assert_eq!(outcome_label(&c("PASS", 0)), "PASS");
+        assert_eq!(outcome_label(&c("PASS", 2)), "PASS (2 to review)");
+        assert_eq!(outcome_label(&c("FAIL", 1)), "FAIL (1 issue)");
+        assert_eq!(outcome_label(&c("INCOMPLETE", 0)), "Not fully checked");
+        assert_eq!(outcome_label(&c("ERROR", 0)), "Couldn't be checked");
     }
 
     #[test]
@@ -716,12 +687,5 @@ mod tests {
         assert_eq!(popover_position((1500.0, 0.0, 30.0, 24.0), (340.0, 200.0), screen), (1345.0, 30.0));
         // Windows taskbar: above the icon, kept on screen at the right edge.
         assert_eq!(popover_position((1880.0, 1040.0, 40.0, 40.0), (340.0, 200.0), screen), (1574.0, 834.0));
-    }
-
-    #[test]
-    fn receipt_names_are_safe_file_names() {
-        assert_eq!(receipt_name("/w/Q4 Forecast (v2).xlsx", 7), "Q4_Forecast__v2_-7.html");
-        assert_eq!(receipt_name("/w/../..xlsx", 7), "_-7.html");
-        assert!(!receipt_name("C:\\a\\b/c<d>.xlsx", 1).contains(['<', '>', '/']));
     }
 }
