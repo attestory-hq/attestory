@@ -37,7 +37,9 @@ Only workbooks in use right now, in the app's locations:
   it's checked on its own. It stays listed until 5 minutes after the request
   or its last write. A request about a workbook already listed as saved by a
   program turns that entry into the comparison; a workbook open in Excel
-  stays compared with the version as opened. See
+  stays compared with the version as opened, and if Excel lets go of it
+  within the request's 5 minutes (it was just being closed), the edit is
+  then compared with `before`. See
   [Agents and scripts](#agents-and-scripts).
 - **Pinned.** The few workbooks you care about most, wherever they are. See
   [Pinned workbooks](#pinned-workbooks).
@@ -337,6 +339,10 @@ more.
      be checked.
    - `tick(now)`: twice a second, for expiry.
    - `forget(path)`: the source holding a workbook let go of it; drop it.
+   - `waits_its_turn()`: `true` if a claim refused because an earlier
+     source holds the workbook should take over when that one lets go,
+     instead of being forgotten (agent requests: an edit sent while Excel
+     was closing the workbook).
 
    Each returns `Signal::Claim(Claim { path, label, baseline, check_now })`
    or `Signal::Release(path)`. `label` is shown next to the workbook.
