@@ -25,6 +25,7 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::active::{name_of, Active, Check, Problem};
 use crate::store::{Store, KEEP_REPORTS};
+use crate::watch::requests::{heartbeat, HEARTBEAT_EVERY};
 use crate::watch::sources::{in_locations, Sources, Update};
 use crate::watch::{fingerprint, lost_events, read_complete, Folders, Pipeline, Read};
 use crate::{data_dir, defaults, load_settings, locations_of, settings_path, update, Settings, MAX_WORKBOOK_BYTES};
@@ -49,6 +50,8 @@ pub enum Msg {
 }
 
 pub struct Checker {
+    /// The app's data folder: settings, session copies, reports, the inbox.
+    dir: PathBuf,
     store: Store,
     active: Mutex<Active>,
     tx: Mutex<Option<Sender<Msg>>>,
@@ -69,7 +72,8 @@ fn now_ms() -> u64 {
 
 impl Checker {
     pub fn new(app: &AppHandle) -> Result<Checker, String> {
-        Ok(Checker { store: Store::open(&data_dir(app)?), active: Mutex::new(Active::new()), tx: Mutex::new(None) })
+        let dir = data_dir(app)?;
+        Ok(Checker { store: Store::open(&dir), dir, active: Mutex::new(Active::new()), tx: Mutex::new(None) })
     }
 
     pub fn send(&self, msg: Msg) {
@@ -102,8 +106,12 @@ pub fn start(app: &AppHandle) {
                 return;
             }
         };
+        let dir = app.state::<Checker>().dir.clone();
+        let inbox = dir.join("inbox");
+        let _ = std::fs::create_dir_all(&inbox);
+        let mut last_heartbeat: Option<Instant> = None;
         let mut folders = Folders::new();
-        let mut sources = Sources::standard();
+        let mut sources = Sources::standard(&inbox, MAX_WORKBOOK_BYTES);
         let mut pipeline = Pipeline::new();
         let mut settings = Settings::default();
         let mut locations: Vec<PathBuf> = Vec::new();
@@ -114,7 +122,8 @@ pub fn start(app: &AppHandle) {
                 reload = false;
                 settings = settings_path(&app).map(|p| load_settings(&p)).unwrap_or_default();
                 locations = locations_of(&settings, &defaults(&app));
-                folders.set(&mut watcher, locations.clone());
+                // The inbox too, for requests from `attestory notify`.
+                folders.set(&mut watcher, locations.iter().cloned().chain([inbox.clone()]).collect());
                 let updates = sources.start(&locations, Instant::now());
                 apply(&app, &mut pipeline, updates);
                 if !settings.watching() {
@@ -126,12 +135,18 @@ pub fn start(app: &AppHandle) {
                 Ok(Msg::Fs(event)) => {
                     folders.on_event(&mut watcher, &event);
                     let now = Instant::now();
-                    let tracked = |p: &Path| in_locations(&locations, p);
-                    if settings.watching() {
+                    // The app's own files (session copies, reports) are never
+                    // saves to check, even when its folder is in a location;
+                    // only the inbox matters there.
+                    let own = event.paths.iter().all(|p| p.starts_with(&dir));
+                    if !own && settings.watching() {
+                        let tracked = |p: &Path| !p.starts_with(&dir) && in_locations(&locations, p);
                         pipeline.on_event(&event, tracked, now);
                     }
-                    let updates = sources.on_event(&event, now);
-                    apply(&app, &mut pipeline, updates);
+                    if !own || event.paths.iter().any(|p| p.starts_with(&inbox)) {
+                        let updates = sources.on_event(&event, now);
+                        apply(&app, &mut pipeline, updates);
+                    }
                 }
                 Ok(Msg::Rescan) => {
                     eprintln!("Attestory: file events may have been lost; looking again");
@@ -144,6 +159,11 @@ pub fn start(app: &AppHandle) {
                 Err(RecvTimeoutError::Disconnected) => break,
             }
             let now = Instant::now();
+            // Tells `attestory notify` the app is running and reads its inbox.
+            if last_heartbeat.map_or(true, |t| now.saturating_duration_since(t) >= HEARTBEAT_EVERY) {
+                last_heartbeat = Some(now);
+                write_heartbeat(&dir);
+            }
             if last_refresh.elapsed() >= LOCATION_REFRESH {
                 last_refresh = now;
                 // A location back after going away (a drive, a share): its watch
@@ -158,8 +178,10 @@ pub fn start(app: &AppHandle) {
             apply(&app, &mut pipeline, updates);
             make_copies(&app);
             if settings.watching() {
-                let tracked = |p: &Path| in_locations(&locations, p);
-                for read in pipeline.take_ready(now, settings.quiet(), tracked, MAX_WORKBOOK_BYTES) {
+                // A workbook an agent told us about is checked wherever it is.
+                let tracked = |p: &Path| !p.starts_with(&dir) && (in_locations(&locations, p) || sources.holder(p).is_some());
+                let ready = pipeline.take_ready(now, settings.quiet(), tracked, MAX_WORKBOOK_BYTES);
+                for read in ready {
                     match read {
                         Read::Ready { path, bytes, .. } => {
                             // The last save of a workbook just closed is its own
@@ -201,7 +223,13 @@ fn apply(app: &AppHandle, pipeline: &mut Pipeline, updates: Vec<Update>) {
         let mut active = checker.active.lock().unwrap();
         for update in updates {
             match &update {
-                Update::Active(claim) => eprintln!("Attestory: {} — {}", claim.path.display(), claim.label),
+                Update::Active(claim) => {
+                    eprintln!("Attestory: {} — {}", claim.path.display(), claim.label);
+                    // An agent said it just wrote this: check it without waiting.
+                    if claim.check_now {
+                        pipeline.debouncer.force(&claim.path, Instant::now());
+                    }
+                }
                 Update::Inactive(path) => {
                     eprintln!("Attestory: {} — no longer in use", path.display());
                     // Closed with a save still settling: check it now.
@@ -216,13 +244,27 @@ fn apply(app: &AppHandle, pipeline: &mut Pipeline, updates: Vec<Update>) {
     refresh(app);
 }
 
-/// Copy workbooks just opened in Excel, as they are, to compare saves with.
+/// The heartbeat `attestory notify` reads: `app-running.json`, written
+/// whole or not at all.
+fn write_heartbeat(dir: &Path) {
+    let file = dir.join(HEARTBEAT_FILE);
+    let partial = dir.join(".app-running.json.partial");
+    let text = heartbeat(crate::watch::requests::now_ms(), env!("CARGO_PKG_VERSION"));
+    if std::fs::write(&partial, text).and_then(|_| std::fs::rename(&partial, &file)).is_err() {
+        eprintln!("Attestory: couldn't write {}", file.display());
+    }
+}
+
+pub const HEARTBEAT_FILE: &str = "app-running.json";
+
+/// Copy workbooks just opened in Excel as they are, and the versions before
+/// agents' edits, to compare saves with.
 fn make_copies(app: &AppHandle) {
     let checker = app.state::<Checker>();
     let wanted = checker.active.lock().unwrap().copies_wanted();
-    for path in wanted {
-        let read = read_complete(&path, MAX_WORKBOOK_BYTES);
-        let seen = fingerprint(&path);
+    for (path, from) in wanted {
+        let read = read_complete(&from, MAX_WORKBOOK_BYTES);
+        let seen = if from == path { fingerprint(&path) } else { None };
         checker.active.lock().unwrap().copy_read(&checker.store, &path, read, seen);
     }
 }
@@ -295,8 +337,8 @@ pub enum Light {
 pub struct BookStatus {
     path: String,
     name: String,
-    /// "Open in Excel", "Saved by a program".
-    label: &'static str,
+    /// "Open in Excel", "Saved by a program", "Edited by claude".
+    label: String,
     since_ms: u64,
     checking: bool,
     last: Option<Check>,
@@ -309,7 +351,7 @@ fn statuses(active: &Active) -> Vec<BookStatus> {
         .map(|(path, book)| BookStatus {
             path: path.to_string_lossy().into_owned(),
             name: name_of(path),
-            label: book.label,
+            label: book.label.to_string(),
             since_ms: book.since_ms,
             checking: active.checking(path),
             last: book.last.clone(),
@@ -617,7 +659,7 @@ mod tests {
         BookStatus {
             path: format!("/w/{name}"),
             name: name.into(),
-            label: "Open in Excel",
+            label: "Open in Excel".into(),
             since_ms: 1,
             checking,
             last: last.map(|(outcome, issues, ms)| Check {

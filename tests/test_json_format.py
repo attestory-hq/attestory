@@ -43,7 +43,7 @@ def _tables() -> dict[str, dict[str, tuple[str, str]]]:
 
 TABLES = _tables()
 LINK = re.compile(r"\[([^\]]+)\]\(#[^)]+\)")
-SCALARS = {"string": str, "integer": int, "number": (int, float), "boolean": bool}
+SCALARS = {"string": str, "integer": int, "number": (int, float), "boolean": bool, "object": dict}
 
 
 def _check_value(value, spec: str, where: str) -> None:
@@ -103,6 +103,7 @@ def test_the_doc_has_every_table():
     assert set(TABLES) == {
         "compare", "compare error", "lint", "lint result", "finding", "cell state",
         "check", "group", "change list", "request", "request check",
+        "notify", "desktop app request", "desktop app heartbeat",
     }
 
 
@@ -206,3 +207,23 @@ def test_err001_fields_match_the_doc():
     _check_object(report, "lint result", "ERR001 sample")
     [finding] = report["findings"]
     assert (finding["header"], finding["direction"]) == ("Region", "above")
+
+
+def test_notify_json_and_the_desktop_app_request_match_the_doc(pairs, tmp_path: Path, monkeypatch):
+    from attestory.notify import build_request
+
+    folder = tmp_path / "app"
+    monkeypatch.setenv("ATTESTORY_APP_DIR", str(folder))
+    before, after = pairs["change_list"]
+    for args, table in (([str(after), "--before", str(before)], "compare"), ([str(after)], "lint result")):
+        result = runner.invoke(app, ["notify", *args, "--json"])
+        data = json.loads(result.stdout)
+        sent = {k: data.pop(k) for k in list(TABLES["notify"])}
+        _check_object(sent, "notify", "notify")
+        _check_object(data, table, f"notify {args}")
+    changes = tmp_path / "requests.yaml"
+    changes.write_text("requests:\n  - id: 1\n    request: Raise B2\n    covers: Sheet!B2\n")
+    for request in (build_request(after), build_request(after, before, changes, "claude")):
+        _check_object(request, "desktop app request", "request")
+    heartbeat = {"format_version": 1, "updated_at": "2026-12-08T10:15:30Z", "version": "0.1.0", "pid": 7}
+    _check_object(heartbeat, "desktop app heartbeat", "heartbeat")

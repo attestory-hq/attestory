@@ -95,8 +95,17 @@ pub(crate) fn settings_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(data_dir(app)?.join("settings.json"))
 }
 
+/// The app's data folder: `ATTESTORY_APP_DIR` if set (tests, and
+/// `attestory notify` honours it too), else Tauri's app data folder for
+/// io.github.attestory-hq.attestory: `%APPDATA%\io.github.attestory-hq.attestory`
+/// on Windows, `~/Library/Application Support/io.github.attestory-hq.attestory`
+/// on macOS, `$XDG_DATA_HOME` (or `~/.local/share`)`/io.github.attestory-hq.attestory`
+/// on Linux.
 pub(crate) fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    app.path().app_data_dir().map_err(|e| e.to_string())
+    match std::env::var_os("ATTESTORY_APP_DIR").filter(|v| !v.is_empty()) {
+        Some(dir) => Ok(PathBuf::from(dir)),
+        None => app.path().app_data_dir().map_err(|e| e.to_string()),
+    }
 }
 
 pub fn load_settings(path: &Path) -> Settings {
@@ -448,14 +457,18 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while starting Attestory")
         .run(|app, event| {
+            // Quitting: `attestory notify` mustn't think anyone reads the inbox.
+            if let tauri::RunEvent::Exit = event {
+                if let Ok(dir) = data_dir(app) {
+                    let _ = fs::remove_file(dir.join(checker::HEARTBEAT_FILE));
+                }
+            }
             // macOS: the window starts hidden, so clicking the Dock icon with
             // no window showing opens it.
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { has_visible_windows: false, .. } = event {
                 show_main_window(app);
             }
-            #[cfg(not(target_os = "macos"))]
-            let _ = (app, event);
         });
 }
 

@@ -4,6 +4,7 @@
 
     attestory.lint_workbook("Model.xlsx")                       # like `attestory lint`
     attestory.compare_workbooks("Model-before.xlsx", "Model.xlsx")  # like `attestory compare`
+    attestory.notify_app("Model.xlsx", before="Model-before.xlsx")  # tell the desktop app
 """
 
 from importlib import import_module
@@ -18,13 +19,15 @@ _EXPORTS = {
     "WorkbookReadError": "attestory.core.workbook",
     "compare_workbooks": "attestory.api",
     "lint_workbook": "attestory.api",
+    "notify_app": "attestory.notify",
 }
 
-__all__ = ["WorkbookReadError", "__version__", "compare_workbooks", "lint_workbook"]
+__all__ = ["WorkbookReadError", "__version__", "compare_workbooks", "lint_workbook", "notify_app"]
 
 if TYPE_CHECKING:
     from attestory.api import compare_workbooks, lint_workbook
     from attestory.core.workbook import WorkbookReadError
+    from attestory.notify import notify_app
 
 
 def __getattr__(name: str) -> Any:

@@ -62,17 +62,18 @@ export function combine(compared, lintSaved, lintOpened) {
 }
 
 /**
- * Read and check a saved workbook: compared with the version as opened when
- * there is one, linted in every case, in one result. Also returns what the
+ * Read and check a saved workbook: compared with the earlier version when
+ * there is one (and with the change list an agent sent, if any), linted in
+ * every case, in one result. Also returns what the
  * report shows besides: how many formulas the saved workbook has and how
  * long the check took.
  */
-export async function checkSaved(opened, saved, {artifact = null} = {}) {
+export async function checkSaved(opened, saved, {artifact = null, changeList = null} = {}) {
   const started = performance.now();
   const before = opened && opened.byteLength ? await readWorkbook(opened) : null;
   const after = await readWorkbook(saved);
   const linted = lint(after);
-  const report = before ? combine(audit(before, after, null, {artifact}), linted, lint(before)) : linted;
+  const report = before ? combine(audit(before, after, null, {artifact, changeList}), linted, lint(before)) : linted;
   const formulas = Object.values(after.cells).filter((cell) => cell.formula).length;
   return {report, facts: {formulas, ms: Math.max(1, Math.round(performance.now() - started))}};
 }
