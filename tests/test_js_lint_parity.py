@@ -66,6 +66,9 @@ def _cases(tmp_path: Path) -> list[dict]:
     builds["errors"] = _errors
     builds["double_count"] = cases._double_count
     builds["clean"] = cases._clean
+    builds["fee_waived"] = cases._fees("=B4*0")
+    builds["fee_fixed_rate"] = cases._fees("=B4*0.05")
+    builds["fee_waived_beside_an_error"] = cases._fees("=B4*0", error=True)
     for name, (formula, _) in cases.ERR001_EXAMPLES.items():
         builds[f"err001_example_{name}"] = cases._err001_example(formula)
     for name, (subtotal, total, _) in cases.ERR002_EXAMPLES.items():
@@ -117,6 +120,33 @@ def test_javascript_lints_like_python(results):
         if found:
             differences.append(f"{case['id']}: {found}")
     assert not differences, "\n".join(differences)
+
+
+def test_reports_agree_with_themselves(results):
+    """Outcome, check status, severity and headline tell one story, in both
+    engines: only ERR rules are required, a check fails exactly when one of
+    its findings is blocking, only blocking findings are problems."""
+    wrong = []
+    for case, python, javascript in results:
+        for engine, result in (("python", python), ("javascript", javascript)):
+            report = result.get("report")
+            if report is None:
+                continue
+            blocking = [f for f in report["findings"] if f["severity"] == "blocking"]
+            for check in report["checks"]:
+                own = [f for f in blocking if f["code"] == check["id"]]
+                if check["required"] != check["id"].startswith("ERR") or (
+                    (check["status"] == "failed") != bool(own)
+                ):
+                    wrong.append(f"{case['id']} {engine}: {check}")
+            if any(not f["code"].startswith("ERR") for f in blocking):
+                wrong.append(f"{case['id']} {engine}: blocking finding from a rule that isn't required")
+            if (report["outcome"] == "FAIL") != bool(blocking) or (
+                ("problem" in report["headline"] and "No problems" not in report["headline"])
+                != bool(blocking)
+            ):
+                wrong.append(f"{case['id']} {engine}: {report['outcome']} / {report['headline']}")
+    assert not wrong, "\n".join(wrong)
 
 
 def test_unknown_rule_fails_in_both(tmp_path):

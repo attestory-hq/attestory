@@ -161,7 +161,11 @@ The same check `attestory compare` runs on edited cells, applied to every
 formula: a cell whose formula differs from the pattern its neighbours share,
 such as `=D3*1.05` among `=C3*(1+$B$1)`, `=E3*(1+$B$1)`. A cell that dropped
 an input its neighbours use is reported as worth a look, and the finding
-shows the formula the pattern would give. Not reported: the first cell of a
+shows the formula the pattern would give. That holds when the cell has a typed
+number in place of the input (`=B4*0` for a waived fee among `=B2*$F$1`):
+on its own a workbook can't tell a slip from a deliberate exception, so STR001
+never fails a workbook. `attestory compare` fails such a cell when the edit
+made the swap. Not reported: the first cell of a
 series, totals whose range includes the cells before them, cells that read
 every neighbour setting the pattern (a variance such as `=C5-B5` beside two
 totals), formulas that differ only in spelling (`=+A1` or `=(A1)` where the
