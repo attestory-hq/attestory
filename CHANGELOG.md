@@ -165,6 +165,13 @@ attestory notify edited.xlsx --before original.xlsx --source claude
 
 ### Changed
 
+- **ERR002 recognises more ways of taking a subtotal back out.**
+  `=SUM(B2:B5)-(B5)`, `=SUM(B2:B5)-SUM(B5)`, `=ROUND(SUM(B2:B5)-B5,2)`,
+  `=-(SUM(B2:B5)-B5)`, `=(SUM(B2:B5)-B5)/1000` and
+  `=IF(A1="",SUM(B2:B5)-B5,0)` are no longer reported as counting the
+  subtotal twice, in lint, compare and the browser checker. `=ROUND(SUM(B2:B5),2)`,
+  `=SUM(B2:B5)-ABS(B5)`, `=SUM(B2:B5)-IF(A1,B5,0)` and
+  `=(SUM(B2:B5)-B5)/C1` still are.
 - **"Report", not "receipt".** The HTML page the checks write is called a
   report: its title is "… (Attestory report)", its heading "Workbook check
   report" and its footer "Keep this report with the exact file…".
