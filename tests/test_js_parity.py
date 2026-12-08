@@ -794,6 +794,7 @@ def _cases(tmp_path: Path) -> list[dict]:
     cases.extend(_subtotal_cases())
     cases.extend(_fee_exception_cases())
     cases.extend(_lint_cases())
+    cases.extend(_date_system_cases())
     cases.extend(_masking_cases())
     cases.extend(_rewrite_cases())
     cases.extend(_resaved_cases())
@@ -949,6 +950,33 @@ def _masking_cases() -> list[tuple]:
         ("masking_xlookup_not_found", book(with_lookup),
          book({**with_lookup, "D2": '=_xlfn.XLOOKUP("North",A2:A3,B2:B3,0)'}), None),
     ]
+
+
+def _date_system_cases() -> list[tuple]:
+    """Lookups over date-formatted and plain keys, in both date systems."""
+    import test_lookup_date_systems as dates
+
+    cases = []
+    for epoch, calendar in dates.EPOCHS.items():
+        for name, (keys, others, formula, _) in dates.CASES.items():
+            cases.append((f"dates_{epoch}_{name}", dates.book(keys, others, None, calendar),
+                          dates.book(keys, others, formula, calendar), None))
+    # date1904="on": openpyxl reads any value but false/f/0 as true.
+    keys, others, formula, _ = dates.CASES["vlookup"]
+
+    def on(data: bytes) -> bytes:
+        source, out = zipfile.ZipFile(io.BytesIO(data)), io.BytesIO()
+        with zipfile.ZipFile(out, "w") as target:
+            for item in source.infolist():
+                body = source.read(item.filename)
+                if item.filename == "xl/workbook.xml":
+                    body = body.replace(b'date1904="1"', b'date1904="on"')
+                target.writestr(item, body)
+        return out.getvalue()
+
+    cases.append(("dates_1904_on", on(dates.book(keys, others, None, dates.EPOCHS["1904"])),
+                  on(dates.book(keys, others, formula, dates.EPOCHS["1904"])), None))
+    return cases
 
 
 def _lint_cases() -> list[tuple]:
