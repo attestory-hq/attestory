@@ -1,7 +1,7 @@
 //! Checking tracked workbooks when they're saved (#120) and saying so (#121).
 //!
 //! A background thread watches the tracked folders. When a workbook's saves
-//! have stopped (`watch.rs`) and it differs from its baseline (`store.rs`),
+//! have stopped (`desktop/watcher`) and it differs from its baseline (`store.rs`),
 //! the thread reads it once and asks the window to check it: the checks run
 //! in the window, in `web/attestory-core.mjs`, exactly as for a workbook the
 //! user picks. The window sends back the outcome and the receipt; this side
@@ -9,13 +9,12 @@
 //! something needs a look, shows a notification. A PASS stays quiet.
 
 use std::collections::HashMap;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use notify::event::{AccessKind, AccessMode, ModifyKind, RenameMode};
-use notify::{Event, EventKind, RecursiveMode, Watcher};
+use notify::Event;
 use serde::Serialize;
 use tauri::image::Image;
 use tauri::ipc::Response;
@@ -25,8 +24,8 @@ use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
 use crate::store::{self, Check, Light, Next, Store};
-use crate::watch::{fingerprint, read_complete, Debouncer};
-use crate::{is_workbook, load_settings, scan, settings_path, update, Settings, MAX_WORKBOOK_BYTES};
+use crate::watch::{fingerprint, is_inside, lost_events, read_complete, Debouncer, Folders, Pipeline, Read};
+use crate::{load_settings, scan, settings_path, update, Settings, MAX_WORKBOOK_BYTES};
 
 const ICON_IDLE: &[u8] = include_bytes!("../icons/tray/idle.png");
 const ICON_BUSY: &[u8] = include_bytes!("../icons/tray/busy.png");
@@ -36,9 +35,13 @@ const ICON_FAIL: &[u8] = include_bytes!("../icons/tray/fail.png");
 /// Receipts kept in the app's data folder.
 const KEEP_RECEIPTS: usize = 500;
 const TICK: Duration = Duration::from_millis(500);
+/// How often watched folders are checked for having gone or come back.
+const FOLDER_REFRESH: Duration = Duration::from_secs(5);
 
 pub enum Msg {
     Fs(Event),
+    /// The watcher may have missed changes: look at the folders again.
+    Rescan,
     /// Tracked folders, pauses or the quiet period changed.
     Settings,
 }
@@ -54,6 +57,8 @@ pub struct Checker {
     pending: Mutex<HashMap<u64, Pending>>,
     next_id: Mutex<u64>,
     tx: Mutex<Option<Sender<Msg>>>,
+    /// Tracked folders that aren't there now (a drive unplugged, a share offline).
+    missing: Mutex<Vec<String>>,
 }
 
 /// The tray's menu items whose text or state changes.
@@ -101,6 +106,8 @@ pub struct TraySummary {
 pub struct WatchStatus {
     watching: bool,
     quiet_seconds: u64,
+    /// Tracked folders that aren't there now.
+    missing_folders: Vec<String>,
     checking: Vec<String>,
     workbooks: Vec<WorkbookStatus>,
 }
@@ -121,14 +128,7 @@ fn now_ms() -> u64 {
 
 /// Whether a path is inside a tracked folder that isn't paused, and not under a hidden folder.
 pub fn is_tracked(settings: &Settings, path: &Path) -> bool {
-    settings.folders.iter().filter(|f| !f.paused).any(|folder| {
-        path.strip_prefix(&folder.path).is_ok_and(|rest| {
-            rest.components().all(|c| match c {
-                Component::Normal(part) => !part.to_string_lossy().starts_with('.'),
-                _ => false,
-            })
-        })
-    })
+    settings.folders.iter().filter(|f| !f.paused).any(|folder| is_inside(Path::new(&folder.path), path))
 }
 
 /// A file name safe for a receipt, from the workbook's name.
@@ -150,6 +150,7 @@ impl Checker {
             pending: Mutex::new(HashMap::new()),
             next_id: Mutex::new(1),
             tx: Mutex::new(None),
+            missing: Mutex::new(Vec::new()),
         })
     }
 
@@ -169,7 +170,11 @@ pub fn start(app: &AppHandle) {
     std::thread::spawn(move || {
         let events = tx.clone();
         let mut watcher = match notify::recommended_watcher(move |res: notify::Result<Event>| {
-            if let Ok(event) = res {
+            // Errors and "rescan" (Windows' queue overflowed while many files
+            // changed, as when OneDrive syncs): saves may have gone unseen.
+            if lost_events(&res) {
+                let _ = events.send(Msg::Rescan);
+            } else if let Ok(event) = res {
                 let _ = events.send(Msg::Fs(event));
             }
         }) {
@@ -179,60 +184,102 @@ pub fn start(app: &AppHandle) {
                 return;
             }
         };
-        let mut watched: Vec<PathBuf> = Vec::new();
-        let mut debouncer = Debouncer::new();
+        let mut folders = Folders::new();
+        let mut last_refresh = Instant::now();
+        let mut pipeline = Pipeline::new();
         let mut settings = Settings::default();
         let mut reload = true;
         loop {
             if reload {
                 reload = false;
                 settings = settings_path(&app).map(|p| load_settings(&p)).unwrap_or_default();
-                rewatch(&mut watcher, &mut watched, &settings);
+                folders.set(&mut watcher, wanted_folders(&settings));
+                note_missing(&app, &folders);
                 forget_untracked(&app, &settings);
                 if settings.watching() {
-                    rescan(&app, &settings, &mut debouncer);
+                    rescan(&app, &settings, &mut pipeline.debouncer);
                 } else {
-                    debouncer.clear();
+                    pipeline.debouncer.clear();
                 }
                 refresh(&app);
             }
             match rx.recv_timeout(TICK) {
-                Ok(Msg::Fs(event)) => on_event(&app, &settings, &mut debouncer, event),
+                Ok(Msg::Fs(event)) => {
+                    folders.on_event(&mut watcher, &event);
+                    on_event(&app, &settings, &mut pipeline, event);
+                }
+                Ok(Msg::Rescan) if settings.watching() => {
+                    eprintln!("Attestory: file events may have been lost; looking at the folders again");
+                    rescan(&app, &settings, &mut pipeline.debouncer);
+                }
+                Ok(Msg::Rescan) => {}
                 Ok(Msg::Settings) => reload = true,
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => break,
             }
             if !settings.watching() {
-                debouncer.clear();
+                pipeline.debouncer.clear();
                 continue;
             }
-            let quiet = settings.quiet();
-            for (path, attempts) in debouncer.take_due(Instant::now(), quiet) {
-                read_and_queue(&app, &settings, &mut debouncer, &path, attempts, quiet);
+            if last_refresh.elapsed() >= FOLDER_REFRESH {
+                last_refresh = Instant::now();
+                // A folder back after going away: its watch is new, and saves
+                // made meanwhile were never seen.
+                if !folders.refresh(&mut watcher).is_empty() {
+                    rescan(&app, &settings, &mut pipeline.debouncer);
+                }
+                note_missing(&app, &folders);
+            }
+            let tracked = |p: &Path| is_tracked(&settings, p);
+            for read in pipeline.take_ready(Instant::now(), settings.quiet(), tracked, MAX_WORKBOOK_BYTES) {
+                match read {
+                    Read::Ready { path, bytes, .. } => queue(&app, &path, bytes),
+                    Read::Retrying { .. } => {}
+                    Read::Skipped { path, reason } => unreadable(&app, &path, &reason),
+                }
             }
         }
     });
 }
 
-/// Watch exactly the folders that are tracked and not paused.
-fn rewatch(watcher: &mut impl Watcher, watched: &mut Vec<PathBuf>, settings: &Settings) {
-    let wanted: Vec<PathBuf> = if settings.watching() {
-        settings.folders.iter().filter(|f| !f.paused).map(|f| PathBuf::from(&f.path)).collect()
-    } else {
-        Vec::new()
+/// The folders to watch: those tracked and not paused.
+fn wanted_folders(settings: &Settings) -> Vec<PathBuf> {
+    if !settings.watching() {
+        return Vec::new();
+    }
+    settings.folders.iter().filter(|f| !f.paused).map(|f| PathBuf::from(&f.path)).collect()
+}
+
+/// Keep the list of folders that aren't there now, for the window and the
+/// tray; redraw when it changes.
+fn note_missing(app: &AppHandle, folders: &Folders) {
+    let missing: Vec<String> = folders.missing().iter().map(|p| p.to_string_lossy().into_owned()).collect();
+    let checker = app.state::<Checker>();
+    let changed = {
+        let mut current = checker.missing.lock().unwrap();
+        let changed = *current != missing;
+        *current = missing;
+        changed
     };
-    for path in watched.iter().filter(|p| !wanted.contains(p)) {
-        let _ = watcher.unwatch(path);
+    if changed {
+        refresh(app);
     }
-    let mut now_watched = Vec::new();
-    for path in wanted {
-        if watched.contains(&path) || watcher.watch(&path, RecursiveMode::Recursive).is_ok() {
-            now_watched.push(path);
-        } else {
-            eprintln!("Attestory: can't watch {}", path.display());
-        }
-    }
-    *watched = now_watched;
+}
+
+/// A save that couldn't be read: say so in the window, the tray and a
+/// notification, instead of leaving the old result showing.
+fn unreadable(app: &AppHandle, path: &Path, reason: &str) {
+    eprintln!("Attestory: skipped {}: {reason}", path.display());
+    let key = path.to_string_lossy().into_owned();
+    let checker = app.state::<Checker>();
+    let _ = checker.store.lock().unwrap().mark_unreadable(&key, reason, now_ms());
+    let _ = app
+        .notification()
+        .builder()
+        .title(format!("Couldn't check {}", name_of(&key)))
+        .body(reason)
+        .show();
+    refresh(app);
 }
 
 /// Workbooks in folders no longer tracked lose their baselines.
@@ -257,63 +304,29 @@ fn rescan(app: &AppHandle, settings: &Settings, debouncer: &mut Debouncer) {
     }
 }
 
-fn on_event(app: &AppHandle, settings: &Settings, debouncer: &mut Debouncer, event: Event) {
+fn on_event(app: &AppHandle, settings: &Settings, pipeline: &mut Pipeline, event: Event) {
     if !settings.watching() {
         return;
     }
-    let now = Instant::now();
-    match event.kind {
-        // Opening and reading files (ours included) isn't a save.
-        EventKind::Access(AccessKind::Close(AccessMode::Write)) => {}
-        EventKind::Access(_) => return,
-        EventKind::Modify(ModifyKind::Name(RenameMode::Both)) if event.paths.len() == 2 => {
-            let (from, to) = (&event.paths[0], &event.paths[1]);
-            // Excel saves by renaming the workbook to a temporary name and back,
-            // so only a rename from one workbook to another is a move.
-            if is_workbook(from) && is_workbook(to) && is_tracked(settings, to) {
-                let checker = app.state::<Checker>();
-                let moved = checker
-                    .store
-                    .lock()
-                    .unwrap()
-                    .rename(&from.to_string_lossy(), &to.to_string_lossy())
-                    .unwrap_or(false);
-                if moved {
-                    debouncer.forget(from);
-                    refresh(app);
-                }
-            }
-        }
-        _ => {}
-    }
-    for path in &event.paths {
-        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if name.starts_with("~$") {
-            if matches!(event.kind, EventKind::Remove(_)) {
-                debouncer.lock_removed(path, now);
-            }
-        } else if is_workbook(path) && is_tracked(settings, path) {
-            debouncer.record(path, now);
-        }
+    let tracked = |p: &Path| is_tracked(settings, p);
+    let Some((from, to)) = pipeline.on_event(&event, tracked, Instant::now()) else {
+        return;
+    };
+    let checker = app.state::<Checker>();
+    let moved = checker
+        .store
+        .lock()
+        .unwrap()
+        .rename(&from.to_string_lossy(), &to.to_string_lossy())
+        .unwrap_or(false);
+    if moved {
+        pipeline.debouncer.forget(&from);
+        refresh(app);
     }
 }
 
-fn read_and_queue(app: &AppHandle, settings: &Settings, debouncer: &mut Debouncer, path: &Path, attempts: u32, quiet: Duration) {
-    if !path.is_file() || !is_tracked(settings, path) {
-        return; // deleted, or moved out; a rename event already kept its baseline
-    }
-    let bytes = match read_complete(path, MAX_WORKBOOK_BYTES) {
-        Ok(Some(bytes)) => bytes,
-        Ok(None) => {
-            // Still being written: look again shortly.
-            debouncer.retry(path, Instant::now(), quiet, attempts + 1);
-            return;
-        }
-        Err(e) => {
-            eprintln!("Attestory: skipped {}: {e}", path.display());
-            return;
-        }
-    };
+/// A completely written workbook: set its baseline, or ask the window to check it.
+fn queue(app: &AppHandle, path: &Path, bytes: Vec<u8>) {
     let key = path.to_string_lossy().into_owned();
     let checker = app.state::<Checker>();
     let next = checker.store.lock().unwrap().consider(&key, &bytes, fingerprint(path));
@@ -361,6 +374,12 @@ pub fn refresh(app: &AppHandle) {
         if let Ok(icon) = Image::from_bytes(bytes) {
             let _ = tray.set_icon(Some(icon));
         }
+        let missing = checker.missing.lock().unwrap().len();
+        let tooltip = match missing {
+            0 => tooltip,
+            1 => format!("{tooltip} — a tracked folder isn't there"),
+            n => format!("{tooltip} — {n} tracked folders aren't there"),
+        };
         let _ = tray.set_tooltip(Some(&tooltip));
     }
     if let Some(items) = app.try_state::<TrayItems>() {
@@ -539,7 +558,8 @@ pub fn watch_status(app: AppHandle) -> WatchStatus {
             w.name.clone(),
         )
     });
-    WatchStatus { watching: settings.watching(), quiet_seconds: settings.quiet().as_secs(), checking, workbooks }
+    let missing_folders = checker.missing.lock().unwrap().clone();
+    WatchStatus { watching: settings.watching(), quiet_seconds: settings.quiet().as_secs(), missing_folders, checking, workbooks }
 }
 
 #[tauri::command]

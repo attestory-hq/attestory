@@ -20,8 +20,19 @@ installers ([#123](https://github.com/attestory-hq/attestory/issues/123)) come n
   period (30 seconds by default, set in the window), so AutoSave on OneDrive
   or SharePoint produces one check, not one every few seconds. When Excel
   closes the workbook (its `~$` lock file goes away) the check runs at once.
-  Files still being written are read again shortly; Excel's temporary and
-  lock files are never checked.
+  Files still being written or locked are read again shortly; Excel's
+  temporary and lock files are never checked, and neither are changes to a
+  file's dates, permissions or tags. A save still unreadable after about 30
+  seconds, or too large, shows as "Couldn't check" with the reason, and a
+  notification.
+- **When something is missed.** When the system says file events were lost
+  (Windows does when many files change at once, as when OneDrive syncs), the
+  app looks at the tracked folders again and checks every workbook that
+  changed. A tracked folder that goes away (a drive unplugged, a network
+  share offline) is listed as "Not found" in the window and the tray's hover
+  text, and is watched again, and caught up, within 5 seconds of being back.
+  Limit: some systems report no file events for network folders, and they
+  aren't polled, so saves there may go unchecked until the app restarts.
 - **Against what.** The first version the app sees becomes the workbook's
   baseline. A save that passes becomes the new baseline. A save that fails,
   or can't be fully checked, never does: it stays flagged until you approve
@@ -102,7 +113,7 @@ npm run build   # make an installer in src-tauri/target/release/bundle/
 
 Both commands first copy `web/attestory-core.mjs` into `ui/vendor/`
 (`npm run sync-core`); that copy isn't committed, so the app can't drift from
-the browser checker. `cargo test` in `src-tauri/` runs the app's own tests.
+the browser checker. `cargo test` in `src-tauri/` and in `watcher/` runs the app's own tests.
 
 ## How it's built
 
@@ -115,9 +126,14 @@ the browser checker. `cargo test` in `src-tauri/` runs the app's own tests.
   hidden folders), reads a workbook the user chose, and runs the tray icon.
   Closing the window keeps the app in the tray; quit from the tray menu.
 - `src-tauri/src/checker.rs`: watching folders, asking the window to check a
-  save, and the tray, popover and notifications. `watch.rs` decides when a
-  file is ready (quiet period, lock files, complete zip); `store.rs` keeps
-  baselines and results.
+  save, and the tray, popover and notifications. `store.rs` keeps baselines
+  and results.
+- `watcher/`: decides when a saved file is ready to check (which events are
+  saves, Excel's temporary and lock files, the quiet period, locked or
+  half-written files), with no app or window, so it builds and is tested
+  anywhere (`cargo test` in `watcher/`). Its `attestory-watch-probe` runs it
+  on one folder for `tests/test_desktop_excel_saves.py`, which replays the
+  save sequences of Excel for Windows and Mac with plain file operations.
 - `src-tauri/icons/tray/`: the four tray icons, built into the app; drawn by
   `node scripts/make-tray-icons.mjs`.
 - `src-tauri/icons/source.png`: the icon all sizes are made from

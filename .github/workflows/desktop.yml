@@ -71,6 +71,9 @@ jobs:
       - name: Rust tests
         run: cargo test
         working-directory: desktop/src-tauri
+      - name: Watcher tests
+        run: cargo test
+        working-directory: desktop/watcher
       - name: Build
         run: npx tauri build --bundles ${{ matrix.bundles }} ${{ matrix.args }}
       - name: Collect the portable file
