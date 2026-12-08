@@ -18,11 +18,14 @@ ul.rows { list-style: none; padding: 0; margin: 0 0 12px; }
 ul.rows li { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
 ul.rows li .grow { flex: 1; overflow-wrap: anywhere; }
 .tag { font-size: 12px; padding: 1px 6px; border-radius: 4px; background: var(--warnbg); color: var(--warn); }
-#receipt:empty { display: none; }
-#receipt { margin-top: 18px; padding: 18px; background: #fff; border: 1.5px solid var(--ink); border-radius: 8px; }
+#report:empty { display: none; }
+#report { margin-top: 18px; padding: 18px; background: #fff; border: 1.5px solid var(--ink); border-radius: 8px; }
 .where { color: var(--muted); font-size: 13px; }
 .st { display: inline-block; min-width: 7.5em; font-weight: 600; }
 .st.passed, .st.done { color: var(--pass); } .st.failed, .st.done_wrong { color: var(--fail); }
 .st.incomplete, .st.not_done { color: var(--warn); } .st.not_applicable, .st.unverified { color: var(--muted); }
 #quiet { width: 5em; font: inherit; }
 .actions { flex-wrap: wrap; margin-bottom: 8px; }
+.tag { white-space: nowrap; }
+.welcome main { max-width: 560px; }
+.welcome .note { padding: 10px 12px; background: var(--warnbg); border-radius: 6px; margin: 0 0 12px; }

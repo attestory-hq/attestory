@@ -15,7 +15,9 @@
         "width": 960,
         "height": 720,
         "minWidth": 640,
-        "minHeight": 480
+        "minHeight": 480,
+        "visible": false,
+        "backgroundThrottling": "disabled"
       }
     ],
     "security": {
