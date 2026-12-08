@@ -4288,74 +4288,143 @@ function summedRanges(formula, ownSheet, tokens = addsUp(formula) ? plainTokens(
   return found;
 }
 
-// Port of attestory.core.subtotals._terms: [[1 or -1, tokens]] when the
-// formula is a sum and difference of terms, else null.
-function additiveTerms(tokens) {
-  const terms = [];
-  let sign = 1;
-  let current = [];
-  let depth = 0;
-  for (const token of tokens) {
-    if (token.type === T.FUNC || token.type === T.PAREN) {
-      depth += token.subtype === T.OPEN ? 1 : -1;
-    } else if (depth === 0 && token.type === T.OP_IN) {
-      if (token.value === "+" || token.value === "-") {
-        terms.push([sign, current]);
-        sign = token.value === "+" ? 1 : -1;
-        current = [];
-        continue;
-      }
-      if (!["*", "/", "^"].includes(token.value)) return null;
-    }
-    current.push(token);
-  }
-  terms.push([sign, current]);
-  const signed = [];
-  for (let [termSign, term] of terms) {
-    while (term.length && term[0].type === T.OP_PRE) {
-      if (term[0].value === "-") termSign = -termSign;
-      term = term.slice(1);
-    }
-    if (!term.length) return null;
-    signed.push([termSign, term]);
-  }
-  return signed;
-}
-
 const holds = ([sheet, [c1, r1, c2, r2]], [pSheet, col, row]) =>
   sheet === pSheet && c1 <= col && col <= c2 && r1 <= row && row <= r2;
 
-// Port of attestory.core.subtotals._cancelled: whether the formula takes the
-// subtotal at point ([upper-case sheet, column, row]) back out as often as it
-// adds it up.
-function cancelled(tokens, ownSheet, point) {
-  const terms = additiveTerms(tokens);
-  if (terms === null) return false;
-  let references = 0;
+// Port of attestory.core.subtotals._split: the token runs between top-level
+// separators that match, as [[separator or null, run]]; null if a run is empty.
+function splitRuns(tokens, matches) {
+  const runs = [];
+  let current = [];
+  let depth = 0;
+  let before = null;
   for (const token of tokens) {
-    if (token.type === T.OPERAND && token.subtype === T.RANGE) {
-      const area = summedArea(token.value, ownSheet);
-      if (area !== null && holds(area, point)) references += 1;
+    if (token.type === T.FUNC || token.type === T.PAREN) {
+      depth += token.subtype === T.OPEN ? 1 : -1;
+    } else if (depth === 0 && matches(token)) {
+      if (!current.length) return null;
+      runs.push([before, current]);
+      before = token;
+      current = [];
+      continue;
     }
+    current.push(token);
   }
-  let counted = 0;
-  let accounted = 0;
-  for (const [sign, term] of terms) {
-    if (term.length === 1 && term[0].type === T.OPERAND && term[0].subtype === T.RANGE) {
-      const area = summedArea(term[0].value, ownSheet);
-      if (area !== null && area[0] === point[0]
-        && area[1][0] === point[1] && area[1][2] === point[1] && area[1][1] === point[2] && area[1][3] === point[2]) {
-        counted += sign;
-        accounted += 1;
+  if (!current.length) return null;
+  runs.push([before, current]);
+  return runs;
+}
+
+const ADDITIVE = (token) => token.type === T.OP_IN && (token.value === "+" || token.value === "-");
+const SCALING = (token) => token.type === T.OP_IN && (token.value === "*" || token.value === "/");
+const ARGUMENTS = (token) => token.type === T.SEP && token.subtype === T.ARG;
+
+// Port of attestory.core.subtotals._number.
+function typedNumber(tokens) {
+  let sign = 1;
+  while (tokens.length && tokens[0].type === T.OP_PRE) {
+    if (tokens[0].value === "-") sign = -sign;
+    tokens = tokens.slice(1);
+  }
+  while (tokens.length > 2 && tokens[0].type === T.PAREN && closing(tokens, 0) === tokens.length - 1) tokens = tokens.slice(1, -1);
+  if (tokens.length === 1 && tokens[0].type === T.OPERAND && tokens[0].subtype === T.NUMBER) {
+    const value = Number(tokens[0].value);
+    return Number.isNaN(value) ? null : sign * value;
+  }
+  return null;
+}
+
+// Port of attestory.core.subtotals._times: how many times, net, the
+// expression adds up the subtotal at point, when its structure proves it;
+// null when it doesn't.
+function subtotalTimes(tokens, ownSheet, point, subKind) {
+  const mentions = (run) => run.some((token) => {
+    if (token.type !== T.OPERAND || token.subtype !== T.RANGE) return false;
+    const area = summedArea(token.value, ownSheet);
+    return area !== null && holds(area, point);
+  });
+  const isCell = (area) => area !== null && area[0] === point[0]
+    && area[1][0] === point[1] && area[1][2] === point[1] && area[1][1] === point[2] && area[1][3] === point[2];
+  const times = (run) => {
+    if (!mentions(run)) return 0;
+    const terms = splitRuns(run, ADDITIVE);
+    if (terms === null) return null;
+    if (terms.length > 1) {
+      let total = 0;
+      for (const [before, term] of terms) {
+        const count = times(term);
+        if (count === null) return null;
+        total += before !== null && before.value === "-" ? -count : count;
       }
-    } else if (sign === 1 && term[0].type === T.FUNC && ["SUM(", "SUBTOTAL("].includes(functionName(term[0]))
-      && closing(term, 0) === term.length - 1) {
-      for (const [, sheet, area] of summedRanges("", ownSheet, term)) {
-        if (holds([sheet, area], point)) { counted += 1; accounted += 1; }
-      }
+      return total;
     }
-  }
-  return accounted === references && counted === 0;
+    const factors = splitRuns(run, SCALING);
+    if (factors === null) return null;
+    if (factors.length > 1) {
+      // Nothing scaled by typed numbers stays nothing; B5*0.5 isn't proved.
+      for (const [before, factor] of factors) {
+        const divides = before !== null && before.value === "/";
+        if (mentions(factor)) {
+          if (divides || times(factor) !== 0) return null;
+        } else {
+          const value = typedNumber(factor);
+          if (value === null || (divides && value === 0)) return null;
+        }
+      }
+      return 0;
+    }
+    const first = run[0];
+    if (first.type === T.OP_PRE) {
+      const count = times(run.slice(1));
+      return count === null ? null : first.value === "-" ? -count : count;
+    }
+    if (first.type === T.PAREN && closing(run, 0) === run.length - 1) return times(run.slice(1, -1));
+    if (run.length === 1 && first.type === T.OPERAND && first.subtype === T.RANGE) {
+      return isCell(summedArea(first.value, ownSheet)) ? 1 : null;
+    }
+    if (first.type !== T.FUNC || closing(run, 0) !== run.length - 1) return null;
+    const name = functionName(first);
+    const split = splitRuns(run.slice(1, -1), ARGUMENTS);
+    if (split === null) return null;
+    let args = split.map(([, argument]) => argument);
+    if (name === "SUM(" || name === "SUBTOTAL(") {
+      if (name === "SUBTOTAL(") {
+        const number = args[0];
+        if (number.length !== 1 || number[0].type !== T.OPERAND || !SUBTOTAL_SUMS.has(number[0].value)) return null;
+        args = args.slice(1);
+      }
+      let total = 0;
+      for (const argument of args) {
+        if (argument.length === 1 && argument[0].type === T.OPERAND && argument[0].subtype === T.RANGE) {
+          // A range adds the subtotal once; SUBTOTAL skips another SUBTOTAL.
+          if (mentions(argument) && !(name === "SUBTOTAL(" && subKind === "subtotal")) total += 1;
+        } else if (name === "SUBTOTAL(") {
+          if (mentions(argument)) return null;
+        } else {
+          const count = times(argument);
+          if (count === null) return null;
+          total += count;
+        }
+      }
+      return total;
+    }
+    if (ROUNDING.has(name)) {
+      return args.length === 2 && !mentions(args[1]) && times(args[0]) === 0 ? 0 : null;
+    }
+    if (name === "IF(") {
+      return (args.length === 2 || args.length === 3) && !mentions(args[0])
+        && args.slice(1).every((branch) => times(branch) === 0) ? 0 : null;
+    }
+    return null;
+  };
+  return times([...tokens]);
+}
+
+// Port of attestory.core.subtotals._cancelled: whether the formula takes the
+// subtotal at point ([upper-case sheet, column, row]) back out exactly as
+// often as it adds it up.
+function cancelled(tokens, ownSheet, point, subKind = "sum") {
+  return subtotalTimes(tokens, ownSheet, point, subKind) === 0;
 }
 
 // Port of attestory.core.subtotals._overlap_text.
@@ -4431,7 +4500,7 @@ function doubleCounted(formulas) {
             if (subtotal === location || (kind === "subtotal" && subKind === "subtotal")) continue;
             // ...and some of its rows.
             if (subBox[3] < r1 || subBox[1] > r2) continue;
-            if (cancelled(formulaTokens, sheet, [rangeSheet, col, row])) continue;
+            if (cancelled(formulaTokens, sheet, [rangeSheet, col, row], subKind)) continue;
             const overlap = [Math.max(c1, subBox[0]), Math.max(r1, subBox[1]), Math.min(c2, subBox[2]), Math.min(r2, subBox[3])];
             found.push([row, col, subtotal, overlapText(text, overlap), rounded]);
           }

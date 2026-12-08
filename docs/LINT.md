@@ -88,11 +88,25 @@ Anything more, such as `=SUM(B2:B4)*1.1`, isn't taken for a subtotal.
     =SUM(B2:B5)-B2         flagged: B3 and B4 are still counted twice
     =SUM(B5:B6)            not flagged: the subtotal alone
 
-A subtotal taken back out is recognised only when the formula is plainly
-terms added and subtracted, the subtotal's range is in a `SUM` or `SUBTOTAL`
-added as a whole term, and the subtotal's cell is subtracted on its own as
-often as it is added. `=ROUND(SUM(B2:B5),0)-B5`, `=SUM(B2:B5)-(B5)` or
-`=SUM(B2:B5)-MAX(B5,0)` are still reported.
+A subtotal taken back out is recognised when the formula's own structure
+proves the total adds it up exactly as often as it takes it out, so its value
+can't depend on the subtotal. Only these steps are followed: `+` and `-`,
+parentheses, a leading `-`, `SUM` and `SUBTOTAL(9, ...)`, and three wrappers
+around a part that already cancels: `ROUND`, `ROUNDUP` or `ROUNDDOWN`,
+multiplying or dividing by a typed number, and an `IF` whose condition doesn't
+use the subtotal and whose other branch doesn't add it up.
+
+    =SUM(B2:B5)-(B5)             not flagged
+    =SUM(B2:B5)-SUM(B5)          not flagged
+    =ROUND(SUM(B2:B5)-B5,2)      not flagged
+    =(SUM(B2:B5)-B5)/1000        not flagged
+    =IF(A1="",SUM(B2:B5)-B5,0)   not flagged
+    =ROUND(SUM(B2:B5),2)         flagged: rounding doesn't take B5 out
+    =ROUND(SUM(B2:B5),2)-B5      flagged: B5 is inside the rounding
+    =SUM(B2:B5)-ABS(B5)          flagged: equal only if B5 isn't negative
+    =SUM(B2:B5)-IF(A1,B5,0)      flagged: B5 is taken out only sometimes
+    =(SUM(B2:B5)-B5)/C1          flagged: divided by a cell, not a typed number
+    =SUM(B2:B5)-B5*0.5           flagged: half of B5 is still counted twice
 
 ### ERR003: a typed number in a formula (off by default)
 
