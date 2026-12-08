@@ -2,6 +2,7 @@
 // saved workbooks run here. The checks are web/attestory-core.mjs, copied in
 // unchanged at build time (scripts/sync-core.mjs): the same checks, and the
 // same report, as the browser checker.
+import {coalesced} from "./redraw.js";
 import {REPORT_CSS, checkSaved, issueCount, problems, reportDocument, reportHtml, summaryLine} from "./report.js";
 
 const {invoke} = window.__TAURI__.core;
@@ -206,7 +207,9 @@ $("quiet").addEventListener("change", (e) => {
   const seconds = Math.round(Number(e.target.value));
   if (seconds >= 2 && seconds <= 600) invoke("set_quiet_seconds", {seconds}).catch(showError);
 });
-await listen("status-changed", () => { renderActive().catch(showError); });
+// Drawn at most four times a second, however many saves come in (redraw.js).
+const statusChanged = coalesced(() => renderActive().catch(showError));
+await listen("status-changed", statusChanged);
 await listen("check-requested", (event) => enqueue(event.payload));
 // "Check with Attestory" from a file manager, or `--check`: check it here.
 async function checkAsked() {
@@ -221,4 +224,4 @@ await listen("check-requested-by-user", () => checkAsked().catch(showError));
 checkAsked().catch(showError);
 for (const request of await invoke("pending_checks")) enqueue(request);
 renderSettings().catch(showError);
-renderActive().catch(showError);
+statusChanged();
