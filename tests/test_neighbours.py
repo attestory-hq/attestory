@@ -172,3 +172,29 @@ def test_compare_fails_a_typed_number_in_a_new_column():
     [item] = findings(report, "inconsistent_with_neighbours")
     assert (item["location"], item["severity"], item["range"]) == ("Model!H3", "blocking", "F3:G3")
     assert ("inconsistent_with_neighbours", "Model!H3") in blocking(report)
+
+
+def _fees(c4=None) -> bytes:
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = "Model"
+    sheet["F1"] = 0.10
+    for row in range(2, 7):
+        sheet[f"B{row}"], sheet[f"C{row}"] = 100, f"=B{row}*$F$1"
+    sheet["A4"] = "Contractually waived fee"
+    if c4:
+        sheet["C4"] = c4
+    buffer = io.BytesIO()
+    book.save(buffer)
+    return buffer.getvalue()
+
+
+def test_compare_still_fails_an_edit_that_types_over_the_rate():
+    # Lint reports =B4*0 among =B*$F$1 as one to review (it may be a waived
+    # fee); compare sees the edit drop $F$1, which is a problem.
+    for c4 in ("=B4*0", "=B4*0.05"):
+        report = audit_files(_fees(), _fees(c4))
+        assert report.outcome == "FAIL"
+        assert [(f.kind, f.severity, f.location) for f in report.findings] == [
+            ("reference_replaced", "blocking", "Model!C4")
+        ]

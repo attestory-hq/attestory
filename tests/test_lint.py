@@ -499,9 +499,74 @@ def test_str001_formula_that_breaks_its_row_pattern():
     assert found == [("STR001", "inconsistent_with_neighbours", "Model!E3")]
     report = lint(_snapshot(build), select=["STR001"])
     assert report.findings[0].expected == "=D3*(1+$B$1)"
-    # Not a plain swap of $B$1 for a number, so worth a look rather than blocking,
-    # as in the audit.
+    # STR001 findings are always worth a look, never blocking, on their own.
     assert report.findings[0].severity == "review"
+
+
+def _fees(c4, error=False):
+    """Fees at the rate in F1, one of them a deliberate exception."""
+
+    def build(book, s):
+        s["E1"], s["F1"] = "Fee rate", 0.10
+        for row in range(2, 7):
+            s[f"B{row}"], s[f"C{row}"] = 100, f"=B{row}*$F$1"
+        s["A4"], s["C4"] = "Contractually waived fee", c4
+        if error:  # a genuine problem: H6 counts the subtotal H5 and its lines
+            _column(s, "H", [1, 2, 3, "=SUM(H2:H4)"])
+            s["H6"] = "=SUM(H2:H5)"
+
+    return build
+
+
+@pytest.mark.parametrize("c4, typed", [("=B4*0", "0"), ("=B4*0.05", "0.05")])
+def test_str001_typed_exception_is_to_review_on_its_own(c4, typed):
+    # A typed number where the neighbours use an input may be deliberate (a
+    # waived fee, a fixed rate): lint can't tell, so it never fails on it.
+    report = lint(_snapshot(_fees(c4)), ignore=["CALC001"])
+    [finding] = report.findings
+    assert (finding.code, finding.location, finding.severity) == ("STR001", "Model!C4", "review")
+    assert finding.explanation.startswith(
+        f"Cell C4 on the Model sheet has the formula {c4}, but its neighbours C2, C3, C5, C6 "
+        f"follow a pattern that would read =B4*$F$1 here. It has the typed number {typed} "
+        "where they use $F$1, so it won't follow that input."
+    )
+    assert finding.next_step == "Change it to =B4*$F$1, or confirm it should differ from its neighbours."
+    check = next(c for c in report.checks if c.id == "STR001")
+    assert (check.status, check.required, check.detail) == ("passed", False, "1 finding")
+    assert (report.outcome, report.headline) == ("PASS", "No problems found; 1 thing worth a look.")
+
+
+def test_str001_exception_beside_a_real_error_fails_on_the_error():
+    report = lint(_snapshot(_fees("=B4*0", error=True)), ignore=["CALC001"])
+    assert [(f.code, f.severity) for f in report.findings] == [
+        ("ERR002", "blocking"), ("STR001", "review")
+    ]
+    assert report.outcome == "FAIL"
+    assert report.headline == "1 problem found. Review it before sharing this workbook."
+    assert [c.id for c in report.checks if c.status == "failed"] == ["ERR002"]
+
+
+def test_cli_passes_a_typed_exception_and_fails_a_real_error(tmp_path):
+    waived = _save_book(tmp_path / "Waived.xlsx", _fees("=B4*0"))
+    result = runner.invoke(app, ["lint", str(waived), "--json", "--html-report", str(tmp_path / "w.html")])
+    assert result.exit_code == 0
+    (only,) = json.loads(result.output)["results"]
+    assert (only["outcome"], only["passed"]) == ("PASS", True)
+    assert only["headline"].startswith("No problems found;")
+    str001 = [f for f in only["findings"] if f["code"] == "STR001"]
+    assert [(f["location"], f["severity"]) for f in str001] == [("Model!C4", "review")]
+    assert next(c for c in only["checks"] if c["id"] == "STR001")["status"] == "passed"
+    page = (tmp_path / "w.html").read_text(encoding="utf-8")
+    assert 'class="card blocking"' not in page and "problem found" not in page
+
+    failing = _save_book(tmp_path / "Error.xlsx", _fees("=B4*0", error=True))
+    result = runner.invoke(app, ["lint", str(failing), "--json"])
+    assert result.exit_code == 1
+    (only,) = json.loads(result.output)["results"]
+    assert only["outcome"] == "FAIL"
+    assert [(f["code"], f["severity"]) for f in only["findings"] if f["code"] in {"ERR002", "STR001"}] == [
+        ("ERR002", "blocking"), ("STR001", "review")
+    ]
 
 
 def test_str001_quiet_on_totals_first_cells_and_table_columns():

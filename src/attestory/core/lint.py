@@ -669,12 +669,16 @@ def _broken_patterns(snapshot: WorkbookSnapshot) -> list[Finding]:
         breaks.setdefault(key, []).append((location, cell, expected, neighbours, dropped, numbers))
     # Cells that break their pattern the same way (same formula and expected
     # formula, wherever they are) are one finding: a workbook can have hundreds.
+    # Always to review, even when the cell has a typed number where its
+    # neighbours use an input: on its own a workbook can't tell a slip from a
+    # deliberate exception (a waived fee, a fixed rate). Compare blocks it only
+    # when an edit made the swap (audit's _neighbour_findings).
     findings = []
-    for (sheet, blocking, *_), cells in breaks.items():
+    for (sheet, *_), cells in breaks.items():
         location, cell, expected, neighbours, dropped, numbers = cells[0]
         findings.append(
             make_finding(
-                "inconsistent_with_neighbours", location, BLOCKING if blocking else REVIEW,
+                "inconsistent_with_neighbours", location, REVIEW,
                 after=cell_state(cell), expected=expected, range=cells_text(neighbours),
                 references=as_written(dropped, expected) if dropped else None,
                 constants=numbers or None,

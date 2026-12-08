@@ -172,6 +172,14 @@ attestory notify edited.xlsx --before original.xlsx --source claude
   subtotal twice, in lint, compare and the browser checker. `=ROUND(SUM(B2:B5),2)`,
   `=SUM(B2:B5)-ABS(B5)`, `=SUM(B2:B5)-IF(A1,B5,0)` and
   `=(SUM(B2:B5)-B5)/C1` still are.
+- **STR001 never fails a workbook on its own.** In `attestory lint`, a
+  formula with a typed number where its neighbours use an input (`=B4*0` for
+  a waived fee among `=B2*$F$1`) is now an item to review, like every other
+  STR001 finding: the check passes, the headline counts it as worth a look,
+  not a problem, and the report shows it as a review card. Before, the
+  outcome was PASS while the finding was `blocking` and the headline said
+  "1 problem found". `attestory compare` still fails an edit that types a
+  number over an input.
 - **"Report", not "receipt".** The HTML page the checks write is called a
   report: its title is "… (Attestory report)", its heading "Workbook check
   report" and its footer "Keep this report with the exact file…".

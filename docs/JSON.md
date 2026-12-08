@@ -323,7 +323,7 @@ Fails the check (`blocking`) unless noted. Each one is explained in
 | `missing_sheet`, `existing_missing_sheet` (info) | Formulas that refer to a sheet that doesn't exist. |
 | `subtotal_counted_twice`, `existing_subtotal_counted_twice` (info) | Totals that add a subtotal and its lines. |
 | `name_redirected`, `name_removed` (info when no formula uses the name), `name_added` (info) | Defined names. |
-| `inconsistent_with_neighbours` (review unless it uses a typed number where its neighbours use a cell), `partially_applied` (review) | Formulas that break their neighbours' pattern; a change applied to only some of the cells. |
+| `inconsistent_with_neighbours` (in `compare`, review unless the edit put a typed number where its neighbours use a cell; always review in `lint`), `partially_applied` (review) | Formulas that break their neighbours' pattern; a change applied to only some of the cells. |
 | `result_out_of_date` | A saved result that doesn't match its inputs. |
 | `not_calculated`, `not_calculated_untouched` (info) | Formulas without a saved result: `not_calculated` makes the outcome INCOMPLETE. |
 | `rule_failed`, `rule_not_checked` | Your rules: failed, or couldn't be checked (INCOMPLETE). |
