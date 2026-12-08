@@ -78,8 +78,14 @@ return the reports `lint --json` and `compare --json` print
   at [attestory-hq.github.io/attestory](https://attestory-hq.github.io/attestory/).
 - **The README starts with lint**, then comparing two versions, and is
   shorter; the detail is in `docs/`.
-- **A new roadmap** ([docs/ROADMAP.md](docs/ROADMAP.md)): what stays free,
-  and what's planned for a paid plan with version history.
+- **A new roadmap** ([docs/ROADMAP.md](docs/ROADMAP.md)): one list of what's
+  done, now, next and later. Attestory is free and open source, all of it;
+  there is no paid plan.
+- **Contributing:** a rewritten [CONTRIBUTING.md](CONTRIBUTING.md) (set up in
+  minutes, a map of the repository, every test suite),
+  [Writing a lint rule](docs/WRITING_A_RULE.md), [Rule ideas](docs/RULE_IDEAS.md),
+  issue templates for false alarms, missed problems and rule ideas, a pull
+  request template and a code of conduct.
 
 ### Moved
 

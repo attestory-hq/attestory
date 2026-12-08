@@ -22,6 +22,10 @@ exits 1 (2 when a workbook can't be read or a rule code is unknown). The
 `--json` output is described field by field in [JSON output](JSON.md).
 `STR`, `PERF`, `REF`, `CALC` and `COMP` findings are worth a look and never fail.
 
+A rule fires where it shouldn't? [Report a false alarm](https://github.com/attestory-hq/attestory/issues/new?template=false_alarm.yml).
+Want a rule that isn't here? See [Rule ideas](RULE_IDEAS.md), and
+[Writing a lint rule](WRITING_A_RULE.md) to add one.
+
 ## Settings
 
 The nearest `.attestory.toml` or `pyproject.toml`, in the current folder or

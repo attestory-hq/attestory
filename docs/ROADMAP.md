@@ -1,32 +1,13 @@
 # Roadmap
 
 Attestory finds formulas that are quietly wrong in Excel workbooks, on your
-computer. The open-source tools check a workbook as it is now, or two
-versions you give them; a paid plan will remember versions for you.
-Workbooks never leave the computer, whichever you use.
+computer. Everything here is free and open source under the Apache-2.0
+licence: the command line, the Python library, the browser checker and the
+desktop app. There is no paid plan. Workbooks never leave the computer.
 
-## What's free and what's planned for the paid plan
-
-| | Free and open source | Paid plan (planned) |
-|---|---|---|
-| Check a workbook for formula mistakes (`attestory lint`) | Yes | Yes |
-| Compare two files you give it (`attestory compare`) | Yes | Yes |
-| Check an edit against a change list you supply | Yes | Yes |
-| Command line and JSON output for agents and CI | Yes | Yes |
-| Browser checker | Yes | Yes |
-| Desktop app: the workbooks open in Excel are checked on each save (lint), with the changes since the file was opened, forgotten when it closes | Yes | Yes |
-| Version history across sessions | | Yes, signed in, in the same app |
-| Suggesting the right previous copy to compare with | | Yes |
-| Watched folders | | Yes |
-| Marking a version reviewed | | Yes |
-| Signed receipts that others can verify for free | | Later |
-| Team sign-off | | Later |
-
-The line sits where a check stops being for you. A check you run for
-yourself is fine locally: you trust your own computer. A record meant to
-convince someone else isn't, because anyone with the folder can edit it, so
-history and the records built on it belong in the paid plan, where they can
-be kept and signed properly.
+Want to help with any of it? Start with [CONTRIBUTING](../CONTRIBUTING.md);
+new lint rules are a good first change ([Writing a lint rule](WRITING_A_RULE.md),
+[Rule ideas](RULE_IDEAS.md)).
 
 ## Done
 
@@ -60,14 +41,15 @@ be kept and signed properly.
 
 ## Later
 
-- **The paid plan**: version history, the right previous copy suggested,
-  watched folders and versions marked reviewed.
+- **Version history** in the desktop app: the right previous copy suggested
+  for a comparison, watched folders, and versions marked reviewed.
 - **Signed receipts** to send with a workbook ([#58](https://github.com/attestory-hq/attestory/issues/58)).
 - **Free verification** of a workbook and its receipt in the browser, for the
   person who receives them, with no account ([#59](https://github.com/attestory-hq/attestory/issues/59)).
 - **Team review**: sign-off on a team's workbooks ([#61](https://github.com/attestory-hq/attestory/issues/61)).
 - **Script-saved files**: results for more formulas saved without one
   ([#75](https://github.com/attestory-hq/attestory/issues/75)).
+- **More lint rules**: [Rule ideas](RULE_IDEAS.md) lists ones not built yet.
 
 ## Removed
 
@@ -86,7 +68,7 @@ line, the browser checker and the desktop app cover every tool.
 
 | Idea | Why not |
 |---|---|
-| History in the free tools | A record of past versions is only worth keeping if others can rely on it, and a local folder anyone can edit can't give them that. The free tools check what's in front of them; history comes with the paid plan. |
+| History in the command line | Each check reads the files it's given and stores nothing, so the same files always give the same answer and nothing is left behind to manage. A local history anyone with the folder can edit wouldn't convince anyone else, so history belongs with signed receipts in the desktop app (Later), not in the command line. |
 | An Excel add-in | Checking the saved file covers every AI tool and script at once; an add-in would run inside the tool it checks and needs IT approval in each company. |
 | Our own formula engine | Files saved by Excel include calculated results, so the checks don't need one. Simple formulas in files saved by scripts are already calculated. |
 | Checking workbooks on our servers | It would break the promise that workbooks stay on your computer. |

@@ -1,0 +1,52 @@
+name: Missed problem
+description: A formula mistake Attestory didn't report (lint or compare)
+title: "Missed: "
+labels: ["missed problem"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Don't attach a confidential workbook.** Describe the formula, or rebuild the smallest workbook that shows the problem with made-up numbers.
+  - type: dropdown
+    id: command
+    attributes:
+      label: Which check
+      options:
+        - attestory lint (one workbook)
+        - attestory compare (before and after an edit)
+        - Browser checker
+        - Desktop app
+    validations:
+      required: true
+  - type: textarea
+    id: mistake
+    attributes:
+      label: The mistake
+      description: The cell, its formula (before and after, for an edit), and what result is wrong because of it.
+      placeholder: |
+        Summary!B10: =SUM(B2:B8), but a new line was added in B9 and isn't counted.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: What Attestory said
+      description: The output, or `--json`. Trim unrelated findings.
+      render: text
+  - type: textarea
+    id: how-sure
+    attributes:
+      label: Could it be deliberate?
+      description: Is there a sound model where the same formula is right? Rules have to stay quiet there.
+  - type: textarea
+    id: workbook
+    attributes:
+      label: Anonymised workbook (optional)
+      description: A small workbook with made-up data, or the openpyxl code that builds one.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      placeholder: attestory 0.5.0
+    validations:
+      required: true

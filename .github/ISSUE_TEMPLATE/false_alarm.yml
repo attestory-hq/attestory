@@ -1,0 +1,60 @@
+name: False alarm
+description: A finding that shouldn't have fired on a sound formula or workbook
+title: "False alarm: "
+labels: ["false alarm"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks: false alarms are bugs, and they're the most useful thing to report.
+        **Don't attach a confidential workbook.** The formula and the cells around it are usually enough; a small workbook rebuilt with made-up numbers (or the openpyxl code that builds one) is better still.
+  - type: input
+    id: code
+    attributes:
+      label: Rule
+      description: The code in the finding, or the finding kind in `--json`.
+      placeholder: STR001
+    validations:
+      required: true
+  - type: textarea
+    id: finding
+    attributes:
+      label: The finding
+      description: Paste it as Attestory printed it (text or `--json`). Replace sheet names or labels if they're sensitive.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: formula
+    attributes:
+      label: The formula and its neighbours
+      description: The flagged cell's formula, and what the cells it reads (and the cells beside it) hold.
+      placeholder: |
+        Summary!D4: =SUMIFS(Data!C3:C41, Data!A2:A40, B4)
+        Data!A2 is the header "Region"; data starts in row 3 in both columns.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it's right
+      description: Why the formula does what was meant. This is what the rule has to learn.
+    validations:
+      required: true
+  - type: textarea
+    id: workbook
+    attributes:
+      label: Anonymised workbook (optional)
+      description: Drag in a small workbook rebuilt with made-up data, or paste the openpyxl code that builds one.
+  - type: input
+    id: version
+    attributes:
+      label: Version and where you ran it
+      placeholder: "attestory 0.5.0, command line / Python / browser checker / desktop app"
+    validations:
+      required: true
+  - type: input
+    id: saved-by
+    attributes:
+      label: Last saved by
+      placeholder: Excel for Mac 16.9, LibreOffice, openpyxl, Google Sheets...
