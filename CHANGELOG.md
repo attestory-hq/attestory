@@ -36,7 +36,8 @@
 ### Python API: two functions, the two commands
 
 The public API is now exactly `lint_workbook`, `compare_workbooks`,
-`WorkbookReadError` and `__version__`. Both functions take paths or bytes,
+`WorkbookReadError` and `__version__`, plus `notify_app` (see `attestory
+notify` below). Both check functions take paths or bytes,
 return the reports `lint --json` and `compare --json` print
 ([docs/JSON.md](docs/JSON.md)), and can write the HTML report
 (`html_report=`). The commands are built on them.
@@ -104,6 +105,36 @@ no history, no network.
   deleted. An unreadable settings file falls back to the defaults.
 - New sources of workbooks plug in behind one Rust trait,
   `WorkbookSource` ("Adding a source" in desktop/README.md).
+
+### `attestory notify`: agents show their edits in the desktop app
+
+```sh
+attestory notify edited.xlsx --before original.xlsx --source claude
+```
+
+- **Checks the edit** like `attestory compare` (or `attestory lint` without
+  `--before`, with the default rules). It prints the same result and exits
+  with the same codes, so it's useful without the app. `--change-list
+  requests.yaml` checks the requests too; it needs `--before`. `--json`
+  prints the report with `sent_to_app` added.
+- **Tells the desktop app** when it's running (its heartbeat,
+  `app-running.json`, is under 90 seconds old). It writes a request file
+  into the app's `inbox/` folder, whole or not at all, and says "Sent to the
+  Attestory app". There's no socket or network: they share a folder.
+- **The app** copies `before` at once (the agent may delete it), and checks
+  the edited workbook straight away, wherever it is. It's compared with that
+  copy and the change list, and listed as "Edited by claude" for 5 minutes.
+  A workbook already listed as saved by a program becomes that comparison.
+  Requests the app can't use, or over 10 minutes old, move to
+  `inbox/rejected/` with the reason.
+- **Python:** `attestory.notify_app(after, before=None, change_list=None,
+  source="agent")` returns whether the app was told. It runs no check.
+- `ATTESTORY_APP_DIR` sets the app's data folder, for the app and `notify`.
+- The request and heartbeat formats are in
+  [docs/JSON.md](docs/JSON.md#desktop-app). [AI tools](docs/AI_TOOLS.md)
+  and the [change list skill](skills/claude-excel/SKILL.md) now have agents
+  that edit files on disk keep a copy before editing and run `notify` after
+  saving.
 
 ### Changed
 

@@ -108,6 +108,24 @@ Never say the work is verified, checked, audited or correct. Describe what
 you changed; the independent check on the saved file decides whether it
 matches the requests.
 
+## 6. When you edit the file on disk
+
+This applies only if you work on the workbook's file and can run commands
+(Claude Code, or an agent with a terminal), not inside Excel:
+
+1. **Before editing**, copy the workbook somewhere else, such as
+   `cp Model.xlsx /tmp/Model-before.xlsx`. Never edit the copy.
+2. Edit and save the workbook, following steps 1 to 4.
+3. **After saving**, run:
+   `attestory notify Model.xlsx --before /tmp/Model-before.xlsx --source claude`
+4. Report its result line to the user as it is, and act on the exit code:
+   0 passed, 1 failed (say which cells, from its output), 3 not fully
+   checked, 2 couldn't run. If it says "Sent to the Attestory app", the
+   user sees the same check in the desktop app.
+
+The result is Attestory's, not yours: quote it, don't restate it as your
+own verification.
+
 ## Example
 
 User: "Raise 2027 growth to 6% and make EBITDA a formula for every year."
