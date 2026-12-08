@@ -792,6 +792,7 @@ def _cases(tmp_path: Path) -> list[dict]:
              calculated.script_saved({**model, "A1": 7, "D20": 0.25}), None)
         )
     cases.extend(_subtotal_cases())
+    cases.extend(_fee_exception_cases())
     cases.extend(_lint_cases())
     cases.extend(_masking_cases())
     cases.extend(_rewrite_cases())
@@ -964,6 +965,16 @@ def _lint_cases() -> list[tuple]:
         ("lint_lookup_unsorted_added", book(sales), book({**sales, "F2": "b", "F3": "a"}), None),
         ("lint_number_as_text", book(sales), book({**sales, "H4": "3"}), None),
         ("lint_number_as_text_new", book(sales), book({**sales, "H8": "7", "H9": 8}), None),
+    ]
+
+
+def _fee_exception_cases() -> list[tuple]:
+    """A fee typed over the rate by an edit: compare still fails it."""
+    from test_neighbours import _fees
+
+    return [
+        ("fee_waived_by_an_edit", _fees(), _fees("=B4*0"), None),
+        ("fee_fixed_by_an_edit", _fees(), _fees("=B4*0.05"), None),
     ]
 
 
