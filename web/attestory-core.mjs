@@ -2293,7 +2293,9 @@ function rangesNotExtended(newRows, alignments, newValues) {
 // ---------------------------------------------------------------- values and constants
 
 // Port of attestory.core.values.looks_numeric (Python's \d is any Unicode digit).
-const NUMERIC_TEXT = /^\s*[-+−(]?\s*[$€£¥]?\s*(\p{Nd}{1,3}(,\p{Nd}{3})+|\p{Nd}+)?(\.\p{Nd}+)?([eE][-+]?\p{Nd}+)?\s*%?\s*\)?\s*$/u;
+// Spaces only after a part that is there, the number right after: a long run
+// of spaces can be split one way only (see the Python comment).
+const NUMERIC_TEXT = /^\s*(?:[-+−(]\s*)?(?:[$€£¥]\s*)?(?=[\p{Nd}.eE])(\p{Nd}{1,3}(,\p{Nd}{3})+|\p{Nd}+)?(\.\p{Nd}+)?([eE][-+]?\p{Nd}+)?(?:\s*%)?(?:\s*\))?\s*$/u;
 
 function looksNumeric(text) {
   return typeof text === "string" && /\p{Nd}/u.test(text) && NUMERIC_TEXT.test(text);
