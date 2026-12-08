@@ -16,6 +16,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 use notify::event::{AccessKind, AccessMode, ModifyKind, RenameMode};
 use notify::{Event, EventKind, RecursiveMode, Watcher};
 
+pub mod pins;
 pub mod requests;
 pub mod sources;
 
@@ -270,15 +271,29 @@ pub fn workbooks_in(folder: &Path) -> Vec<PathBuf> {
 /// a drive unplugged and plugged in again, a network share reconnected, a
 /// sync folder moved back. A watch on a folder that went away is dead, so it
 /// is set up again when the folder is there again.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Folders {
     wanted: Vec<PathBuf>,
     active: HashSet<PathBuf>,
+    mode: RecursiveMode,
+}
+
+impl Default for Folders {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Folders {
+    /// Folders watched with everything inside them.
     pub fn new() -> Self {
-        Self::default()
+        Folders { wanted: Vec::new(), active: HashSet::new(), mode: RecursiveMode::Recursive }
+    }
+
+    /// Folders watched for the files directly in them only (a pinned
+    /// workbook's folder).
+    pub fn non_recursive() -> Self {
+        Folders { mode: RecursiveMode::NonRecursive, ..Self::new() }
     }
 
     /// Watch these folders from now on. Returns the folders newly watched,
@@ -303,7 +318,7 @@ impl Folders {
                 self.active.remove(path);
             } else if !self.active.contains(path)
                 && there
-                && watcher.watch(path, RecursiveMode::Recursive).is_ok()
+                && watcher.watch(path, self.mode).is_ok()
             {
                 self.active.insert(path.clone());
                 added.push(path.clone());
