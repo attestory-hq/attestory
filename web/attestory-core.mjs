@@ -6001,7 +6001,9 @@ function brokenPatterns(snapshot) {
       data.locations = group.map((item) => item.location);
       data.sheet = sheet;
     }
-    out.push(finding("inconsistent_with_neighbours", location, dropped.length ? BLOCKING : REVIEW, data));
+    // Always to review on its own: a typed number may be a deliberate
+    // exception. Compare blocks it only when an edit made the swap.
+    out.push(finding("inconsistent_with_neighbours", location, REVIEW, data));
   }
   return out;
 }
