@@ -16,6 +16,8 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 use notify::event::{AccessKind, AccessMode, ModifyKind, RenameMode};
 use notify::{Event, EventKind, RecursiveMode, Watcher};
 
+pub mod sources;
+
 /// How long to wait before reading a file again when it was still being written.
 pub const RETRY_DELAY: Duration = Duration::from_secs(2);
 /// After this many incomplete reads in a row, a file is skipped until it changes again.
@@ -117,6 +119,11 @@ impl Debouncer {
 
     pub fn forget(&mut self, path: &Path) {
         self.entries.remove(path);
+    }
+
+    /// Whether a save of this workbook is waiting to settle or to be read again.
+    pub fn contains(&self, path: &Path) -> bool {
+        self.entries.contains_key(path)
     }
 
     pub fn clear(&mut self) {
@@ -347,8 +354,8 @@ impl Pipeline {
     }
 
     /// Take one file event. `tracked` says whether a path is in a watched
-    /// folder. Returns a rename from one workbook to another, which the app
-    /// treats as a move: it keeps the baseline, and calls `forget(from)`.
+    /// folder. Returns a rename from one workbook to another (a move), for
+    /// whoever needs to know; the new name's write is recorded either way.
     pub fn on_event(&mut self, event: &Event, tracked: impl Fn(&Path) -> bool, now: Instant) -> Option<(PathBuf, PathBuf)> {
         let mut moved = None;
         match event.kind {
@@ -388,7 +395,7 @@ impl Pipeline {
         let mut out = Vec::new();
         for (path, attempts) in self.debouncer.take_due(now, quiet) {
             if !path.is_file() || !tracked(&path) {
-                continue; // deleted, or moved out; a rename event already kept its baseline
+                continue; // deleted, or moved out of the watched folders
             }
             match read_complete(&path, max_bytes) {
                 Ok(Some(bytes)) => out.push(Read::Ready { path, bytes, attempts }),
@@ -497,7 +504,9 @@ mod tests {
         let t0 = Instant::now();
         let mut d = Debouncer::new();
         d.force(&p("/f/M.xlsx"), t0);
+        assert!(d.contains(&p("/f/M.xlsx")));
         assert_eq!(d.take_due(t0, QUIET).len(), 1);
+        assert!(!d.contains(&p("/f/M.xlsx")));
     }
 
     #[test]
