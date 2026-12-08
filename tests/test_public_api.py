@@ -67,6 +67,7 @@ def test_public_names():
         "__version__",
         "compare_workbooks",
         "lint_workbook",
+        "notify_app",
     ]
     for name in attestory.__all__:
         assert getattr(attestory, name) is not None

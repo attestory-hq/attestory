@@ -5,6 +5,7 @@
 //! the save being checked, and the latest result. It decides nothing about
 //! files and has no window: `checker.rs` feeds it and shows what it says.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -20,6 +21,7 @@ pub const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 /// (twice a second: about 10 seconds).
 pub const COPY_ATTEMPTS: u32 = 20;
 pub const NO_COPY_NOTE: &str = "Attestory couldn't keep a copy of it as it was opened: checked on its own.";
+pub const NO_BEFORE_NOTE: &str = "Attestory couldn't copy the version before the edit: checked on its own.";
 
 /// The copy a workbook's saves are compared with.
 #[derive(Clone, Debug, PartialEq)]
@@ -77,7 +79,7 @@ pub struct Problem {
 
 #[derive(Debug)]
 pub struct Book {
-    pub label: &'static str,
+    pub label: Cow<'static, str>,
     pub baseline: Baseline,
     pub since_ms: u64,
     pub copy: Copy,
@@ -115,6 +117,9 @@ pub struct Request {
     pub compared_with: Option<String>,
     /// Why there isn't, when there isn't.
     pub note: Option<String>,
+    /// The change list the edit is checked against, as JSON text, when an
+    /// agent sent one.
+    pub change_list: Option<String>,
 }
 
 /// What a finished check changed.
@@ -173,9 +178,9 @@ impl Active {
     /// A source said a workbook became active, or stopped being active.
     pub fn update(&mut self, update: Update, now_ms: u64) {
         match update {
-            Update::Active(Claim { path, label, baseline }) => {
+            Update::Active(Claim { path, label, baseline, .. }) => {
                 let copy = match baseline {
-                    Baseline::CopyNow { .. } => Copy::Wanted(0),
+                    Baseline::CopyNow { .. } | Baseline::Earlier { .. } => Copy::Wanted(0),
                     Baseline::Alone { .. } => Copy::None,
                 };
                 match self.books.get_mut(&path) {
@@ -216,12 +221,16 @@ impl Active {
         }
     }
 
-    /// Workbooks whose copy is still to be made.
-    pub fn copies_wanted(&self) -> Vec<PathBuf> {
+    /// Workbooks whose copy is still to be made, and the file to copy: the
+    /// workbook itself as it is now, or the version before an agent's edit.
+    pub fn copies_wanted(&self) -> Vec<(PathBuf, PathBuf)> {
         self.books
             .iter()
             .filter(|(_, b)| matches!(b.copy, Copy::Wanted(_)) && !b.closing)
-            .map(|(p, _)| p.clone())
+            .map(|(p, b)| match &b.baseline {
+                Baseline::Earlier { before, .. } => (p.clone(), before.clone()),
+                _ => (p.clone(), p.clone()),
+            })
             .collect()
     }
 
@@ -265,8 +274,14 @@ impl Active {
         let book = &self.books[&pending.path];
         let (compare, compared_with, note) = match (&book.copy, &book.baseline) {
             (Copy::Kept(_), Baseline::CopyNow { when }) => (true, Some(format!("the version {when}")), None),
+            (Copy::Kept(_), Baseline::Earlier { when, .. }) => (true, Some(format!("the version {when}")), None),
             (_, Baseline::Alone { note }) => (false, None, Some(note.to_string())),
+            (_, Baseline::Earlier { .. }) => (false, None, Some(NO_BEFORE_NOTE.to_string())),
             _ => (false, None, Some(NO_COPY_NOTE.to_string())),
+        };
+        let change_list = match (&book.copy, &book.baseline) {
+            (Copy::Kept(_), Baseline::Earlier { change_list, .. }) => change_list.clone(),
+            _ => None,
         };
         Request {
             id,
@@ -275,6 +290,7 @@ impl Active {
             compare,
             compared_with,
             note,
+            change_list,
         }
     }
 
@@ -425,13 +441,19 @@ mod tests {
     fn excel(path: &str) -> Update {
         Update::Active(Claim {
             path: path.into(),
-            label: ExcelLockFiles::LABEL,
+            label: ExcelLockFiles::LABEL.into(),
             baseline: Baseline::CopyNow { when: "as it was when Excel opened it" },
+            check_now: false,
         })
     }
 
     fn program(path: &str) -> Update {
-        Update::Active(Claim { path: path.into(), label: RecentWrites::LABEL, baseline: Baseline::Alone { note: RecentWrites::NOTE } })
+        Update::Active(Claim {
+            path: path.into(),
+            label: RecentWrites::LABEL.into(),
+            baseline: Baseline::Alone { note: RecentWrites::NOTE.into() },
+            check_now: false,
+        })
     }
 
     fn problem(key: &str, severity: &str) -> Problem {
@@ -451,7 +473,7 @@ mod tests {
 
         // Opened: a copy is wanted, made once the file reads complete.
         active.update(excel("/w/Model.xlsx"), 1);
-        assert_eq!(active.copies_wanted(), vec![path.clone()]);
+        assert_eq!(active.copies_wanted(), vec![(path.clone(), path.clone())]);
         active.copy_read(&store, &path, Ok(None), None);
         assert_eq!(active.books[&path].copy, Copy::Wanted(1));
         active.copy_read(&store, &path, Ok(Some(b"as opened".to_vec())), Some((9, 1)));
@@ -503,7 +525,59 @@ mod tests {
         // Then opened in Excel: from now on compared with a copy.
         active.update(excel("/w/Agent.xlsx"), 2);
         assert_eq!(active.books[&path].label, ExcelLockFiles::LABEL);
-        assert_eq!(active.copies_wanted(), vec![path.clone()]);
+        assert_eq!(active.copies_wanted(), vec![(path.clone(), path.clone())]);
+    }
+
+    fn agent(path: &str, before: &str, request: u64, change_list: Option<&str>) -> Update {
+        Update::Active(Claim {
+            path: path.into(),
+            label: "Edited by claude".into(),
+            baseline: Baseline::Earlier {
+                before: before.into(),
+                when: "before the edit, as claude sent it".into(),
+                change_list: change_list.map(str::to_string),
+                request,
+            },
+            check_now: true,
+        })
+    }
+
+    #[test]
+    fn an_agent_request_copies_before_and_upgrades_a_program_write() {
+        let (dir, store) = temp_store("agent");
+        let path = PathBuf::from("/w/Agent.xlsx");
+        let mut active = Active::new();
+        let t = Instant::now();
+        // Written by a program: checked on its own.
+        active.update(program("/w/Agent.xlsx"), 1);
+        let first = active.saved(&path, b"v1".to_vec(), None, t).unwrap();
+        active.finish(first.id, check("FAIL"), &[problem("ERR001|S!A1", "blocking")], t).unwrap();
+
+        // The agent sends the version before: the same entry, now compared.
+        active.update(agent("/w/Agent.xlsx", "/tmp/before.xlsx", 1, Some("{\"requests\":[]}")), 2);
+        assert_eq!(active.books.len(), 1);
+        assert_eq!(active.books[&path].label, "Edited by claude");
+        assert!(active.books[&path].known.is_empty(), "a new comparison: earlier problems may be new again");
+        assert_eq!(active.copies_wanted(), vec![(path.clone(), PathBuf::from("/tmp/before.xlsx"))]);
+        active.copy_read(&store, &path, Ok(Some(b"before".to_vec())), None);
+        let Copy::Kept(copy) = active.books[&path].copy.clone() else { panic!() };
+        assert!(dir.join("session").join(&copy).is_file(), "copied at once: the agent may delete it");
+
+        let request = active.saved(&path, b"v2".to_vec(), None, t).unwrap();
+        assert!(request.compare);
+        assert_eq!(request.compared_with.as_deref(), Some("the version before the edit, as claude sent it"));
+        assert_eq!(request.change_list.as_deref(), Some("{\"requests\":[]}"));
+        assert_eq!(active.bytes(&store, request.id, true, t).unwrap(), b"before");
+
+        // A second request about the same files is copied afresh.
+        active.update(agent("/w/Agent.xlsx", "/tmp/before.xlsx", 2, None), 3);
+        assert_eq!(active.copies_wanted().len(), 1);
+        // A before that can't be read: checked on its own, and it says why.
+        active.copy_read(&store, &path, Err("not found".into()), None);
+        let request = active.saved(&path, b"v3".to_vec(), None, t).unwrap();
+        assert!(!request.compare);
+        assert_eq!(request.note.as_deref(), Some(NO_BEFORE_NOTE));
+        assert_eq!(request.change_list, None);
     }
 
     #[test]

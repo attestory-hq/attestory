@@ -12,6 +12,7 @@
 //! builds in `desktop/src-tauri/src/checker.rs`; nothing else changes. See
 //! "Adding a source" in desktop/README.md.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -38,7 +39,12 @@ pub enum Baseline {
     CopyNow { when: &'static str },
     /// Nothing to compare with: each save is checked on its own. `note` says
     /// so in the result.
-    Alone { note: &'static str },
+    Alone { note: Cow<'static, str> },
+    /// Compare each save with a copy of another file, made now: the version
+    /// before an edit, as an agent sent it. `change_list` is the list the
+    /// edit is checked against (JSON), if one was sent. `request` tells two
+    /// requests with the same files apart, so each is copied afresh.
+    Earlier { before: PathBuf, when: String, change_list: Option<String>, request: u64 },
 }
 
 /// A source saying a workbook is active.
@@ -46,8 +52,11 @@ pub enum Baseline {
 pub struct Claim {
     pub path: PathBuf,
     /// Shown next to the workbook: "Open in Excel", "Saved by a program".
-    pub label: &'static str,
+    pub label: Cow<'static, str>,
     pub baseline: Baseline,
+    /// Check the workbook now, without waiting for a save: the source knows
+    /// it was just written (an agent said so), wherever it is.
+    pub check_now: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -116,9 +125,16 @@ impl Sources {
         Sources { sources, held: BTreeMap::new() }
     }
 
-    /// The app's sources, in order: open in Excel, then written by a program.
-    pub fn standard() -> Self {
-        Self::new(vec![Box::new(ExcelLockFiles::new()), Box::new(RecentWrites::new())])
+    /// The app's sources, in order: open in Excel, then sent by an agent
+    /// (through `inbox`), then written by a program. A request about a
+    /// workbook a program just wrote upgrades it to a comparison; a
+    /// workbook open in Excel stays Excel's.
+    pub fn standard(inbox: &Path, max_bytes: u64) -> Self {
+        Self::new(vec![
+            Box::new(ExcelLockFiles::new()),
+            Box::new(crate::requests::AgentRequests::new(inbox, max_bytes)),
+            Box::new(RecentWrites::new()),
+        ])
     }
 
     pub fn names(&self) -> Vec<&'static str> {
@@ -333,7 +349,8 @@ impl ExcelLockFiles {
     fn claim(workbook: &Path, found: Found) -> Signal {
         Signal::Claim(Claim {
             path: workbook.to_path_buf(),
-            label: Self::LABEL,
+            label: Self::LABEL.into(),
+            check_now: false,
             baseline: Baseline::CopyNow {
                 when: match found {
                     Found::Opened => "as it was when Excel opened it",
@@ -527,8 +544,9 @@ impl WorkbookSource for RecentWrites {
         }
         vec![Signal::Claim(Claim {
             path: path.to_path_buf(),
-            label: Self::LABEL,
-            baseline: Baseline::Alone { note: Self::NOTE },
+            label: Self::LABEL.into(),
+            baseline: Baseline::Alone { note: Self::NOTE.into() },
+            check_now: false,
         })]
     }
 
@@ -764,7 +782,12 @@ mod tests {
         let claims = recent.on_saved(&book, t0 + Duration::from_secs(30));
         assert_eq!(
             claims,
-            vec![Signal::Claim(Claim { path: book.clone(), label: RecentWrites::LABEL, baseline: Baseline::Alone { note: RecentWrites::NOTE } })]
+            vec![Signal::Claim(Claim {
+                path: book.clone(),
+                label: RecentWrites::LABEL.into(),
+                baseline: Baseline::Alone { note: RecentWrites::NOTE.into() },
+                check_now: false
+            })]
         );
         // Written again at 4 minutes: the 5 minutes start over.
         let t4 = t0 + Duration::from_secs(240);
@@ -806,7 +829,7 @@ mod tests {
     }
 
     fn claim(path: &str, label: &'static str) -> Claim {
-        Claim { path: PathBuf::from(path), label, baseline: Baseline::Alone { note: "n" } }
+        Claim { path: PathBuf::from(path), label: label.into(), baseline: Baseline::Alone { note: "n".into() }, check_now: false }
     }
 
     #[test]
@@ -846,7 +869,7 @@ mod tests {
         let dir = temp("handover");
         let book = dir.join("Agent.xlsx");
         fs::write(&book, b"x").unwrap();
-        let mut sources = Sources::standard();
+        let mut sources = Sources::new(vec![Box::new(ExcelLockFiles::new()), Box::new(RecentWrites::new())]);
         let t0 = Instant::now();
         assert!(sources.start(std::slice::from_ref(&dir), t0).is_empty());
         sources.on_event(&ev(EventKind::Create(CreateKind::File), &book), t0);
