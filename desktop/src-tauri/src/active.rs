@@ -756,6 +756,26 @@ mod tests {
     }
 
     #[test]
+    fn a_second_request_compares_with_its_own_before_after_the_sweep() {
+        // An agent's second request (or Excel letting go to a request): the
+        // old copy is deleted by name at the next sweep, after the new copy
+        // was made. With one name per workbook that deleted the new copy,
+        // and the save was linted on its own though it said "Compared with".
+        let (_dir, store) = temp_store("second");
+        let path = PathBuf::from("/w/Agent.xlsx");
+        let mut active = Active::new();
+        let t = Instant::now();
+        active.update(agent("/w/Agent.xlsx", "/tmp/before1.xlsx", 1, None), 1);
+        active.copy_read(&store, &path, Ok(Some(b"before 1".to_vec())), None);
+        active.update(agent("/w/Agent.xlsx", "/tmp/before2.xlsx", 2, None), 2);
+        active.copy_read(&store, &path, Ok(Some(b"before 2".to_vec())), None);
+        active.sweep(&store, |_| false);
+        let request = active.saved(&path, b"edited".to_vec(), None, t).unwrap();
+        assert!(request.compare);
+        assert_eq!(active.bytes(&store, request.id, "original", t).unwrap(), b"before 2");
+    }
+
+    #[test]
     fn without_a_copy_saves_are_checked_on_their_own_and_say_why() {
         let (_dir, store) = temp_store("nocopy");
         let path = PathBuf::from("/w/Locked.xlsx");
