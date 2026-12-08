@@ -92,16 +92,17 @@ impl Store {
 
     // -------------------------------------------------------------- session copies
 
-    /// Keep a copy of a workbook as it is now. One copy per workbook path:
-    /// two workbooks with the same name in different folders get two.
     /// Keep a copy of a workbook as it is now. Each copy gets a name of its
     /// own: a copy replaced by another of the same workbook (an agent's
     /// second request, Excel letting go to a request) is deleted later by
     /// name, and with one name per workbook that deleted the new copy too.
     pub fn keep_copy(&self, workbook: &Path, bytes: &[u8]) -> Result<String, String> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let _ = &NEXT;
-        let name = format!("{:016x}.xlsx", content_hash(workbook.to_string_lossy().as_bytes()));
+        let name = format!(
+            "{:016x}-{}.xlsx",
+            content_hash(workbook.to_string_lossy().as_bytes()),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
         write_atomic(&self.session_dir().join(&name), bytes)?;
         Ok(name)
     }
