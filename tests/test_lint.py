@@ -3,6 +3,7 @@ look-alikes that are fine in a sound model."""
 
 import io
 import json
+import time
 
 import openpyxl
 import pytest
@@ -604,6 +605,18 @@ def test_str001_quiet_on_a_cell_that_matches_the_block_past_a_spacer():
 
 
 # ------------------------------------------------------------------ STR002
+
+
+def test_str002_long_runs_of_spaces_are_read_quickly():
+    # Text padded with spaces before "(4 Characters)" made the number pattern
+    # try every way of splitting the spaces: 71 took 4 s, a full cell forever.
+    def build(book, s):
+        _column(s, "B", [1, 2, 3, " " * 32000 + "(4 Characters)", " " * 71 + "(4 Characters)", "  ( $ 1,250 %)  "])
+
+    started = time.perf_counter()
+    report = lint(_snapshot(build), select=["STR002"])
+    assert time.perf_counter() - started < 2
+    assert [(f.location, f.locations) for f in report.findings] == [("Model!B7", ["Model!B7"])]
 
 
 def test_str002_numbers_stored_as_text_in_a_column_of_numbers():
