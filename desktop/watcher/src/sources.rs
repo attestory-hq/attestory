@@ -4,7 +4,8 @@
 //! *active* because a [`WorkbookSource`] says so: Excel has it open
 //! ([`ExcelLockFiles`]), or a program wrote it a moment ago
 //! ([`RecentWrites`]). It stays active until the source that claimed it
-//! lets go, and then every source forgets it. [`Sources`] holds the sources
+//! lets go, and then every source forgets it, unless a claim was waiting its
+//! turn ([`WorkbookSource::waits_its_turn`]). [`Sources`] holds the sources
 //! in order of precedence and tells the app what became active or inactive.
 //!
 //! Adding a source (agent requests, pinned files, asking Excel directly)
@@ -133,6 +134,16 @@ pub trait WorkbookSource: Send {
 
     /// The source holding this workbook let go of it: forget it too.
     fn forget(&mut self, _path: &Path) {}
+
+    /// Whether a claim refused because a source earlier in the list holds
+    /// the workbook waits for it to let go, and then takes over, instead of
+    /// being forgotten. Agent requests do: an edit sent while Excel still
+    /// has the workbook (just closed, its last save settling) is compared
+    /// with its `before` once Excel lets go. A program's writes don't: Excel's
+    /// own saves look like them.
+    fn waits_its_turn(&self) -> bool {
+        false
+    }
 }
 
 /// What changed in the set of active workbooks.
@@ -149,21 +160,24 @@ pub enum Update {
 
 /// The sources, first one first: when two claim the same workbook, the one
 /// earlier in the list holds it. When the holder releases it, every source
-/// forgets it.
+/// forgets it, except a claim waiting its turn, which takes over.
 pub struct Sources {
     sources: Vec<Box<dyn WorkbookSource>>,
     held: BTreeMap<PathBuf, (usize, Claim)>,
+    /// Claims that wait for the holder to let go ([`WorkbookSource::waits_its_turn`]).
+    waiting: BTreeMap<PathBuf, (usize, Claim)>,
 }
 
 impl Sources {
     pub fn new(sources: Vec<Box<dyn WorkbookSource>>) -> Self {
-        Sources { sources, held: BTreeMap::new() }
+        Sources { sources, held: BTreeMap::new(), waiting: BTreeMap::new() }
     }
 
     /// The app's sources, in order: open in Excel, then sent by an agent
     /// (through `inbox`), then pinned, then written by a program. A request
     /// about a workbook a program just wrote upgrades it to a comparison; a
-    /// workbook open in Excel stays Excel's; a pinned workbook another
+    /// workbook open in Excel stays Excel's, and a request sent meanwhile
+    /// takes over when Excel lets go; a pinned workbook another
     /// source lets go of is pinned again at once.
     pub fn standard(inbox: &Path, max_bytes: u64) -> Self {
         Self::new(vec![
@@ -222,12 +236,21 @@ impl Sources {
                     Some((holder, held)) => from < *holder || (from == *holder && *held != claim),
                 };
                 if replace {
+                    if self.waiting.get(&claim.path).is_some_and(|(waiter, _)| *waiter >= from) {
+                        self.waiting.remove(&claim.path);
+                    }
                     self.held.insert(claim.path.clone(), (from, claim.clone()));
                     updates.push(Update::Active(claim));
+                } else if self.sources[from].waits_its_turn()
+                    && self.held.get(&claim.path).is_some_and(|(holder, _)| *holder < from)
+                    && self.waiting.get(&claim.path).map_or(true, |(waiter, _)| *waiter >= from)
+                {
+                    self.waiting.insert(claim.path.clone(), (from, claim));
                 }
             }
             Signal::Moved { from: old, to } => {
                 // The holder keeps it under its new name; the others forget the old one.
+                self.waiting.remove(&old);
                 if let Some((holder, claim)) = self.held.remove(&old) {
                     self.held.insert(to.clone(), (holder, Claim { path: to.clone(), ..claim }));
                 }
@@ -241,12 +264,24 @@ impl Sources {
             Signal::Release(path) => {
                 if self.held.get(&path).is_some_and(|(holder, _)| *holder == from) {
                     self.held.remove(&path);
+                    // A claim waiting its turn takes over; every other source forgets it.
+                    let next = self.waiting.remove(&path).filter(|(waiter, _)| *waiter != from);
+                    let keeps = next.as_ref().map(|(waiter, _)| *waiter);
                     for (i, source) in self.sources.iter_mut().enumerate() {
-                        if i != from {
+                        if i != from && Some(i) != keeps {
                             source.forget(&path);
                         }
                     }
-                    updates.push(Update::Inactive(path));
+                    match next {
+                        Some((waiter, claim)) => {
+                            self.held.insert(path, (waiter, claim.clone()));
+                            updates.push(Update::Active(claim));
+                        }
+                        None => updates.push(Update::Inactive(path)),
+                    }
+                } else if self.waiting.get(&path).is_some_and(|(waiter, _)| *waiter == from) {
+                    // It stopped waiting (the request expired).
+                    self.waiting.remove(&path);
                 }
             }
         }

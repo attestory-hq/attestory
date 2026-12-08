@@ -406,13 +406,19 @@ impl WorkbookSource for AgentRequests {
     fn forget(&mut self, path: &Path) {
         self.active.remove(path);
     }
+
+    /// An edit sent while Excel still has the workbook is compared with its
+    /// `before` once Excel lets go (within the request's five minutes).
+    fn waits_its_turn(&self) -> bool {
+        true
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::sources::{ExcelLockFiles, RecentWrites, Sources, Update};
-    use notify::event::CreateKind;
+    use notify::event::{CreateKind, RemoveKind};
 
     const MAX: u64 = 1 << 20;
 
@@ -638,6 +644,83 @@ mod tests {
         fs::write(inbox.join("r.json"), request_json(&book, None, now_ms())).unwrap();
         assert!(sources.tick(t0 + SCAN_EVERY).is_empty());
         assert_eq!(sources.holder(&book).unwrap().label, ExcelLockFiles::LABEL);
+    }
+
+    #[test]
+    fn a_request_sent_while_excel_has_it_takes_over_when_excel_lets_go() {
+        // The workbook was just closed in Excel and the agent edited it at
+        // once: the app hadn't let go yet. The request waits, then the edit
+        // is compared with its `before`.
+        let dir = temp("handover");
+        let inbox = dir.join("inbox");
+        let (book, lock, before) = (dir.join("Model.xlsx"), dir.join("~$Model.xlsx"), dir.join("before.xlsx"));
+        fs::write(&book, b"a").unwrap();
+        fs::write(&before, b"b").unwrap();
+        fs::write(&lock, b"owner").unwrap();
+        let mut sources = standard(&inbox);
+        let t0 = Instant::now();
+        assert_eq!(sources.start(&Scope::of(std::slice::from_ref(&dir)), t0).len(), 1);
+        fs::create_dir_all(&inbox).unwrap();
+        fs::write(inbox.join("r.json"), request_json(&book, Some(&before), now_ms())).unwrap();
+        assert!(sources.tick(t0 + SCAN_EVERY).is_empty(), "Excel still has it");
+        assert_eq!(sources.holder(&book).unwrap().label, ExcelLockFiles::LABEL);
+
+        fs::remove_file(&lock).unwrap();
+        let t1 = t0 + Duration::from_secs(3);
+        let updates = sources.on_event(&Event::new(EventKind::Remove(RemoveKind::File)).add_path(lock.clone()), t1);
+        assert!(
+            matches!(&updates[..], [Update::Active(c)] if c.path == book && c.label == "Edited by claude"
+                && c.check_now && matches!(c.baseline, Baseline::Earlier { .. })),
+            "{updates:?}"
+        );
+        // Then it lasts as any request: five minutes after it was sent.
+        assert_eq!(sources.tick(t0 + SCAN_EVERY + RECENT_FOR), vec![Update::Inactive(book.clone())]);
+    }
+
+    #[test]
+    fn a_request_that_expired_while_excel_had_it_is_forgotten() {
+        let dir = temp("expired-wait");
+        let inbox = dir.join("inbox");
+        let (book, lock) = (dir.join("Model.xlsx"), dir.join("~$Model.xlsx"));
+        fs::write(&book, b"a").unwrap();
+        fs::write(&lock, b"owner").unwrap();
+        let mut sources = standard(&inbox);
+        let t0 = Instant::now();
+        sources.start(&Scope::of(std::slice::from_ref(&dir)), t0);
+        fs::create_dir_all(&inbox).unwrap();
+        fs::write(inbox.join("r.json"), request_json(&book, None, now_ms())).unwrap();
+        assert!(sources.tick(t0 + SCAN_EVERY).is_empty());
+        assert!(sources.tick(t0 + SCAN_EVERY + RECENT_FOR).is_empty(), "Excel still holds it");
+
+        fs::remove_file(&lock).unwrap();
+        let later = t0 + RECENT_FOR * 2;
+        let updates = sources.on_event(&Event::new(EventKind::Remove(RemoveKind::File)).add_path(lock.clone()), later);
+        assert_eq!(updates, vec![Update::Inactive(book.clone())]);
+    }
+
+    #[test]
+    fn an_agent_edit_opened_in_excel_afterwards_isnt_compared_again_when_closed() {
+        // The agent's edit was checked; then the user opened the workbook in
+        // Excel and edited it. Closing it doesn't bring the old request back:
+        // the user's edits aren't the agent's.
+        let dir = temp("agent-then-excel");
+        let inbox = dir.join("inbox");
+        let (book, lock) = (dir.join("Model.xlsx"), dir.join("~$Model.xlsx"));
+        fs::write(&book, b"a").unwrap();
+        let mut sources = standard(&inbox);
+        let t0 = Instant::now();
+        sources.start(&Scope::of(std::slice::from_ref(&dir)), t0);
+        fs::create_dir_all(&inbox).unwrap();
+        fs::write(inbox.join("r.json"), request_json(&book, None, now_ms())).unwrap();
+        assert_eq!(sources.tick(t0 + SCAN_EVERY).len(), 1);
+
+        fs::write(&lock, b"owner").unwrap();
+        let t1 = t0 + Duration::from_secs(10);
+        let updates = sources.on_event(&Event::new(EventKind::Create(CreateKind::File)).add_path(lock.clone()), t1);
+        assert!(matches!(&updates[..], [Update::Active(c)] if c.label == ExcelLockFiles::LABEL));
+        fs::remove_file(&lock).unwrap();
+        let updates = sources.on_event(&Event::new(EventKind::Remove(RemoveKind::File)).add_path(lock.clone()), t1);
+        assert_eq!(updates, vec![Update::Inactive(book.clone())]);
     }
 
     #[test]
