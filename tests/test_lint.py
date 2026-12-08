@@ -306,6 +306,29 @@ ERR002_EXAMPLES = {
     "a_cell_spelled_alike_subtracted": (None, "=SUM(B2:B5)-B50", (["B2:B4"], None)),
     "subtotal_over_subtotal": ("=SUBTOTAL(9,B2:B4)", "=SUBTOTAL(9,B2:B5)", None),
     "subtotal_over_rounded_subtotal": ("=ROUND(SUBTOTAL(9,B2:B4),0)", "=SUBTOTAL(9,B2:B5)", None),
+    # Taken back out in a form that provably cancels: still 60.
+    "subtotal_subtracted_in_parentheses": (None, "=SUM(B2:B5)-(B5)", None),
+    "subtotal_subtracted_in_double_parentheses": (None, "=SUM(B2:B5)-((B5))", None),
+    "difference_in_parentheses": (None, "=(SUM(B2:B5)-B5)", None),
+    "subtotal_subtracted_as_a_sum": (None, "=SUM(B2:B5)-SUM(B5)", None),
+    "subtotal_subtracted_as_a_subtotal": (None, "=SUM(B2:B5)-SUBTOTAL(9,B5)", None),
+    "difference_rounded": (None, "=ROUND(SUM(B2:B5)-B5,2)", None),
+    "difference_negated": (None, "=-(SUM(B2:B5)-B5)", None),
+    "difference_in_thousands": (None, "=(SUM(B2:B5)-B5)/1000", None),
+    "difference_in_an_if_branch": (None, '=IF(A1="",SUM(B2:B5)-B5,0)', None),
+    "rounded_difference_in_thousands": (None, "=ROUNDUP(SUM(B2:B5)-(B5),0)/1000", None),
+    # Not proved to cancel: still counted twice.
+    "sum_rounded": (None, "=ROUND(SUM(B2:B5),2)", (["B2:B4"], None)),
+    "absolute_subtotal_subtracted": (None, "=SUM(B2:B5)-ABS(B5)", (["B2:B4"], None)),
+    "subtotal_subtracted_on_a_condition": (None, "=SUM(B2:B5)-IF(A1,B5,0)", (["B2:B4"], None)),
+    "difference_over_a_cell": (None, "=(SUM(B2:B5)-B5)/C1", (["B2:B4"], None)),
+    "difference_or_the_sum": (None, '=IF(A1="",SUM(B2:B5)-B5,SUM(B2:B5))', (["B2:B4"], None)),
+    "rounded_sum_then_subtotal_subtracted": (None, "=ROUND(SUM(B2:B5),2)-B5", (["B2:B4"], None)),
+    "half_the_subtotal_in_parentheses": (None, "=SUM(B2:B5)-(B5)*0.5", (["B2:B4"], None)),
+    # SUBTOTAL skips a SUBTOTAL, so nothing is taken back out.
+    "subtotal_not_subtracted_by_subtotal": (
+        "=SUBTOTAL(9,B2:B4)", "=SUM(B2:B5)-SUBTOTAL(9,B5)", (["B2:B4"], None)
+    ),
     # Not a subtotal: the sum is only part of what B5 works out.
     "marked_up_sum": ("=SUM(B2:B4)*1.1", "=SUM(B2:B5)", None),
     "rounded_sum_plus_one": ("=ROUND(SUM(B2:B4),0)+1", "=SUM(B2:B5)", None),

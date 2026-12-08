@@ -176,3 +176,36 @@ def test_many_subtotals_are_summarised_in_the_explanation():
     finding = next(f for f in report.findings if f.kind == "subtotal_counted_twice")
     assert len(finding.locations) == 5
     assert "the subtotals in B4, B7, B10 and 2 more as well as" in finding.explanation
+
+
+# The detector's own reproduction: B2:B4 = 10, 20, 30 and B5 = SUM(B2:B4).
+BLOCK = {"B2": 10, "B3": 20, "B4": 30, "B5": "=SUM(B2:B4)"}
+
+
+@pytest.mark.parametrize(
+    "total, counted_twice",
+    [
+        ("=SUM(B2:B5)-B5", False),
+        ("=SUM(B2:B5)-(B5)", False),  # 60, like the line above
+        ("=SUM(B2:B5)-SUM(B5)", False),
+        ("=ROUND(SUM(B2:B5)-B5,2)", False),
+        ("=-(SUM(B2:B5)-B5)", False),
+        ("=(SUM(B2:B5)-B5)/1000", False),
+        ('=IF(A1="",SUM(B2:B5)-B5,0)', False),
+        ("=SUM(B2:B5)", True),
+        ("=SUM(B2:B5)-B2", True),
+        ("=ROUND(SUM(B2:B5),2)", True),
+        ("=SUM(B2:B5)-ABS(B5)", True),
+        ("=SUM(B2:B5)-IF(A1,B5,0)", True),
+        ("=(SUM(B2:B5)-B5)/C1", True),
+    ],
+)
+def test_a_subtotal_taken_back_out(total, counted_twice):
+    from attestory.core import read_workbook
+    from attestory.core.lint import lint
+
+    edited = workbook({**BLOCK, "D2": total})
+    report = audit_files(workbook(BLOCK), edited)
+    assert doubled(report) == ([("subtotal_counted_twice", "Costs!D2", ["Costs!B5"])] if counted_twice else [])
+    linted = lint(read_workbook(edited), select=["ERR002"]).findings
+    assert [f.location for f in linted] == (["Costs!D2"] if counted_twice else [])
