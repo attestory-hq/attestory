@@ -444,8 +444,13 @@ impl Active {
     /// The bytes the window checks: "edited" (the save), "original" (the copy
     /// it's compared with) or "pinned" (the pinned baseline); empty when
     /// there is none.
+    ///
+    /// A first try that timed out before the window got to it (it was
+    /// queued behind others) gets the bytes of its retry and starts it: its
+    /// answer counts for the retry, instead of failing for an unknown id.
     pub fn bytes(&mut self, store: &Store, id: u64, which: &str, now: Instant) -> Result<Vec<u8>, String> {
         self.window_seen = Some(now);
+        let id = self.answering(id).ok_or("This check was replaced by a newer save.")?;
         let pending = self.pending.get_mut(&id).ok_or("This check was replaced by a newer save.")?;
         pending.started.get_or_insert(now);
         let pending = &self.pending[&id];
@@ -842,6 +847,36 @@ mod tests {
         assert!(active.timeouts(t40 + CHECK_TIMEOUT - Duration::from_secs(1), 3).is_empty());
         assert_eq!(active.timeouts(t40 + CHECK_TIMEOUT, 4)[0].path, b);
         let _ = queued;
+    }
+
+    #[test]
+    fn a_first_try_still_queued_when_it_timed_out_is_checked_not_lost() {
+        // Many saves at once: the window hadn't got to these when they timed
+        // out and were sent again. It then reaches the first tries in its
+        // queue: they get the bytes and their answers count.
+        let (_dir, store) = temp_store("queued");
+        let (a, b) = (PathBuf::from("/w/A.xlsx"), PathBuf::from("/w/B.xlsx"));
+        let mut active = Active::new();
+        active.update(program("/w/A.xlsx"), 1);
+        active.update(program("/w/B.xlsx"), 1);
+        let t0 = Instant::now();
+        let first_a = active.saved(&a, b"a".to_vec(), None, t0).unwrap();
+        let first_b = active.saved(&b, b"b".to_vec(), None, t0).unwrap();
+        let late = active.timeouts(t0 + CHECK_TIMEOUT, 2);
+        assert_eq!(late.len(), 2);
+        let retry_b = late.iter().find(|l| l.path == b).unwrap().retry.clone().unwrap();
+
+        let t31 = t0 + CHECK_TIMEOUT + Duration::from_secs(1);
+        assert_eq!(active.bytes(&store, first_a.id, "edited", t31).unwrap(), b"a");
+        active.finish(first_a.id, check("PASS"), &[], t31).unwrap();
+        assert_eq!(active.bytes(&store, first_b.id, "edited", t31).unwrap(), b"b");
+        active.finish(first_b.id, check("FAIL"), &[], t31).unwrap();
+        assert_eq!(active.books[&a].last.as_ref().unwrap().outcome, "PASS");
+        assert_eq!(active.books[&b].last.as_ref().unwrap().outcome, "FAIL");
+        // The retries, reached later, are already answered.
+        assert!(active.bytes(&store, retry_b.id, "edited", t31).is_err());
+        assert!(active.timeouts(t0 + CHECK_TIMEOUT * 3, 3).is_empty());
+        assert!(active.busy().is_none());
     }
 
     #[test]
