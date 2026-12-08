@@ -106,6 +106,33 @@ no history, no network.
 - New sources of workbooks plug in behind one Rust trait,
   `WorkbookSource` ("Adding a source" in desktop/README.md).
 
+### Desktop app: pinned workbooks
+
+Pin the few workbooks you care about most. They're checked whenever they
+change, even when they aren't open, against the last version that passed.
+Pinning is free and on by default; nothing is pinned until you pin it.
+
+- **Pin and Unpin** on each workbook in the window and the tray popover, or
+  drop workbooks onto the window. The popover lists pinned workbooks first,
+  each with its latest result.
+- **The baseline** is the version when you pinned it, then each version
+  whose comparison with it passed. A save that fails never replaces it.
+  **Reset baseline** accepts the current version. Baselines are kept in the
+  app's `pinned/` folder, and deleted on unpin.
+- **Anywhere.** A pinned workbook outside the locations is watched through
+  its own folder, for that file and its lock file only.
+- **Open in Excel**, it's still compared with the version as opened. When
+  the baseline is a different version, it's compared with that too, and
+  both results are shown.
+- **Renamed** in its folder, the pin follows. **Deleted**, it's shown as
+  "Pinned • not found" and stays pinned.
+- **"Only alert me about pinned workbooks"** (off by default): the tray
+  colour and notifications follow pinned workbooks only.
+- **`--pin <path>` and `--check <path>`** when launching the app. A second
+  launch hands them to the running app. The Explorer and Finder menu items
+  that would use them aren't there yet: they need installer and signing
+  work, described in desktop/README.md.
+
 ### `attestory notify`: agents show their edits in the desktop app
 
 ```sh

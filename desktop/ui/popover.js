@@ -19,15 +19,21 @@ function ago(ms) {
 
 const RESULT = {PASS: "Passed", FAIL: "Needs a look", INCOMPLETE: "Not fully checked", ERROR: "Couldn't be checked"};
 
-function row(w, i) {
-  const last = w.last;
+// The worse of a pinned workbook's two results, as the tray counts it.
+const shown = (w) => (w.last_pinned && w.last_pinned.outcome !== "PASS" && (!w.last || w.last.outcome === "PASS")) ? w.last_pinned : w.last;
+
+function row(w) {
+  const last = shown(w);
+  const pinnedReport = last && last === w.last_pinned;
   const state = w.checking ? `<span class="st busy">Checking…</span>`
-    : !last ? `<span class="st idle">Waiting for a save</span>`
+    : !last ? `<span class="st idle">${w.pinned ? "No change yet" : "Waiting for a save"}</span>`
     : `<span class="st ${last.outcome === "PASS" ? "pass" : "fail"}">${esc(RESULT[last.outcome] || last.outcome)}</span>`;
   const detail = w.checking ? "" : last ? `${esc(last.headline)} <span class="muted">${esc(ago(last.checked_ms))}</span>` : "";
-  return `<li><div class="name"><b title="${esc(w.path)}">${esc(w.name)}</b>` +
-    (last && last.report ? `<button type="button" class="link" data-report="${i}">Report</button>` : "") + `</div>` +
-    `<div class="muted small">${esc(w.label)} • ${state}</div>` +
+  const label = w.pinned && !w.label.startsWith("Pinned") ? `Pinned • ${w.label}` : w.label;
+  return `<li><div class="name"><b title="${esc(w.path)}">${esc(w.name)}</b><span>` +
+    (last && last.report ? `<button type="button" class="link" data-action="${pinnedReport ? "pinned-report" : "report"}" data-path="${esc(w.path)}">Report</button>` : "") +
+    `<button type="button" class="link" data-action="${w.pinned ? "unpin" : "pin"}" data-path="${esc(w.path)}">${w.pinned ? "Unpin" : "Pin"}</button>` +
+    `</span></div><div class="muted small">${esc(label)} • ${state}</div>` +
     (detail ? `<div class="detail small">${detail}</div>` : "") + `</li>`;
 }
 
@@ -35,14 +41,20 @@ async function render() {
   const s = await invoke("tray_summary");
   $("pill").className = `pill ${s.light}`;
   $("pill").textContent = s.label;
+  $("pinned").innerHTML = s.pinned.map(row).join("");
   $("books").innerHTML = s.workbooks.map(row).join("") +
     (s.more ? `<li class="muted small">And ${s.more} more in Attestory.</li>` : "");
-  $("empty").hidden = s.workbooks.length > 0;
+  $("pinned-head").hidden = !s.pinned.length;
+  $("others-head").hidden = !s.pinned.length || !s.workbooks.length;
+  $("empty").hidden = s.workbooks.length + s.pinned.length > 0;
   $("empty").textContent = s.paused ? "Checking is paused."
-    : "No workbook in use. Open one in Excel, or let a program save one, and its saves are checked here.";
-  for (const button of $("books").querySelectorAll("[data-report]")) {
-    const w = s.workbooks[Number(button.dataset.report)];
-    button.addEventListener("click", () => invoke("tray_action", {action: "report", path: w.path}).catch((e) => { $("empty").hidden = false; $("empty").textContent = String(e); }));
+    : "No workbook in use. Open one in Excel, or let a program save one, and its saves are checked here. Pin the ones you care about most.";
+  for (const button of document.querySelectorAll("[data-action]")) {
+    const {action, path} = button.dataset;
+    const fail = (e) => { $("empty").hidden = false; $("empty").textContent = String(e); };
+    button.addEventListener("click", () => (action === "pin" || action === "unpin"
+      ? invoke(action, {path}).then(render)
+      : invoke("tray_action", {action, path})).catch(fail));
   }
 }
 

@@ -18,15 +18,18 @@
       <h2>Workbooks in use</h2>
       <p class="muted">Attestory checks workbooks open in Excel each time they're saved, compared with how they were when opened.
         It also checks workbooks a program or an AI agent saved in the last 5 minutes, on their own.
-        It forgets each workbook when it's closed, or 5 minutes after a program last wrote it.</p>
+        It forgets each workbook when it's closed, or 5 minutes after a program last wrote it.
+        Pin the workbooks you care about most (or drop them here): they're checked whenever they change, even when they aren't open,
+        against the last version that passed.</p>
       <div class="actions">
         <label><input id="paused" type="checkbox"> Pause checking</label>
+        <label title="The tray colour and notifications follow pinned workbooks only"><input id="pinned-only" type="checkbox"> Only alert me about pinned workbooks</label>
         <span id="active-status" class="muted" role="status"></span>
       </div>
       <ul id="active" class="rows"></ul>
     </section>
 
-    <section>
+    <section id="check-section">
       <h2>Check a saved workbook</h2>
       <p class="muted">Choose the workbook as it was before the edit, and as it was saved after. Or choose only the edited one to check it on its own.</p>
       <div class="pair">
