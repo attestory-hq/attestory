@@ -19,6 +19,7 @@ import openpyxl
 from openpyxl.formula.tokenizer import TokenizerError
 from openpyxl.utils import range_boundaries
 from openpyxl.utils.cell import column_index_from_string, coordinate_from_string
+from openpyxl.utils.datetime import CALENDAR_MAC_1904
 from openpyxl.utils.exceptions import CellCoordinatesException
 from openpyxl.xml.functions import fromstring
 
@@ -83,6 +84,9 @@ class WorkbookSnapshot:
     uninspected: list[str] = field(default_factory=list)
     # Excel's "Enable iterative calculation": circular references are meant.
     iterative_calculation: bool = False
+    # The 1904 date system (Excel for Mac's old default): a date-formatted
+    # number N is N days after 1904-01-01 rather than 1899-12-30.
+    date1904: bool = False
     format: str = SNAPSHOT_FORMAT
 
     def to_dict(self) -> dict:
@@ -95,6 +99,7 @@ class WorkbookSnapshot:
             "external_references": self.external_references,
             "uninspected": self.uninspected,
             "iterative_calculation": self.iterative_calculation,
+            "date1904": self.date1904,
         }
 
     @classmethod
@@ -109,6 +114,7 @@ class WorkbookSnapshot:
             external_references=list(data.get("external_references", [])),
             uninspected=list(data.get("uninspected", [])),
             iterative_calculation=bool(data.get("iterative_calculation", False)),
+            date1904=bool(data.get("date1904", False)),
         )
 
 
@@ -327,6 +333,7 @@ def read_workbook(source: str | Path | bytes | BinaryIO) -> WorkbookSnapshot:
             ),
             uninspected=uninspected,
             iterative_calculation=bool(getattr(formulas.calculation, "iterate", False)),
+            date1904=values.epoch == CALENDAR_MAC_1904,
         )
     finally:
         formulas.close()

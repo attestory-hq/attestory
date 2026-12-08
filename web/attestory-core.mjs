@@ -908,7 +908,8 @@ export async function readWorkbook(input) {
     });
   }
   const props = child(workbook, "workbookPr");
-  const mac = !!props && ["1", "true"].includes(props.attrs.date1904);
+  // openpyxl's Bool, like <calcPr iterate>: "on" is the 1904 system too.
+  const mac = openpyxlBool(props ? props.attrs.date1904 : undefined);
   const ctx = {strings, dateStyles, timedeltaStyles, mac};
 
   const allSheets = children(child(workbook, "sheets") || {children: []}, "sheet").map((s) => {
@@ -979,13 +980,17 @@ export async function readWorkbook(input) {
     external_references: [...external].sort((a, b) => compareKeys(sortKey(a), sortKey(b))),
     uninspected: [...new Set(UNINSPECTED_PARTS.filter(([p]) => names.some((n) => n.startsWith(p))).map(([, l]) => l))].sort(),
     iterative_calculation: iterativeCalculation(child(workbook, "calcPr")),
+    date1904: mac,
   };
 }
 
 // Port of openpyxl's Bool for <calcPr iterate="...">: any text but "false",
 // "f", "0" and "" is true.
 function iterativeCalculation(calcPr) {
-  const value = calcPr ? calcPr.attrs.iterate : undefined;
+  return openpyxlBool(calcPr ? calcPr.attrs.iterate : undefined);
+}
+
+function openpyxlBool(value) {
   return value !== undefined && value !== "" && !["false", "f", "0"].includes(value);
 }
 
@@ -5868,22 +5873,27 @@ const APPROXIMATE = new Map([
 const ISO_MOMENT = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?)?$/;
 const ISO_CLOCK = /^(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?$/;
 
-function excelSerial(iso) {
+// Port of attestory.core.lint._serial: the number Excel stores for a
+// date-formatted cell, in the workbook's date system (the inverse of fromExcel).
+function excelSerial(iso, date1904 = false) {
   const fraction = (digits) => (digits ? Number(`0.${digits}`) : 0);
   let m = ISO_MOMENT.exec(iso);
   if (m) {
     const ms = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4] || 0), Number(m[5] || 0), Number(m[6] || 0));
-    return (ms - Date.UTC(1899, 11, 30)) / 86400000 + fraction(m[7]) / 86400;
+    const epoch = date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 30);
+    const days = (ms - epoch) / 86400000 + fraction(m[7]) / 86400;
+    // fromExcel reads 1900-system serials below 60 a day later: take it back.
+    return !date1904 && days < 61 ? days - 1 : days;
   }
   m = ISO_CLOCK.exec(iso);
   if (m) return (Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3] || 0) + fraction(m[4])) / 86400;
   return null;
 }
 
-function orderKey(cell) {
+function orderKey(cell, date1904 = false) {
   if (cell.value_type === "number") return [0, cell.value];
   if (cell.value_type === "date") {
-    const serial = excelSerial(String(cell.value));
+    const serial = excelSerial(String(cell.value), date1904);
     return serial === null ? null : [0, serial];
   }
   if (cell.value_type === "text") return [1, String(cell.value).toLowerCase()];
@@ -5893,7 +5903,7 @@ function orderKey(cell) {
 
 const keyCompare = (a, b) => (a[0] !== b[0] ? a[0] - b[0] : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0);
 
-function lookupLine(cells, axis, fixed, start, end) {
+function lookupLine(cells, axis, fixed, start, end, date1904 = false) {
   const found = [];
   for (const [position, cell] of cells.values()) {
     const [col, row] = position;
@@ -5902,7 +5912,7 @@ function lookupLine(cells, axis, fixed, start, end) {
     }
   }
   found.sort(([a], [b]) => (axis === "column" ? a[1] - b[1] : a[0] - b[0] || a[1] - b[1]));
-  return found.map(([position, cell]) => [position, orderKey(cell)]).filter(([, key]) => key !== null);
+  return found.map(([position, cell]) => [position, orderKey(cell, date1904)]).filter(([, key]) => key !== null);
 }
 
 function outOfOrder(keys, descending) {
@@ -5931,7 +5941,7 @@ function approximateLookupsOf(snapshot, grid, parsed) {
       else if (name === "HLOOKUP" || ((name === "MATCH" || name === "LOOKUP") && r1 === r2)) key = [dataSheet, "row", r1, c1, c2];
       else continue;
       const id = JSON.stringify(key);
-      if (!lines.has(id)) lines.set(id, lookupLine(grid.get(dataSheet) || new Map(), ...key.slice(1)));
+      if (!lines.has(id)) lines.set(id, lookupLine(grid.get(dataSheet) || new Map(), ...key.slice(1), Boolean(snapshot.date1904)));
       const keyed = lines.get(id);
       const wrong = outOfOrder(keyed.map(([, k]) => k), descending.has(mode));
       if (wrong === null) continue;
