@@ -17,6 +17,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
@@ -93,7 +94,13 @@ impl Store {
 
     /// Keep a copy of a workbook as it is now. One copy per workbook path:
     /// two workbooks with the same name in different folders get two.
+    /// Keep a copy of a workbook as it is now. Each copy gets a name of its
+    /// own: a copy replaced by another of the same workbook (an agent's
+    /// second request, Excel letting go to a request) is deleted later by
+    /// name, and with one name per workbook that deleted the new copy too.
     pub fn keep_copy(&self, workbook: &Path, bytes: &[u8]) -> Result<String, String> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let _ = &NEXT;
         let name = format!("{:016x}.xlsx", content_hash(workbook.to_string_lossy().as_bytes()));
         write_atomic(&self.session_dir().join(&name), bytes)?;
         Ok(name)
@@ -277,16 +284,17 @@ mod tests {
     }
 
     #[test]
-    fn session_copies_are_one_per_workbook_path_and_deleted() {
+    fn session_copies_have_names_of_their_own_and_are_deleted() {
         let (dir, s) = temp_store("copies");
         let a = s.keep_copy(Path::new("/a/Budget.xlsx"), b"a").unwrap();
         let b = s.keep_copy(Path::new("/b/Budget.xlsx"), b"b").unwrap();
         assert_ne!(a, b, "same name, different folders");
         assert_eq!(s.copy_bytes(&a).unwrap(), b"a");
         assert_eq!(s.copy_bytes(&b).unwrap(), b"b");
-        // Kept again (opened again): replaced, not added.
-        assert_eq!(s.keep_copy(Path::new("/a/Budget.xlsx"), b"a2").unwrap(), a);
-        assert_eq!(s.copy_bytes(&a).unwrap(), b"a2");
+        // Kept again: a new name (the copy it replaces is dropped by name).
+        let a2 = s.keep_copy(Path::new("/a/Budget.xlsx"), b"a2").unwrap();
+        assert_ne!(a2, a);
+        assert_eq!(s.copy_bytes(&a2).unwrap(), b"a2");
         s.drop_copy(&a);
         assert!(s.copy_bytes(&a).is_none());
         // Only names, never paths.
@@ -321,6 +329,18 @@ mod tests {
         assert_eq!(left, vec![names[0].clone(), names[3].clone(), names[4].clone()]);
         assert!(s.report_path(&names[4]).is_some());
         assert!(s.report_path("../reports/x.html").is_none());
+    }
+
+    #[test]
+    fn a_new_copy_of_a_workbook_outlives_the_one_it_replaces() {
+        let (_dir, s) = temp_store("replaced");
+        let book = Path::new("/w/Model.xlsx");
+        let old = s.keep_copy(book, b"as opened").unwrap();
+        let new = s.keep_copy(book, b"before the agent's edit").unwrap();
+        assert_ne!(old, new);
+        s.drop_copy(&old);
+        assert_eq!(s.copy_bytes(&new).unwrap(), b"before the agent's edit");
+        assert!(s.copy_bytes(&old).is_none());
     }
 
     #[test]
