@@ -10,6 +10,7 @@ import datetime as dt
 import hashlib
 import io
 import posixpath
+import re
 import zipfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -242,6 +243,50 @@ def read_workbook(source: str | Path | bytes | BinaryIO) -> WorkbookSnapshot:
     """Read a workbook from a path, bytes or a binary file object."""
     data = _read_bytes(source)
     try:
+        return _read(data, data)
+    except ValueError as error:
+        # openpyxl checks the autofilter of each sheet as it reads the rows
+        # and rejects some Excel accepts, such as one on whole rows (3:1068),
+        # failing the whole workbook. Filters change no cell or formula: read
+        # once more without them.
+        unfiltered = _without_filters(data)
+        if unfiltered is None:
+            raise
+        try:
+            return _read(unfiltered, data)
+        except ValueError:
+            raise error from None
+
+
+# An autofilter and its sort state, written <autoFilter .../> or with filter
+# columns inside, with or without a namespace prefix.
+_FILTERS = re.compile(
+    rb"<(?:\w+:)?(autoFilter|sortState)\b[^>]*?/>|<((?:\w+:)?)(autoFilter|sortState)\b[^>]*>.*?</\2\3>",
+    re.DOTALL,
+)
+
+
+def _without_filters(data: bytes) -> bytes | None:
+    """The package with every sheet's autofilter and sort state removed, or
+    None if it has none (or isn't a zip package)."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as package:
+            parts = [(info, package.read(info)) for info in package.infolist()]
+    except (zipfile.BadZipFile, OSError):
+        return None
+    out, changed = io.BytesIO(), False
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as package:
+        for info, content in parts:
+            if info.filename.startswith("xl/worksheets/") and info.filename.endswith(".xml"):
+                content, count = _FILTERS.subn(b"", content)
+                changed = changed or count > 0
+            package.writestr(info, content)
+    return out.getvalue() if changed else None
+
+
+def _read(data: bytes, original: bytes) -> WorkbookSnapshot:
+    """The snapshot of ``data``; its sha256 is that of ``original``, the file as given."""
+    try:
         with zipfile.ZipFile(io.BytesIO(data)) as package:
             names = package.namelist()
         # keep_links=False: openpyxl would parse each link part's cached
@@ -320,7 +365,7 @@ def read_workbook(source: str | Path | bytes | BinaryIO) -> WorkbookSnapshot:
             }
         )
         return WorkbookSnapshot(
-            sha256=hashlib.sha256(data).hexdigest(),
+            sha256=hashlib.sha256(original).hexdigest(),
             sheets=list(formula_sheets),
             cells=dict(
                 sorted(
