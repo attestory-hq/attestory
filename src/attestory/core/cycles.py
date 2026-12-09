@@ -17,6 +17,7 @@ from __future__ import annotations
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
 
+from attestory.core.deadline import tick
 from attestory.core.reach import formula_inputs, names_by_key, split_location
 from attestory.core.workbook import WorkbookSnapshot
 
@@ -70,6 +71,7 @@ def circular(snapshot: WorkbookSnapshot) -> list[list[str]]:
 
     boxes: dict = {}
     for node, ((_, formula), point) in enumerate(zip(cells, points, strict=True)):
+        tick()
         inputs = None if point is None else formula_inputs(point[0], formula, sheets, names, set(), boxes, POSITION_ONLY)
         for sheet, (c1, r1, c2, r2) in inputs or ():
             present = columns.get(sheet, [])
@@ -112,6 +114,7 @@ def _strongly_connected(edges: list[list[int]]) -> list[list[int]]:
             continue
         work = [(start, 0)]
         while work:
+            tick()
             node, next_edge = work.pop()
             if next_edge == 0:
                 index[node] = low[node] = counter
