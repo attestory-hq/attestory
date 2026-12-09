@@ -11,7 +11,9 @@ in the same plain language and report format. Each rule has a code:
 - ERR005 an approximate lookup on data that isn't sorted;
 - ERR006 a cell showing another Excel error (#REF!, #DIV/0!, ...);
 - STR001 a formula that breaks the pattern of its row or column;
-- STR002 numbers stored as text in a column of numbers;
+- STR002 numbers stored as text in a column of numbers (off by default,
+  experimental: it can't yet tell a year or code typed in a heading from an
+  amount);
 - PERF001 volatile functions (INDIRECT, OFFSET, NOW, ...) (off by default).
 
 Rules are chosen like Ruff's: ``select`` and ``ignore`` take codes or
@@ -86,7 +88,9 @@ RULES = (
     Rule("ERR006", "No cells show Excel errors"),
     Rule("ERR007", "No circular references"),
     Rule("STR001", "Formulas follow the pattern of their row or column"),
-    Rule("STR002", "Columns of numbers hold no numbers stored as text"),
+    # Experimental: years, codes and footnote markers typed in headings read as
+    # amounts left out of a column. On again once it tells them apart.
+    Rule("STR002", "Columns of numbers hold no numbers stored as text", default=False),
     Rule("PERF001", "No volatile functions", default=False),
     Rule("PERF002", "Array calculations don't run over whole columns", default=False),
     Rule("REF001", "Sheet names aren't typed as text in INDIRECT"),
@@ -489,18 +493,42 @@ def _circular(snapshot: WorkbookSnapshot) -> list[Finding]:
     for cells in loops:
         if len(cells) == 1:
             own[cells[0].rpartition("!")[0]].append(cells[0])
-    groups = [(cells, False) for cells in loops if len(cells) > 1]
-    groups += [(cells, True) for cells in own.values()]
+    # The same loop copied down (or across): one finding, with every copy.
+    copies: dict[tuple, list[list[str]]] = {}
+    for cells in loops:
+        if len(cells) > 1:
+            copies.setdefault(_loop_shape(snapshot, cells), []).append(cells)
+    groups = [([cell for loop in same for cell in loop], False, len(same)) for same in copies.values()]
+    groups += [(cells, True, 1) for cells in own.values()]
     groups.sort(key=lambda group: _sort_location(group[0][0], snapshot))
     return [
         make_finding(
             "circular_reference", cells[0], severity,
             after=cell_state(snapshot.cells[cells[0]]), locations=cells,
-            sheet=cells[0].rpartition("!")[0] if own_result else None,
+            sheet=cells[0].rpartition("!")[0] if own_result or repeats > 1 else None,
             iterative=snapshot.iterative_calculation, own_result=own_result,
+            repeats=repeats,
         )
-        for cells, own_result in groups
+        for cells, own_result, repeats in groups
     ]
+
+
+def _loop_shape(snapshot: WorkbookSnapshot, cells: list[str]) -> tuple:
+    """What a loop looks like wherever it is: its sheet, and each cell's
+    offset from the first with its formula's position-independent form. A
+    loop that spans sheets is its own shape."""
+    sheet = cells[0].rpartition("!")[0]
+    first = split_cell_id(cells[0].rpartition("!")[2])
+    if first is None or any(cell.rpartition("!")[0] != sheet for cell in cells):
+        return (tuple(cells),)
+    shape = [sheet]
+    for cell in cells:
+        at = split_cell_id(cell.rpartition("!")[2])
+        if at is None:
+            return (tuple(cells),)
+        form = relative_form(snapshot.cells[cell].normalized_formula or "", *at, absolute=True)
+        shape.append((at[0] - first[0], at[1] - first[1], form))
+    return tuple(shape)
 
 
 # ------------------------------------------------------------------ CALC001
@@ -645,7 +673,8 @@ def _broken_patterns(snapshot: WorkbookSnapshot) -> list[Finding]:
     spacer row or column; one whose neighbours' pattern can't be written at
     its place; one that starts or ends a run of its own formula, which the
     pattern doesn't come back after (a change of structure, such as an extra
-    term from one month on, not a lone slip); and one that, like its
+    term from one month on, not a lone slip); one in a line that alternates
+    two formulas (the cell two away has its formula); and one that, like its
     neighbours, reads no cell (=24000/4 beside =0/4): numbers typed as
     formulas, with no pattern to copy.
     """
@@ -666,6 +695,8 @@ def _broken_patterns(snapshot: WorkbookSnapshot) -> list[Finding]:
         if any(_matches_across(snapshot, sheet, cells, cache, position, step, own) for step in across):
             continue
         if _starts_a_run(cells, cache, position, neighbours, own, pattern):
+            continue
+        if _alternates(cells, cache, position, neighbours, own):
             continue
         nearest = min(neighbours, key=lambda at: abs(at[0] - position[0]) + abs(at[1] - position[1]))
         source = snapshot.cells[_location(sheet, nearest)]
@@ -726,6 +757,39 @@ def _starts_a_run(cells, cache, position, neighbours, own, pattern) -> bool:
     while at in cells and form_at(cells, at, cache) == own:
         at = (at[0] + step[0], at[1] + step[1])
     return not (at in cells and _plain_spelling(form_at(cells, at, cache)) == _plain_spelling(pattern))
+
+
+def _alternates(cells, cache, position, neighbours, own) -> bool:
+    """Whether the line alternates two formulas (amount, change, amount,
+    change): the cell two (or four) away on either side has the cell's form,
+    and the one just before it a different form. Four away, so that a slip
+    two away doesn't hide the alternation from its neighbours; then the
+    cells one and two away must differ too, or the three between are one
+    run of another formula (an exception every fourth row, not alternation)."""
+    axis = 0 if neighbours[0][1] == position[1] else 1
+    plain = _plain_spelling(own)
+    for side in (-1, 1):
+        for distance in (2, 4):
+            near, far = list(position), list(position)
+            near[axis] += side * (distance - 1)
+            far[axis] += side * distance
+            near, far = tuple(near), tuple(far)
+            if (
+                near in cells and far in cells
+                and _plain_spelling(form_at(cells, far, cache)) == plain
+                and _plain_spelling(form_at(cells, near, cache)) != plain
+            ):
+                if distance == 4:
+                    one, two = list(position), list(position)
+                    one[axis] += side
+                    two[axis] += 2 * side
+                    one, two = tuple(one), tuple(two)
+                    if one not in cells or two not in cells or _plain_spelling(
+                        form_at(cells, one, cache)
+                    ) == _plain_spelling(form_at(cells, two, cache)):
+                        continue
+                return True
+    return False
 
 
 def _matches_across(snapshot, sheet, cells, cache, position, step, own) -> bool:
