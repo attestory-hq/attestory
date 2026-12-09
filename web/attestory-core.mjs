@@ -1264,7 +1264,7 @@ function describe(kind, location, data) {
         return ["Subtotal already counted twice", `${explanation} The original workbook already did this.`,
           "Check the total is meant to include the subtotal."];
       }
-      return ["Subtotal counted twice", `${explanation} The total comes out higher than the items it lists.`,
+      return ["Subtotal counted twice", `${explanation} The total is off by those amounts: higher if they add up to more than 0, lower if less.`,
         "Leave the subtotal rows out of the range, or add up only the subtotals."];
     }
     case "total_misses_inserted":
@@ -1909,7 +1909,18 @@ function parseReference(reference) {
   return null;
 }
 
-function rewriteFormula(normFormula, rewriteOperand) {
+// Port of attestory.core.align._split_external: a reference into another
+// workbook as [book and sheet as written, reference]; not one across sheets.
+function splitExternal(value) {
+  const at = value.lastIndexOf("!");
+  if (at < 0) return null;
+  const prefix = value.slice(0, at);
+  if (!prefix.includes("[") || prefix.includes(":")) return null;
+  return [prefix, value.slice(at + 1)];
+}
+
+// external: references into other workbooks are rewritten too (relativeForm).
+function rewriteFormula(normFormula, rewriteOperand, external = false) {
   if (!normFormula) return normFormula;
   let body = normFormula;
   const wrapped = body.startsWith("{") && body.endsWith("}");
@@ -1922,7 +1933,7 @@ function rewriteFormula(normFormula, rewriteOperand) {
   const pieces = tokens.map((t) => {
     let value = t.value;
     if (t.type === T.OPERAND && t.subtype === T.RANGE) {
-      const split = splitOperand(value);
+      const split = splitOperand(value) ?? (external ? splitExternal(value) : null);
       if (split !== null) {
         const [sheet, reference] = split;
         const parsed = parseReference(reference);
@@ -2026,7 +2037,7 @@ function relativeForm(normFormula, col, row, absolute = false) {
     if (kind === "cell") return part(Number(m[4]), m[3], row, "R") + part(columnIndex(m[2]), m[1], col, "C");
     if (kind === "col") return part(columnIndex(m[2]), m[1], col, "C");
     return part(Number(m[2]), m[1], row, "R");
-  }).join(":"));
+  }).join(":"), true);  // Excel copies a reference into another workbook as any other
 }
 
 function translateMoved(normFormula, ownSheet, alignments) {
@@ -4446,6 +4457,10 @@ function subtotalTimes(tokens, ownSheet, point, subKind) {
       return (args.length === 2 || args.length === 3) && !mentions(args[0])
         && args.slice(1).every((branch) => times(branch) === 0) ? 0 : null;
     }
+    if (name === "MAX(" || name === "MIN(") {
+      // The result is one of the arguments: nothing when each nets nothing.
+      return args.length && args.every((arg) => times(arg) === 0) ? 0 : null;
+    }
     return null;
   };
   return times([...tokens]);
@@ -5286,7 +5301,8 @@ export const LINT_RULES = [
   {code: "ERR006", label: "No cells show Excel errors", default: true},
   {code: "ERR007", label: "No circular references", default: true},
   {code: "STR001", label: "Formulas follow the pattern of their row or column", default: true},
-  {code: "STR002", label: "Columns of numbers hold no numbers stored as text", default: true},
+  // Experimental (see lint.RULES): off until it tells headings from amounts.
+  {code: "STR002", label: "Columns of numbers hold no numbers stored as text", default: false},
   {code: "PERF001", label: "No volatile functions", default: false},
   {code: "PERF002", label: "Array calculations don't run over whole columns", default: false},
   {code: "REF001", label: "Sheet names aren't typed as text in INDIRECT", default: true},
@@ -6036,6 +6052,13 @@ function approximateLookupsOf(snapshot, grid, parsed) {
 }
 
 // STR001
+// Whether a normalized formula reads no cell or name: no range operand
+// (lint's not range_operands(...)).
+function readsNothing(normFormula) {
+  const [tokens] = formulaTokens(normFormula);
+  return !(tokens || []).some((t) => t.type === T.OPERAND && t.subtype === T.RANGE);
+}
+
 // Port of lint._starts_a_run: the cell starts (or ends) a run of its own
 // formula that the neighbours' pattern doesn't come back after.
 function startsARun(cells, cache, position, neighbours, own, pattern) {
@@ -6087,6 +6110,8 @@ function brokenPatterns(snapshot) {
       throw error;
     }
     if (expected.toUpperCase().includes("#REF!") || normalizeFormula(expected) === cell.normalized_formula) continue;
+    // Typed values written as formulas (=24000/4 beside =0/4): no pattern to copy.
+    if (readsNothing(cell.normalized_formula) && readsNothing(normalizeFormula(expected))) continue;
     const [dropped, numbers] = replacedReferences(normalizeFormula(expected), cell.normalized_formula);
     const key = JSON.stringify([sheet, dropped.length > 0, own,
       relativeForm(normalizeFormula(expected), ...position, true), dropped, numbers]);
@@ -6284,7 +6309,8 @@ export async function lintFile(bytes, select = null, ignore = null) {
 // Port of attestory.core.audit._lint_findings: the lint rules the audit's own
 // checks don't cover, run on the edited workbook; findings the original (as
 // aligned with the edit) already had become information.
-const AUDIT_LINT_RULES = ["ERR001", "ERR005", "STR002"];
+// Not STR002, off by default (see audit.AUDIT_LINT_RULES).
+const AUDIT_LINT_RULES = ["ERR001", "ERR005"];
 
 function lintFindings(layout, candidate, reported) {
   const asText = new Set(reported.filter((f) => f.kind === "number_stored_as_text").map((f) => f.location));

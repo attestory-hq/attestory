@@ -242,7 +242,7 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
             )
         return (
             "Subtotal counted twice",
-            explanation + " The total comes out higher than the items it lists.",
+            explanation + " The total is off by those amounts: higher if they add up to more than 0, lower if less.",
             "Leave the subtotal rows out of the range, or add up only the subtotals.",
         )
     if kind == "total_misses_inserted":
