@@ -361,8 +361,8 @@ def test_err002_says_which_cells_are_counted_twice():
 
     assert explanation(None, "=SUM(B3:B5)") == (
         "Cell F2 on the Model sheet adds up B3:B5, which includes the subtotal in B5 as well as "
-        "B3:B4, which it adds up too, so those amounts are counted twice. The total comes "
-        "out higher than the items it lists."
+        "B3:B4, which it adds up too, so those amounts are counted twice. The total is off by "
+        "those amounts: higher if they add up to more than 0, lower if less."
     )
     rounded = explanation("=ROUND(SUM(B2:B4),0)", "=SUM(B2:B5)")
     assert "includes the subtotal in B5 as well as B2:B4, which it adds up too" in rounded
