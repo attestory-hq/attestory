@@ -40,10 +40,10 @@ def _column(sheet, col, values, start=2):
 
 def test_default_rules_leave_out_the_noisy_ones():
     assert selected_rules() == [
-        "ERR001", "ERR002", "ERR004", "ERR005", "ERR006", "ERR007", "STR001", "STR002", "REF001",
-        "CALC001",
+        "ERR001", "ERR002", "ERR004", "ERR005", "ERR006", "ERR007", "STR001", "REF001", "CALC001",
     ]
     assert selected_rules(select=["ALL"]) == list(RULE_CODES)
+    assert "STR002" in selected_rules(select=["STR002"])  # experimental: on when asked for
     assert selected_rules(select=["ERR"], ignore=["ERR003", "err006"]) == [
         "ERR001", "ERR002", "ERR004", "ERR005", "ERR007"
     ]
@@ -739,6 +739,105 @@ def test_str002_headings_and_notes_outside_the_block_of_numbers():
         ("Model!C3", ["Model!C3"]),
         ("Model!B7", ["Model!B7"]),
     ]
+
+
+# STR002 is off by default: headings typed as text that read as numbers, right
+# against a column of numbers, look like amounts left out of it. These layouts
+# are what it can't yet tell apart. Each must stay quiet by default and in
+# edit checks; selected, the rule still reports them (strict xfail: once it
+# stops, the case passes and this list says the rule may be ready again).
+
+
+def _year_above_a_forecast_heading(book, s):
+    s["B2"], s["C2"], s["C3"] = "Volume", "2031", "Forecast"
+    _column(s, "C", [120, 135, 150, 160, 175], start=4)
+    _column(s, "B", [100, 110, 115, 125, 130], start=4)
+
+
+def _years_beside_an_assumptions_heading(book, s):
+    s["B2"], s["C2"], s["D2"] = "Assumptions", "2032", "2033"
+    _column(s, "C", [0.05, 0.04, 0.03, 0.03], start=3)
+    _column(s, "D", [0.06, 0.05, 0.04, 0.04], start=3)
+
+
+def _year_among_descriptive_headings(book, s):
+    s["A1"], s["A2"], s["A3"] = "Company", "Balance sheet", "Year ending"
+    s["D3"], s["D4"] = "2034", "Actual"
+    _column(s, "D", [5200, 3100, 900, 9200], start=5)
+
+
+def _footnote_marker_beside_a_heading(book, s):
+    s["B2"], s["C2"] = "Emissions", "(7)"
+    _column(s, "C", [42, 38, 35, 31, 29], start=3)
+
+
+def _account_code_in_the_header_block(book, s):
+    s["A1"], s["A2"], s["D1"], s["D2"] = "Account", "Cost centre", "Ledger", "554433"
+    _column(s, "D", [1200, 1350, 990, 1410], start=3)
+
+
+def _year_beneath_a_total_heading(book, s):
+    s["B2"], s["C2"], s["B3"], s["C3"] = "TOTAL", "Q1", "2035", "2035"
+    _column(s, "B", [800, 820, 845, 870], start=4)
+    _column(s, "C", [200, 205, 210, 215], start=4)
+
+
+def _the_same_year_heading_repeated(book, s):
+    for col, year in (("D", "2036"), ("H", "2037")):
+        s[f"{col}2"], s[f"{col}3"] = "Plan", year
+        _column(s, col, [310, 320, 330, 340], start=4)
+
+
+HEADINGS_STR002_MISTAKES_FOR_AMOUNTS = [
+    _year_above_a_forecast_heading,
+    _years_beside_an_assumptions_heading,
+    _year_among_descriptive_headings,
+    _footnote_marker_beside_a_heading,
+    _account_code_in_the_header_block,
+    _year_beneath_a_total_heading,
+    _the_same_year_heading_repeated,
+]
+
+
+@pytest.mark.parametrize("build", HEADINGS_STR002_MISTAKES_FOR_AMOUNTS, ids=lambda b: b.__name__[1:])
+def test_str002_headings_are_not_reported_by_default(build):
+    snapshot = _snapshot(build)
+    report = lint(snapshot)
+    assert "STR002" not in {check.id for check in report.checks}
+    assert not report.findings
+    assert report.outcome == "PASS"
+    from attestory.core import audit
+
+    edit = audit(snapshot, snapshot)  # compare, with nothing changed
+    assert not [f for f in edit.findings if f.kind == "numbers_stored_as_text"]
+
+
+@pytest.mark.xfail(strict=True, reason="STR002 can't yet tell these headings from amounts")
+@pytest.mark.parametrize("build", HEADINGS_STR002_MISTAKES_FOR_AMOUNTS, ids=lambda b: b.__name__[1:])
+def test_str002_selected_tells_headings_from_amounts(build):
+    assert lint(_snapshot(build), select=["STR002"]).findings == []
+
+
+def test_turning_str002_off_leaves_the_other_rules_alone():
+    def build(book, s):
+        _year_beneath_a_total_heading(book, s)
+        _column(s, "F", [100, 200, "300", 400, 500])  # a real text amount inside a block
+        s["F7"] = "=SUM(F2:F6)"
+        s["G7"] = "=SUM(F2:F7)"  # ERR002
+        s["H2"] = "=1/0"  # CALC001: no saved result
+
+    snapshot = _snapshot(build)
+    default = lint(snapshot)
+    everything = lint(snapshot, select=["ALL"])
+    others = [c for c in RULE_CODES if c != "STR002"]
+    assert [(f.code, f.location) for f in default.findings] == [
+        (f.code, f.location) for f in lint(snapshot, select=others).findings if f.code in
+        {c.id for c in default.checks}
+    ]
+    assert [(f.code, f.location) for f in everything.findings if f.code != "STR002"] == [
+        (f.code, f.location) for f in lint(snapshot, select=others).findings
+    ]
+    assert ("STR002", "Model!F4") in {(f.code, f.location) for f in everything.findings}
 
 
 # ------------------------------------------------------------------ PERF001

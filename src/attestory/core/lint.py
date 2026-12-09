@@ -11,7 +11,9 @@ in the same plain language and report format. Each rule has a code:
 - ERR005 an approximate lookup on data that isn't sorted;
 - ERR006 a cell showing another Excel error (#REF!, #DIV/0!, ...);
 - STR001 a formula that breaks the pattern of its row or column;
-- STR002 numbers stored as text in a column of numbers;
+- STR002 numbers stored as text in a column of numbers (off by default,
+  experimental: it can't yet tell a year or code typed in a heading from an
+  amount);
 - PERF001 volatile functions (INDIRECT, OFFSET, NOW, ...) (off by default).
 
 Rules are chosen like Ruff's: ``select`` and ``ignore`` take codes or
@@ -86,7 +88,9 @@ RULES = (
     Rule("ERR006", "No cells show Excel errors"),
     Rule("ERR007", "No circular references"),
     Rule("STR001", "Formulas follow the pattern of their row or column"),
-    Rule("STR002", "Columns of numbers hold no numbers stored as text"),
+    # Experimental: years, codes and footnote markers typed in headings read as
+    # amounts left out of a column. On again once it tells them apart.
+    Rule("STR002", "Columns of numbers hold no numbers stored as text", default=False),
     Rule("PERF001", "No volatile functions", default=False),
     Rule("PERF002", "Array calculations don't run over whole columns", default=False),
     Rule("REF001", "Sheet names aren't typed as text in INDIRECT"),
