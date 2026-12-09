@@ -587,6 +587,18 @@ def test_str001_quiet_on_totals_first_cells_and_table_columns():
     assert _found(build, "STR001") == []
 
 
+def test_str001_numbers_typed_as_formulas_have_no_pattern():
+    def build(book, s):
+        # Quarterly amounts typed as formulas: none reads a cell.
+        s["M15"], s["M16"], s["M17"], s["M18"] = "=-2050-2950", "=24000/4", "=0/4", "=0/4"
+        # A typed amount where the neighbours calculate: still worth a look.
+        for row in range(2, 7):
+            s[f"B{row}"], s[f"C{row}"] = 100, f"=B{row}*$F$1"
+        s["C4"] = "=-200000"
+
+    assert _found(build, "STR001") == [("STR001", "inconsistent_with_neighbours", "Model!C4")]
+
+
 def test_str001_links_to_another_workbook_copied_down():
     # Excel copies [1]Data!B2 down as [1]Data!B3, B4...: a column of such links
     # follows a pattern, and one that points at the wrong row breaks it.
