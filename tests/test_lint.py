@@ -602,6 +602,17 @@ def test_str001_quiet_on_lines_that_alternate_two_formulas():
     assert _found(build, "STR001") == [("STR001", "inconsistent_with_neighbours", "Model!E4")]
 
 
+def test_str001_an_exception_every_fourth_row_is_not_alternation():
+    def build(book, s):
+        for row in range(2, 16):  # per day, except every fourth row divides by its own input
+            s[f"C{row}"] = f"=B{row}/365" if (row - 4) % 4 else f"=B{row}/A{row}"
+
+    found = lint(_snapshot(build), select=["STR001"]).findings
+    assert [(f.location, f.locations) for f in found] == [
+        ("Model!C4", ["Model!C4", "Model!C8", "Model!C12"])
+    ]
+
+
 def test_str001_quiet_on_a_cell_that_matches_the_block_past_a_spacer():
     def build(book, s):
         # Two blocks of line items, the same formula in G, a blank row between.

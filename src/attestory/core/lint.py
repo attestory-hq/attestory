@@ -730,7 +730,9 @@ def _alternates(cells, cache, position, neighbours, own) -> bool:
     """Whether the line alternates two formulas (amount, change, amount,
     change): the cell two (or four) away on either side has the cell's form,
     and the one just before it a different form. Four away, so that a slip
-    two away doesn't hide the alternation from its neighbours."""
+    two away doesn't hide the alternation from its neighbours; then the
+    cells one and two away must differ too, or the three between are one
+    run of another formula (an exception every fourth row, not alternation)."""
     axis = 0 if neighbours[0][1] == position[1] else 1
     plain = _plain_spelling(own)
     for side in (-1, 1):
@@ -744,6 +746,15 @@ def _alternates(cells, cache, position, neighbours, own) -> bool:
                 and _plain_spelling(form_at(cells, far, cache)) == plain
                 and _plain_spelling(form_at(cells, near, cache)) != plain
             ):
+                if distance == 4:
+                    one, two = list(position), list(position)
+                    one[axis] += side
+                    two[axis] += 2 * side
+                    one, two = tuple(one), tuple(two)
+                    if one not in cells or two not in cells or _plain_spelling(
+                        form_at(cells, one, cache)
+                    ) == _plain_spelling(form_at(cells, two, cache)):
+                        continue
                 return True
     return False
 
