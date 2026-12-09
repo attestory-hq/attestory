@@ -1125,6 +1125,24 @@ def test_a_lookup_over_its_own_column_is_a_loop():
     assert _found(build, "ERR007") == [("ERR007", "circular_reference", "Model!B2")]
 
 
+def test_the_same_loop_copied_down_is_one_finding():
+    def build(book, s):
+        for row in range(20, 25):  # J needs K and K needs J, on every row
+            s[f"J{row}"] = f"=K{row}*0.1+B{row}"
+            s[f"K{row}"] = f"=J{row}+C{row}"
+        s["M2"], s["N2"] = "=N2+1", "=M2*2"  # another loop, of another shape
+
+    report = lint(_snapshot(build), select=["ERR007"])
+    assert [(f.location, len(f.locations)) for f in report.findings] == [("Model!M2", 2), ("Model!J20", 10)]
+    repeated = report.findings[1]
+    assert repeated.locations[:4] == ["Model!J20", "Model!K20", "Model!J21", "Model!K21"]
+    assert repeated.explanation.startswith(
+        "The same loop repeats 5 times on the Model sheet: J20 and K20 depend on each other, as do "
+        "J21 and K21, J22 and K22 and 2 more. Each result needs the others first."
+    )
+    assert repeated.severity == "blocking"
+
+
 def test_formulas_using_their_own_result_are_grouped_per_sheet_and_deliberate_with_iteration():
     def build(book, s):
         book.calculation.iterate = True

@@ -688,6 +688,23 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
                 f"result ({listed}), as {split_sheet(cells[0])[1]} does with "
                 f"{after.get('formula')}."
             )
+        elif (data.get("repeats") or 1) > 1:
+            repeats = data["repeats"]
+            size = len(cells) // repeats
+            loops = [cells[i : i + size] for i in range(0, len(cells), size)]
+
+            def named(loop):
+                refs = [split_sheet(cell)[1] for cell in loop]
+                return " and ".join(refs) if len(refs) == 2 else ", ".join(refs[:-1]) + " and " + refs[-1]
+
+            more = f" and {repeats - 3} more" if repeats > 3 else ""
+            others = ", ".join(named(loop) for loop in loops[1:3])
+            title = "Circular reference"
+            explanation = (
+                f"The same loop repeats {repeats} times on the {data.get('sheet')} sheet: "
+                f"{named(loops[0])} depend on each other, as do {others}{more}. Each result "
+                "needs the others first."
+            )
         else:
             title = "Circular reference"
             on = f" on the {sheets.pop()} sheet" if len(sheets) == 1 else ""
