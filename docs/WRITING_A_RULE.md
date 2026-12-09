@@ -143,7 +143,10 @@ What to reuse rather than rewrite:
 
 - `_formulas(snapshot)` yields `(location, sheet, cell)` for every formula;
   `snapshot.cells` maps `"Sheet!A1"` to a `Cell` with `formula`, `value`,
-  `value_type` and `uncalculated`.
+  `value_type` and `uncalculated`. `_formulas` also keeps the rule within its
+  [time limit](LINT.md#time-limit); a rule whose main loop goes over
+  something else calls `tick()` (`attestory.core.deadline`) once per item, at
+  the same places in Python and JavaScript, so both stop on the same rules.
 - `parsed.calls(formula)` gives `(function name, [argument text, ...])` for
   each call, but **only for the functions listed in `_CALLED`** (it skips
   tokenizing formulas that call none of them). REF001 finds `INDIRECT`, which

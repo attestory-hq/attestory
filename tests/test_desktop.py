@@ -89,3 +89,39 @@ def test_no_plugin_grants_network_or_broad_file_access():
     assert not set(config.get("plugins", {})) & set(_FORBIDDEN_PLUGINS)
     asset = config["app"]["security"].get("assetProtocol", {})
     assert not asset.get("enable"), "the asset protocol would let windows read files"
+
+
+def test_a_lint_rule_that_stopped_stays_incomplete_in_the_combined_report(tmp_path):
+    """A rule that stopped at the time limit on either version is incomplete in
+    the one report, and none of its findings are shown: which are new can't
+    be told."""
+    subprocess.run(
+        ["node", str(DESKTOP / "scripts" / "sync-core.mjs")], check=True, capture_output=True
+    )
+    script = tmp_path / "combine.mjs"
+    script.write_text(
+        f'import {{combine}} from "{(DESKTOP / "ui" / "report.js").as_uri()}";\n'
+        """
+const check = (id, status, detail = "") => ({id, label: id, status, required: id.startsWith("ERR"), detail});
+const finding = (code, location, severity) => ({code, kind: "k", location, severity, explanation: "x"});
+const compared = {outcome: "PASS", headline: "Checks passed.", findings: [], checks: [check("formulas_kept", "passed")], not_inspected: []};
+const stoppedDetail = "Stopped after 10 s: the workbook is too large to finish this rule in time.";
+const saved = {findings: [finding("ERR001", "S!B5", "blocking"), finding("ERR006", "S!C1", "blocking")],
+  checks: [check("ERR001", "failed"), check("ERR006", "failed"), check("ERR007", "incomplete", stoppedDetail)], not_inspected: []};
+const opened = {findings: [], checks: [check("ERR001", "incomplete", stoppedDetail), check("ERR006", "passed"), check("ERR007", "incomplete", stoppedDetail)], not_inspected: []};
+const report = combine(compared, saved, opened);
+console.log(JSON.stringify({outcome: report.outcome, checks: report.checks.map((c) => [c.id, c.status, c.detail]),
+  findings: report.findings.map((f) => f.code)}));
+"""
+    )
+    run = subprocess.run(["node", str(script)], check=True, capture_output=True, text=True)
+    result = json.loads(run.stdout)
+    stopped = "Stopped after 10 s: the workbook is too large to finish this rule in time."
+    assert result["checks"] == [
+        ["formulas_kept", "passed", ""],
+        ["ERR001", "incomplete", stopped],  # stopped on the opened version
+        ["ERR006", "failed", "1 finding in the saved workbook"],
+        ["ERR007", "incomplete", stopped],
+    ]
+    assert result["findings"] == ["ERR006"]
+    assert result["outcome"] == "FAIL"

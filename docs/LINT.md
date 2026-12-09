@@ -18,13 +18,31 @@ No terminal? Drop a workbook on the
 results (the browser and Python engines are tested against each other).
 
 A workbook **fails** when an `ERR` rule finds a problem; the command then
-exits 1 (2 when a workbook can't be read or a rule code is unknown). The
+exits 1 (2 when a workbook can't be read or a rule code is unknown, 3 when an
+`ERR` rule stopped at the [time limit](#time-limit) and nothing failed). The
 `--json` output is described field by field in [JSON output](JSON.md).
 `STR`, `PERF`, `REF`, `CALC` and `COMP` findings are worth a look and never fail.
 
 A rule fires where it shouldn't? [Report a false alarm](https://github.com/attestory-hq/attestory/issues/new?template=false_alarm.yml).
 Want a rule that isn't here? See [Rule ideas](RULE_IDEAS.md), and
 [Writing a lint rule](WRITING_A_RULE.md) to add one.
+
+## Time limit
+
+Each rule may take 10 seconds per workbook. On a very large workbook (hundreds
+of thousands of cells) a rule that runs longer stops: its findings so far are
+dropped, its check says it stopped, the headline says how many rules stopped,
+and the report lists them under what wasn't inspected. When an `ERR` rule
+stopped and nothing failed, the outcome is `INCOMPLETE` (exit code 3): no
+problem was found, but not everything was checked. Rules that did finish still
+report what they found, so a workbook can fail with other rules stopped.
+
+```
+attestory lint Big.xlsx --time-limit 60    # a minute per rule
+attestory lint Big.xlsx --no-time-limit    # let every rule finish
+```
+
+The desktop app uses the same 10-second limit.
 
 ## Settings
 
@@ -41,7 +59,7 @@ ignore = ["ERR006"]
 ```toml
 # pyproject.toml
 [tool.attestory.lint]
-ignore = ["STR002"]
+ignore = ["STR001"]
 ```
 
 ## Rules
@@ -179,11 +197,15 @@ every neighbour setting the pattern (a variance such as `=C5-B5` beside two
 totals), formulas that differ only in spelling (`=+A1` or `=(A1)` where the
 neighbours have `=A1`), and cells that match their neighbours the other way
 (a column in a table whose columns differ by design), also past one blank
-spacer row or column (two blocks of line items with the same layout). Cells on one sheet that
+spacer row or column (two blocks of line items with the same layout), and
+cells that start or end a run of their own formula after which the pattern
+doesn't come back (an extra term from one month on is a change of
+structure, not a slip). One or two cells that differ, with the pattern
+coming back after them, are still reported. Cells on one sheet that
 break their pattern the same way (the same formula where the neighbours have
 the same other one) are reported together, as one finding listing them all.
 
-### STR002: numbers stored as text
+### STR002: numbers stored as text (off by default, experimental)
 
 Typed text that reads as a number (`"1,250"`, `"300"`) in a column that is
 mostly numbers. `SUM` and most formulas skip text, so the amount is left out.
@@ -191,6 +213,27 @@ Text with a leading zero (`"00123"`) is an identifier and isn't reported;
 neither is text set apart from the numbers by an empty cell, such as a year
 typed as a column heading (`"2001"`) or a footnote marker under a table
 (`"(4)"`): a `SUM` of the numbers wouldn't cover it.
+
+**Why it's off.** Headings are typed as text on purpose, and many read as
+numbers: the year above a forecast column or beneath a `TOTAL` label, a
+period in a row of column headings, an account code in a sheet's header
+block, a footnote marker beside a heading. When such a heading sits right
+against the numbers, with no empty cell between, STR002 can't yet tell it
+from an amount left out of the column. Such headings are common, so it
+reported more headings than amounts. The rule still finds real text amounts
+inside a block of numbers, so it stays available:
+
+```sh
+attestory lint Model.xlsx --select ALL            # every rule, STR002 included
+attestory lint Model.xlsx --select ERR,STR001,STR002
+```
+
+or `select = ["ALL"]` in [settings](#settings). It goes back on by default
+once it tells headings from amounts: when at least 95% of its findings are
+worth a look on a large, independently reviewed sample of real workbooks of
+many kinds, and it still finds text amounts inside tables. `attestory
+compare`'s own check for a number an edit replaced with text is a separate
+check and stays on.
 
 ### PERF001: volatile functions (off by default)
 
@@ -240,9 +283,10 @@ on when the workbook goes to people who may have an older Excel.
 ## In edit checks
 
 `attestory compare`, the desktop app and the browser checker (with two files)
-run ERR001, ERR005 and STR002 as part of the edit check, on the same report:
-the other rules repeat checks the edit check already makes (new errors,
-subtotals counted twice, formulas that break their neighbours' pattern). A
+run ERR001 and ERR005 as part of the edit check, on the same report: the
+other rules repeat checks the edit check already makes (new errors, subtotals
+counted twice, formulas that break their neighbours' pattern, numbers an edit
+replaced with text) or, like STR002, are off by default. A
 problem the edit introduced counts like any other finding, so a new ERR001
 or ERR005 fails the check. One the original already had is listed as
 information ("The original workbook already had this.") and never fails it.

@@ -32,6 +32,9 @@ _EXCEL_SUFFIXES = (".xlsx", ".xlsm")
 _RULE_KEYS = {"must_be_formula", "assertions", "numeric_assertions", "cross_file_checks"}
 _IGNORED_RULE_KEYS = {"version", "business_rules", "guardrails"}
 
+# Seconds each lint rule may take before it stops and is reported incomplete.
+DEFAULT_TIME_LIMIT = 10.0
+
 Workbook = str | Path | bytes | bytearray | memoryview
 Codes = str | list[str] | tuple[str, ...] | None
 
@@ -42,6 +45,7 @@ def lint_workbook(
     select: Codes = None,
     ignore: Codes = None,
     html_report: str | Path | None = None,
+    time_limit: float | None = DEFAULT_TIME_LIMIT,
 ) -> dict[str, Any]:
     """Check one workbook on its own for formula mistakes; return the report.
 
@@ -50,7 +54,10 @@ def lint_workbook(
     ``"ALL"`` selects every rule); without ``select`` the default rules run.
     Settings files (``.attestory.toml``, ``pyproject.toml``) aren't read: pass
     the rules you want. ``html_report`` is a path to also write the report to
-    as a standalone HTML page.
+    as a standalone HTML page. ``time_limit`` is the seconds each rule may
+    take (None: no limit): a rule that runs past it is reported as
+    ``incomplete``, and the outcome is INCOMPLETE when a required rule
+    stopped and nothing failed.
 
     Returns one workbook's entry of ``attestory lint --json``, with
     ``format_version`` added (docs/JSON.md).
@@ -63,7 +70,7 @@ def lint_workbook(
     chosen_select, chosen_ignore = _codes(select), _codes(ignore)
     selected_rules(chosen_select, chosen_ignore)  # unknown codes fail before reading
     snapshot = _snapshot(_workbook_bytes(workbook, "workbook"), _label(workbook, "the workbook"))
-    report = lint(snapshot, chosen_select, chosen_ignore)
+    report = lint(snapshot, chosen_select, chosen_ignore, time_limit=time_limit)
     output = {"format_version": FORMAT_VERSION, "file": _path_text(workbook), **report.to_dict()}
     if html_report is not None:
         _write_report(report, snapshot, html_report, {

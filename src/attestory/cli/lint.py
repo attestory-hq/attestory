@@ -6,10 +6,11 @@ import typer
 from rich.markup import escape as escape_markup
 from rich.padding import Padding
 
-from attestory.api import FORMAT_VERSION, lint_workbook
+from attestory.api import DEFAULT_TIME_LIMIT, FORMAT_VERSION, lint_workbook
 from attestory.cli.common import (
     EXIT_ERROR,
     EXIT_FAIL,
+    EXIT_INCOMPLETE,
     READ_ERRORS,
     SEVERITY_COLOURS,
     console,
@@ -37,6 +38,15 @@ def lint_command(
         "--html-report",
         help="Write an HTML report: to this file for one workbook, into this folder for several.",
     ),
+    time_limit: float = typer.Option(
+        DEFAULT_TIME_LIMIT,
+        "--time-limit",
+        min=0,
+        help="Seconds each rule may take; a rule that runs longer is reported incomplete.",
+    ),
+    no_time_limit: bool = typer.Option(
+        False, "--no-time-limit", help="Let every rule run to the end, however long it takes."
+    ),
 ):
     """Check workbooks on their own for formula mistakes (no original needed).
 
@@ -44,10 +54,11 @@ def lint_command(
     ERR003 typed numbers in formulas (off by default), ERR004 #SPILL!, ERR005
     approximate lookups on unsorted data, ERR006 Excel errors, ERR007 circular
     references, STR001 formulas that break their row's pattern, STR002 numbers
-    stored as text, PERF001 volatile functions and PERF002 whole columns in
-    array calculations (both off by default), REF001 sheet names typed in
+    stored as text (off by default, experimental), PERF001 volatile functions
+    and PERF002 whole columns in array calculations (both off by default), REF001 sheet names typed in
     INDIRECT, CALC001 formulas without saved results, COMP001 functions older
-    Excel doesn't have (off by default). Exits 1 when a workbook fails.
+    Excel doesn't have (off by default). Exits 1 when a workbook fails, 3
+    when a required rule stopped at the time limit and nothing failed.
     """
     try:
         settings_file, settings = find_settings(Path.cwd())
@@ -61,7 +72,7 @@ def lint_command(
         html_report.mkdir(parents=True, exist_ok=True)
 
     results = []
-    failed = unreadable = False
+    failed = unreadable = incomplete = False
     for path in files:
         target = None
         if html_report is not None:
@@ -69,7 +80,8 @@ def lint_command(
         try:
             # The same function as attestory.lint_workbook, so the two can't differ.
             entry = lint_workbook(
-                path, select=chosen_select, ignore=chosen_ignore, html_report=target
+                path, select=chosen_select, ignore=chosen_ignore, html_report=target,
+                time_limit=None if no_time_limit else time_limit,
             )
         except READ_ERRORS as error:
             unreadable = True
@@ -82,6 +94,7 @@ def lint_command(
             continue
         del entry["format_version"]  # printed once, at the top
         failed = failed or entry["outcome"] == "FAIL"
+        incomplete = incomplete or entry["outcome"] == "INCOMPLETE"
         results.append(entry)
         if not json_output:
             print_lint_report(entry)
@@ -95,11 +108,13 @@ def lint_command(
         raise typer.Exit(EXIT_ERROR)
     if failed:
         raise typer.Exit(EXIT_FAIL)
+    if incomplete:
+        raise typer.Exit(EXIT_INCOMPLETE)
 
 
 def print_lint_report(entry: dict) -> None:
     """One workbook's outcome, then every finding."""
-    colour = "red" if entry["outcome"] == "FAIL" else "green"
+    colour = {"FAIL": "red", "INCOMPLETE": "yellow"}.get(entry["outcome"], "green")
     # Paths aren't wrapped, so they can be copied whole.
     console.print(
         f"[bold {colour}]{entry['outcome']}[/bold {colour}] {escape_markup(entry['file'])}: "
