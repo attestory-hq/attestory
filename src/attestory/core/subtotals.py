@@ -252,8 +252,8 @@ def _times(tokens, own_sheet: str, point, sub_kind: str) -> int | None:
     Only exact steps are followed: + and -, parentheses, a leading + or -,
     SUM, SUBTOTAL 9/109, and three wrappers that can only keep a count of
     nothing at nothing: * or / by a typed number, ROUND (ROUNDUP, ROUNDDOWN)
-    with digits that don't use the subtotal, and IF whose condition doesn't
-    use it. Anything else that uses the subtotal (ABS(B5), B5*0.5,
+    with digits that don't use the subtotal, IF whose condition doesn't use
+    it, and MAX or MIN, which return one of their arguments. Anything else that uses the subtotal (ABS(B5), B5*0.5,
     IF(A1,B5,0), .../C1) is None.
     """
 
@@ -343,6 +343,9 @@ def _times(tokens, own_sheet: str, point, sub_kind: str) -> int | None:
             ):
                 return 0
             return None
+        if name in {"MAX(", "MIN("}:
+            # The result is one of the arguments: nothing when each nets nothing.
+            return 0 if arguments and all(times(argument) == 0 for argument in arguments) else None
         return None
 
     return times(list(tokens))

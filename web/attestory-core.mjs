@@ -4432,6 +4432,10 @@ function subtotalTimes(tokens, ownSheet, point, subKind) {
       return (args.length === 2 || args.length === 3) && !mentions(args[0])
         && args.slice(1).every((branch) => times(branch) === 0) ? 0 : null;
     }
+    if (name === "MAX(" || name === "MIN(") {
+      // The result is one of the arguments: nothing when each nets nothing.
+      return args.length && args.every((arg) => times(arg) === 0) ? 0 : null;
+    }
     return null;
   };
   return times([...tokens]);
