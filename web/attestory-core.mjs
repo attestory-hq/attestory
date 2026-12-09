@@ -1273,7 +1273,7 @@ function describe(kind, location, data) {
         return ["Subtotal already counted twice", `${explanation} The original workbook already did this.`,
           "Check the total is meant to include the subtotal."];
       }
-      return ["Subtotal counted twice", `${explanation} The total comes out higher than the items it lists.`,
+      return ["Subtotal counted twice", `${explanation} The total is off by those amounts: higher if they add up to more than 0, lower if less.`,
         "Leave the subtotal rows out of the range, or add up only the subtotals."];
     }
     case "total_misses_inserted":
@@ -1499,6 +1499,20 @@ function describe(kind, location, data) {
         title = `${cells.length} formulas use their own result`;
         explanation = `${cells.length} formulas on the ${pyStr(data.sheet)} sheet each use their own result (${listed}), `
           + `as ${splitSheet(cells[0])[1]} does with ${get(after, "formula")}.`;
+      } else if ((data.repeats || 1) > 1) {
+        const repeats = data.repeats;
+        const size = Math.floor(cells.length / repeats);
+        const loops = [];
+        for (let i = 0; i < cells.length; i += size) loops.push(cells.slice(i, i + size));
+        const named = (loop) => {
+          const refs = loop.map((cell) => splitSheet(cell)[1]);
+          return refs.length === 2 ? refs.join(" and ") : `${refs.slice(0, -1).join(", ")} and ${refs[refs.length - 1]}`;
+        };
+        const more = repeats > 3 ? ` and ${repeats - 3} more` : "";
+        const others = loops.slice(1, 3).map(named).join(", ");
+        title = "Circular reference";
+        explanation = `The same loop repeats ${repeats} times on the ${pyStr(data.sheet)} sheet: `
+          + `${named(loops[0])} depend on each other, as do ${others}${more}. Each result needs the others first.`;
       } else {
         title = "Circular reference";
         const on = sheets.size === 1 ? ` on the ${[...sheets][0]} sheet` : "";
@@ -4454,6 +4468,10 @@ function subtotalTimes(tokens, ownSheet, point, subKind) {
       return (args.length === 2 || args.length === 3) && !mentions(args[0])
         && args.slice(1).every((branch) => times(branch) === 0) ? 0 : null;
     }
+    if (name === "MAX(" || name === "MIN(") {
+      // The result is one of the arguments: nothing when each nets nothing.
+      return args.length && args.every((arg) => times(arg) === 0) ? 0 : null;
+    }
     return null;
   };
   return times([...tokens]);
@@ -5793,18 +5811,43 @@ function circularFindings(snapshot) {
     if (!own.has(sheet)) own.set(sheet, []);
     own.get(sheet).push(cells[0]);
   }
-  const groups = [...loops.filter((cells) => cells.length > 1).map((cells) => [cells, false]),
-    ...[...own.values()].map((cells) => [cells, true])];
+  // The same loop copied down (or across): one finding, with every copy.
+  const copies = new Map();
+  for (const cells of loops) {
+    if (cells.length < 2) continue;
+    const key = loopShape(snapshot, cells);
+    if (!copies.has(key)) copies.set(key, []);
+    copies.get(key).push(cells);
+  }
+  const groups = [...[...copies.values()].map((same) => [same.flat(), false, same.length]),
+    ...[...own.values()].map((cells) => [cells, true, 1])];
   const keyed = groups.map((group, i) => [lintPlace(snapshot, group[0][0]), i, group]);
   keyed.sort((a, b) => {
     for (let k = 0; k < 3; k++) if (a[0][k] !== b[0][k]) return a[0][k] - b[0][k];
     return a[1] - b[1];
   });
-  return keyed.map(([, , [cells, ownResult]]) => finding("circular_reference", cells[0], severity, {
+  return keyed.map(([, , [cells, ownResult, repeats]]) => finding("circular_reference", cells[0], severity, {
     after: state(snapshot.cells[cells[0]]), locations: cells,
-    sheet: ownResult ? cells[0].slice(0, cells[0].lastIndexOf("!")) : null,
-    iterative, own_result: ownResult,
+    sheet: ownResult || repeats > 1 ? cells[0].slice(0, cells[0].lastIndexOf("!")) : null,
+    iterative, own_result: ownResult, repeats,
   }));
+}
+
+// Port of lint._loop_shape: a loop's sheet and each cell's offset from the
+// first with its formula's position-independent form, as a key.
+function loopShape(snapshot, cells) {
+  const sheetOf = (cell) => cell.slice(0, cell.lastIndexOf("!"));
+  const sheet = sheetOf(cells[0]);
+  const first = splitCellId(cells[0].slice(cells[0].lastIndexOf("!") + 1));
+  if (first === null || cells.some((cell) => sheetOf(cell) !== sheet)) return JSON.stringify(["cells", ...cells]);
+  const shape = [sheet];
+  for (const cell of cells) {
+    const pos = splitCellId(cell.slice(cell.lastIndexOf("!") + 1));
+    if (pos === null) return JSON.stringify(["cells", ...cells]);
+    const form = relativeForm(snapshot.cells[cell].normalized_formula || "", pos[0], pos[1], true);
+    shape.push([pos[0] - first[0], pos[1] - first[1], form]);
+  }
+  return JSON.stringify(shape);
 }
 
 // REF001 (port of attestory.core.lint._sheets_in_text): INDIRECT reading a
@@ -6058,6 +6101,31 @@ function startsARun(cells, cache, position, neighbours, own, pattern) {
   return !(cells.has(at(...pos)) && plainSpelling(formAt(cells, pos, cache)) === plainSpelling(pattern));
 }
 
+// Port of lint._alternates: the line alternates two formulas (the cell two
+// or four away has the cell's form, the one just before it a different form).
+function alternates(cells, cache, position, neighbours, own) {
+  const axis = neighbours[0][1] === position[1] ? 0 : 1;
+  const plain = plainSpelling(own);
+  return [-1, 1].some((side) => [2, 4].some((distance) => {
+    const near = [...position];
+    const far = [...position];
+    near[axis] += side * (distance - 1);
+    far[axis] += side * distance;
+    if (!(cells.has(at(...near)) && cells.has(at(...far))
+      && plainSpelling(formAt(cells, far, cache)) === plain
+      && plainSpelling(formAt(cells, near, cache)) !== plain)) return false;
+    if (distance !== 4) return true;
+    // Four away: the cells one and two away must differ, or the three between
+    // are one run of another formula (an exception every fourth row).
+    const one = [...position];
+    const two = [...position];
+    one[axis] += side;
+    two[axis] += 2 * side;
+    return cells.has(at(...one)) && cells.has(at(...two))
+      && plainSpelling(formAt(cells, one, cache)) !== plainSpelling(formAt(cells, two, cache));
+  }));
+}
+
 function brokenPatterns(snapshot) {
   const grid = formulaGrid(snapshot.cells);
   const forms = new Map();
@@ -6086,6 +6154,7 @@ function brokenPatterns(snapshot) {
       return cells.has(at(...pos)) && formAt(cells, pos, cache) === own;
     })) continue;
     if (startsARun(cells, cache, position, neighbours, own, pattern)) continue;
+    if (alternates(cells, cache, position, neighbours, own)) continue;
     const distance = (pos) => Math.abs(pos[0] - position[0]) + Math.abs(pos[1] - position[1]);
     const nearest = neighbours.reduce((best, pos) => (distance(pos) < distance(best) ? pos : best));
     const origin = `${columnLetter(nearest[0])}${nearest[1]}`;
