@@ -6031,11 +6031,17 @@ function textNumbers(snapshot, grid) {
     }
     for (const [, column] of [...columns].sort((a, b) => a[0] - b[0])) {
       const numbers = column.filter(([, c]) => c.value_type === "number").length;
-      const texts = column.filter(([, c]) => {
+      let texts = column.filter(([, c]) => {
         if (c.formula || c.value_type !== "text" || !looksNumeric(c.value)) return false;
         const text = String(c.value).trim();
         return !(text.startsWith("0") && text.length > 1 && /^\p{Nd}$/u.test(text.slice(1, 2)));
       }).map(([position]) => position);
+      // Whether the column is mostly numbers counts every such text cell;
+      // those set apart from the numbers are then not reported.
+      if (texts.length && numbers >= 3 && numbers >= 2 * texts.length) {
+        const blocks = blocksWithNumbers(column);
+        texts = texts.filter((p) => blocks.get(p[1]));
+      }
       if (texts.length && numbers >= 3 && numbers >= 2 * texts.length) {
         texts.sort((a, b) => a[1] - b[1]);
         out.push(finding("numbers_stored_as_text", cellLocation(sheet, texts[0]), REVIEW, {
@@ -6045,6 +6051,26 @@ function textNumbers(snapshot, grid) {
       }
     }
   }
+  return out;
+}
+
+// Port of lint._blocks_with_numbers: for each row of a column's cells,
+// whether its unbroken run of cells holds a number.
+function blocksWithNumbers(column) {
+  const rows = column.map(([p, c]) => [p[1], c.value_type === "number"]).sort((a, b) => a[0] - b[0]);
+  const out = new Map();
+  let run = [];
+  let hasNumber = false;
+  rows.forEach(([row, isNumber], index) => {
+    if (run.length && row !== run[run.length - 1] + 1) {
+      for (const r of run) out.set(r, hasNumber);
+      run = [];
+      hasNumber = false;
+    }
+    run.push(row);
+    hasNumber = hasNumber || isNumber;
+    if (index === rows.length - 1) for (const r of run) out.set(r, hasNumber);
+  });
   return out;
 }
 
