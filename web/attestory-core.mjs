@@ -5294,7 +5294,8 @@ export const LINT_RULES = [
   {code: "ERR006", label: "No cells show Excel errors", default: true},
   {code: "ERR007", label: "No circular references", default: true},
   {code: "STR001", label: "Formulas follow the pattern of their row or column", default: true},
-  {code: "STR002", label: "Columns of numbers hold no numbers stored as text", default: true},
+  // Experimental (see lint.RULES): off until it tells headings from amounts.
+  {code: "STR002", label: "Columns of numbers hold no numbers stored as text", default: false},
   {code: "PERF001", label: "No volatile functions", default: false},
   {code: "PERF002", label: "Array calculations don't run over whole columns", default: false},
   {code: "REF001", label: "Sheet names aren't typed as text in INDIRECT", default: true},
@@ -6293,7 +6294,8 @@ export async function lintFile(bytes, select = null, ignore = null) {
 // Port of attestory.core.audit._lint_findings: the lint rules the audit's own
 // checks don't cover, run on the edited workbook; findings the original (as
 // aligned with the edit) already had become information.
-const AUDIT_LINT_RULES = ["ERR001", "ERR005", "STR002"];
+// Not STR002, off by default (see audit.AUDIT_LINT_RULES).
+const AUDIT_LINT_RULES = ["ERR001", "ERR005"];
 
 function lintFindings(layout, candidate, reported) {
   const asText = new Set(reported.filter((f) => f.kind === "number_stored_as_text").map((f) => f.location));
