@@ -590,6 +590,32 @@ def test_str001_quiet_on_totals_first_cells_and_table_columns():
     assert _found(build, "STR001") == []
 
 
+def test_str001_quiet_on_lines_that_alternate_two_formulas():
+    def build(book, s):
+        # Amount, change, amount, change...
+        for col in "BCDEFGH":
+            prev = chr(ord(col) - 1)
+            s[f"{col}3"] = f"=SUM({col}5:{col}9)" if col in "BDFH" else f"={prev}3-{prev}2"
+        # The same layout with a slip: E4 subtracts the wrong row.
+        for col in "BCDEFGH":
+            prev = chr(ord(col) - 1)
+            s[f"{col}4"] = f"=SUM({col}5:{col}9)" if col in "BDFH" else f"={prev}4-{prev}2"
+        s["E4"] = "=D4-D1"
+
+    assert _found(build, "STR001") == [("STR001", "inconsistent_with_neighbours", "Model!E4")]
+
+
+def test_str001_an_exception_every_fourth_row_is_not_alternation():
+    def build(book, s):
+        for row in range(2, 16):  # per day, except every fourth row divides by its own input
+            s[f"C{row}"] = f"=B{row}/365" if (row - 4) % 4 else f"=B{row}/A{row}"
+
+    found = lint(_snapshot(build), select=["STR001"]).findings
+    assert [(f.location, f.locations) for f in found] == [
+        ("Model!C4", ["Model!C4", "Model!C8", "Model!C12"])
+    ]
+
+
 def test_str001_numbers_typed_as_formulas_have_no_pattern():
     def build(book, s):
         # Quarterly amounts typed as formulas: none reads a cell.
