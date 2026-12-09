@@ -5997,6 +5997,20 @@ function approximateLookupsOf(snapshot, grid, parsed) {
 }
 
 // STR001
+// Port of lint._starts_a_run: the cell starts (or ends) a run of its own
+// formula that the neighbours' pattern doesn't come back after.
+function startsARun(cells, cache, position, neighbours, own, pattern) {
+  const axis = neighbours[0][1] === position[1] ? 0 : 1;
+  const sides = new Set(neighbours.map((pos) => Math.sign(pos[axis] - position[axis])));
+  if (sides.size !== 1) return false;
+  const step = [0, 0];
+  step[axis] = -[...sides][0];
+  let pos = [position[0] + step[0], position[1] + step[1]];
+  if (!cells.has(at(...pos)) || formAt(cells, pos, cache) !== own) return false;
+  while (cells.has(at(...pos)) && formAt(cells, pos, cache) === own) pos = [pos[0] + step[0], pos[1] + step[1]];
+  return !(cells.has(at(...pos)) && plainSpelling(formAt(cells, pos, cache)) === plainSpelling(pattern));
+}
+
 function brokenPatterns(snapshot) {
   const grid = formulaGrid(snapshot.cells);
   const forms = new Map();
@@ -6011,7 +6025,7 @@ function brokenPatterns(snapshot) {
     const cache = forms.get(sheet);
     const mismatch = inconsistency(cells, sheet, position, cell, cache);
     if (mismatch === null) continue;
-    const neighbours = mismatch[1];
+    const [pattern, neighbours] = mismatch;
     const across = neighbours[0][1] === position[1] ? [[0, -1], [0, 1]] : [[-1, 0], [1, 0]];
     const own = cache.get(at(...position));
     // The next formula cell across: the adjacent one, or the one after it
@@ -6024,6 +6038,7 @@ function brokenPatterns(snapshot) {
       }
       return cells.has(at(...pos)) && formAt(cells, pos, cache) === own;
     })) continue;
+    if (startsARun(cells, cache, position, neighbours, own, pattern)) continue;
     const distance = (pos) => Math.abs(pos[0] - position[0]) + Math.abs(pos[1] - position[1]);
     const nearest = neighbours.reduce((best, pos) => (distance(pos) < distance(best) ? pos : best));
     const origin = `${columnLetter(nearest[0])}${nearest[1]}`;

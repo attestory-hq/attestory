@@ -45,6 +45,7 @@ from attestory.core.audit import (
     AuditReport,
     Check,
     Finding,
+    _plain_spelling,
     as_written,
     cell_state,
     cells_text,
@@ -640,8 +641,10 @@ def _broken_patterns(snapshot: WorkbookSnapshot) -> list[Finding]:
 
     Not reported: a cell that matches a neighbour across the other way (a
     column of a table whose columns differ by design), also past one blank
-    spacer row or column, and one whose neighbours' pattern can't be written
-    at its place.
+    spacer row or column; one whose neighbours' pattern can't be written at
+    its place; and one that starts or ends a run of its own formula, which
+    the pattern doesn't come back after (a change of structure, such as an
+    extra term from one month on, not a lone slip).
     """
     grid = formula_grid(snapshot.cells)
     forms: dict[str, dict] = defaultdict(dict)
@@ -654,10 +657,12 @@ def _broken_patterns(snapshot: WorkbookSnapshot) -> list[Finding]:
         mismatch = inconsistency(cells, sheet, position, cell, cache)
         if mismatch is None:
             continue
-        _, neighbours = mismatch
+        pattern, neighbours = mismatch
         across = [(0, -1), (0, 1)] if neighbours[0][1] == position[1] else [(-1, 0), (1, 0)]
         own = cache.get(position)
         if any(_matches_across(snapshot, sheet, cells, cache, position, step, own) for step in across):
+            continue
+        if _starts_a_run(cells, cache, position, neighbours, own, pattern):
             continue
         nearest = min(neighbours, key=lambda at: abs(at[0] - position[0]) + abs(at[1] - position[1]))
         source = snapshot.cells[_location(sheet, nearest)]
@@ -696,6 +701,26 @@ def _broken_patterns(snapshot: WorkbookSnapshot) -> list[Finding]:
             )
         )
     return findings
+
+
+def _starts_a_run(cells, cache, position, neighbours, own, pattern) -> bool:
+    """Whether the cell starts (or ends) a run of its own formula rather than
+    breaking its neighbours' pattern on its own: the neighbours that set the
+    pattern are on one side, the next cell on the other side has the cell's
+    form, and past that run the pattern doesn't come back. Where it does
+    come back (=A+B, =C, =C, =A+B) the run is an island and still reported."""
+    axis = 0 if neighbours[0][1] == position[1] else 1
+    sides = {(at[axis] > position[axis]) - (at[axis] < position[axis]) for at in neighbours}
+    if len(sides) != 1:
+        return False
+    step = [0, 0]
+    step[axis] = -sides.pop()
+    at = (position[0] + step[0], position[1] + step[1])
+    if at not in cells or form_at(cells, at, cache) != own:
+        return False
+    while at in cells and form_at(cells, at, cache) == own:
+        at = (at[0] + step[0], at[1] + step[1])
+    return not (at in cells and _plain_spelling(form_at(cells, at, cache)) == _plain_spelling(pattern))
 
 
 def _matches_across(snapshot, sheet, cells, cache, position, step, own) -> bool:
