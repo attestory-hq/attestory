@@ -317,10 +317,13 @@ ERR002_EXAMPLES = {
     "difference_negated": (None, "=-(SUM(B2:B5)-B5)", None),
     "difference_in_thousands": (None, "=(SUM(B2:B5)-B5)/1000", None),
     "difference_in_an_if_branch": (None, '=IF(A1="",SUM(B2:B5)-B5,0)', None),
+    "difference_in_a_max": (None, "=MAX(SUM(B2:B5)-B5,0)", None),
+    "difference_in_a_min_beside_another_sum": (None, "=MIN(SUM(B2:B5)-B5,SUM(C2:C4))", None),
     "rounded_difference_in_thousands": (None, "=ROUNDUP(SUM(B2:B5)-(B5),0)/1000", None),
     # Not proved to cancel: still counted twice.
     "sum_rounded": (None, "=ROUND(SUM(B2:B5),2)", (["B2:B4"], None)),
     "absolute_subtotal_subtracted": (None, "=SUM(B2:B5)-ABS(B5)", (["B2:B4"], None)),
+    "max_over_items_and_subtotal": (None, "=MAX(SUM(B2:B5),0)", (["B2:B4"], None)),
     "subtotal_subtracted_on_a_condition": (None, "=SUM(B2:B5)-IF(A1,B5,0)", (["B2:B4"], None)),
     "difference_over_a_cell": (None, "=(SUM(B2:B5)-B5)/C1", (["B2:B4"], None)),
     "difference_or_the_sum": (None, '=IF(A1="",SUM(B2:B5)-B5,SUM(B2:B5))', (["B2:B4"], None)),
@@ -361,8 +364,8 @@ def test_err002_says_which_cells_are_counted_twice():
 
     assert explanation(None, "=SUM(B3:B5)") == (
         "Cell F2 on the Model sheet adds up B3:B5, which includes the subtotal in B5 as well as "
-        "B3:B4, which it adds up too, so those amounts are counted twice. The total comes "
-        "out higher than the items it lists."
+        "B3:B4, which it adds up too, so those amounts are counted twice. The total is off by "
+        "those amounts: higher if they add up to more than 0, lower if less."
     )
     rounded = explanation("=ROUND(SUM(B2:B4),0)", "=SUM(B2:B5)")
     assert "includes the subtotal in B5 as well as B2:B4, which it adds up too" in rounded
@@ -1146,6 +1149,24 @@ def test_a_lookup_over_its_own_column_is_a_loop():
         s["B2"] = "=INDEX(B:B,3)"  # Excel reads the whole of B: B2 included
 
     assert _found(build, "ERR007") == [("ERR007", "circular_reference", "Model!B2")]
+
+
+def test_the_same_loop_copied_down_is_one_finding():
+    def build(book, s):
+        for row in range(20, 25):  # J needs K and K needs J, on every row
+            s[f"J{row}"] = f"=K{row}*0.1+B{row}"
+            s[f"K{row}"] = f"=J{row}+C{row}"
+        s["M2"], s["N2"] = "=N2+1", "=M2*2"  # another loop, of another shape
+
+    report = lint(_snapshot(build), select=["ERR007"])
+    assert [(f.location, len(f.locations)) for f in report.findings] == [("Model!M2", 2), ("Model!J20", 10)]
+    repeated = report.findings[1]
+    assert repeated.locations[:4] == ["Model!J20", "Model!K20", "Model!J21", "Model!K21"]
+    assert repeated.explanation.startswith(
+        "The same loop repeats 5 times on the Model sheet: J20 and K20 depend on each other, as do "
+        "J21 and K21, J22 and K22 and 2 more. Each result needs the others first."
+    )
+    assert repeated.severity == "blocking"
 
 
 def test_formulas_using_their_own_result_are_grouped_per_sheet_and_deliberate_with_iteration():

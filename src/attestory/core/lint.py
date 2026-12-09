@@ -493,18 +493,42 @@ def _circular(snapshot: WorkbookSnapshot) -> list[Finding]:
     for cells in loops:
         if len(cells) == 1:
             own[cells[0].rpartition("!")[0]].append(cells[0])
-    groups = [(cells, False) for cells in loops if len(cells) > 1]
-    groups += [(cells, True) for cells in own.values()]
+    # The same loop copied down (or across): one finding, with every copy.
+    copies: dict[tuple, list[list[str]]] = {}
+    for cells in loops:
+        if len(cells) > 1:
+            copies.setdefault(_loop_shape(snapshot, cells), []).append(cells)
+    groups = [([cell for loop in same for cell in loop], False, len(same)) for same in copies.values()]
+    groups += [(cells, True, 1) for cells in own.values()]
     groups.sort(key=lambda group: _sort_location(group[0][0], snapshot))
     return [
         make_finding(
             "circular_reference", cells[0], severity,
             after=cell_state(snapshot.cells[cells[0]]), locations=cells,
-            sheet=cells[0].rpartition("!")[0] if own_result else None,
+            sheet=cells[0].rpartition("!")[0] if own_result or repeats > 1 else None,
             iterative=snapshot.iterative_calculation, own_result=own_result,
+            repeats=repeats,
         )
-        for cells, own_result in groups
+        for cells, own_result, repeats in groups
     ]
+
+
+def _loop_shape(snapshot: WorkbookSnapshot, cells: list[str]) -> tuple:
+    """What a loop looks like wherever it is: its sheet, and each cell's
+    offset from the first with its formula's position-independent form. A
+    loop that spans sheets is its own shape."""
+    sheet = cells[0].rpartition("!")[0]
+    first = split_cell_id(cells[0].rpartition("!")[2])
+    if first is None or any(cell.rpartition("!")[0] != sheet for cell in cells):
+        return (tuple(cells),)
+    shape = [sheet]
+    for cell in cells:
+        at = split_cell_id(cell.rpartition("!")[2])
+        if at is None:
+            return (tuple(cells),)
+        form = relative_form(snapshot.cells[cell].normalized_formula or "", *at, absolute=True)
+        shape.append((at[0] - first[0], at[1] - first[1], form))
+    return tuple(shape)
 
 
 # ------------------------------------------------------------------ CALC001
