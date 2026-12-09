@@ -30,6 +30,7 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 from dataclasses import asdict, dataclass, field, replace
+from functools import lru_cache
 
 from openpyxl.formula.translate import Translator, TranslatorError
 from openpyxl.utils import get_column_letter
@@ -939,29 +940,36 @@ def formula_grid(cells: dict[str, Cell]) -> dict[str, dict[tuple[int, int], Cell
     return grid
 
 
-def _covers(formula: str, sheet: str, position: tuple[int, int]) -> bool:
-    """Whether a range in the formula includes the cell at ``position``."""
+@lru_cache(maxsize=1 << 14)
+def _boxes(formula: str) -> tuple:
+    """(sheet or None, range box, box with a lone cell as a one-cell range)
+    for each reference in the formula, worked out once per formula text."""
+    out = []
     for operand in range_operands(formula):
         split = split_operand(operand)
-        if split is None or split[0] not in (None, sheet.upper()):
+        if split is None:
             continue
-        box = range_box(parse_reference(split[1]))
-        if box and box[0] <= position[0] <= box[2] and box[1] <= position[1] <= box[3]:
-            return True
-    return False
+        parsed = parse_reference(split[1])
+        out.append((split[0], range_box(parsed), range_box(parsed * 2 if parsed and len(parsed) == 1 else parsed)))
+    return tuple(out)
+
+
+def _inside(box, position: tuple[int, int]) -> bool:
+    return bool(box) and box[0] <= position[0] <= box[2] and box[1] <= position[1] <= box[3]
+
+
+def _covers(formula: str, sheet: str, position: tuple[int, int]) -> bool:
+    """Whether a range in the formula includes the cell at ``position``."""
+    return any(
+        on in (None, sheet.upper()) and _inside(box, position) for on, box, _ in _boxes(formula)
+    )
 
 
 def _reads(formula: str, sheet: str, position: tuple[int, int]) -> bool:
     """Whether the formula reads the cell at ``position``, alone or in a range."""
-    for operand in range_operands(formula):
-        split = split_operand(operand)
-        if split is None or split[0] not in (None, sheet.upper()):
-            continue
-        parsed = parse_reference(split[1])
-        box = range_box(parsed * 2 if parsed and len(parsed) == 1 else parsed)
-        if box and box[0] <= position[0] <= box[2] and box[1] <= position[1] <= box[3]:
-            return True
-    return False
+    return any(
+        on in (None, sheet.upper()) and _inside(box, position) for on, _, box in _boxes(formula)
+    )
 
 
 def _neighbour_patterns(
