@@ -31,7 +31,7 @@ verdict rather than counting findings.
 | 0 | PASS | every workbook passed |
 | 1 | FAIL | at least one workbook failed |
 | 2 | couldn't run: a file is missing, isn't an Excel workbook (`.xlsx`, `.xlsm`) or can't be read; the rules or change list file is invalid; the HTML report can't be written; or an option is wrong | a workbook can't be read or its HTML report written, the lint settings are invalid, or an option is wrong |
-| 3 | INCOMPLETE: nothing failed, but a required check couldn't run | not used |
+| 3 | INCOMPLETE: nothing failed, but a required check couldn't run | nothing failed, but a required rule stopped at the time limit |
 
 `attestory notify` exits like `compare` with `--before`, and like `lint` on
 one workbook without it.
@@ -49,7 +49,9 @@ An unknown option or rule code is reported on standard error, without JSON.
 | `FAIL` | A required check failed. Some others may also not have run. |
 | `INCOMPLETE` | Nothing failed, but a required check couldn't run, for example a formula without a saved result that the edit reached, or a rule naming a cell that doesn't exist. |
 
-`lint` reports `PASS` or `FAIL` only.
+`lint` reports `INCOMPLETE` only when a required (`ERR`) rule stopped at the
+time limit (see [Time limit](LINT.md#time-limit)); its check is then
+`incomplete`.
 
 ## Fields
 

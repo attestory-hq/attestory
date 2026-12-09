@@ -55,7 +55,7 @@ New lint rules are the easiest first change: read
 | ERR006 | Cells showing Excel errors (`#REF!`, `#DIV/0!`, ...) | on |
 | ERR007 | Circular references | on |
 | STR001 | A formula that breaks the pattern of its row or column | on |
-| STR002 | Numbers stored as text in a column of numbers | on |
+| STR002 | Numbers stored as text in a column of numbers | off (experimental) |
 | PERF001, PERF002 | Volatile functions; whole columns in array formulas | off |
 | REF001 | A sheet name typed as text in `INDIRECT` | on |
 | CALC001 | Formulas saved without a result (files written by scripts) | on |
@@ -156,7 +156,7 @@ attestory compare Model-before.xlsx Model.xlsx --json
 | 0 | every workbook passed | PASS |
 | 1 | a workbook failed | FAIL |
 | 2 | a workbook couldn't be read | couldn't run (missing or unreadable file, invalid rules) |
-| 3 | not used | INCOMPLETE: a required check couldn't run |
+| 3 | a required rule stopped at the time limit | INCOMPLETE: a required check couldn't run |
 
 In Python, the same two checks return the same reports, from paths or bytes:
 

@@ -1264,7 +1264,7 @@ function describe(kind, location, data) {
         return ["Subtotal already counted twice", `${explanation} The original workbook already did this.`,
           "Check the total is meant to include the subtotal."];
       }
-      return ["Subtotal counted twice", `${explanation} The total comes out higher than the items it lists.`,
+      return ["Subtotal counted twice", `${explanation} The total is off by those amounts: higher if they add up to more than 0, lower if less.`,
         "Leave the subtotal rows out of the range, or add up only the subtotals."];
     }
     case "total_misses_inserted":
@@ -1895,7 +1895,18 @@ function parseReference(reference) {
   return null;
 }
 
-function rewriteFormula(normFormula, rewriteOperand) {
+// Port of attestory.core.align._split_external: a reference into another
+// workbook as [book and sheet as written, reference]; not one across sheets.
+function splitExternal(value) {
+  const at = value.lastIndexOf("!");
+  if (at < 0) return null;
+  const prefix = value.slice(0, at);
+  if (!prefix.includes("[") || prefix.includes(":")) return null;
+  return [prefix, value.slice(at + 1)];
+}
+
+// external: references into other workbooks are rewritten too (relativeForm).
+function rewriteFormula(normFormula, rewriteOperand, external = false) {
   if (!normFormula) return normFormula;
   let body = normFormula;
   const wrapped = body.startsWith("{") && body.endsWith("}");
@@ -1908,7 +1919,7 @@ function rewriteFormula(normFormula, rewriteOperand) {
   const pieces = tokens.map((t) => {
     let value = t.value;
     if (t.type === T.OPERAND && t.subtype === T.RANGE) {
-      const split = splitOperand(value);
+      const split = splitOperand(value) ?? (external ? splitExternal(value) : null);
       if (split !== null) {
         const [sheet, reference] = split;
         const parsed = parseReference(reference);
@@ -2012,7 +2023,7 @@ function relativeForm(normFormula, col, row, absolute = false) {
     if (kind === "cell") return part(Number(m[4]), m[3], row, "R") + part(columnIndex(m[2]), m[1], col, "C");
     if (kind === "col") return part(columnIndex(m[2]), m[1], col, "C");
     return part(Number(m[2]), m[1], row, "R");
-  }).join(":"));
+  }).join(":"), true);  // Excel copies a reference into another workbook as any other
 }
 
 function translateMoved(normFormula, ownSheet, alignments) {
@@ -4472,6 +4483,7 @@ function doubleCounted(formulas) {
   // Only formulas that add something up, each read once.
   const tokens = new Map(Object.entries(formulas).filter(([, f]) => addsUp(f)).map(([l, f]) => [l, plainTokens(f)]));
   for (const [location, formulaTokens] of tokens) {
+    tick();
     const at = location.lastIndexOf("!");
     const sheet = location.slice(0, at);
     const point = splitCellId(location.slice(at + 1));
@@ -4502,6 +4514,7 @@ function doubleCounted(formulas) {
     return lo;
   };
   for (const [location, formulaTokens] of tokens) {
+    tick();
     if (!formulaTokens) continue;
     const sheet = location.slice(0, location.lastIndexOf("!"));
     const pairs = [];
@@ -5274,7 +5287,8 @@ export const LINT_RULES = [
   {code: "ERR006", label: "No cells show Excel errors", default: true},
   {code: "ERR007", label: "No circular references", default: true},
   {code: "STR001", label: "Formulas follow the pattern of their row or column", default: true},
-  {code: "STR002", label: "Columns of numbers hold no numbers stored as text", default: true},
+  // Experimental (see lint.RULES): off until it tells headings from amounts.
+  {code: "STR002", label: "Columns of numbers hold no numbers stored as text", default: false},
   {code: "PERF001", label: "No volatile functions", default: false},
   {code: "PERF002", label: "Array calculations don't run over whole columns", default: false},
   {code: "REF001", label: "Sheet names aren't typed as text in INDIRECT", default: true},
@@ -5353,9 +5367,33 @@ function sheetCells(snapshot) {
 
 const cellLocation = (sheet, [col, row]) => `${sheet}!${columnLetter(col)}${row}`;
 
+// Port of attestory.core.deadline: a time limit for one lint rule. The main
+// loops call tick(); past the limit it throws OutOfTime. The clock is read
+// every TICK_EVERY ticks, the first one included.
+const TICK_EVERY = 256;
+class OutOfTime extends Error {}
+const clock = {deadline: null, count: 0};
+const now = () => (globalThis.performance ? globalThis.performance.now() : Date.now()) / 1000;
+
+function tick() {
+  if (clock.deadline === null) return;
+  const count = clock.count++;
+  if (count % TICK_EVERY === 0 && now() >= clock.deadline) throw new OutOfTime();
+}
+
+function withLimit(seconds, body) {
+  const saved = {...clock};
+  clock.deadline = seconds === null || seconds === undefined ? null : now() + seconds;
+  clock.count = 0;
+  try { return body(); } finally { Object.assign(clock, saved); }
+}
+
 function* formulaCells(snapshot) {
   for (const [location, cell] of Object.entries(snapshot.cells)) {
-    if (cell.formula) yield [location, location.slice(0, location.lastIndexOf("!")), cell];
+    if (cell.formula) {
+      tick();
+      yield [location, location.slice(0, location.lastIndexOf("!")), cell];
+    }
   }
 }
 
@@ -5621,6 +5659,7 @@ export function circular(snapshot) {
   }
   const boxes = new Map();
   cells.forEach(([, formula], node) => {
+    tick();
     const point = points[node];
     const inputs = point === null ? null : formulaInputs(point[0], formula, sheets, names, new Set(), boxes, POSITION_ONLY);
     for (const [sheet, [c1, r1, c2, r2]] of inputs || []) {
@@ -5679,6 +5718,7 @@ function stronglyConnected(edges) {
     if (index[start] >= 0) continue;
     const work = [[start, 0]];
     while (work.length) {
+      tick();
       const [node, nextEdge] = work.pop();
       if (nextEdge === 0) {
         index[node] = low[node] = counter++;
@@ -5973,6 +6013,27 @@ function approximateLookupsOf(snapshot, grid, parsed) {
 }
 
 // STR001
+// Whether a normalized formula reads no cell or name: no range operand
+// (lint's not range_operands(...)).
+function readsNothing(normFormula) {
+  const [tokens] = formulaTokens(normFormula);
+  return !(tokens || []).some((t) => t.type === T.OPERAND && t.subtype === T.RANGE);
+}
+
+// Port of lint._starts_a_run: the cell starts (or ends) a run of its own
+// formula that the neighbours' pattern doesn't come back after.
+function startsARun(cells, cache, position, neighbours, own, pattern) {
+  const axis = neighbours[0][1] === position[1] ? 0 : 1;
+  const sides = new Set(neighbours.map((pos) => Math.sign(pos[axis] - position[axis])));
+  if (sides.size !== 1) return false;
+  const step = [0, 0];
+  step[axis] = -[...sides][0];
+  let pos = [position[0] + step[0], position[1] + step[1]];
+  if (!cells.has(at(...pos)) || formAt(cells, pos, cache) !== own) return false;
+  while (cells.has(at(...pos)) && formAt(cells, pos, cache) === own) pos = [pos[0] + step[0], pos[1] + step[1]];
+  return !(cells.has(at(...pos)) && plainSpelling(formAt(cells, pos, cache)) === plainSpelling(pattern));
+}
+
 function brokenPatterns(snapshot) {
   const grid = formulaGrid(snapshot.cells);
   const forms = new Map();
@@ -5987,7 +6048,7 @@ function brokenPatterns(snapshot) {
     const cache = forms.get(sheet);
     const mismatch = inconsistency(cells, sheet, position, cell, cache);
     if (mismatch === null) continue;
-    const neighbours = mismatch[1];
+    const [pattern, neighbours] = mismatch;
     const across = neighbours[0][1] === position[1] ? [[0, -1], [0, 1]] : [[-1, 0], [1, 0]];
     const own = cache.get(at(...position));
     // The next formula cell across: the adjacent one, or the one after it
@@ -6000,6 +6061,7 @@ function brokenPatterns(snapshot) {
       }
       return cells.has(at(...pos)) && formAt(cells, pos, cache) === own;
     })) continue;
+    if (startsARun(cells, cache, position, neighbours, own, pattern)) continue;
     const distance = (pos) => Math.abs(pos[0] - position[0]) + Math.abs(pos[1] - position[1]);
     const nearest = neighbours.reduce((best, pos) => (distance(pos) < distance(best) ? pos : best));
     const origin = `${columnLetter(nearest[0])}${nearest[1]}`;
@@ -6009,6 +6071,8 @@ function brokenPatterns(snapshot) {
       throw error;
     }
     if (expected.toUpperCase().includes("#REF!") || normalizeFormula(expected) === cell.normalized_formula) continue;
+    // Typed values written as formulas (=24000/4 beside =0/4): no pattern to copy.
+    if (readsNothing(cell.normalized_formula) && readsNothing(normalizeFormula(expected))) continue;
     const [dropped, numbers] = replacedReferences(normalizeFormula(expected), cell.normalized_formula);
     const key = JSON.stringify([sheet, dropped.length > 0, own,
       relativeForm(normalizeFormula(expected), ...position, true), dropped, numbers]);
@@ -6040,6 +6104,7 @@ function textNumbers(snapshot, grid) {
   for (const [sheet, cells] of grid) {
     const columns = new Map();
     for (const [position, cell] of cells.values()) {
+      tick();
       if (!columns.has(position[0])) columns.set(position[0], []);
       columns.get(position[0]).push([position, cell]);
     }
@@ -6105,20 +6170,31 @@ function volatileFunctions(snapshot, parsed) {
     {after: state(snapshot.cells[locations[0]]), locations, function: name, sheet}));
 }
 
-function lintHeadline(findings, rules) {
+// Python's f"{seconds:g}" for the limits people set (10, 2.5, 0).
+const formatSeconds = (seconds) => String(Number(Number(seconds).toPrecision(6)));
+
+function lintHeadline(findings, rules, stopped = 0) {
   const blocking = findings.filter((f) => f.severity === BLOCKING).length;
   const review = findings.filter((f) => f.severity === REVIEW).length;
-  if (blocking) return `${blocking} problem${blocking !== 1 ? "s" : ""} found. Review ${blocking !== 1 ? "them" : "it"} before sharing this workbook.`;
+  const unfinished = stopped ? ` ${stopped} rule${stopped !== 1 ? "s" : ""} stopped at the time limit.` : "";
+  if (blocking) return `${blocking} problem${blocking !== 1 ? "s" : ""} found. Review ${blocking !== 1 ? "them" : "it"} before sharing this workbook.${unfinished}`;
+  if (stopped) {
+    const worth = review ? `; ${review} thing${review !== 1 ? "s" : ""} worth a look` : "";
+    return `No problems found by the rules that finished${worth}.${unfinished}`;
+  }
   if (review) return `No problems found; ${review} thing${review !== 1 ? "s" : ""} worth a look.`;
   return `No problems found by the ${rules} rules that ran.`;
 }
 
 /** Check one workbook with the selected rules; the same report shape as audit(). */
-export function lint(snapshot, select = null, ignore = null) {
-  try { return lintSnapshot(snapshot, select, ignore); } finally { forgetTokens(); }
+// timeLimit: the seconds each rule may take (null: no limit). A rule that
+// runs past it stops; its findings so far are dropped and its check is
+// incomplete. Nothing failed and a required rule stopped: INCOMPLETE.
+export function lint(snapshot, select = null, ignore = null, timeLimit = null) {
+  try { return lintSnapshot(snapshot, select, ignore, timeLimit); } finally { forgetTokens(); }
 }
 
-function lintSnapshot(snapshot, select = null, ignore = null) {
+function lintSnapshot(snapshot, select = null, ignore = null, timeLimit = null) {
   const codes = selectedRules(select, ignore);
   const grid = codes.includes("ERR005") || codes.includes("STR002") ? sheetCells(snapshot) : new Map();
   const parsed = new Parsed();
@@ -6141,8 +6217,18 @@ function lintSnapshot(snapshot, select = null, ignore = null) {
   const labels = Object.fromEntries(LINT_RULES.map((rule) => [rule.code, rule.label]));
   const findings = [];
   const checks = [];
+  const stopped = [];
   for (const code of codes) {
-    const found = runners[code]();
+    let found;
+    try {
+      found = withLimit(timeLimit, runners[code]);
+    } catch (error) {
+      if (!(error instanceof OutOfTime)) throw error;
+      stopped.push(code);
+      checks.push({id: code, label: labels[code], status: "incomplete", required: code.startsWith("ERR"),
+        detail: `Stopped after ${formatSeconds(timeLimit)} s: the workbook is too large to finish this rule in time.`});
+      continue;
+    }
     for (const f of found) f.code = code;
     pushAll(findings, found);
     const failed = found.some((f) => f.severity === BLOCKING);
@@ -6165,10 +6251,12 @@ function lintSnapshot(snapshot, select = null, ignore = null) {
   });
   const notInspected = [...snapshot.uninspected];
   if (snapshot.external_references.length) notInspected.push("values that come from other workbooks");
+  if (stopped.length) notInspected.push(`rules that stopped at the time limit: ${stopped.join(", ")}`);
   notInspected.push("whether formulas are financially correct; only the rules listed ran");
-  const outcome = checks.some((c) => c.status === "failed" && c.required) ? "FAIL" : "PASS";
+  const outcome = checks.some((c) => c.status === "failed" && c.required) ? "FAIL"
+    : checks.some((c) => c.status === "incomplete" && c.required) ? "INCOMPLETE" : "PASS";
   return {
-    outcome, passed: outcome === "PASS", headline: lintHeadline(findings, codes.length),
+    outcome, passed: outcome === "PASS", headline: lintHeadline(findings, codes.length, stopped.length),
     baseline_sha256: null, candidate_sha256: snapshot.sha256, findings, checks, not_inspected: notInspected,
     groups: [], direct_edits: [], knock_on_changes: [], edit_summary: "", change_list: null, calculated_results: [],
   };
@@ -6182,7 +6270,8 @@ export async function lintFile(bytes, select = null, ignore = null) {
 // Port of attestory.core.audit._lint_findings: the lint rules the audit's own
 // checks don't cover, run on the edited workbook; findings the original (as
 // aligned with the edit) already had become information.
-const AUDIT_LINT_RULES = ["ERR001", "ERR005", "STR002"];
+// Not STR002, off by default (see audit.AUDIT_LINT_RULES).
+const AUDIT_LINT_RULES = ["ERR001", "ERR005"];
 
 function lintFindings(layout, candidate, reported) {
   const asText = new Set(reported.filter((f) => f.kind === "number_stored_as_text").map((f) => f.location));
