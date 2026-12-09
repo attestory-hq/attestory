@@ -162,11 +162,13 @@ def formula_tokens(norm_formula: str):
     return tokenize("=" + body), wrapped
 
 
-def _rewrite(norm_formula: str, rewrite_operand) -> str:
+def _rewrite(norm_formula: str, rewrite_operand, *, external: bool = False) -> str:
     """Rewrite each range operand of a normalized formula.
 
     ``rewrite_operand(sheet, parsed_parts)`` returns the new reference text
-    (without sheet prefix) or None to keep the operand as written.
+    (without sheet prefix) or None to keep the operand as written. With
+    ``external``, references into other workbooks ([1]Data!A1) are rewritten
+    too, their book and sheet passed as written in place of the sheet.
     """
     if not norm_formula:
         return norm_formula
@@ -186,7 +188,7 @@ def _rewrite(norm_formula: str, rewrite_operand) -> str:
     for token in tokens:
         value = token.value
         if token.type == "OPERAND" and token.subtype == "RANGE":
-            value = _rewrite_operand(value, rewrite_operand)
+            value = _rewrite_operand(value, rewrite_operand, external=external)
         pieces.append(value)
     rebuilt = "".join(pieces)
     return f"{{{rebuilt}}}" if wrapped else rebuilt
@@ -237,8 +239,10 @@ def _is_range(operand: str) -> bool:
     return False
 
 
-def _rewrite_operand(value: str, rewrite_operand) -> str:
+def _rewrite_operand(value: str, rewrite_operand, *, external: bool = False) -> str:
     split = split_operand(value)
+    if split is None and external:
+        split = _split_external(value)
     if split is None:
         return value
     sheet, reference = split
@@ -249,6 +253,16 @@ def _rewrite_operand(value: str, rewrite_operand) -> str:
     if new_reference is None:
         return value
     return value[: len(value) - len(reference)] + new_reference
+
+
+def _split_external(value: str) -> tuple[str, str] | None:
+    """A reference into another workbook as (book and sheet as written,
+    reference): [1]Data!A1 or '[Plan.xlsx]Q4 Data'!A1:B2. Not one across
+    several sheets ([1]A:C!A1)."""
+    prefix, bang, reference = value.rpartition("!")
+    if not bang or "[" not in prefix or ":" in prefix:
+        return None
+    return prefix, reference
 
 
 _PLAIN_SHEET = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*$")
@@ -382,7 +396,9 @@ def relative_form(norm_formula: str, col: int, row: int, *, absolute: bool = Fal
                 out.append(part(int(match.group(2)), match.group(1), row, "R"))
         return ":".join(out)
 
-    return _rewrite(norm_formula, rewrite)
+    # Excel copies a reference into another workbook as it copies any other:
+    # [1]Data!B5 filled down becomes [1]Data!B6.
+    return _rewrite(norm_formula, rewrite, external=True)
 
 
 def translate_formula(

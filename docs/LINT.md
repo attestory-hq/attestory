@@ -59,7 +59,7 @@ ignore = ["ERR006"]
 ```toml
 # pyproject.toml
 [tool.attestory.lint]
-ignore = ["STR002"]
+ignore = ["STR001"]
 ```
 
 ## Rules
@@ -204,7 +204,7 @@ other cell either: a cell two or four away with the same formula shows it. Cells
 break their pattern the same way (the same formula where the neighbours have
 the same other one) are reported together, as one finding listing them all.
 
-### STR002: numbers stored as text
+### STR002: numbers stored as text (off by default, experimental)
 
 Typed text that reads as a number (`"1,250"`, `"300"`) in a column that is
 mostly numbers. `SUM` and most formulas skip text, so the amount is left out.
@@ -212,6 +212,27 @@ Text with a leading zero (`"00123"`) is an identifier and isn't reported;
 neither is text set apart from the numbers by an empty cell, such as a year
 typed as a column heading (`"2001"`) or a footnote marker under a table
 (`"(4)"`): a `SUM` of the numbers wouldn't cover it.
+
+**Why it's off.** Headings are typed as text on purpose, and many read as
+numbers: the year above a forecast column or beneath a `TOTAL` label, a
+period in a row of column headings, an account code in a sheet's header
+block, a footnote marker beside a heading. When such a heading sits right
+against the numbers, with no empty cell between, STR002 can't yet tell it
+from an amount left out of the column. Such headings are common, so it
+reported more headings than amounts. The rule still finds real text amounts
+inside a block of numbers, so it stays available:
+
+```sh
+attestory lint Model.xlsx --select ALL            # every rule, STR002 included
+attestory lint Model.xlsx --select ERR,STR001,STR002
+```
+
+or `select = ["ALL"]` in [settings](#settings). It goes back on by default
+once it tells headings from amounts: when at least 95% of its findings are
+worth a look on a large, independently reviewed sample of real workbooks of
+many kinds, and it still finds text amounts inside tables. `attestory
+compare`'s own check for a number an edit replaced with text is a separate
+check and stays on.
 
 ### PERF001: volatile functions (off by default)
 
@@ -261,9 +282,10 @@ on when the workbook goes to people who may have an older Excel.
 ## In edit checks
 
 `attestory compare`, the desktop app and the browser checker (with two files)
-run ERR001, ERR005 and STR002 as part of the edit check, on the same report:
-the other rules repeat checks the edit check already makes (new errors,
-subtotals counted twice, formulas that break their neighbours' pattern). A
+run ERR001 and ERR005 as part of the edit check, on the same report: the
+other rules repeat checks the edit check already makes (new errors, subtotals
+counted twice, formulas that break their neighbours' pattern, numbers an edit
+replaced with text) or, like STR002, are off by default. A
 problem the edit introduced counts like any other finding, so a new ERR001
 or ERR005 fails the check. One the original already had is listed as
 information ("The original workbook already had this.") and never fails it.
