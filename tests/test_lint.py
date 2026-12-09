@@ -587,6 +587,18 @@ def test_str001_quiet_on_totals_first_cells_and_table_columns():
     assert _found(build, "STR001") == []
 
 
+def test_str001_links_to_another_workbook_copied_down():
+    # Excel copies [1]Data!B2 down as [1]Data!B3, B4...: a column of such links
+    # follows a pattern, and one that points at the wrong row breaks it.
+    def build(book, s):
+        for row in range(2, 8):
+            s[f"B{row}"] = f"=[1]Data!B{row}"
+            s[f"C{row}"] = f"=B{row}-'[2]Prior Year'!C{row}"
+        s["B5"] = "=[1]Data!B9"  # the slip
+
+    assert _found(build, "STR001") == [("STR001", "inconsistent_with_neighbours", "Model!B5")]
+
+
 def test_str001_quiet_on_a_cell_that_matches_the_block_past_a_spacer():
     def build(book, s):
         # Two blocks of line items, the same formula in G, a blank row between.

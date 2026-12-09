@@ -1895,7 +1895,18 @@ function parseReference(reference) {
   return null;
 }
 
-function rewriteFormula(normFormula, rewriteOperand) {
+// Port of attestory.core.align._split_external: a reference into another
+// workbook as [book and sheet as written, reference]; not one across sheets.
+function splitExternal(value) {
+  const at = value.lastIndexOf("!");
+  if (at < 0) return null;
+  const prefix = value.slice(0, at);
+  if (!prefix.includes("[") || prefix.includes(":")) return null;
+  return [prefix, value.slice(at + 1)];
+}
+
+// external: references into other workbooks are rewritten too (relativeForm).
+function rewriteFormula(normFormula, rewriteOperand, external = false) {
   if (!normFormula) return normFormula;
   let body = normFormula;
   const wrapped = body.startsWith("{") && body.endsWith("}");
@@ -1908,7 +1919,7 @@ function rewriteFormula(normFormula, rewriteOperand) {
   const pieces = tokens.map((t) => {
     let value = t.value;
     if (t.type === T.OPERAND && t.subtype === T.RANGE) {
-      const split = splitOperand(value);
+      const split = splitOperand(value) ?? (external ? splitExternal(value) : null);
       if (split !== null) {
         const [sheet, reference] = split;
         const parsed = parseReference(reference);
@@ -2012,7 +2023,7 @@ function relativeForm(normFormula, col, row, absolute = false) {
     if (kind === "cell") return part(Number(m[4]), m[3], row, "R") + part(columnIndex(m[2]), m[1], col, "C");
     if (kind === "col") return part(columnIndex(m[2]), m[1], col, "C");
     return part(Number(m[2]), m[1], row, "R");
-  }).join(":"));
+  }).join(":"), true);  // Excel copies a reference into another workbook as any other
 }
 
 function translateMoved(normFormula, ownSheet, alignments) {
