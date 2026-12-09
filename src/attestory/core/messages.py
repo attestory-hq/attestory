@@ -73,6 +73,17 @@ def _column_count(start: str, end: str) -> int:
     return index(end) - index(start) + 1
 
 
+def _copies(where: str, location: str, data: dict, alike: str) -> str:
+    """For a finding that covers several formulas: "N formulas on the S sheet
+    (A1, A2, ... and N more) <alike>; A1", to go on with "has the formula"."""
+    cells = data.get("locations") or []
+    if len(cells) < 2:
+        return where
+    shown = [split_sheet(cell)[1] for cell in cells]
+    listed = ", ".join(shown[:5]) + (f" and {len(shown) - 5} more" if len(shown) > 5 else "")
+    return f"{len(cells)} formulas on the {split_sheet(location)[0]} sheet ({listed}) {alike}; {shown[0]}"
+
+
 # ranges_misaligned: where a paired cell lies, in words, and the other way.
 _SIDES = {"above": "above", "below": "below", "left": "to the left of", "right": "to the right of"}
 _OPPOSITE = {"above": "below", "below": "above", "left": "right", "right": "left"}
@@ -616,6 +627,7 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
             "Put the formula back, or confirm the deletion was intended.",
         )
     if kind == "ranges_misaligned":
+        where = _copies(where, location, data, "are built the same way")
         function, other, how = data.get("function"), (data.get("references") or [""])[0], data.get("detail")
         direction, header, count = data.get("direction"), data.get("header"), data.get("count") or 1
         across = direction in {"left", "right"}
@@ -757,8 +769,9 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
             "Fix the formula or the cells it refers to.",
         )
     if kind == "lookup_on_unsorted_data":
+        where = _copies(where, location, data, "look up the same data this way")
         function, order = data.get("function"), data.get("detail")
-        first, second = [split_sheet(item)[1] for item in (data.get("locations") or ["", ""])[:2]]
+        first, second = [split_sheet(item)[1] for item in (data.get("references") or ["", ""])[:2]]
         return (
             "Approximate lookup on unsorted data",
             (

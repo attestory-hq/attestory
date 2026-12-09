@@ -78,6 +78,25 @@ def test_a_sound_workbook_passes_every_rule():
 # ------------------------------------------------------------------ ERR001
 
 
+def test_err001_copies_of_one_misaligned_formula_are_one_finding():
+    def build(book, s):
+        _column(s, "A", ["a", "b", "c", "d"])
+        for col in "BCDEF":
+            _column(s, col, [1, 2, 3, 4])
+            s[f"{col}8"] = f'=SUMIF($A$2:$A$5,"a",{col}3:{col}6)'  # copied across, one row off
+        s["G8"] = '=SUMIF($A$2:$A$5,"a",G4:G7)'  # two rows off: another finding
+
+    report = lint(_snapshot(build), select=["ERR001"])
+    assert [(f.location, f.locations) for f in report.findings] == [
+        ("Model!B8", ["Model!B8", "Model!C8", "Model!D8", "Model!E8", "Model!F8"]),
+        ("Model!G8", None),
+    ]
+    assert report.findings[0].explanation.startswith(
+        "5 formulas on the Model sheet (B8, C8, D8, E8, F8) are built the same way; B8 has the "
+        'formula =SUMIF($A$2:$A$5,"a",B3:B6). SUMIF pairs'
+    )
+
+
 def test_err001_conditional_sum_ranges_that_start_on_different_rows():
     def build(book, s):
         _column(s, "A", ["a", "b", "c", "d"])
@@ -462,6 +481,31 @@ def test_err005_approximate_lookup_only_flagged_on_unsorted_data():
     ]
     report = lint(_snapshot(build), select=["ERR005"])
     assert "F2 comes before F3" in report.findings[0].explanation
+
+
+def test_err005_lookups_into_one_unsorted_table_are_one_finding():
+    def build(book, s):
+        _column(s, "F", ["West", "North", "South"])
+        _column(s, "G", [1, 2, 3])
+        _column(s, "H", [4, 5, 6])
+        for row in range(2, 9):  # copied down, and across with another column number
+            s[f"B{row}"] = f'=VLOOKUP($A{row},$F$2:$H$4,$J$1)'
+            s[f"C{row}"] = f'=VLOOKUP($A{row},$F$2:$H$4,$K$1)'
+        s["D2"] = '=MATCH("North",F2:F4)'  # another function on the same data: its own finding
+
+    report = lint(_snapshot(build), select=["ERR005"])
+    assert [(f.location, len(f.locations or [f.location])) for f in report.findings] == [
+        ("Model!B2", 14), ("Model!D2", 1)
+    ]
+    grouped = report.findings[0]
+    assert grouped.locations[:3] == ["Model!B2", "Model!C2", "Model!B3"]
+    assert grouped.references == ["Model!F2", "Model!F3"]  # the cells out of order
+    assert grouped.explanation.startswith(
+        "14 formulas on the Model sheet (B2, C2, B3, C3, B4 and 9 more) look up the same data "
+        "this way; B2 has the formula =VLOOKUP($A2,$F$2:$H$4,$J$1)."
+    )
+    assert "(F2 comes before F3)" in grouped.explanation
+    assert report.findings[1].locations is None and report.findings[1].references == ["Model!F2", "Model!F3"]
 
 
 def test_err005_dates_sort_with_numbers():
