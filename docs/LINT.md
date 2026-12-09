@@ -109,18 +109,21 @@ Anything more, such as `=SUM(B2:B4)*1.1`, isn't taken for a subtotal.
 A subtotal taken back out is recognised when the formula's own structure
 proves the total adds it up exactly as often as it takes it out, so its value
 can't depend on the subtotal. Only these steps are followed: `+` and `-`,
-parentheses, a leading `-`, `SUM` and `SUBTOTAL(9, ...)`, and three wrappers
-around a part that already cancels: `ROUND`, `ROUNDUP` or `ROUNDDOWN`,
-multiplying or dividing by a typed number, and an `IF` whose condition doesn't
-use the subtotal and whose other branch doesn't add it up.
+parentheses, a leading `-`, `SUM` and `SUBTOTAL(9, ...)`, and wrappers
+around parts that already cancel: `ROUND`, `ROUNDUP` or `ROUNDDOWN`,
+multiplying or dividing by a typed number, an `IF` whose condition doesn't
+use the subtotal and whose other branch doesn't add it up, and `MAX` or `MIN`
+(they return one of their arguments) when no argument adds it up.
 
     =SUM(B2:B5)-(B5)             not flagged
     =SUM(B2:B5)-SUM(B5)          not flagged
     =ROUND(SUM(B2:B5)-B5,2)      not flagged
     =(SUM(B2:B5)-B5)/1000        not flagged
     =IF(A1="",SUM(B2:B5)-B5,0)   not flagged
+    =MAX(SUM(B2:B5)-B5,0)        not flagged
     =ROUND(SUM(B2:B5),2)         flagged: rounding doesn't take B5 out
     =ROUND(SUM(B2:B5),2)-B5      flagged: B5 is inside the rounding
+    =MAX(SUM(B2:B5),0)           flagged: MAX doesn't take B5 out
     =SUM(B2:B5)-ABS(B5)          flagged: equal only if B5 isn't negative
     =SUM(B2:B5)-IF(A1,B5,0)      flagged: B5 is taken out only sometimes
     =(SUM(B2:B5)-B5)/C1          flagged: divided by a cell, not a typed number
@@ -165,8 +168,10 @@ nothing, which can be intended, so it is worth a look rather than a problem.
 
 Formulas whose result depends on itself, directly (`=SUM(B2:B10)` in B10) or
 through other cells (A1 uses B1, which uses A1). Excel can't calculate them:
-it warns and shows 0 or an old result. One finding per loop; formulas that
-each use their own result are reported together, one finding per sheet.
+it warns and shows 0 or an old result. One finding per loop; the same loop
+copied down or across (J20 and K20 needing each other, then J21 and K21, ...)
+is one finding listing every copy, and formulas that each use their own
+result are reported together, one finding per sheet.
 
 Excel counts every cell of a range a formula reads, so `=INDEX(B:B, 3)` in B2
 is a loop even though it returns B3. Ranges given to functions that only use
