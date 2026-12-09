@@ -317,10 +317,13 @@ ERR002_EXAMPLES = {
     "difference_negated": (None, "=-(SUM(B2:B5)-B5)", None),
     "difference_in_thousands": (None, "=(SUM(B2:B5)-B5)/1000", None),
     "difference_in_an_if_branch": (None, '=IF(A1="",SUM(B2:B5)-B5,0)', None),
+    "difference_in_a_max": (None, "=MAX(SUM(B2:B5)-B5,0)", None),
+    "difference_in_a_min_beside_another_sum": (None, "=MIN(SUM(B2:B5)-B5,SUM(C2:C4))", None),
     "rounded_difference_in_thousands": (None, "=ROUNDUP(SUM(B2:B5)-(B5),0)/1000", None),
     # Not proved to cancel: still counted twice.
     "sum_rounded": (None, "=ROUND(SUM(B2:B5),2)", (["B2:B4"], None)),
     "absolute_subtotal_subtracted": (None, "=SUM(B2:B5)-ABS(B5)", (["B2:B4"], None)),
+    "max_over_items_and_subtotal": (None, "=MAX(SUM(B2:B5),0)", (["B2:B4"], None)),
     "subtotal_subtracted_on_a_condition": (None, "=SUM(B2:B5)-IF(A1,B5,0)", (["B2:B4"], None)),
     "difference_over_a_cell": (None, "=(SUM(B2:B5)-B5)/C1", (["B2:B4"], None)),
     "difference_or_the_sum": (None, '=IF(A1="",SUM(B2:B5)-B5,SUM(B2:B5))', (["B2:B4"], None)),
