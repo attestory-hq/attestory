@@ -6021,9 +6021,18 @@ function alternates(cells, cache, position, neighbours, own) {
     const far = [...position];
     near[axis] += side * (distance - 1);
     far[axis] += side * distance;
-    return cells.has(at(...near)) && cells.has(at(...far))
+    if (!(cells.has(at(...near)) && cells.has(at(...far))
       && plainSpelling(formAt(cells, far, cache)) === plain
-      && plainSpelling(formAt(cells, near, cache)) !== plain;
+      && plainSpelling(formAt(cells, near, cache)) !== plain)) return false;
+    if (distance !== 4) return true;
+    // Four away: the cells one and two away must differ, or the three between
+    // are one run of another formula (an exception every fourth row).
+    const one = [...position];
+    const two = [...position];
+    one[axis] += side;
+    two[axis] += 2 * side;
+    return cells.has(at(...one)) && cells.has(at(...two))
+      && plainSpelling(formAt(cells, one, cache)) !== plainSpelling(formAt(cells, two, cache));
   }));
 }
 
