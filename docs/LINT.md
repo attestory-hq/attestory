@@ -202,7 +202,10 @@ the same other one) are reported together, as one finding listing them all.
 
 Typed text that reads as a number (`"1,250"`, `"300"`) in a column that is
 mostly numbers. `SUM` and most formulas skip text, so the amount is left out.
-Text with a leading zero (`"00123"`) is an identifier and isn't reported.
+Text with a leading zero (`"00123"`) is an identifier and isn't reported;
+neither is text set apart from the numbers by an empty cell, such as a year
+typed as a column heading (`"2001"`) or a footnote marker under a table
+(`"(4)"`): a `SUM` of the numbers wouldn't cover it.
 
 ### PERF001: volatile functions (off by default)
 
