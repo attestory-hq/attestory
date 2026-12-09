@@ -1,8 +1,9 @@
 """A workbook stays readable when one part is damaged, as files saved by other
 apps sometimes are: a link to another workbook whose cached values aren't
-valid XML, or a name whose text can't be read as a formula. Both cores read
-them the same way."""
+valid XML, a name whose text can't be read as a formula, or an autofilter on
+whole rows. Both cores read them the same way."""
 
+import hashlib
 import io
 import json
 import shutil
@@ -42,6 +43,33 @@ def _garbled_name() -> bytes:
     return _named({"S": {"A1": 1}}, {"Canada": (None, "OFFSET(#REF!,#REF!,4,ROWS(#NAME!CANADA),1)")})
 
 
+def _whole_row_filter() -> bytes:
+    """An autofilter on whole rows (3:6), with a filter column inside it."""
+    data = _book({"S": {"A3": "Region", "B3": "Amount", "A4": "North", "B4": 10, "B5": 20, "B7": "=SUM(B4:B5)"}},
+                 {"S": {"B7": 30}})
+    source = zipfile.ZipFile(io.BytesIO(data))
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w") as package:
+        for item in source.infolist():
+            text = source.read(item.filename)
+            if item.filename == "xl/worksheets/sheet1.xml":
+                text = text.replace(
+                    b"</sheetData>",
+                    b'</sheetData><autoFilter ref="3:6"><filterColumn colId="0"/></autoFilter>',
+                )
+            package.writestr(item, text)
+    return output.getvalue()
+
+
+def test_an_autofilter_on_whole_rows_is_still_read():
+    data = _whole_row_filter()
+    snapshot = read_workbook(data)
+    assert snapshot.cells["S!B7"].formula == "=SUM(B4:B5)"
+    assert snapshot.cells["S!B7"].value == 30
+    assert snapshot.cells["S!A4"].value == "North"
+    assert snapshot.sha256 == hashlib.sha256(data).hexdigest()  # the file as given
+
+
 def test_a_link_with_invalid_cached_values_is_still_read():
     snapshot = read_workbook(_broken_link())
     assert snapshot.cells["S!B1"].normalized_formula == "[ACTUALS_2024_XLS]DATA!A1*2"
@@ -62,7 +90,7 @@ def test_both_cores_read_them_the_same(tmp_path):
     from attestory.core import audit
 
     cases = []
-    for name, data in (("link", _broken_link()), ("name", _garbled_name())):
+    for name, data in (("link", _broken_link()), ("name", _garbled_name()), ("filter", _whole_row_filter())):
         path = tmp_path / f"{name}.xlsx"
         path.write_bytes(data)
         cases.append({"id": name, "original": str(path), "edited": str(path), "rules": None, "artifact": None})
