@@ -644,7 +644,8 @@ def _broken_patterns(snapshot: WorkbookSnapshot) -> list[Finding]:
     spacer row or column; one whose neighbours' pattern can't be written at
     its place; and one that starts or ends a run of its own formula, which
     the pattern doesn't come back after (a change of structure, such as an
-    extra term from one month on, not a lone slip).
+    extra term from one month on, not a lone slip); and one in a line that
+    alternates two formulas (the cell two away has its formula).
     """
     grid = formula_grid(snapshot.cells)
     forms: dict[str, dict] = defaultdict(dict)
@@ -663,6 +664,8 @@ def _broken_patterns(snapshot: WorkbookSnapshot) -> list[Finding]:
         if any(_matches_across(snapshot, sheet, cells, cache, position, step, own) for step in across):
             continue
         if _starts_a_run(cells, cache, position, neighbours, own, pattern):
+            continue
+        if _alternates(cells, cache, position, neighbours, own):
             continue
         nearest = min(neighbours, key=lambda at: abs(at[0] - position[0]) + abs(at[1] - position[1]))
         source = snapshot.cells[_location(sheet, nearest)]
@@ -721,6 +724,28 @@ def _starts_a_run(cells, cache, position, neighbours, own, pattern) -> bool:
     while at in cells and form_at(cells, at, cache) == own:
         at = (at[0] + step[0], at[1] + step[1])
     return not (at in cells and _plain_spelling(form_at(cells, at, cache)) == _plain_spelling(pattern))
+
+
+def _alternates(cells, cache, position, neighbours, own) -> bool:
+    """Whether the line alternates two formulas (amount, change, amount,
+    change): the cell two (or four) away on either side has the cell's form,
+    and the one just before it a different form. Four away, so that a slip
+    two away doesn't hide the alternation from its neighbours."""
+    axis = 0 if neighbours[0][1] == position[1] else 1
+    plain = _plain_spelling(own)
+    for side in (-1, 1):
+        for distance in (2, 4):
+            near, far = list(position), list(position)
+            near[axis] += side * (distance - 1)
+            far[axis] += side * distance
+            near, far = tuple(near), tuple(far)
+            if (
+                near in cells and far in cells
+                and _plain_spelling(form_at(cells, far, cache)) == plain
+                and _plain_spelling(form_at(cells, near, cache)) != plain
+            ):
+                return True
+    return False
 
 
 def _matches_across(snapshot, sheet, cells, cache, position, step, own) -> bool:

@@ -6011,6 +6011,22 @@ function startsARun(cells, cache, position, neighbours, own, pattern) {
   return !(cells.has(at(...pos)) && plainSpelling(formAt(cells, pos, cache)) === plainSpelling(pattern));
 }
 
+// Port of lint._alternates: the line alternates two formulas (the cell two
+// or four away has the cell's form, the one just before it a different form).
+function alternates(cells, cache, position, neighbours, own) {
+  const axis = neighbours[0][1] === position[1] ? 0 : 1;
+  const plain = plainSpelling(own);
+  return [-1, 1].some((side) => [2, 4].some((distance) => {
+    const near = [...position];
+    const far = [...position];
+    near[axis] += side * (distance - 1);
+    far[axis] += side * distance;
+    return cells.has(at(...near)) && cells.has(at(...far))
+      && plainSpelling(formAt(cells, far, cache)) === plain
+      && plainSpelling(formAt(cells, near, cache)) !== plain;
+  }));
+}
+
 function brokenPatterns(snapshot) {
   const grid = formulaGrid(snapshot.cells);
   const forms = new Map();
@@ -6039,6 +6055,7 @@ function brokenPatterns(snapshot) {
       return cells.has(at(...pos)) && formAt(cells, pos, cache) === own;
     })) continue;
     if (startsARun(cells, cache, position, neighbours, own, pattern)) continue;
+    if (alternates(cells, cache, position, neighbours, own)) continue;
     const distance = (pos) => Math.abs(pos[0] - position[0]) + Math.abs(pos[1] - position[1]);
     const nearest = neighbours.reduce((best, pos) => (distance(pos) < distance(best) ? pos : best));
     const origin = `${columnLetter(nearest[0])}${nearest[1]}`;

@@ -587,6 +587,21 @@ def test_str001_quiet_on_totals_first_cells_and_table_columns():
     assert _found(build, "STR001") == []
 
 
+def test_str001_quiet_on_lines_that_alternate_two_formulas():
+    def build(book, s):
+        # Amount, change, amount, change...
+        for col in "BCDEFGH":
+            prev = chr(ord(col) - 1)
+            s[f"{col}3"] = f"=SUM({col}5:{col}9)" if col in "BDFH" else f"={prev}3-{prev}2"
+        # The same layout with a slip: E4 subtracts the wrong row.
+        for col in "BCDEFGH":
+            prev = chr(ord(col) - 1)
+            s[f"{col}4"] = f"=SUM({col}5:{col}9)" if col in "BDFH" else f"={prev}4-{prev}2"
+        s["E4"] = "=D4-D1"
+
+    assert _found(build, "STR001") == [("STR001", "inconsistent_with_neighbours", "Model!E4")]
+
+
 def test_str001_quiet_on_a_cell_that_matches_the_block_past_a_spacer():
     def build(book, s):
         # Two blocks of line items, the same formula in G, a blank row between.
