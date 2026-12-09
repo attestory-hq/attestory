@@ -33,6 +33,7 @@ from attestory.core.align import (
     split_cell_id,
     split_operand,
 )
+from attestory.core.deadline import tick
 from attestory.core.formulas import tokenize
 
 _Box = tuple[int, int, int, int]
@@ -392,6 +393,7 @@ def double_counted(formulas: dict[str, str]) -> dict[str, list[tuple[str, str, s
         location: plain_tokens(formula) for location, formula in formulas.items() if _sums(formula)
     }
     for location, formula_tokens in tokens.items():
+        tick()
         sheet, _, ref = location.rpartition("!")
         point = split_cell_id(ref)
         found = subtotal_of("", sheet, formula_tokens) if point and formula_tokens else None
@@ -411,6 +413,7 @@ def double_counted(formulas: dict[str, str]) -> dict[str, list[tuple[str, str, s
 
     result: dict[str, list[tuple[str, str, str, bool]]] = {}
     for location, formula_tokens in tokens.items():
+        tick()
         if not formula_tokens:
             continue
         sheet, _, _ref = location.rpartition("!")

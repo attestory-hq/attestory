@@ -34,10 +34,12 @@ report = attestory.compare_workbooks(
 print(report["outcome"], report["edit_summary"])
 ```
 
-`lint_workbook(workbook, *, select=None, ignore=None, html_report=None)` runs
-the default lint rules, or the ones you choose: `select` and `ignore` take
-rule codes or prefixes, as text (`"ERR001,STR"`) or a list (`["ERR", "STR"]`),
-and `select="ALL"` runs every rule. Unlike the command, it doesn't read
+`lint_workbook(workbook, *, select=None, ignore=None, html_report=None,
+time_limit=10.0)` runs the default lint rules, or the ones you choose:
+`select` and `ignore` take rule codes or prefixes, as text (`"ERR001,STR"`)
+or a list (`["ERR", "STR"]`), and `select="ALL"` runs every rule.
+`time_limit` is the seconds each rule may take (`None` for no limit; see
+[Time limit](LINT.md#time-limit)). Unlike the command, it doesn't read
 `.attestory.toml` or `pyproject.toml`.
 
 `compare_workbooks(before, after, *, rules=None, change_list=None,

@@ -398,3 +398,21 @@ def test_new_errors_fail_without_an_original():
     [error] = [f for f in report["findings"] if f.get("code") == "ERR006"]
     assert error["location"] == "Revenue!B3"
     assert error["severity"] == "blocking"
+
+
+def test_lint_workbook_time_limit(tmp_path: Path):
+    path = _write_workbook(tmp_path / "model.xlsx")
+    assert lint_workbook(path)["outcome"] == "PASS"  # 10 s per rule by default
+    stopped = lint_workbook(path, time_limit=0)  # every rule that reads a formula stops
+    assert stopped["outcome"] == "INCOMPLETE"
+    assert {c["id"]: c["status"] for c in stopped["checks"]}["ERR001"] == "incomplete"
+    assert lint_workbook(path, time_limit=None)["outcome"] == "PASS"
+
+
+def test_lint_command_exits_3_when_a_required_rule_stops(tmp_path: Path):
+    path = _write_workbook(tmp_path / "model.xlsx")
+    stopped = runner.invoke(app, ["lint", str(path), "--time-limit", "0"])
+    assert stopped.exit_code == 3, stopped.output
+    assert "INCOMPLETE" in stopped.output and "stopped at the time limit" in stopped.output
+    assert runner.invoke(app, ["lint", str(path), "--time-limit", "0", "--no-time-limit"]).exit_code == 0
+    assert runner.invoke(app, ["lint", str(path)]).exit_code == 0
