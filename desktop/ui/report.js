@@ -22,8 +22,16 @@ export const findingKey = (f) => `${f.code || f.kind}|${f.location}`;
  * reports, at least as seriously, isn't shown twice. A lint finding the
  * opened version already had is a note, as the comparison does for its own.
  */
+// Seconds each lint rule may take on a saved workbook: a very large one
+// gets a result marked incomplete instead of a check that seems to hang.
+export const LINT_TIME_LIMIT = 10;
+
 export function combine(compared, lintSaved, lintOpened) {
   const had = new Set(lintOpened.findings.map(findingKey));
+  // A rule that stopped at the time limit on either version: which of its
+  // findings are new can't be told, so they are left out and it is incomplete.
+  const stopped = new Map();
+  for (const c of [...lintOpened.checks, ...lintSaved.checks]) if (c.status === "incomplete") stopped.set(c.id, c);
   const worst = new Map();
   for (const f of compared.findings) {
     worst.set(f.location, Math.min(worst.get(f.location) ?? 9, RANK[f.severity]));
@@ -31,6 +39,7 @@ export function combine(compared, lintSaved, lintOpened) {
   }
   const added = [];
   for (const found of lintSaved.findings) {
+    if (stopped.has(found.code)) continue;
     if (worst.has(findingKey(found)) || (worst.get(found.location) ?? 9) <= RANK[found.severity]) continue;
     const f = had.has(findingKey(found)) ? {...found, severity: "info", explanation: found.explanation + ALREADY} : found;
     added.push(f);
@@ -39,6 +48,10 @@ export function combine(compared, lintSaved, lintOpened) {
   const checks = [...compared.checks];
   for (const c of lintSaved.checks) {
     if (covered.has(c.id)) continue;
+    if (stopped.has(c.id)) {
+      checks.push({...c, status: "incomplete", detail: stopped.get(c.id).detail});
+      continue;
+    }
     const mine = added.filter((f) => f.code === c.id);
     const failed = mine.some((f) => f.severity === "blocking");
     checks.push({...c, status: failed ? "failed" : "passed",
@@ -72,8 +85,10 @@ export async function checkSaved(opened, saved, {artifact = null, changeList = n
   const started = performance.now();
   const before = opened && opened.byteLength ? await readWorkbook(opened) : null;
   const after = await readWorkbook(saved);
-  const linted = lint(after);
-  const report = before ? combine(audit(before, after, null, {artifact, changeList}), linted, lint(before)) : linted;
+  const linted = lint(after, null, null, LINT_TIME_LIMIT);
+  const report = before
+    ? combine(audit(before, after, null, {artifact, changeList}), linted, lint(before, null, null, LINT_TIME_LIMIT))
+    : linted;
   const formulas = Object.values(after.cells).filter((cell) => cell.formula).length;
   return {report, facts: {formulas, ms: Math.max(1, Math.round(performance.now() - started))}};
 }
