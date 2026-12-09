@@ -194,7 +194,11 @@ every neighbour setting the pattern (a variance such as `=C5-B5` beside two
 totals), formulas that differ only in spelling (`=+A1` or `=(A1)` where the
 neighbours have `=A1`), and cells that match their neighbours the other way
 (a column in a table whose columns differ by design), also past one blank
-spacer row or column (two blocks of line items with the same layout). Cells on one sheet that
+spacer row or column (two blocks of line items with the same layout), and
+cells that start or end a run of their own formula after which the pattern
+doesn't come back (an extra term from one month on is a change of
+structure, not a slip). One or two cells that differ, with the pattern
+coming back after them, are still reported. Cells on one sheet that
 break their pattern the same way (the same formula where the neighbours have
 the same other one) are reported together, as one finding listing them all.
 

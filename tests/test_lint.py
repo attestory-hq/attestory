@@ -604,6 +604,26 @@ def test_str001_quiet_on_a_cell_that_matches_the_block_past_a_spacer():
     ]
 
 
+def test_str001_quiet_where_a_run_of_a_new_formula_starts():
+    def build(book, s):
+        # Row 3: from E on, each month adds a fee line: a change of structure.
+        for col in "BCDEFG":
+            s[f"{col}3"] = f"={col}1+{col}2" if col in "BCD" else f"={col}1+{col}2+{col}5"
+        # Row 7: two months with a fee, then two with a fee and a levy: two
+        # changes of structure, neither a lone slip.
+        for col in "BCDEFGH":
+            s[f"{col}7"] = (f"={col}5+{col}6" if col in "BCD" else f"={col}5+{col}6+{col}8" if col in "EF"
+                            else f"={col}5+{col}6+{col}8+{col}9")
+        # Row 11: two cells with another formula, then the pattern comes back:
+        # an island, still reported.
+        for col in "BCDEFGH":
+            s[f"{col}11"] = f"=SUM({col}9:{col}10)" if col in "EF" else f"={col}9+{col}10"
+
+    assert _found(build, "STR001") == [
+        ("STR001", "inconsistent_with_neighbours", "Model!E11"),
+    ]
+
+
 # ------------------------------------------------------------------ STR002
 
 
