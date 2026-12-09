@@ -1642,7 +1642,9 @@ def _double_counts(layout: _Layout | None, candidate: WorkbookSnapshot) -> list[
 
 # attestory.core.lint rules the audit runs too: those its own checks don't
 # already cover (errors, subtotals and neighbour patterns are checked above).
-AUDIT_LINT_RULES = ("ERR001", "ERR005", "STR002")
+# Not STR002, off by default: an edit that turns a number into text is the
+# audit's own number_stored_as_text check.
+AUDIT_LINT_RULES = ("ERR001", "ERR005")
 _ALREADY_THERE = " The original workbook already had this."
 
 
