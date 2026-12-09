@@ -10,7 +10,7 @@ settings file, found in the current folder or the nearest folder above it:
 
     # pyproject.toml
     [tool.attestory.lint]
-    ignore = ["STR002"]
+    ignore = ["STR001"]
 """
 
 from __future__ import annotations
