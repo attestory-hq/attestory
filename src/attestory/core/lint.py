@@ -11,7 +11,9 @@ in the same plain language and report format. Each rule has a code:
 - ERR005 an approximate lookup on data that isn't sorted;
 - ERR006 a cell showing another Excel error (#REF!, #DIV/0!, ...);
 - STR001 a formula that breaks the pattern of its row or column;
-- STR002 numbers stored as text in a column of numbers;
+- STR002 numbers stored as text in a column of numbers (off by default,
+  experimental: it can't yet tell a year or code typed in a heading from an
+  amount);
 - PERF001 volatile functions (INDIRECT, OFFSET, NOW, ...) (off by default).
 
 Rules are chosen like Ruff's: ``select`` and ``ignore`` take codes or
@@ -34,6 +36,7 @@ from openpyxl.utils import get_column_letter
 from attestory.core.align import (
     parse_reference,
     range_box,
+    range_operands,
     relative_form,
     split_cell_id,
     split_operand,
@@ -85,7 +88,9 @@ RULES = (
     Rule("ERR006", "No cells show Excel errors"),
     Rule("ERR007", "No circular references"),
     Rule("STR001", "Formulas follow the pattern of their row or column"),
-    Rule("STR002", "Columns of numbers hold no numbers stored as text"),
+    # Experimental: years, codes and footnote markers typed in headings read as
+    # amounts left out of a column. On again once it tells them apart.
+    Rule("STR002", "Columns of numbers hold no numbers stored as text", default=False),
     Rule("PERF001", "No volatile functions", default=False),
     Rule("PERF002", "Array calculations don't run over whole columns", default=False),
     Rule("REF001", "Sheet names aren't typed as text in INDIRECT"),
@@ -642,9 +647,11 @@ def _broken_patterns(snapshot: WorkbookSnapshot) -> list[Finding]:
     Not reported: a cell that matches a neighbour across the other way (a
     column of a table whose columns differ by design), also past one blank
     spacer row or column; one whose neighbours' pattern can't be written at
-    its place; and one that starts or ends a run of its own formula, which
-    the pattern doesn't come back after (a change of structure, such as an
-    extra term from one month on, not a lone slip).
+    its place; one that starts or ends a run of its own formula, which the
+    pattern doesn't come back after (a change of structure, such as an extra
+    term from one month on, not a lone slip); and one that, like its
+    neighbours, reads no cell (=24000/4 beside =0/4): numbers typed as
+    formulas, with no pattern to copy.
     """
     grid = formula_grid(snapshot.cells)
     forms: dict[str, dict] = defaultdict(dict)
@@ -674,6 +681,8 @@ def _broken_patterns(snapshot: WorkbookSnapshot) -> list[Finding]:
             continue
         if "#REF!" in expected.upper() or normalize_formula(expected) == cell.normalized_formula:
             continue
+        if not range_operands(cell.normalized_formula) and not range_operands(normalize_formula(expected)):
+            continue  # typed values written as formulas (=24000/4 beside =0/4): no pattern to copy
         dropped, numbers = replaced_references(normalize_formula(expected), cell.normalized_formula)
         key = (
             sheet, bool(dropped), own,
