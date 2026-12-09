@@ -174,6 +174,12 @@ attestory notify edited.xlsx --before original.xlsx --source claude
   there are. **JSON:** `lookup_on_unsorted_data` now gives the two cells of
   the data that are out of order in `references` (they were in `locations`,
   which now lists the formulas, as for other findings).
+- **ERR002 finds subtotals written with `+`.** A total such as `=SUM(B2:B5)`
+  over a subtotal written `=B2+B3+B4` (or `=SUM(B2:B3)+B4`) counts B2:B4 twice,
+  as it does over `=SUM(B2:B4)`, but only the `SUM` form was recognised. A cell
+  that adds an unbroken run of cells along one column or row with `+` alone is
+  now a subtotal too, in lint and compare. Differences, cells with a gap
+  between them and cells from two lines aren't.
 - **STR002 is off by default and experimental.** Years, account codes and
   footnote markers typed in headings next to a column of numbers read as
   amounts left out of the column; such headings are common, so the rule

@@ -4307,6 +4307,44 @@ function subtotalOf(formula, ownSheet, tokens = addsUp(formula) ? plainTokens(fo
   return area === null ? null : [kind, area[0], area[1], rounded];
 }
 
+// Port of subtotals.additive_subtotal: cells and SUM(range) joined by "+"
+// alone, an unbroken run along one column or row of the formula's own sheet.
+const ADDITIVE_TEXT = /^=\+?[A-Za-z0-9$:()_. ]*\+[A-Za-z0-9$:()+_. ]*$/;
+
+function additiveSubtotal(formula, ownSheet, point) {
+  if (!ADDITIVE_TEXT.test(formula) || point === null) return null;
+  let tokens = plainTokens(formula);
+  if (!tokens || !tokens.length) return null;
+  tokens = [...tokens];
+  if (tokens[0].type === T.OP_PRE && tokens[0].value === "+") tokens = tokens.slice(1);
+  const terms = splitRuns(tokens, (t) => t.type === T.OP_IN && t.value === "+");
+  if (!terms) return null;
+  const cells = [];
+  const sheet = ownSheet.toUpperCase();
+  for (const [, term] of terms) {
+    let operand;
+    if (term.length === 1 && term[0].type === T.OPERAND && term[0].subtype === T.RANGE) operand = term[0];
+    else if (term.length === 3 && term[0].type === T.FUNC && functionName(term[0]) === "SUM("
+      && term[1].type === T.OPERAND && term[1].subtype === T.RANGE && term[2].type === T.FUNC) operand = term[1];
+    else return null;
+    const area = summedArea(operand.value, ownSheet);
+    if (area === null || area[0] !== sheet) return null;
+    const [c1, r1, c2, r2] = area[1];
+    if ((c2 - c1 + 1) * (r2 - r1 + 1) > 10000) return null;
+    for (let col = c1; col <= c2; col++) for (let row = r1; row <= r2; row++) cells.push([col, row]);
+  }
+  const keys = new Set(cells.map(([c, r]) => `${c},${r}`));
+  if (cells.length < 2 || keys.size !== cells.length || keys.has(`${point[0]},${point[1]}`)) return null;
+  const cols = new Set(cells.map(([c]) => c));
+  const rows = new Set(cells.map(([, r]) => r));
+  let line;
+  if (cols.size === 1) line = [...rows];
+  else if (rows.size === 1) line = [...cols];
+  else return null;
+  if (Math.max(...line) - Math.min(...line) + 1 !== cells.length) return null;
+  return ["sum", sheet, [Math.min(...cols), Math.min(...rows), Math.max(...cols), Math.max(...rows)], false];
+}
+
 function summedRanges(formula, ownSheet, tokens = addsUp(formula) ? plainTokens(formula) : null) {
   if (!tokens || !tokens.length) return [];
   const found = [];
@@ -4507,12 +4545,14 @@ function doubleCounted(formulas) {
   const columns = new Map();
   // Only formulas that add something up, each read once.
   const tokens = new Map(Object.entries(formulas).filter(([, f]) => addsUp(f)).map(([l, f]) => [l, plainTokens(f)]));
-  for (const [location, formulaTokens] of tokens) {
+  for (const [location, formula] of Object.entries(formulas)) {
     tick();
     const at = location.lastIndexOf("!");
     const sheet = location.slice(0, at);
     const point = splitCellId(location.slice(at + 1));
-    const found = point && formulaTokens ? subtotalOf("", sheet, formulaTokens) : null;
+    const formulaTokens = tokens.get(location);
+    let found = tokens.has(location) && point && formulaTokens ? subtotalOf("", sheet, formulaTokens) : null;
+    if (found === null) found = additiveSubtotal(formula, sheet, point);
     if (found === null) continue;
     const [kind, targetSheet, area, rounded] = found;
     const key = `${sheet.toUpperCase()}!${point[0]}`;
