@@ -21,6 +21,7 @@ branch. See _cancelled.
 
 from __future__ import annotations
 
+import re
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from functools import lru_cache
@@ -135,6 +136,66 @@ def subtotal_of(formula: str, own_sheet: str, tokens=None) -> tuple[str, str, _B
         return None
     area = _area(operand.value, own_sheet)
     return None if area is None else (kind, area[0], area[1], rounded)
+
+
+# A formula of cells and SUM(range) joined by "+" alone, on its own sheet:
+# what additive_subtotal reads (a quick filter on the text).
+_ADDITIVE_TEXT = re.compile(r"^=\+?[A-Za-z0-9$:()_. ]*\+[A-Za-z0-9$:()+_. ]*$")
+
+
+def additive_subtotal(formula: str, own_sheet: str, point) -> tuple[str, str, _Box, bool] | None:
+    """("sum", sheet, box, False) when the formula adds up, with "+" alone, an
+    unbroken run of cells along one column or row of its own sheet, each
+    once: =B5+B6+B7, =SUM(B5:B6)+B7. Excel adds those cells just as
+    =SUM(B5:B7) does, so a total over them and this cell counts them twice.
+    Not =B5-B6, =B5*2, =B2+SUM(B5:B7) (a gap), =B5+C5+B6 (two lines), nor a
+    run that holds the cell itself."""
+    if not _ADDITIVE_TEXT.match(formula) or point is None:
+        return None
+    tokens = plain_tokens(formula)
+    if not tokens:
+        return None
+    tokens = list(tokens)
+    if tokens[0].type == "OPERATOR-PREFIX" and tokens[0].value == "+":
+        tokens = tokens[1:]
+    terms = _split(tokens, {("OPERATOR-INFIX", "+")})
+    if not terms:
+        return None
+    cells: list[tuple[int, int]] = []
+    sheet = own_sheet.upper()
+    for _, term in terms:
+        if len(term) == 1 and term[0].type == "OPERAND" and term[0].subtype == "RANGE":
+            operand = term[0]
+        elif (
+            len(term) == 3
+            and term[0].type == "FUNC"
+            and _function(term[0]) == "SUM("
+            and term[1].type == "OPERAND"
+            and term[1].subtype == "RANGE"
+            and term[2].type == "FUNC"
+        ):
+            operand = term[1]
+        else:
+            return None
+        area = _area(operand.value, own_sheet)
+        if area is None or area[0] != sheet:
+            return None
+        c1, r1, c2, r2 = area[1]
+        if (c2 - c1 + 1) * (r2 - r1 + 1) > 10_000:
+            return None
+        cells += [(col, row) for col in range(c1, c2 + 1) for row in range(r1, r2 + 1)]
+    if len(cells) < 2 or len(set(cells)) != len(cells) or point in cells:
+        return None
+    cols, rows = {col for col, _ in cells}, {row for _, row in cells}
+    if len(cols) == 1:
+        line = rows
+    elif len(rows) == 1:
+        line = cols
+    else:
+        return None
+    if max(line) - min(line) + 1 != len(cells):
+        return None  # a gap: not one box
+    return ("sum", sheet, (min(cols), min(rows), max(cols), max(rows)), False)
 
 
 def summed_ranges(
@@ -392,11 +453,15 @@ def double_counted(formulas: dict[str, str]) -> dict[str, list[tuple[str, str, s
     tokens = {
         location: plain_tokens(formula) for location, formula in formulas.items() if _sums(formula)
     }
-    for location, formula_tokens in tokens.items():
+    for location, formula in formulas.items():
         tick()
         sheet, _, ref = location.rpartition("!")
         point = split_cell_id(ref)
-        found = subtotal_of("", sheet, formula_tokens) if point and formula_tokens else None
+        found = None
+        if location in tokens and point and tokens[location]:
+            found = subtotal_of("", sheet, tokens[location])
+        if found is None:
+            found = additive_subtotal(formula, sheet, point)
         if found is None:
             continue
         kind, target_sheet, box, rounded = found
