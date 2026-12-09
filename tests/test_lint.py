@@ -599,6 +599,18 @@ def test_str001_numbers_typed_as_formulas_have_no_pattern():
     assert _found(build, "STR001") == [("STR001", "inconsistent_with_neighbours", "Model!C4")]
 
 
+def test_str001_links_to_another_workbook_copied_down():
+    # Excel copies [1]Data!B2 down as [1]Data!B3, B4...: a column of such links
+    # follows a pattern, and one that points at the wrong row breaks it.
+    def build(book, s):
+        for row in range(2, 8):
+            s[f"B{row}"] = f"=[1]Data!B{row}"
+            s[f"C{row}"] = f"=B{row}-'[2]Prior Year'!C{row}"
+        s["B5"] = "=[1]Data!B9"  # the slip
+
+    assert _found(build, "STR001") == [("STR001", "inconsistent_with_neighbours", "Model!B5")]
+
+
 def test_str001_quiet_on_a_cell_that_matches_the_block_past_a_spacer():
     def build(book, s):
         # Two blocks of line items, the same formula in G, a blank row between.
@@ -613,6 +625,26 @@ def test_str001_quiet_on_a_cell_that_matches_the_block_past_a_spacer():
     assert _found(build, "STR001") == [
         ("STR001", "inconsistent_with_neighbours", "Model!D1"),
         ("STR001", "inconsistent_with_neighbours", "Model!G11"),
+    ]
+
+
+def test_str001_quiet_where_a_run_of_a_new_formula_starts():
+    def build(book, s):
+        # Row 3: from E on, each month adds a fee line: a change of structure.
+        for col in "BCDEFG":
+            s[f"{col}3"] = f"={col}1+{col}2" if col in "BCD" else f"={col}1+{col}2+{col}5"
+        # Row 7: two months with a fee, then two with a fee and a levy: two
+        # changes of structure, neither a lone slip.
+        for col in "BCDEFGH":
+            s[f"{col}7"] = (f"={col}5+{col}6" if col in "BCD" else f"={col}5+{col}6+{col}8" if col in "EF"
+                            else f"={col}5+{col}6+{col}8+{col}9")
+        # Row 11: two cells with another formula, then the pattern comes back:
+        # an island, still reported.
+        for col in "BCDEFGH":
+            s[f"{col}11"] = f"=SUM({col}9:{col}10)" if col in "EF" else f"={col}9+{col}10"
+
+    assert _found(build, "STR001") == [
+        ("STR001", "inconsistent_with_neighbours", "Model!E11"),
     ]
 
 
@@ -683,6 +715,43 @@ def test_perf001_volatile_functions_grouped_per_sheet():
         ("TODAY", ["Model!A4"], "info"),
     ]
     assert report.outcome == "PASS"
+
+
+# ------------------------------------------------------------------ time limit
+
+
+def test_rules_past_the_time_limit_stop_and_say_so():
+    def build(book, s):
+        _column(s, "B", [100, 200, 300])
+        s["B5"] = "=SUM(B2:B4)"
+
+    snapshot = _snapshot(build)
+    assert lint(snapshot).outcome == "PASS"  # no limit by default
+    report = lint(snapshot, time_limit=0)  # every rule that looks at a formula stops
+    statuses = {c.id: c.status for c in report.checks}
+    assert statuses["ERR001"] == statuses["STR001"] == "incomplete"
+    assert statuses["ERR006"] == "passed"  # reads only the values shown
+    # CALC001 reads stored results only: B5 was saved without one.
+    assert [f.code for f in report.findings] == ["CALC001"]
+    assert report.outcome == "INCOMPLETE"
+    assert report.headline.startswith("No problems found by the rules that finished; 1 thing worth a look.")
+    assert "stopped at the time limit." in report.headline
+    stopped = next(c for c in report.checks if c.id == "ERR001")
+    assert stopped.detail == "Stopped after 0 s: the workbook is too large to finish this rule in time."
+    assert any(line.startswith("rules that stopped at the time limit: ERR001") for line in report.not_inspected)
+
+
+def test_a_problem_found_still_fails_when_other_rules_stop():
+    def build(book, s):
+        _column(s, "B", [100, 200, 300])
+        s["B5"] = "=SUM(B2:B4)"
+        s["C1"] = "#DIV/0!"  # a cell showing an error
+
+    snapshot = _snapshot(build)
+    report = lint(snapshot, time_limit=0)
+    assert report.outcome == "FAIL"  # ERR006 looks at the values, not the formulas
+    # ERR006 and CALC001 (a formula saved without a result) only read stored values.
+    assert [f.code for f in report.findings] == ["ERR006", "CALC001"]
 
 
 # ------------------------------------------------------------------ report
