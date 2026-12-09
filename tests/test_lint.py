@@ -587,6 +587,18 @@ def test_str001_quiet_on_totals_first_cells_and_table_columns():
     assert _found(build, "STR001") == []
 
 
+def test_str001_numbers_typed_as_formulas_have_no_pattern():
+    def build(book, s):
+        # Quarterly amounts typed as formulas: none reads a cell.
+        s["M15"], s["M16"], s["M17"], s["M18"] = "=-2050-2950", "=24000/4", "=0/4", "=0/4"
+        # A typed amount where the neighbours calculate: still worth a look.
+        for row in range(2, 7):
+            s[f"B{row}"], s[f"C{row}"] = 100, f"=B{row}*$F$1"
+        s["C4"] = "=-200000"
+
+    assert _found(build, "STR001") == [("STR001", "inconsistent_with_neighbours", "Model!C4")]
+
+
 def test_str001_quiet_on_a_cell_that_matches_the_block_past_a_spacer():
     def build(book, s):
         # Two blocks of line items, the same formula in G, a blank row between.

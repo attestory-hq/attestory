@@ -5969,6 +5969,13 @@ function approximateLookupsOf(snapshot, grid, parsed) {
 }
 
 // STR001
+// Whether a normalized formula reads no cell or name: no range operand
+// (lint's not range_operands(...)).
+function readsNothing(normFormula) {
+  const [tokens] = formulaTokens(normFormula);
+  return !(tokens || []).some((t) => t.type === T.OPERAND && t.subtype === T.RANGE);
+}
+
 function brokenPatterns(snapshot) {
   const grid = formulaGrid(snapshot.cells);
   const forms = new Map();
@@ -6005,6 +6012,8 @@ function brokenPatterns(snapshot) {
       throw error;
     }
     if (expected.toUpperCase().includes("#REF!") || normalizeFormula(expected) === cell.normalized_formula) continue;
+    // Typed values written as formulas (=24000/4 beside =0/4): no pattern to copy.
+    if (readsNothing(cell.normalized_formula) && readsNothing(normalizeFormula(expected))) continue;
     const [dropped, numbers] = replacedReferences(normalizeFormula(expected), cell.normalized_formula);
     const key = JSON.stringify([sheet, dropped.length > 0, own,
       relativeForm(normalizeFormula(expected), ...position, true), dropped, numbers]);
