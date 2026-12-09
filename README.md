@@ -156,7 +156,7 @@ attestory compare Model-before.xlsx Model.xlsx --json
 | 0 | every workbook passed | PASS |
 | 1 | a workbook failed | FAIL |
 | 2 | a workbook couldn't be read | couldn't run (missing or unreadable file, invalid rules) |
-| 3 | not used | INCOMPLETE: a required check couldn't run |
+| 3 | a required rule stopped at the time limit | INCOMPLETE: a required check couldn't run |
 
 In Python, the same two checks return the same reports, from paths or bytes:
 
