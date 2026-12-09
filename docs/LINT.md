@@ -165,8 +165,10 @@ nothing, which can be intended, so it is worth a look rather than a problem.
 
 Formulas whose result depends on itself, directly (`=SUM(B2:B10)` in B10) or
 through other cells (A1 uses B1, which uses A1). Excel can't calculate them:
-it warns and shows 0 or an old result. One finding per loop; formulas that
-each use their own result are reported together, one finding per sheet.
+it warns and shows 0 or an old result. One finding per loop; the same loop
+copied down or across (J20 and K20 needing each other, then J21 and K21, ...)
+is one finding listing every copy, and formulas that each use their own
+result are reported together, one finding per sheet.
 
 Excel counts every cell of a range a formula reads, so `=INDEX(B:B, 3)` in B2
 is a loop even though it returns B3. Ranges given to functions that only use
