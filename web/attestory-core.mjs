@@ -1264,7 +1264,7 @@ function describe(kind, location, data) {
         return ["Subtotal already counted twice", `${explanation} The original workbook already did this.`,
           "Check the total is meant to include the subtotal."];
       }
-      return ["Subtotal counted twice", `${explanation} The total comes out higher than the items it lists.`,
+      return ["Subtotal counted twice", `${explanation} The total is off by those amounts: higher if they add up to more than 0, lower if less.`,
         "Leave the subtotal rows out of the range, or add up only the subtotals."];
     }
     case "total_misses_inserted":
