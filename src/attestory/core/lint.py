@@ -36,6 +36,7 @@ from openpyxl.utils import get_column_letter
 from attestory.core.align import (
     parse_reference,
     range_box,
+    range_operands,
     relative_form,
     split_cell_id,
     split_operand,
@@ -646,9 +647,11 @@ def _broken_patterns(snapshot: WorkbookSnapshot) -> list[Finding]:
     Not reported: a cell that matches a neighbour across the other way (a
     column of a table whose columns differ by design), also past one blank
     spacer row or column; one whose neighbours' pattern can't be written at
-    its place; and one that starts or ends a run of its own formula, which
-    the pattern doesn't come back after (a change of structure, such as an
-    extra term from one month on, not a lone slip).
+    its place; one that starts or ends a run of its own formula, which the
+    pattern doesn't come back after (a change of structure, such as an extra
+    term from one month on, not a lone slip); and one that, like its
+    neighbours, reads no cell (=24000/4 beside =0/4): numbers typed as
+    formulas, with no pattern to copy.
     """
     grid = formula_grid(snapshot.cells)
     forms: dict[str, dict] = defaultdict(dict)
@@ -678,6 +681,8 @@ def _broken_patterns(snapshot: WorkbookSnapshot) -> list[Finding]:
             continue
         if "#REF!" in expected.upper() or normalize_formula(expected) == cell.normalized_formula:
             continue
+        if not range_operands(cell.normalized_formula) and not range_operands(normalize_formula(expected)):
+            continue  # typed values written as formulas (=24000/4 beside =0/4): no pattern to copy
         dropped, numbers = replaced_references(normalize_formula(expected), cell.normalized_formula)
         key = (
             sheet, bool(dropped), own,
