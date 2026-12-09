@@ -171,6 +171,15 @@ attestory notify edited.xlsx --before original.xlsx --source claude
   that adds an unbroken run of cells along one column or row with `+` alone is
   now a subtotal too, in lint and compare. Differences, cells with a gap
   between them and cells from two lines aren't.
+- **STR002 is off by default and experimental.** Years, account codes and
+  footnote markers typed in headings next to a column of numbers read as
+  amounts left out of the column; such headings are common, so the rule
+  reported more headings than amounts.
+  `--select ALL` or `--select STR002` (or `select` in settings) still runs it;
+  `attestory compare`, the desktop app and the browser checker no longer run
+  it in edit checks, where an edit that replaces a number with text is still
+  reported by the edit check's own check. It goes back on by default once it
+  tells headings from amounts ([docs/LINT.md](docs/LINT.md#str002-numbers-stored-as-text-off-by-default-experimental)).
 - **ERR002 recognises more ways of taking a subtotal back out.**
   `=SUM(B2:B5)-(B5)`, `=SUM(B2:B5)-SUM(B5)`, `=ROUND(SUM(B2:B5)-B5,2)`,
   `=-(SUM(B2:B5)-B5)`, `=(SUM(B2:B5)-B5)/1000` and
