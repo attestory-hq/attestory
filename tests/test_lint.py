@@ -307,6 +307,14 @@ ERR002_EXAMPLES = {
     "a_cell_spelled_alike_subtracted": (None, "=SUM(B2:B5)-B50", (["B2:B4"], None)),
     "subtotal_over_subtotal": ("=SUBTOTAL(9,B2:B4)", "=SUBTOTAL(9,B2:B5)", None),
     "subtotal_over_rounded_subtotal": ("=ROUND(SUBTOTAL(9,B2:B4),0)", "=SUBTOTAL(9,B2:B5)", None),
+    # A subtotal written with "+": Excel adds its cells just as SUM does.
+    "subtotal_written_as_additions": ("=B2+B3+B4", "=SUM(B2:B5)", (["B2:B4"], None)),
+    "subtotal_written_as_a_sum_and_a_cell": ("=SUM(B2:B3)+B4", "=SUM(B2:B5)", (["B2:B4"], None)),
+    "part_written_as_additions": ("=B3+B4", "=SUM(B2:B5)", (["B3:B4"], None)),
+    "additions_taken_back_out": ("=B2+B3+B4", "=SUM(B2:B5)-B5", None),
+    "a_difference_is_no_subtotal": ("=B2-B3", "=SUM(B2:B5)", None),
+    "additions_with_a_gap": ("=B2+B4", "=SUM(B2:B5)", None),
+    "additions_across_columns": ("=B2+C3", "=SUM(B2:B5)", None),
     # Taken back out in a form that provably cancels: still 60.
     "subtotal_subtracted_in_parentheses": (None, "=SUM(B2:B5)-(B5)", None),
     "subtotal_subtracted_in_double_parentheses": (None, "=SUM(B2:B5)-((B5))", None),
