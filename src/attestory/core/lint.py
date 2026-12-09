@@ -718,7 +718,11 @@ def _text_numbers(snapshot: WorkbookSnapshot, grid) -> list[Finding]:
 
     Such a cell drops out of SUM and most arithmetic without an error. Text
     with a leading zero ("00123") is an identifier, not a number, and isn't
-    reported; neither are columns with fewer than three numbers.
+    reported; neither are columns with fewer than three numbers. Only text
+    in a block of numbers is reported: its unbroken run of cells in the
+    column (up to the first empty cell above and below) holds a number. A
+    heading or a note set apart from the numbers by an empty cell ("2001",
+    "(4)") is not an amount a SUM of the block would cover.
     """
     findings = []
     for sheet, cells in grid.items():
@@ -734,6 +738,11 @@ def _text_numbers(snapshot: WorkbookSnapshot, grid) -> list[Finding]:
                 and not (str(c.value).strip().startswith("0") and len(str(c.value).strip()) > 1
                          and str(c.value).strip()[1:2].isdigit())
             ]
+            # Whether the column is mostly numbers counts every such text cell;
+            # those set apart from the numbers are then not reported.
+            if texts and numbers >= 3 and numbers >= 2 * len(texts):
+                blocks = _blocks_with_numbers(column)
+                texts = [p for p in texts if blocks[p[1]]]
             if texts and numbers >= 3 and numbers >= 2 * len(texts):
                 texts.sort(key=lambda p: p[1])
                 first = snapshot.cells[_location(sheet, texts[0])]
@@ -744,6 +753,24 @@ def _text_numbers(snapshot: WorkbookSnapshot, grid) -> list[Finding]:
                     )
                 )
     return findings
+
+
+def _blocks_with_numbers(column: list) -> dict[int, bool]:
+    """For each row of a column's cells, whether its unbroken run of cells
+    (no empty cell between them) holds a number."""
+    rows = sorted((position[1], cell.value_type == "number") for position, cell in column)
+    out: dict[int, bool] = {}
+    run: list[int] = []
+    has_number = False
+    for index, (row, is_number) in enumerate(rows):
+        if run and row != run[-1] + 1:
+            out.update(dict.fromkeys(run, has_number))
+            run, has_number = [], False
+        run.append(row)
+        has_number = has_number or is_number
+        if index == len(rows) - 1:
+            out.update(dict.fromkeys(run, has_number))
+    return out
 
 
 # ------------------------------------------------------------------ PERF001
