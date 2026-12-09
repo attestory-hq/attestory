@@ -203,7 +203,9 @@ spacer row or column (two blocks of line items with the same layout), and
 cells that start or end a run of their own formula after which the pattern
 doesn't come back (an extra term from one month on is a change of
 structure, not a slip). One or two cells that differ, with the pattern
-coming back after them, are still reported. Cells on one sheet that
+coming back after them, are still reported. A line that alternates two
+formulas (amount, change, amount, change) isn't a pattern broken at every
+other cell either: a cell two or four away with the same formula shows it. Cells on one sheet that
 break their pattern the same way (the same formula where the neighbours have
 the same other one) are reported together, as one finding listing them all.
 
