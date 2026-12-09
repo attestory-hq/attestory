@@ -631,7 +631,7 @@ def test_str002_long_runs_of_spaces_are_read_quickly():
     # Text padded with spaces before "(4 Characters)" made the number pattern
     # try every way of splitting the spaces: 71 took 4 s, a full cell forever.
     def build(book, s):
-        _column(s, "B", [1, 2, 3, " " * 32000 + "(4 Characters)", " " * 71 + "(4 Characters)", "  ( $ 1,250 %)  "])
+        _column(s, "B", [1, 2, 3, " " * 32000 + "(4 Characters)", " " * 71 + "(4 Characters)", "  ( $ 1,250 %)  ", 4])
 
     started = time.perf_counter()
     report = lint(_snapshot(build), select=["STR002"])
@@ -654,6 +654,25 @@ def test_str002_numbers_stored_as_text_in_a_column_of_numbers():
     assert report.outcome == "PASS"  # worth a look, not a failure
 
 
+def test_str002_headings_and_notes_outside_the_block_of_numbers():
+    def build(book, s):
+        s["B1"] = "2024"  # a year typed as the column's heading, a blank row below it
+        s["B2"] = "Plan"
+        _column(s, "B", [100, 200, 300, "400", 500, 600, 700], start=4)  # B7: inside the block
+        s["B12"] = "(4)"  # a footnote marker under the block, after a blank row
+        s["C3"] = "2025"  # a heading right above the first number: still reported
+        _column(s, "C", [10, 20, 30], start=4)
+        _column(s, "D", [1, 2, 3], start=2)  # two tables in one column,
+        s["D6"] = "1999"  # a heading between them, apart from both
+        _column(s, "D", [4, 5, 6], start=8)
+
+    report = lint(_snapshot(build), select=["STR002"])
+    assert [(f.location, f.locations) for f in report.findings] == [
+        ("Model!C3", ["Model!C3"]),
+        ("Model!B7", ["Model!B7"]),
+    ]
+
+
 # ------------------------------------------------------------------ PERF001
 
 
@@ -672,6 +691,43 @@ def test_perf001_volatile_functions_grouped_per_sheet():
         ("TODAY", ["Model!A4"], "info"),
     ]
     assert report.outcome == "PASS"
+
+
+# ------------------------------------------------------------------ time limit
+
+
+def test_rules_past_the_time_limit_stop_and_say_so():
+    def build(book, s):
+        _column(s, "B", [100, 200, 300])
+        s["B5"] = "=SUM(B2:B4)"
+
+    snapshot = _snapshot(build)
+    assert lint(snapshot).outcome == "PASS"  # no limit by default
+    report = lint(snapshot, time_limit=0)  # every rule that looks at a formula stops
+    statuses = {c.id: c.status for c in report.checks}
+    assert statuses["ERR001"] == statuses["STR001"] == "incomplete"
+    assert statuses["ERR006"] == "passed"  # reads only the values shown
+    # CALC001 reads stored results only: B5 was saved without one.
+    assert [f.code for f in report.findings] == ["CALC001"]
+    assert report.outcome == "INCOMPLETE"
+    assert report.headline.startswith("No problems found by the rules that finished; 1 thing worth a look.")
+    assert "stopped at the time limit." in report.headline
+    stopped = next(c for c in report.checks if c.id == "ERR001")
+    assert stopped.detail == "Stopped after 0 s: the workbook is too large to finish this rule in time."
+    assert any(line.startswith("rules that stopped at the time limit: ERR001") for line in report.not_inspected)
+
+
+def test_a_problem_found_still_fails_when_other_rules_stop():
+    def build(book, s):
+        _column(s, "B", [100, 200, 300])
+        s["B5"] = "=SUM(B2:B4)"
+        s["C1"] = "#DIV/0!"  # a cell showing an error
+
+    snapshot = _snapshot(build)
+    report = lint(snapshot, time_limit=0)
+    assert report.outcome == "FAIL"  # ERR006 looks at the values, not the formulas
+    # ERR006 and CALC001 (a formula saved without a result) only read stored values.
+    assert [f.code for f in report.findings] == ["ERR006", "CALC001"]
 
 
 # ------------------------------------------------------------------ report

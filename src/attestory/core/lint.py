@@ -55,6 +55,7 @@ from attestory.core.audit import (
     make_finding,
 )
 from attestory.core.cycles import POSITION_ONLY, circular
+from attestory.core.deadline import OutOfTime, limit, tick
 from attestory.core.formulas import (
     argument_at,
     function_calls,
@@ -193,6 +194,7 @@ def _location(sheet: str, position: tuple[int, int]) -> str:
 def _formulas(snapshot: WorkbookSnapshot):
     for location, cell in snapshot.cells.items():
         if cell.formula:
+            tick()
             yield location, location.rpartition("!")[0], cell
 
 
@@ -741,12 +743,17 @@ def _text_numbers(snapshot: WorkbookSnapshot, grid) -> list[Finding]:
 
     Such a cell drops out of SUM and most arithmetic without an error. Text
     with a leading zero ("00123") is an identifier, not a number, and isn't
-    reported; neither are columns with fewer than three numbers.
+    reported; neither are columns with fewer than three numbers. Only text
+    in a block of numbers is reported: its unbroken run of cells in the
+    column (up to the first empty cell above and below) holds a number. A
+    heading or a note set apart from the numbers by an empty cell ("2001",
+    "(4)") is not an amount a SUM of the block would cover.
     """
     findings = []
     for sheet, cells in grid.items():
         columns: dict[int, list] = defaultdict(list)
         for position, cell in cells.items():
+            tick()
             columns[position[0]].append((position, cell))
         for _, column in sorted(columns.items()):
             numbers = sum(1 for _, c in column if c.value_type == "number")
@@ -756,6 +763,11 @@ def _text_numbers(snapshot: WorkbookSnapshot, grid) -> list[Finding]:
                 and not (str(c.value).strip().startswith("0") and len(str(c.value).strip()) > 1
                          and str(c.value).strip()[1:2].isdigit())
             ]
+            # Whether the column is mostly numbers counts every such text cell;
+            # those set apart from the numbers are then not reported.
+            if texts and numbers >= 3 and numbers >= 2 * len(texts):
+                blocks = _blocks_with_numbers(column)
+                texts = [p for p in texts if blocks[p[1]]]
             if texts and numbers >= 3 and numbers >= 2 * len(texts):
                 texts.sort(key=lambda p: p[1])
                 first = snapshot.cells[_location(sheet, texts[0])]
@@ -766,6 +778,24 @@ def _text_numbers(snapshot: WorkbookSnapshot, grid) -> list[Finding]:
                     )
                 )
     return findings
+
+
+def _blocks_with_numbers(column: list) -> dict[int, bool]:
+    """For each row of a column's cells, whether its unbroken run of cells
+    (no empty cell between them) holds a number."""
+    rows = sorted((position[1], cell.value_type == "number") for position, cell in column)
+    out: dict[int, bool] = {}
+    run: list[int] = []
+    has_number = False
+    for index, (row, is_number) in enumerate(rows):
+        if run and row != run[-1] + 1:
+            out.update(dict.fromkeys(run, has_number))
+            run, has_number = [], False
+        run.append(row)
+        has_number = has_number or is_number
+        if index == len(rows) - 1:
+            out.update(dict.fromkeys(run, has_number))
+    return out
 
 
 # ------------------------------------------------------------------ PERF001
@@ -942,18 +972,30 @@ def _sheets_in_text(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Finding
 # ------------------------------------------------------------------ lint
 
 
-def _headline(findings: list[Finding], rules: int) -> str:
+def _headline(findings: list[Finding], rules: int, stopped: int = 0) -> str:
     blocking = sum(1 for f in findings if f.severity == BLOCKING)
     review = sum(1 for f in findings if f.severity == REVIEW)
+    unfinished = (
+        f" {stopped} rule{'s' if stopped != 1 else ''} stopped at the time limit."
+        if stopped else ""
+    )
     if blocking:
-        return f"{blocking} problem{'s' if blocking != 1 else ''} found. Review {'them' if blocking != 1 else 'it'} before sharing this workbook."
+        return f"{blocking} problem{'s' if blocking != 1 else ''} found. Review {'them' if blocking != 1 else 'it'} before sharing this workbook.{unfinished}"
+    if stopped:
+        worth = f"; {review} thing{'s' if review != 1 else ''} worth a look" if review else ""
+        return f"No problems found by the rules that finished{worth}.{unfinished}"
     if review:
         return f"No problems found; {review} thing{'s' if review != 1 else ''} worth a look."
     return f"No problems found by the {rules} rules that ran."
 
 
-def lint(snapshot: WorkbookSnapshot, select=None, ignore=None) -> AuditReport:
-    """Check one workbook with the selected rules (see ``selected_rules``)."""
+def lint(snapshot: WorkbookSnapshot, select=None, ignore=None, time_limit: float | None = None) -> AuditReport:
+    """Check one workbook with the selected rules (see ``selected_rules``).
+
+    ``time_limit`` is the seconds each rule may take (None: no limit). A rule
+    that runs past it stops; its findings so far are dropped and its check is
+    ``incomplete``. Nothing failed and a required rule stopped: INCOMPLETE.
+    """
     codes = selected_rules(select, ignore)
     grid = _sheet_cells(snapshot) if {"ERR005", "STR002"} & set(codes) else {}
     parsed = _Parsed()
@@ -976,8 +1018,20 @@ def lint(snapshot: WorkbookSnapshot, select=None, ignore=None) -> AuditReport:
     labels = {rule.code: rule.label for rule in RULES}
     findings: list[Finding] = []
     checks: list[Check] = []
+    stopped: list[str] = []
     for code in codes:
-        found = runners[code]()
+        try:
+            with limit(time_limit):
+                found = runners[code]()
+        except OutOfTime:
+            stopped.append(code)
+            checks.append(
+                Check(
+                    code, labels[code], "incomplete", required=code.startswith("ERR"),
+                    detail=f"Stopped after {time_limit:g} s: the workbook is too large to finish this rule in time.",
+                )
+            )
+            continue
         for finding in found:
             finding.code = code
         findings.extend(found)
@@ -995,10 +1049,18 @@ def lint(snapshot: WorkbookSnapshot, select=None, ignore=None) -> AuditReport:
     not_inspected = [*snapshot.uninspected]
     if snapshot.external_references:
         not_inspected.append("values that come from other workbooks")
+    if stopped:
+        not_inspected.append(f"rules that stopped at the time limit: {', '.join(stopped)}")
     not_inspected.append("whether formulas are financially correct; only the rules listed ran")
+    if any(c.status == "failed" and c.required for c in checks):
+        outcome = "FAIL"
+    elif any(c.status == "incomplete" and c.required for c in checks):
+        outcome = "INCOMPLETE"
+    else:
+        outcome = "PASS"
     return AuditReport(
-        outcome="FAIL" if any(c.status == "failed" and c.required for c in checks) else "PASS",
-        headline=_headline(findings, len(codes)),
+        outcome=outcome,
+        headline=_headline(findings, len(codes), len(stopped)),
         baseline_sha256=None,
         candidate_sha256=snapshot.sha256,
         findings=findings,

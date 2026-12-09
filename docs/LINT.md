@@ -18,13 +18,31 @@ No terminal? Drop a workbook on the
 results (the browser and Python engines are tested against each other).
 
 A workbook **fails** when an `ERR` rule finds a problem; the command then
-exits 1 (2 when a workbook can't be read or a rule code is unknown). The
+exits 1 (2 when a workbook can't be read or a rule code is unknown, 3 when an
+`ERR` rule stopped at the [time limit](#time-limit) and nothing failed). The
 `--json` output is described field by field in [JSON output](JSON.md).
 `STR`, `PERF`, `REF`, `CALC` and `COMP` findings are worth a look and never fail.
 
 A rule fires where it shouldn't? [Report a false alarm](https://github.com/attestory-hq/attestory/issues/new?template=false_alarm.yml).
 Want a rule that isn't here? See [Rule ideas](RULE_IDEAS.md), and
 [Writing a lint rule](WRITING_A_RULE.md) to add one.
+
+## Time limit
+
+Each rule may take 10 seconds per workbook. On a very large workbook (hundreds
+of thousands of cells) a rule that runs longer stops: its findings so far are
+dropped, its check says it stopped, the headline says how many rules stopped,
+and the report lists them under what wasn't inspected. When an `ERR` rule
+stopped and nothing failed, the outcome is `INCOMPLETE` (exit code 3): no
+problem was found, but not everything was checked. Rules that did finish still
+report what they found, so a workbook can fail with other rules stopped.
+
+```
+attestory lint Big.xlsx --time-limit 60    # a minute per rule
+attestory lint Big.xlsx --no-time-limit    # let every rule finish
+```
+
+The desktop app uses the same 10-second limit.
 
 ## Settings
 
@@ -188,7 +206,10 @@ the same other one) are reported together, as one finding listing them all.
 
 Typed text that reads as a number (`"1,250"`, `"300"`) in a column that is
 mostly numbers. `SUM` and most formulas skip text, so the amount is left out.
-Text with a leading zero (`"00123"`) is an identifier and isn't reported.
+Text with a leading zero (`"00123"`) is an identifier and isn't reported;
+neither is text set apart from the numbers by an empty cell, such as a year
+typed as a column heading (`"2001"`) or a footnote marker under a table
+(`"(4)"`): a `SUM` of the numbers wouldn't cover it.
 
 ### PERF001: volatile functions (off by default)
 

@@ -64,6 +64,7 @@ const TOKEN_CACHE_SIZE = 1 << 16;
 // Emptied when a check ends: the desktop app keeps running between checks.
 function forgetTokens() {
   TOKEN_CACHE.clear();
+  BOX_CACHE.clear();
 }
 
 /** openpyxl.formula.Tokenizer's items, worked out once per formula text. */
@@ -3945,30 +3946,39 @@ function formulaGrid(cells) {
   return grid;
 }
 
-function covers(formula, sheet, [col, row]) {
-  const [tokens] = formulaTokens(formula);
-  for (const t of tokens || []) {
-    if (t.type !== T.OPERAND || t.subtype !== T.RANGE) continue;
-    const split = splitOperand(t.value);
-    if (split === null || (split[0] !== null && split[0] !== sheet.toUpperCase())) continue;
-    const b = box(parseReference(split[1]));
-    if (b && b[0] <= col && col <= b[2] && b[1] <= row && row <= b[3]) return true;
+// Port of attestory.core.audit._boxes: [sheet or null, range box, box with a
+// lone cell as a one-cell range] for each reference, once per formula text.
+const BOX_CACHE = new Map();
+
+function boxes(formula) {
+  let cached = BOX_CACHE.get(formula);
+  if (cached === undefined) {
+    if (BOX_CACHE.size >= TOKEN_CACHE_SIZE) BOX_CACHE.clear();
+    cached = [];
+    const [tokens] = formulaTokens(formula);
+    for (const t of tokens || []) {
+      if (t.type !== T.OPERAND || t.subtype !== T.RANGE) continue;
+      const split = splitOperand(t.value);
+      if (split === null) continue;
+      const parsed = parseReference(split[1]);
+      cached.push([split[0], box(parsed), box(parsed && parsed.length === 1 ? [parsed[0], parsed[0]] : parsed)]);
+    }
+    BOX_CACHE.set(formula, cached);
   }
-  return false;
+  return cached;
+}
+
+const inside = (b, col, row) => Boolean(b) && b[0] <= col && col <= b[2] && b[1] <= row && row <= b[3];
+
+function covers(formula, sheet, [col, row]) {
+  const upper = sheet.toUpperCase();
+  return boxes(formula).some(([on, b]) => (on === null || on === upper) && inside(b, col, row));
 }
 
 // Port of attestory.core.audit._reads: whether the formula reads the cell, alone or in a range.
 function reads(formula, sheet, [col, row]) {
-  const [tokens] = formulaTokens(formula);
-  for (const t of tokens || []) {
-    if (t.type !== T.OPERAND || t.subtype !== T.RANGE) continue;
-    const split = splitOperand(t.value);
-    if (split === null || (split[0] !== null && split[0] !== sheet.toUpperCase())) continue;
-    const parsed = parseReference(split[1]);
-    const b = box(parsed && parsed.length === 1 ? [parsed[0], parsed[0]] : parsed);
-    if (b && b[0] <= col && col <= b[2] && b[1] <= row && row <= b[3]) return true;
-  }
-  return false;
+  const upper = sheet.toUpperCase();
+  return boxes(formula).some(([on, , b]) => (on === null || on === upper) && inside(b, col, row));
 }
 
 // Port of attestory.core.audit._plain_spelling / _closing: drop leading + signs
@@ -4458,6 +4468,7 @@ function doubleCounted(formulas) {
   // Only formulas that add something up, each read once.
   const tokens = new Map(Object.entries(formulas).filter(([, f]) => addsUp(f)).map(([l, f]) => [l, plainTokens(f)]));
   for (const [location, formulaTokens] of tokens) {
+    tick();
     const at = location.lastIndexOf("!");
     const sheet = location.slice(0, at);
     const point = splitCellId(location.slice(at + 1));
@@ -4488,6 +4499,7 @@ function doubleCounted(formulas) {
     return lo;
   };
   for (const [location, formulaTokens] of tokens) {
+    tick();
     if (!formulaTokens) continue;
     const sheet = location.slice(0, location.lastIndexOf("!"));
     const pairs = [];
@@ -5339,9 +5351,33 @@ function sheetCells(snapshot) {
 
 const cellLocation = (sheet, [col, row]) => `${sheet}!${columnLetter(col)}${row}`;
 
+// Port of attestory.core.deadline: a time limit for one lint rule. The main
+// loops call tick(); past the limit it throws OutOfTime. The clock is read
+// every TICK_EVERY ticks, the first one included.
+const TICK_EVERY = 256;
+class OutOfTime extends Error {}
+const clock = {deadline: null, count: 0};
+const now = () => (globalThis.performance ? globalThis.performance.now() : Date.now()) / 1000;
+
+function tick() {
+  if (clock.deadline === null) return;
+  const count = clock.count++;
+  if (count % TICK_EVERY === 0 && now() >= clock.deadline) throw new OutOfTime();
+}
+
+function withLimit(seconds, body) {
+  const saved = {...clock};
+  clock.deadline = seconds === null || seconds === undefined ? null : now() + seconds;
+  clock.count = 0;
+  try { return body(); } finally { Object.assign(clock, saved); }
+}
+
 function* formulaCells(snapshot) {
   for (const [location, cell] of Object.entries(snapshot.cells)) {
-    if (cell.formula) yield [location, location.slice(0, location.lastIndexOf("!")), cell];
+    if (cell.formula) {
+      tick();
+      yield [location, location.slice(0, location.lastIndexOf("!")), cell];
+    }
   }
 }
 
@@ -5607,6 +5643,7 @@ export function circular(snapshot) {
   }
   const boxes = new Map();
   cells.forEach(([, formula], node) => {
+    tick();
     const point = points[node];
     const inputs = point === null ? null : formulaInputs(point[0], formula, sheets, names, new Set(), boxes, POSITION_ONLY);
     for (const [sheet, [c1, r1, c2, r2]] of inputs || []) {
@@ -5665,6 +5702,7 @@ function stronglyConnected(edges) {
     if (index[start] >= 0) continue;
     const work = [[start, 0]];
     while (work.length) {
+      tick();
       const [node, nextEdge] = work.pop();
       if (nextEdge === 0) {
         index[node] = low[node] = counter++;
@@ -6041,16 +6079,23 @@ function textNumbers(snapshot, grid) {
   for (const [sheet, cells] of grid) {
     const columns = new Map();
     for (const [position, cell] of cells.values()) {
+      tick();
       if (!columns.has(position[0])) columns.set(position[0], []);
       columns.get(position[0]).push([position, cell]);
     }
     for (const [, column] of [...columns].sort((a, b) => a[0] - b[0])) {
       const numbers = column.filter(([, c]) => c.value_type === "number").length;
-      const texts = column.filter(([, c]) => {
+      let texts = column.filter(([, c]) => {
         if (c.formula || c.value_type !== "text" || !looksNumeric(c.value)) return false;
         const text = String(c.value).trim();
         return !(text.startsWith("0") && text.length > 1 && /^\p{Nd}$/u.test(text.slice(1, 2)));
       }).map(([position]) => position);
+      // Whether the column is mostly numbers counts every such text cell;
+      // those set apart from the numbers are then not reported.
+      if (texts.length && numbers >= 3 && numbers >= 2 * texts.length) {
+        const blocks = blocksWithNumbers(column);
+        texts = texts.filter((p) => blocks.get(p[1]));
+      }
       if (texts.length && numbers >= 3 && numbers >= 2 * texts.length) {
         texts.sort((a, b) => a[1] - b[1]);
         out.push(finding("numbers_stored_as_text", cellLocation(sheet, texts[0]), REVIEW, {
@@ -6060,6 +6105,26 @@ function textNumbers(snapshot, grid) {
       }
     }
   }
+  return out;
+}
+
+// Port of lint._blocks_with_numbers: for each row of a column's cells,
+// whether its unbroken run of cells holds a number.
+function blocksWithNumbers(column) {
+  const rows = column.map(([p, c]) => [p[1], c.value_type === "number"]).sort((a, b) => a[0] - b[0]);
+  const out = new Map();
+  let run = [];
+  let hasNumber = false;
+  rows.forEach(([row, isNumber], index) => {
+    if (run.length && row !== run[run.length - 1] + 1) {
+      for (const r of run) out.set(r, hasNumber);
+      run = [];
+      hasNumber = false;
+    }
+    run.push(row);
+    hasNumber = hasNumber || isNumber;
+    if (index === rows.length - 1) for (const r of run) out.set(r, hasNumber);
+  });
   return out;
 }
 
@@ -6080,20 +6145,31 @@ function volatileFunctions(snapshot, parsed) {
     {after: state(snapshot.cells[locations[0]]), locations, function: name, sheet}));
 }
 
-function lintHeadline(findings, rules) {
+// Python's f"{seconds:g}" for the limits people set (10, 2.5, 0).
+const formatSeconds = (seconds) => String(Number(Number(seconds).toPrecision(6)));
+
+function lintHeadline(findings, rules, stopped = 0) {
   const blocking = findings.filter((f) => f.severity === BLOCKING).length;
   const review = findings.filter((f) => f.severity === REVIEW).length;
-  if (blocking) return `${blocking} problem${blocking !== 1 ? "s" : ""} found. Review ${blocking !== 1 ? "them" : "it"} before sharing this workbook.`;
+  const unfinished = stopped ? ` ${stopped} rule${stopped !== 1 ? "s" : ""} stopped at the time limit.` : "";
+  if (blocking) return `${blocking} problem${blocking !== 1 ? "s" : ""} found. Review ${blocking !== 1 ? "them" : "it"} before sharing this workbook.${unfinished}`;
+  if (stopped) {
+    const worth = review ? `; ${review} thing${review !== 1 ? "s" : ""} worth a look` : "";
+    return `No problems found by the rules that finished${worth}.${unfinished}`;
+  }
   if (review) return `No problems found; ${review} thing${review !== 1 ? "s" : ""} worth a look.`;
   return `No problems found by the ${rules} rules that ran.`;
 }
 
 /** Check one workbook with the selected rules; the same report shape as audit(). */
-export function lint(snapshot, select = null, ignore = null) {
-  try { return lintSnapshot(snapshot, select, ignore); } finally { forgetTokens(); }
+// timeLimit: the seconds each rule may take (null: no limit). A rule that
+// runs past it stops; its findings so far are dropped and its check is
+// incomplete. Nothing failed and a required rule stopped: INCOMPLETE.
+export function lint(snapshot, select = null, ignore = null, timeLimit = null) {
+  try { return lintSnapshot(snapshot, select, ignore, timeLimit); } finally { forgetTokens(); }
 }
 
-function lintSnapshot(snapshot, select = null, ignore = null) {
+function lintSnapshot(snapshot, select = null, ignore = null, timeLimit = null) {
   const codes = selectedRules(select, ignore);
   const grid = codes.includes("ERR005") || codes.includes("STR002") ? sheetCells(snapshot) : new Map();
   const parsed = new Parsed();
@@ -6116,8 +6192,18 @@ function lintSnapshot(snapshot, select = null, ignore = null) {
   const labels = Object.fromEntries(LINT_RULES.map((rule) => [rule.code, rule.label]));
   const findings = [];
   const checks = [];
+  const stopped = [];
   for (const code of codes) {
-    const found = runners[code]();
+    let found;
+    try {
+      found = withLimit(timeLimit, runners[code]);
+    } catch (error) {
+      if (!(error instanceof OutOfTime)) throw error;
+      stopped.push(code);
+      checks.push({id: code, label: labels[code], status: "incomplete", required: code.startsWith("ERR"),
+        detail: `Stopped after ${formatSeconds(timeLimit)} s: the workbook is too large to finish this rule in time.`});
+      continue;
+    }
     for (const f of found) f.code = code;
     pushAll(findings, found);
     const failed = found.some((f) => f.severity === BLOCKING);
@@ -6140,10 +6226,12 @@ function lintSnapshot(snapshot, select = null, ignore = null) {
   });
   const notInspected = [...snapshot.uninspected];
   if (snapshot.external_references.length) notInspected.push("values that come from other workbooks");
+  if (stopped.length) notInspected.push(`rules that stopped at the time limit: ${stopped.join(", ")}`);
   notInspected.push("whether formulas are financially correct; only the rules listed ran");
-  const outcome = checks.some((c) => c.status === "failed" && c.required) ? "FAIL" : "PASS";
+  const outcome = checks.some((c) => c.status === "failed" && c.required) ? "FAIL"
+    : checks.some((c) => c.status === "incomplete" && c.required) ? "INCOMPLETE" : "PASS";
   return {
-    outcome, passed: outcome === "PASS", headline: lintHeadline(findings, codes.length),
+    outcome, passed: outcome === "PASS", headline: lintHeadline(findings, codes.length, stopped.length),
     baseline_sha256: null, candidate_sha256: snapshot.sha256, findings, checks, not_inspected: notInspected,
     groups: [], direct_edits: [], knock_on_changes: [], edit_summary: "", change_list: null, calculated_results: [],
   };
