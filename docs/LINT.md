@@ -18,13 +18,31 @@ No terminal? Drop a workbook on the
 results (the browser and Python engines are tested against each other).
 
 A workbook **fails** when an `ERR` rule finds a problem; the command then
-exits 1 (2 when a workbook can't be read or a rule code is unknown). The
+exits 1 (2 when a workbook can't be read or a rule code is unknown, 3 when an
+`ERR` rule stopped at the [time limit](#time-limit) and nothing failed). The
 `--json` output is described field by field in [JSON output](JSON.md).
 `STR`, `PERF`, `REF`, `CALC` and `COMP` findings are worth a look and never fail.
 
 A rule fires where it shouldn't? [Report a false alarm](https://github.com/attestory-hq/attestory/issues/new?template=false_alarm.yml).
 Want a rule that isn't here? See [Rule ideas](RULE_IDEAS.md), and
 [Writing a lint rule](WRITING_A_RULE.md) to add one.
+
+## Time limit
+
+Each rule may take 10 seconds per workbook. On a very large workbook (hundreds
+of thousands of cells) a rule that runs longer stops: its findings so far are
+dropped, its check says it stopped, the headline says how many rules stopped,
+and the report lists them under what wasn't inspected. When an `ERR` rule
+stopped and nothing failed, the outcome is `INCOMPLETE` (exit code 3): no
+problem was found, but not everything was checked. Rules that did finish still
+report what they found, so a workbook can fail with other rules stopped.
+
+```
+attestory lint Big.xlsx --time-limit 60    # a minute per rule
+attestory lint Big.xlsx --no-time-limit    # let every rule finish
+```
+
+The desktop app uses the same 10-second limit.
 
 ## Settings
 
@@ -176,7 +194,11 @@ every neighbour setting the pattern (a variance such as `=C5-B5` beside two
 totals), formulas that differ only in spelling (`=+A1` or `=(A1)` where the
 neighbours have `=A1`), and cells that match their neighbours the other way
 (a column in a table whose columns differ by design), also past one blank
-spacer row or column (two blocks of line items with the same layout). Cells on one sheet that
+spacer row or column (two blocks of line items with the same layout), and
+cells that start or end a run of their own formula after which the pattern
+doesn't come back (an extra term from one month on is a change of
+structure, not a slip). One or two cells that differ, with the pattern
+coming back after them, are still reported. Cells on one sheet that
 break their pattern the same way (the same formula where the neighbours have
 the same other one) are reported together, as one finding listing them all.
 
