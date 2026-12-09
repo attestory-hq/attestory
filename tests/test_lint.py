@@ -654,6 +654,43 @@ def test_perf001_volatile_functions_grouped_per_sheet():
     assert report.outcome == "PASS"
 
 
+# ------------------------------------------------------------------ time limit
+
+
+def test_rules_past_the_time_limit_stop_and_say_so():
+    def build(book, s):
+        _column(s, "B", [100, 200, 300])
+        s["B5"] = "=SUM(B2:B4)"
+
+    snapshot = _snapshot(build)
+    assert lint(snapshot).outcome == "PASS"  # no limit by default
+    report = lint(snapshot, time_limit=0)  # every rule that looks at a formula stops
+    statuses = {c.id: c.status for c in report.checks}
+    assert statuses["ERR001"] == statuses["STR001"] == "incomplete"
+    assert statuses["ERR006"] == "passed"  # reads only the values shown
+    # CALC001 reads stored results only: B5 was saved without one.
+    assert [f.code for f in report.findings] == ["CALC001"]
+    assert report.outcome == "INCOMPLETE"
+    assert report.headline.startswith("No problems found by the rules that finished; 1 thing worth a look.")
+    assert "stopped at the time limit." in report.headline
+    stopped = next(c for c in report.checks if c.id == "ERR001")
+    assert stopped.detail == "Stopped after 0 s: the workbook is too large to finish this rule in time."
+    assert any(line.startswith("rules that stopped at the time limit: ERR001") for line in report.not_inspected)
+
+
+def test_a_problem_found_still_fails_when_other_rules_stop():
+    def build(book, s):
+        _column(s, "B", [100, 200, 300])
+        s["B5"] = "=SUM(B2:B4)"
+        s["C1"] = "#DIV/0!"  # a cell showing an error
+
+    snapshot = _snapshot(build)
+    report = lint(snapshot, time_limit=0)
+    assert report.outcome == "FAIL"  # ERR006 looks at the values, not the formulas
+    # ERR006 and CALC001 (a formula saved without a result) only read stored values.
+    assert [f.code for f in report.findings] == ["ERR006", "CALC001"]
+
+
 # ------------------------------------------------------------------ report
 
 

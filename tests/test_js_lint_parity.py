@@ -91,7 +91,9 @@ def _cases(tmp_path: Path) -> list[dict]:
         builds[f"err001_example_{name}"] = cases._err001_example(formula)
     for name, (subtotal, total, _) in cases.ERR002_EXAMPLES.items():
         builds[f"err002_example_{name}"] = cases._err002_example(subtotal, total)
-    options = [{"select": ["ALL"]}, {}, {"select": ["ERR", "STR001"], "ignore": ["ERR006"]}]
+    # time_limit 0: every rule that looks at a cell stops at once, in both engines.
+    options = [{"select": ["ALL"]}, {}, {"select": ["ERR", "STR001"], "ignore": ["ERR006"]},
+               {"select": ["ALL"], "time_limit": 0}]
     out = []
     for name, build in sorted(builds.items()):
         path = tmp_path / f"{name}.xlsx"
@@ -115,7 +117,8 @@ def results(tmp_path_factory):
     out = []
     for case in manifest["cases"]:
         snapshot = read_workbook(case["edited"])
-        report = lint(snapshot, case["lint"].get("select"), case["lint"].get("ignore"))
+        report = lint(snapshot, case["lint"].get("select"), case["lint"].get("ignore"),
+                      time_limit=case["lint"].get("time_limit"))
         out.append((case, {"edited": snapshot.to_dict(), "report": report.to_dict()}, javascript[case["id"]]))
     return out
 
