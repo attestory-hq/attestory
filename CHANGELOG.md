@@ -191,6 +191,13 @@ attestory notify edited.xlsx --before original.xlsx --source claude
 
 ### Changed
 
+- **`--fail-on error|warning|advisory`** (and `fail_on` in lint settings,
+  `fail_on=` in `lint_workbook`): the lowest level that fails a workbook.
+  The default, `error`, is today's behaviour. A lower level also makes the
+  rules that can reach it count toward `INCOMPLETE` when they stop at the
+  time limit, so no level turns an unfinished check into a pass. Rule
+  selection is separate: selecting an experimental advisory rule doesn't fail
+  a workbook unless you ask for `--fail-on advisory`. Exit codes don't change.
 - **Errors, warnings and advisories, in words.** Findings are shown as
   ERROR, WARNING or ADVISORY in the terminal (with a count of each), and as a
   labelled badge in the HTML report, the browser checker and the desktop app,
