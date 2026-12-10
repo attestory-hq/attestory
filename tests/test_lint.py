@@ -1032,14 +1032,14 @@ def test_turning_str002_off_leaves_the_other_rules_alone():
 def test_err008_formulas_that_refer_to_deleted_cells_behind_a_result():
     def build(book, s):
         for col in "BCDE":  # a flag copied across: always 0 now, one finding
-            s[f"{col}2"] = "=IF(ISNUMBER(#REF!),1,0)"
+            s[f"{col}2"] = '=IF(ISNUMBER(#REF!),"Y","N")'
         s["B4"] = "=IFERROR(VLOOKUP(A4,#REF!,2,FALSE),0)"  # a lookup on a deleted table
         s["B5"] = "=IFERROR(SUM(Data!#REF!),0)"  # a deleted range on another sheet
         s["B6"] = "=B5+#REF!"  # shows the error: ERR006's
         s["B7"] = '="#REF!"&A1'  # text, not a reference
         s["B8"] = "=IF(A1,#REF!,0)"  # no saved result: CALC001's
         book.results = {
-            "Model!B2": 0, "Model!C2": 0, "Model!D2": 0, "Model!E2": 0,
+            "Model!B2": "N", "Model!C2": "N", "Model!D2": "N", "Model!E2": "N",
             "Model!B4": 0, "Model!B5": 0, "Model!B6": "#REF!", "Model!B7": "#REF!x",
         }
 
@@ -1051,7 +1051,7 @@ def test_err008_formulas_that_refer_to_deleted_cells_behind_a_result():
     ]
     assert report.findings[0].explanation.startswith(
         "4 formulas on the Model sheet (B2, C2, D2, E2) are built the same way; B2 has the formula "
-        "=IF(ISNUMBER(#REF!),1,0), which refers to #REF!: a cell, range or sheet it used was deleted."
+        '=IF(ISNUMBER(#REF!),"Y","N"), which refers to #REF!: a cell, range or sheet it used was deleted.'
     )
     assert report.findings[1].title == "Formula refers to deleted cells"
     assert report.outcome == "FAIL"
@@ -1065,8 +1065,8 @@ def test_str003_totals_that_leave_out_the_numbers_right_above_them():
     def build(book, s):
         for col in "CEGHJLNP":
             _column(s, col, [10, 20, 30, 40, 50, 60], start=5)  # rows 5-10
-        s["C11"], s["C12"], s["C13"] = 70, 265, "=SUM(C5:C11)"  # C12 left out
-        s["E11"], s["E12"], s["E13"] = 70, 265, "=SUM(E5:E12)"  # all in
+        s["C11"], s["C12"], s["C13"] = 70, 480, "=SUM(C5:C11)"  # C12 left out
+        s["E11"], s["E12"], s["E13"] = 70, 480, "=SUM(E5:E12)"  # all in
         for col in "GH":  # a row of totals all stopping at row 11: the layout
             s[f"{col}11"], s[f"{col}12"], s[f"{col}13"] = 70, 0, f"=SUM({col}5:{col}11)"
         s["J11"], s["J12"], s["J13"], s["J14"] = 70, 1, 2, 3
@@ -1087,7 +1087,7 @@ def test_str003_totals_that_leave_out_the_numbers_right_above_them():
     ]
     first, last = report.findings[0], report.findings[1]
     assert first.explanation == (
-        "Cell C13 on the Model sheet adds up C5:C11, but C12, right above it, holds 265 and isn't "
+        "Cell C13 on the Model sheet adds up C5:C11, but C12, right above it, holds 480 and isn't "
         "included. Excel doesn't extend a total's range to a row added right above the total."
     )
     assert first.next_step == "If C12 belongs in the total, extend the range to C12."
@@ -1469,18 +1469,18 @@ def test_a_lookup_over_its_own_column_is_a_loop():
 
 def test_the_same_loop_copied_down_is_one_finding():
     def build(book, s):
-        for row in range(20, 25):  # J needs K and K needs J, on every row
-            s[f"J{row}"] = f"=K{row}*0.1+B{row}"
-            s[f"K{row}"] = f"=J{row}+C{row}"
+        for row in range(5, 10):  # D needs E and E needs D, on every row
+            s[f"D{row}"] = f"=E{row}*0.1+B{row}"
+            s[f"E{row}"] = f"=D{row}+C{row}"
         s["M2"], s["N2"] = "=N2+1", "=M2*2"  # another loop, of another shape
 
     report = lint(_snapshot(build), select=["ERR007"])
-    assert [(f.location, len(f.locations)) for f in report.findings] == [("Model!M2", 2), ("Model!J20", 10)]
+    assert [(f.location, len(f.locations)) for f in report.findings] == [("Model!M2", 2), ("Model!D5", 10)]
     repeated = report.findings[1]
-    assert repeated.locations[:4] == ["Model!J20", "Model!K20", "Model!J21", "Model!K21"]
+    assert repeated.locations[:4] == ["Model!D5", "Model!E5", "Model!D6", "Model!E6"]
     assert repeated.explanation.startswith(
-        "The same loop repeats 5 times on the Model sheet: J20 and K20 depend on each other, as do "
-        "J21 and K21, J22 and K22 and 2 more. Each result needs the others first."
+        "The same loop repeats 5 times on the Model sheet: D5 and E5 depend on each other, as do "
+        "D6 and E6, D7 and E7 and 2 more. Each result needs the others first."
     )
     assert repeated.severity == "blocking"
 
