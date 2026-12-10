@@ -18,7 +18,7 @@ from typing import Any
 import yaml
 
 from attestory.core.audit import AuditReport, audit
-from attestory.core.lint import lint, selected_rules
+from attestory.core.lint import FAIL_ON, lint, selected_rules
 from attestory.core.receipt import receipt_page
 from attestory.core.workbook import WorkbookReadError, WorkbookSnapshot, read_workbook
 
@@ -46,6 +46,7 @@ def lint_workbook(
     ignore: Codes = None,
     html_report: str | Path | None = None,
     time_limit: float | None = DEFAULT_TIME_LIMIT,
+    fail_on: str = "error",
 ) -> dict[str, Any]:
     """Check one workbook on its own for formula mistakes; return the report.
 
@@ -57,20 +58,23 @@ def lint_workbook(
     as a standalone HTML page. ``time_limit`` is the seconds each rule may
     take (None: no limit): a rule that runs past it is reported as
     ``incomplete``, and the outcome is INCOMPLETE when a required rule
-    stopped and nothing failed.
+    stopped and nothing failed. ``fail_on`` ("error", "warning" or "advisory")
+    is the lowest level that fails the workbook (default "error").
 
     Returns one workbook's entry of ``attestory lint --json``, with
     ``format_version`` added (docs/JSON.md).
 
     Raises FileNotFoundError when the file doesn't exist; WorkbookReadError
     when it isn't an Excel workbook (.xlsx, .xlsm) or can't be read;
-    ValueError for an unknown rule code; OSError when ``html_report`` can't be
+    ValueError for an unknown rule code or ``fail_on`` value; OSError when ``html_report`` can't be
     written.
     """
     chosen_select, chosen_ignore = _codes(select), _codes(ignore)
     selected_rules(chosen_select, chosen_ignore)  # unknown codes fail before reading
+    if fail_on not in FAIL_ON:
+        raise ValueError(f"fail_on must be one of {', '.join(FAIL_ON)}, not {fail_on!r}.")
     snapshot = _snapshot(_workbook_bytes(workbook, "workbook"), _label(workbook, "the workbook"))
-    report = lint(snapshot, chosen_select, chosen_ignore, time_limit=time_limit)
+    report = lint(snapshot, chosen_select, chosen_ignore, time_limit=time_limit, fail_on=fail_on)
     output = {"format_version": FORMAT_VERSION, "file": _path_text(workbook), **report.to_dict()}
     if html_report is not None:
         _write_report(report, snapshot, html_report, {

@@ -11,7 +11,7 @@ for (const item of manifest.cases) {
     if (item.lint) {
       // One workbook checked on its own (attestory.core.lint).
       const edited = await readWorkbook(await readFile(item.edited));
-      results[item.id] = {edited, report: lint(edited, item.lint.select ?? null, item.lint.ignore ?? null, item.lint.time_limit ?? null)};
+      results[item.id] = {edited, report: lint(edited, item.lint.select ?? null, item.lint.ignore ?? null, item.lint.time_limit ?? null, item.lint.fail_on ?? "error")};
       if (item.meta) results[item.id].receipt = receiptPage(results[item.id].report, item.meta);
       continue;
     }

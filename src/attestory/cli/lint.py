@@ -18,7 +18,7 @@ from attestory.cli.common import (
     severity_tag,
 )
 from attestory.cli.settings import SettingsError, find_settings, split_codes
-from attestory.core.lint import UnknownRuleError, selected_rules
+from attestory.core.lint import FAIL_ON, UnknownRuleError, selected_rules
 
 
 def lint_command(
@@ -48,6 +48,11 @@ def lint_command(
     no_time_limit: bool = typer.Option(
         False, "--no-time-limit", help="Let every rule run to the end, however long it takes."
     ),
+    fail_on: str | None = typer.Option(
+        None,
+        "--fail-on",
+        help="The lowest level that fails a workbook: error (the default), warning or advisory.",
+    ),
 ):
     """Check workbooks on their own for formula mistakes (no original needed).
 
@@ -61,14 +66,18 @@ def lint_command(
     experimental), PERF001 volatile functions
     and PERF002 whole columns in array calculations (both off by default), REF001 sheet names typed in
     INDIRECT, CALC001 formulas without saved results, COMP001 functions older
-    Excel doesn't have (off by default). Exits 1 when a workbook fails, 3
-    when a required rule stopped at the time limit and nothing failed.
+    Excel doesn't have (off by default). Exits 1 when a workbook fails (an
+    error, or a finding at the --fail-on level or above), 3 when a rule that
+    counts stopped at the time limit and nothing failed.
     """
     try:
         settings_file, settings = find_settings(Path.cwd())
         chosen_select = split_codes(select) if select is not None else settings["select"]
         chosen_ignore = split_codes(ignore) if ignore is not None else settings["ignore"]
         selected_rules(chosen_select, chosen_ignore)
+        chosen_fail_on = fail_on or settings.get("fail_on") or "error"
+        if chosen_fail_on not in FAIL_ON:
+            raise SettingsError(f"--fail-on must be error, warning or advisory, not {chosen_fail_on!r}.")
     except (SettingsError, UnknownRuleError) as error:
         console.print(f"[bold red]{escape_markup(str(error))}[/bold red]")
         raise typer.Exit(EXIT_ERROR) from error
@@ -85,7 +94,7 @@ def lint_command(
             # The same function as attestory.lint_workbook, so the two can't differ.
             entry = lint_workbook(
                 path, select=chosen_select, ignore=chosen_ignore, html_report=target,
-                time_limit=None if no_time_limit else time_limit,
+                time_limit=None if no_time_limit else time_limit, fail_on=chosen_fail_on,
             )
         except READ_ERRORS as error:
             unreadable = True

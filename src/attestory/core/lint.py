@@ -1297,13 +1297,19 @@ def _sheets_in_text(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Finding
 # ------------------------------------------------------------------ lint
 
 
-def _headline(findings: list[Finding], rules: int, stopped: int = 0) -> str:
+def _headline(findings: list[Finding], rules: int, stopped: int = 0, fail_on: str = "error") -> str:
     blocking = sum(1 for f in findings if f.severity == BLOCKING)
     review = sum(1 for f in findings if f.severity == REVIEW)
     unfinished = (
         f" {stopped} rule{'s' if stopped != 1 else ''} stopped at the time limit."
         if stopped else ""
     )
+    # Below the default threshold, warnings (and advisories) can fail the check:
+    # say so rather than "no problems found".
+    failing = sum(1 for f in findings if f.severity in FAIL_ON[fail_on] and f.severity != BLOCKING)
+    if failing and not blocking:
+        noun = "finding" if failing == 1 else "findings"
+        return f"{failing} {noun} at the {fail_on} level or above, which fail the check with --fail-on {fail_on}.{unfinished}"
     if blocking:
         return f"{blocking} problem{'s' if blocking != 1 else ''} found. Review {'them' if blocking != 1 else 'it'} before sharing this workbook.{unfinished}"
     if stopped:
@@ -1314,13 +1320,35 @@ def _headline(findings: list[Finding], rules: int, stopped: int = 0) -> str:
     return f"No problems found by the {rules} rules that ran."
 
 
-def lint(snapshot: WorkbookSnapshot, select=None, ignore=None, time_limit: float | None = None) -> AuditReport:
+# --fail-on: the lowest level that fails a check, and the severities it covers.
+FAIL_ON = {"error": {BLOCKING}, "warning": {BLOCKING, REVIEW}, "advisory": {BLOCKING, REVIEW, INFO}}
+
+
+def lint(
+    snapshot: WorkbookSnapshot, select=None, ignore=None, time_limit: float | None = None,
+    fail_on: str = "error",
+) -> AuditReport:
     """Check one workbook with the selected rules (see ``selected_rules``).
 
     ``time_limit`` is the seconds each rule may take (None: no limit). A rule
     that runs past it stops; its findings so far are dropped and its check is
     ``incomplete``. Nothing failed and a required rule stopped: INCOMPLETE.
+
+    ``fail_on`` ("error", the default, "warning" or "advisory") is the lowest
+    level that fails a check: a check fails when it has a finding at that level
+    or above. A check counts toward the outcome when its rule is required or
+    can produce findings that fail; so a lower threshold also makes those
+    rules' unfinished checks INCOMPLETE, and no threshold turns INCOMPLETE
+    into PASS.
     """
+    if fail_on not in FAIL_ON:
+        raise ValueError(f"fail_on must be one of {', '.join(FAIL_ON)}, not {fail_on!r}.")
+    failing = FAIL_ON[fail_on]
+
+    def counts(code: str) -> bool:
+        rule = RULE_BY_CODE[code]
+        return rule.required or bool(failing & set(rule.severities))
+
     codes = selected_rules(select, ignore)
     grid = _sheet_cells(snapshot) if {"ERR005", "STR002", "STR003"} & set(codes) else {}
     parsed = _Parsed()
@@ -1355,7 +1383,7 @@ def lint(snapshot: WorkbookSnapshot, select=None, ignore=None, time_limit: float
             stopped.append(code)
             checks.append(
                 Check(
-                    code, labels[code], "incomplete", required=RULE_BY_CODE[code].required,
+                    code, labels[code], "incomplete", required=counts(code),
                     detail=f"Stopped after {time_limit:g} s: the workbook is too large to finish this rule in time.",
                 )
             )
@@ -1363,11 +1391,11 @@ def lint(snapshot: WorkbookSnapshot, select=None, ignore=None, time_limit: float
         for finding in found:
             finding.code = code
         findings.extend(found)
-        failed = any(f.severity == BLOCKING for f in found)
+        failed = any(f.severity in failing for f in found)
         checks.append(
             Check(
                 code, labels[code], "failed" if failed else "passed",
-                required=RULE_BY_CODE[code].required,
+                required=counts(code),
                 detail=f"{len(found)} finding{'s' if len(found) != 1 else ''}" if found else "",
             )
         )
@@ -1388,7 +1416,7 @@ def lint(snapshot: WorkbookSnapshot, select=None, ignore=None, time_limit: float
         outcome = "PASS"
     return AuditReport(
         outcome=outcome,
-        headline=_headline(findings, len(codes), len(stopped)),
+        headline=_headline(findings, len(codes), len(stopped), fail_on),
         baseline_sha256=None,
         candidate_sha256=snapshot.sha256,
         findings=findings,
@@ -1418,4 +1446,4 @@ def _sort_location(location: str, snapshot: WorkbookSnapshot) -> tuple:
     return index, position[1], position[0]
 
 
-__all__ = ["RULES", "RULE_CODES", "Rule", "UnknownRuleError", "lint", "selected_rules"]
+__all__ = ["FAIL_ON", "RULES", "RULE_CODES", "Rule", "UnknownRuleError", "lint", "selected_rules"]
