@@ -268,6 +268,26 @@ many kinds, and it still finds text amounts inside tables. `attestory
 compare`'s own check for a number an edit replaced with text is a separate
 check and stays on.
 
+### STR003: a total that leaves out the numbers right above it (off by default, experimental)
+
+A column total `=SUM(Xa:Xb)` whose range stops one or two rows before the
+total, while those rows hold typed numbers. Excel doesn't extend a total's range
+to a row inserted (or filled in) right above the total: it's outside the
+range, so the amount is left out and the total shows no error.
+
+    D13: =SUM(D5:D11)    D12 holds 265     flagged: D12 is left out
+    D13: =SUM(D5:D12)                      not flagged
+    D13: =SUM(D5:D11)    D12 is empty      not flagged
+
+Not reported: a total whose neighbour on the left or right has the same
+formula (a whole row of totals stopping at the same row is the layout, such
+as a memo line kept out of every total), formulas between (a subtotal, or a
+line of another kind, which the total leaves out as written), cells between
+that another formula adds up (a separate subtotal), gaps of three rows or more (a separate block),
+and ranges of fewer than three rows. Worth a look, never a failure; only
+information when the cells left out hold 0. Off by default while it's
+measured on more workbooks.
+
 ### PERF001: volatile functions (off by default)
 
 `INDIRECT`, `OFFSET`, `NOW`, `TODAY`, `RAND` and `RANDBETWEEN` recalculate

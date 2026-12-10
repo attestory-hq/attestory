@@ -13,6 +13,8 @@ in the same plain language and report format. Each rule has a code:
 - ERR008 a formula that refers to deleted cells (#REF!) but shows no error
   (off by default, experimental);
 - STR001 a formula that breaks the pattern of its row or column;
+- STR003 a column total that leaves out the numbers right above it (off by
+  default, experimental);
 - STR002 numbers stored as text in a column of numbers (off by default,
   experimental: it can't yet tell a year or code typed in a heading from an
   amount);
@@ -33,7 +35,7 @@ from dataclasses import dataclass
 
 from openpyxl.formula.tokenizer import TokenizerError
 from openpyxl.formula.translate import Translator, TranslatorError
-from openpyxl.utils import get_column_letter
+from openpyxl.utils import column_index_from_string, get_column_letter
 
 from attestory.core.align import (
     parse_reference,
@@ -68,7 +70,12 @@ from attestory.core.formulas import (
     replaced_references,
     tokens_of,
 )
-from attestory.core.subtotals import double_count_data, double_counted, plain_tokens
+from attestory.core.subtotals import (
+    double_count_data,
+    double_counted,
+    plain_tokens,
+    summed_ranges,
+)
 from attestory.core.values import looks_numeric
 from attestory.core.workbook import Cell, WorkbookSnapshot
 
@@ -95,6 +102,8 @@ RULES = (
     # Experimental: years, codes and footnote markers typed in headings read as
     # amounts left out of a column. On again once it tells them apart.
     Rule("STR002", "Columns of numbers hold no numbers stored as text", default=False),
+    # Experimental: measured on few distinct cases so far.
+    Rule("STR003", "Column totals include the numbers right above them", default=False),
     Rule("PERF001", "No volatile functions", default=False),
     Rule("PERF002", "Array calculations don't run over whole columns", default=False),
     Rule("REF001", "Sheet names aren't typed as text in INDIRECT"),
@@ -929,6 +938,75 @@ def _blocks_with_numbers(column: list) -> dict[int, bool]:
     return out
 
 
+# ------------------------------------------------------------------ STR003
+
+_COLUMN_SUM = re.compile(r"^SUM\(\$?([A-Z]{1,3})\$?(\d+):\$?([A-Z]{1,3})\$?(\d+)\)$")
+
+
+def _number_text(value) -> str:
+    """A number as the message shows it: 265, not 265.0."""
+    number = float(value)
+    return str(int(number)) if number.is_integer() else repr(number)
+
+
+def _totals_short(snapshot: WorkbookSnapshot, grid) -> list[Finding]:
+    """Column totals =SUM(Xa:Xb) that stop one or two rows short of the total,
+    where the rows between hold typed numbers. Excel doesn't extend a total's range to
+    a row inserted (or filled in) right above the total, so those amounts are
+    left out without an error.
+
+    Not reported: a total whose neighbour on the left or right has the same
+    formula (the whole row of totals stops there: a layout choice), cells
+    between that are formulas (a subtotal, or a line of another kind, which
+    the total leaves out as written), cells between that another formula adds
+    up (a separate subtotal), and ranges of fewer than three rows.
+    """
+    summed: dict[str, list] = defaultdict(list)  # sheet -> boxes other formulas add up
+    for location, sheet, cell in _formulas(snapshot):
+        if "SUM" in cell.formula.upper():
+            for _, range_sheet, box, _ in summed_ranges(cell.formula, sheet):
+                summed[range_sheet].append((location, box))
+    findings = []
+    for location, sheet, cell in _formulas(snapshot):
+        match = _COLUMN_SUM.match(cell.normalized_formula or "")
+        if not match or match.group(1) != match.group(3):
+            continue
+        at = split_cell_id(location.rpartition("!")[2])
+        col, row = at
+        first, last = int(match.group(2)), int(match.group(4))
+        if column_index_from_string(match.group(1)) != col or not (1 <= row - 1 - last <= 2) or last - first < 2:
+            continue
+        cells = grid.get(sheet, {})
+        gap = [(col, r) for r in range(last + 1, row)]
+        if not all(cells.get(p) is not None and cells[p].value_type == "number" for p in gap + [(col, last)]):
+            continue
+        if any(cells[p].is_formula for p in gap):
+            continue  # a subtotal or another kind of line: left out as written
+        own = relative_form(cell.normalized_formula, col, row, absolute=True)
+        if any(
+            (neighbour := cells.get((col + step, row))) is not None and neighbour.normalized_formula
+            and relative_form(neighbour.normalized_formula, col + step, row, absolute=True) == own
+            for step in (-1, 1)
+        ):
+            continue
+        boxes = summed.get(sheet.upper(), [])
+        if any(
+            other != location and c1 <= c <= c2 and r1 <= r <= r2
+            for c, r in gap for other, (c1, r1, c2, r2) in boxes
+        ):
+            continue
+        values = [cells[p].value for p in gap]
+        findings.append(
+            make_finding(
+                "total_leaves_out_above", location, REVIEW if any(float(v) != 0 for v in values) else INFO,
+                after=cell_state(cell), range=f"{match.group(1)}{first}:{match.group(1)}{last}",
+                references=[_location(sheet, p) for p in gap], constants=[_number_text(v) for v in values],
+            )
+        )
+    findings.sort(key=lambda finding: _sort_location(finding.location, snapshot))
+    return findings
+
+
 # ------------------------------------------------------------------ PERF001
 
 
@@ -1128,7 +1206,7 @@ def lint(snapshot: WorkbookSnapshot, select=None, ignore=None, time_limit: float
     ``incomplete``. Nothing failed and a required rule stopped: INCOMPLETE.
     """
     codes = selected_rules(select, ignore)
-    grid = _sheet_cells(snapshot) if {"ERR005", "STR002"} & set(codes) else {}
+    grid = _sheet_cells(snapshot) if {"ERR005", "STR002", "STR003"} & set(codes) else {}
     parsed = _Parsed()
     runners = {
         "ERR001": lambda: _misaligned_ranges(snapshot, parsed),
@@ -1139,6 +1217,7 @@ def lint(snapshot: WorkbookSnapshot, select=None, ignore=None, time_limit: float
         "ERR006": lambda: _errors(snapshot),
         "STR001": lambda: _broken_patterns(snapshot),
         "STR002": lambda: _text_numbers(snapshot, grid),
+        "STR003": lambda: _totals_short(snapshot, grid),
         "PERF001": lambda: _volatile(snapshot, parsed),
         "ERR007": lambda: _circular(snapshot),
         "ERR008": lambda: _hidden_deleted_references(snapshot, parsed),
