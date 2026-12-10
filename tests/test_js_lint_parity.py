@@ -121,6 +121,17 @@ def test_cases_cover_every_rule(results):
     assert len(results) >= 30
 
 
+def test_findings_have_a_severity_their_rule_declares(results):
+    # lint.RULES says which severities each rule's findings can have; every
+    # finding in both engines must keep to it.
+    from attestory.core.lint import RULE_BY_CODE
+
+    for case, python, javascript in results:
+        for engine, report in (("python", python["report"]), ("javascript", javascript.get("report", {}))):
+            for f in report.get("findings", []):
+                assert f["severity"] in RULE_BY_CODE[f["code"]].severities, (case["id"], engine, f["code"], f["severity"])
+
+
 def test_javascript_lints_like_python(results):
     from test_js_parity import _first_difference
 
