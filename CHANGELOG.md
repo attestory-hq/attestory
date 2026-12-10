@@ -163,7 +163,7 @@ attestory notify edited.xlsx --before original.xlsx --source claude
   that edit files on disk keep a copy before editing and run `notify` after
   saving.
 
-### New lint rule (experimental)
+### New lint rules (experimental)
 
 - **ERR008: a formula that refers to deleted cells behind a result.** When a
   formula still refers to `#REF!` (a row, column or sheet it used was deleted)
@@ -171,6 +171,14 @@ attestory notify edited.xlsx --before original.xlsx --source claude
   out of its result, the cell shows a plausible value: a total that skips a
   line, a lookup on a deleted table returning 0. ERR006 only sees cells that
   show an error. Off by default; `--select ERR008` runs it. Python and JS.
+
+- **STR003: a total that leaves out the numbers right above it.** A column
+  total `=SUM(D5:D11)` in D13 while D12 holds a number: Excel doesn't extend
+  a total's range to a row added right above the total. Worth a look, never a
+  failure; only typed numbers count (a formula right above a total is
+  usually a subtotal), and it's skipped when the neighbouring totals stop at
+  the same row (the layout), when another formula adds the cells up, and for
+  gaps of three rows or more. Off by default; `--select STR003` runs it. Python and JS.
 
 ### Changed
 

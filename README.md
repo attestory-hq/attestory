@@ -57,6 +57,7 @@ New lint rules are the easiest first change: read
 | ERR008 | Formulas that refer to deleted cells but show no error | off (experimental) |
 | STR001 | A formula that breaks the pattern of its row or column | on |
 | STR002 | Numbers stored as text in a column of numbers | off (experimental) |
+| STR003 | A column total that leaves out the numbers right above it | off (experimental) |
 | PERF001, PERF002 | Volatile functions; whole columns in array formulas | off |
 | REF001 | A sheet name typed as text in `INDIRECT` | on |
 | CALC001 | Formulas saved without a result (files written by scripts) | on |
