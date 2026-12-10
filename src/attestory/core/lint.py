@@ -10,6 +10,8 @@ in the same plain language and report format. Each rule has a code:
 - ERR004 a dynamic array blocked by other cells (#SPILL!);
 - ERR005 an approximate lookup on data that isn't sorted;
 - ERR006 a cell showing another Excel error (#REF!, #DIV/0!, ...);
+- ERR008 a formula that refers to deleted cells (#REF!) but shows no error
+  (off by default, experimental);
 - STR001 a formula that breaks the pattern of its row or column;
 - STR002 numbers stored as text in a column of numbers (off by default,
   experimental: it can't yet tell a year or code typed in a heading from an
@@ -87,6 +89,8 @@ RULES = (
     Rule("ERR005", "Approximate lookups use sorted data"),
     Rule("ERR006", "No cells show Excel errors"),
     Rule("ERR007", "No circular references"),
+    # Experimental: precise in reviewed workbooks, but measured on few distinct cases.
+    Rule("ERR008", "No formulas refer to deleted cells behind a result", default=False),
     Rule("STR001", "Formulas follow the pattern of their row or column"),
     # Experimental: years, codes and footnote markers typed in headings read as
     # amounts left out of a column. On again once it tells them apart.
@@ -488,6 +492,45 @@ def _errors(snapshot: WorkbookSnapshot) -> list[Finding]:
             after=cell_state(snapshot.cells[locations[0]]), locations=locations, sheet=sheet,
         )
         for (sheet, error), locations in by_error.items()
+    ]
+
+
+# ------------------------------------------------------------------ ERR008
+
+
+def _deleted_reference(token) -> bool:
+    """Whether a token is a reference Excel lost: #REF! on its own, after a
+    sheet (Data!#REF!) or in another workbook ([1]Data!#REF!). Not "#REF!" as text."""
+    if token.type != "OPERAND":
+        return False
+    value = token.value.upper()
+    return (token.subtype == "ERROR" and value == "#REF!") or (
+        token.subtype == "RANGE" and value.endswith("!#REF!")
+    )
+
+
+def _hidden_deleted_references(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Finding]:
+    """Formulas that still refer to #REF! (a cell, range or sheet they used was
+    deleted, and Excel rewrote the reference) but show a result, because
+    IFERROR, an ISERROR/ISNUMBER test or an IF branch not taken keeps the error
+    out of it. Cells showing an error are ERR006's, formulas without a saved
+    result CALC001's. Copies of one formula on a sheet are one finding."""
+    found: dict[tuple, list[str]] = {}
+    for location, sheet, cell in _formulas(snapshot):
+        if cell.value_type in {"error", "empty"} or "#REF!" not in cell.formula.upper():
+            continue
+        if not any(_deleted_reference(token) for token in parsed.tokens(cell.formula)):
+            continue
+        at = split_cell_id(location.rpartition("!")[2])
+        shape = relative_form(cell.normalized_formula or "", *at, absolute=True) if at else location
+        found.setdefault((sheet, shape), []).append(location)
+    return [
+        make_finding(
+            "deleted_reference_hidden", locations[0], BLOCKING,
+            after=cell_state(snapshot.cells[locations[0]]),
+            locations=locations if len(locations) > 1 else None,
+        )
+        for locations in found.values()
     ]
 
 
@@ -1098,6 +1141,7 @@ def lint(snapshot: WorkbookSnapshot, select=None, ignore=None, time_limit: float
         "STR002": lambda: _text_numbers(snapshot, grid),
         "PERF001": lambda: _volatile(snapshot, parsed),
         "ERR007": lambda: _circular(snapshot),
+        "ERR008": lambda: _hidden_deleted_references(snapshot, parsed),
         "REF001": lambda: _sheets_in_text(snapshot, parsed),
         "CALC001": lambda: _not_saved(snapshot),
         "PERF002": lambda: _whole_lines(snapshot, parsed),

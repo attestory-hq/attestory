@@ -163,6 +163,15 @@ attestory notify edited.xlsx --before original.xlsx --source claude
   that edit files on disk keep a copy before editing and run `notify` after
   saving.
 
+### New lint rule (experimental)
+
+- **ERR008: a formula that refers to deleted cells behind a result.** When a
+  formula still refers to `#REF!` (a row, column or sheet it used was deleted)
+  but `IFERROR`, an `ISERROR`/`ISNUMBER` test or an `IF` branch keeps the error
+  out of its result, the cell shows a plausible value: a total that skips a
+  line, a lookup on a deleted table returning 0. ERR006 only sees cells that
+  show an error. Off by default; `--select ERR008` runs it. Python and JS.
+
 ### Changed
 
 - **ERR001 and ERR005 report a copied formula once.** A misaligned SUMIF
