@@ -15,14 +15,56 @@ from attestory.core import read_workbook
 from attestory.core.lint import RULE_CODES, UnknownRuleError, lint, selected_rules
 
 
-def _snapshot(build):
+def _bytes(build) -> bytes:
+    """The workbook a test builds, as .xlsx bytes. openpyxl saves no formula
+    results; a build that needs them (rules reading what a formula shows)
+    sets ``book.results = {"Model!B2": 0, ...}``, and they're written as
+    Excel saves them: numbers as they are, text as t="str", errors as t="e"."""
     book = openpyxl.Workbook()
     sheet = book.active
     sheet.title = "Model"
     build(book, sheet)
     buffer = io.BytesIO()
     book.save(buffer)
-    return read_workbook(buffer.getvalue())
+    results = getattr(book, "results", None)
+    return _with_results(buffer.getvalue(), book.sheetnames, results) if results else buffer.getvalue()
+
+
+def _with_results(data: bytes, sheets: list[str], results: dict) -> bytes:
+    import re
+    import zipfile
+    from xml.sax.saxutils import escape
+
+    by_part = {}
+    for location, value in results.items():
+        sheet, _, ref = location.rpartition("!")
+        by_part.setdefault(f"xl/worksheets/sheet{sheets.index(sheet) + 1}.xml", {})[ref] = value
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(data)) as source, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as target:
+        for item in source.infolist():
+            contents = source.read(item.filename)
+            for ref, value in by_part.get(item.filename, {}).items():
+                if isinstance(value, str) and value.startswith("#"):
+                    kind, text = ' t="e"', value
+                elif isinstance(value, str):
+                    kind, text = ' t="str"', escape(value)
+                else:
+                    kind, text = "", repr(value)
+                contents, found = re.subn(
+                    rf'<c r="{ref}"([^>]*)>(<f>.*?</f>)(?:<v>.*?</v>|<v\s*/>)?</c>'.encode(),
+                    lambda m, kind=kind, text=text, ref=ref: (
+                        f'<c r="{ref}"'.encode() + re.sub(rb'\s*t="[^"]*"', b"", m.group(1))
+                        + kind.encode() + b">" + m.group(2) + f"<v>{text}</v></c>".encode()
+                    ),
+                    contents,
+                )
+                assert found == 1, f"no formula at {ref} to give a result"
+            target.writestr(item, contents)
+    return out.getvalue()
+
+
+def _snapshot(build):
+    return read_workbook(_bytes(build))
 
 
 def _found(build, code, **options):
@@ -45,7 +87,7 @@ def test_default_rules_leave_out_the_noisy_ones():
     assert selected_rules(select=["ALL"]) == list(RULE_CODES)
     assert "STR002" in selected_rules(select=["STR002"])  # experimental: on when asked for
     assert selected_rules(select=["ERR"], ignore=["ERR003", "err006"]) == [
-        "ERR001", "ERR002", "ERR004", "ERR005", "ERR007"
+        "ERR001", "ERR002", "ERR004", "ERR005", "ERR007", "ERR008"
     ]
     assert selected_rules(ignore=["STR"]) == [
         "ERR001", "ERR002", "ERR004", "ERR005", "ERR006", "ERR007", "REF001", "CALC001"
@@ -71,7 +113,7 @@ def test_a_sound_workbook_passes_every_rule():
     report = lint(_snapshot(build), select=["ALL"], ignore=["PERF001", "CALC001"])
     assert report.findings == []
     assert report.outcome == "PASS"
-    assert report.headline == "No problems found by the 12 rules that ran."
+    assert report.headline == "No problems found by the 13 rules that ran."
     assert report.baseline_sha256 is None
 
 
@@ -875,6 +917,38 @@ def test_turning_str002_off_leaves_the_other_rules_alone():
         (f.code, f.location) for f in lint(snapshot, select=others).findings
     ]
     assert ("STR002", "Model!F4") in {(f.code, f.location) for f in everything.findings}
+
+
+# ------------------------------------------------------------------ ERR008
+
+
+def test_err008_formulas_that_refer_to_deleted_cells_behind_a_result():
+    def build(book, s):
+        for col in "BCDE":  # a flag copied across: always 0 now, one finding
+            s[f"{col}2"] = "=IF(ISNUMBER(#REF!),1,0)"
+        s["B4"] = "=IFERROR(VLOOKUP(A4,#REF!,2,FALSE),0)"  # a lookup on a deleted table
+        s["B5"] = "=IFERROR(SUM(Data!#REF!),0)"  # a deleted range on another sheet
+        s["B6"] = "=B5+#REF!"  # shows the error: ERR006's
+        s["B7"] = '="#REF!"&A1'  # text, not a reference
+        s["B8"] = "=IF(A1,#REF!,0)"  # no saved result: CALC001's
+        book.results = {
+            "Model!B2": 0, "Model!C2": 0, "Model!D2": 0, "Model!E2": 0,
+            "Model!B4": 0, "Model!B5": 0, "Model!B6": "#REF!", "Model!B7": "#REF!x",
+        }
+
+    report = lint(_snapshot(build), select=["ERR008"])
+    assert [(f.location, f.locations) for f in report.findings] == [
+        ("Model!B2", ["Model!B2", "Model!C2", "Model!D2", "Model!E2"]),
+        ("Model!B4", None),
+        ("Model!B5", None),
+    ]
+    assert report.findings[0].explanation.startswith(
+        "4 formulas on the Model sheet (B2, C2, D2, E2) are built the same way; B2 has the formula "
+        "=IF(ISNUMBER(#REF!),1,0), which refers to #REF!: a cell, range or sheet it used was deleted."
+    )
+    assert report.findings[1].title == "Formula refers to deleted cells"
+    assert report.outcome == "FAIL"
+    assert "ERR008" not in selected_rules()  # experimental: off by default
 
 
 # ------------------------------------------------------------------ PERF001
