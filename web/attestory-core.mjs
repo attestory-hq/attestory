@@ -6352,7 +6352,7 @@ function blocksWithNumbers(column) {
 // (the layout), formulas between (a subtotal or another kind of line), cells
 // another formula adds up, ranges under three rows.
 const COLUMN_SUM = /^SUM\(\$?([A-Z]{1,3})\$?(\d+):\$?([A-Z]{1,3})\$?(\d+)\)$/;
-const numberText = (value) => String(Number(value));  // 265, not 265.0 (lint._number_text)
+const numberText = (value) => String(Number(value));  // 480, not 480.0 (lint._number_text)
 
 function totalsShort(snapshot, grid) {
   const summed = new Map();  // sheet -> [[location, box]] other formulas add up
