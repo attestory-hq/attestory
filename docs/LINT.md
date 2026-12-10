@@ -87,7 +87,8 @@ they aren't reported. `SUMIF` and `AVERAGEIF` read their sum range from its
 first cell, as many cells as the criteria range, so a single cell there is
 checked as that range. Parentheses around a range are read through. Names,
 whole expressions and other workbooks are skipped, since their cells can't be
-told from the formula.
+told from the formula. Copies of one misaligned formula on a sheet (as Excel
+copies it, across or down) are one finding that lists every copy.
 
 ### ERR002: a subtotal counted twice
 
@@ -156,7 +157,9 @@ the data is sorted (ascending; descending for `MATCH(..., -1)`). An
 approximate lookup on sorted data, such as a table of tax or discount
 brackets, is how they're meant to be used and isn't reported. One on unsorted
 data returns values from the wrong row without an error. An empty argument
-(`MATCH(k, A2:A9,)`) means 0, an exact match.
+(`MATCH(k, A2:A9,)`) means 0, an exact match. Lookups on one sheet into the
+same unsorted data with the same function are one finding that lists every
+formula: sorting the data or matching exactly fixes them all.
 
 Keys are compared as Excel compares them: numbers (dates and times by the
 number stored, in the workbook's own date system, 1900 or 1904), then text

@@ -165,6 +165,15 @@ attestory notify edited.xlsx --before original.xlsx --source claude
 
 ### Changed
 
+- **ERR001 and ERR005 report a copied formula once.** A misaligned SUMIF
+  copied across 100 columns, or an approximate lookup copied down thousands
+  of rows into the same unsorted table, was one blocking finding per cell.
+  Copies of one misaligned formula (ERR001), and lookups on one sheet into the
+  same unsorted data with the same function (ERR005), are now one finding
+  whose `locations` lists every formula, and whose explanation names how many
+  there are. **JSON:** `lookup_on_unsorted_data` now gives the two cells of
+  the data that are out of order in `references` (they were in `locations`,
+  which now lists the formulas, as for other findings).
 - **ERR002 finds subtotals written with `+`.** A total such as `=SUM(B2:B5)`
   over a subtotal written `=B2+B3+B4` (or `=SUM(B2:B3)+B4`) counts B2:B4 twice,
   as it does over `=SUM(B2:B4)`, but only the `SUM` form was recognised. A cell

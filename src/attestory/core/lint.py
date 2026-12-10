@@ -368,7 +368,9 @@ def _match_inside(argument: str, parsed: _Parsed) -> list[str] | None:
 
 
 def _misaligned_ranges(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Finding]:
-    findings = []
+    """Ranges that don't line up. Copies of one formula on a sheet (the same
+    form as Excel copies it) with the same misalignment are one finding."""
+    found: dict[tuple, list] = {}
     for location, sheet, cell in _formulas(snapshot):
         for name, arguments in parsed.calls(cell.formula):
             groups = []
@@ -393,14 +395,23 @@ def _misaligned_ranges(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Find
                 if problem:
                     first, other, how, count, direction, other_area = problem
                     header = _range_label(snapshot, other_area, direction in {"left", "right"})
-                    findings.append(
-                        make_finding(
-                            "ranges_misaligned", location, BLOCKING, after=cell_state(cell),
-                            range=first, references=[other], function=function, detail=how,
-                            count=count, direction=direction, header=header,
-                        )
+                    at = split_cell_id(location.rpartition("!")[2])
+                    shape = relative_form(cell.normalized_formula or "", *at, absolute=True) if at else location
+                    found.setdefault((sheet, shape, function, how, count, direction), []).append(
+                        (location, cell, first, other, header)
                     )
                     break
+    findings = []
+    for (_, _, function, how, count, direction), copies in found.items():
+        location, cell, first, other, header = copies[0]
+        findings.append(
+            make_finding(
+                "ranges_misaligned", location, BLOCKING, after=cell_state(cell),
+                range=first, references=[other], function=function, detail=how,
+                count=count, direction=direction, header=header,
+                locations=[copy[0] for copy in copies] if len(copies) > 1 else None,
+            )
+        )
     return findings
 
 
@@ -621,7 +632,10 @@ def _out_of_order(values: list, descending: bool) -> int | None:
 
 
 def _approximate_lookups(snapshot: WorkbookSnapshot, grid, parsed: _Parsed) -> list[Finding]:
-    findings = []
+    """Approximate lookups on data that isn't sorted. Lookups on one sheet into
+    the same table with the same function and order are one finding: the fix
+    (sort the table, or match exactly) is the same for each."""
+    found: dict[tuple, list] = {}
     lines: dict[tuple, list] = {}
     for location, sheet, cell in _formulas(snapshot):
         for name, arguments in parsed.calls(cell.formula):
@@ -650,15 +664,20 @@ def _approximate_lookups(snapshot: WorkbookSnapshot, grid, parsed: _Parsed) -> l
             wrong = _out_of_order([key for _, key in keyed], mode in descending)
             if wrong is None:
                 continue
-            findings.append(
-                make_finding(
-                    "lookup_on_unsorted_data", location, BLOCKING, after=cell_state(cell),
-                    range=arguments[data],
-                    locations=[_location(data_sheet, keyed[wrong - 1][0]), _location(data_sheet, keyed[wrong][0])],
-                    function=name, detail="descending" if mode in descending else "ascending",
-                )
-            )
+            order = "descending" if mode in descending else "ascending"
+            pair = [_location(data_sheet, keyed[wrong - 1][0]), _location(data_sheet, keyed[wrong][0])]
+            found.setdefault((sheet, key, name, order), []).append((location, cell, arguments[data], pair))
             break
+    findings = []
+    for (_, _, name, order), copies in found.items():
+        location, cell, data_range, pair = copies[0]
+        findings.append(
+            make_finding(
+                "lookup_on_unsorted_data", location, BLOCKING, after=cell_state(cell),
+                range=data_range, references=pair, function=name, detail=order,
+                locations=[copy[0] for copy in copies] if len(copies) > 1 else None,
+            )
+        )
     return findings
 
 
