@@ -191,6 +191,27 @@ value), and they are worth a look rather than a problem. Formulas whose cells
 can't be told from their text (`INDIRECT`, `OFFSET`, other workbooks) are
 skipped, so a loop through one isn't reported.
 
+### ERR008: a formula that refers to deleted cells behind a result (off by default, experimental)
+
+When a row, column or sheet a formula refers to is deleted, Excel rewrites
+that reference as `#REF!`: `=B5+#REF!`, `=SUM(Data!#REF!)`. Usually the cell
+then shows `#REF!` (ERR006). But when the reference sits behind `IFERROR`, an
+`ISERROR` or `ISNUMBER` test, or an `IF` branch that isn't taken, the cell
+shows a normal-looking result: a total that silently skips a line, a lookup
+on a deleted table that returns 0 on every row, a flag that can never be 1.
+Nothing in the cell shows the reference is gone.
+
+    =IF(ISNUMBER(#REF!),1,0)                   flagged: always 0
+    =IFERROR(VLOOKUP(A2,#REF!,3,FALSE),0)      flagged: a deleted lookup table
+    =IF(H32,#REF!," ")                         flagged: an error waiting for H32
+    =B5+#REF!                                  not flagged here: it shows #REF! (ERR006)
+    ="#REF!"&A1                                not flagged: text, not a reference
+
+Formulas without a saved result aren't checked (CALC001 reports them).
+Copies of one formula on a sheet are one finding. It fails the workbook when
+selected: a reference to deleted cells is never what a formula is meant to
+compute. Off by default while it's measured on more workbooks.
+
 ### STR001: a formula that breaks its row's pattern
 
 The same check `attestory compare` runs on edited cells, applied to every

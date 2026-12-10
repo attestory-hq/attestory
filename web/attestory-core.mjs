@@ -1599,6 +1599,14 @@ function describe(kind, location, data) {
         `${shown}. Formulas that use ${n === 1 ? "this cell" : "these cells"} show an error too, or skip them.`,
         "Fix the formula or the cells it refers to."];
     }
+    case "deleted_reference_hidden": {
+      where = lintCopies(where, location, data, "are built the same way");
+      return ["Formula refers to deleted cells",
+        `${upperFirst(where)} has the formula ${get(after, "formula")}, which refers to #REF!: a cell, range or sheet it used was deleted. `
+          + "It shows no error, because IFERROR, an ISERROR or ISNUMBER test, or an IF branch not taken keeps the error out of the result, "
+          + "so the result leaves out whatever that reference pointed to.",
+        "Find what the formula used to refer to (an earlier version, or the same formula in a neighbouring cell) and point it there, or remove that part of the formula."];
+    }
     case "lookup_on_unsorted_data": {
       where = lintCopies(where, location, data, "look up the same data this way");
       const [first, second] = (data.references || ["", ""]).slice(0, 2).map((item) => splitSheet(item)[1]);
@@ -5351,6 +5359,8 @@ export const LINT_RULES = [
   {code: "ERR005", label: "Approximate lookups use sorted data", default: true},
   {code: "ERR006", label: "No cells show Excel errors", default: true},
   {code: "ERR007", label: "No circular references", default: true},
+  // Experimental (see lint.RULES): off by default.
+  {code: "ERR008", label: "No formulas refer to deleted cells behind a result", default: false},
   {code: "STR001", label: "Formulas follow the pattern of their row or column", default: true},
   // Experimental (see lint.RULES): off until it tells headings from amounts.
   {code: "STR002", label: "Columns of numbers hold no numbers stored as text", default: false},
@@ -5835,6 +5845,32 @@ function lintPlace(snapshot, location) {
   const [col, row] = splitCellId(location.slice(bang + 1)) || [0, 0];
   const index = snapshot.sheets.indexOf(sheet);
   return [index === -1 ? snapshot.sheets.length : index, row, col];
+}
+
+// ERR008 (port of attestory.core.lint._hidden_deleted_references): formulas that
+// still refer to #REF! (deleted cells) but show a result, because IFERROR, an
+// ISERROR/ISNUMBER test or an IF branch not taken keeps the error out of it.
+// Copies of one formula on a sheet are one finding.
+function deletedReference(token) {
+  if (token.type !== T.OPERAND) return false;
+  const value = token.value.toUpperCase();
+  return (token.subtype === T.ERROR && value === "#REF!") || (token.subtype === T.RANGE && value.endsWith("!#REF!"));
+}
+
+function hiddenDeletedReferences(snapshot, parsed) {
+  const found = new Map();
+  for (const [location, sheet, cell] of formulaCells(snapshot)) {
+    if (cell.value_type === "error" || cell.value_type === "empty" || !cell.formula.toUpperCase().includes("#REF!")) continue;
+    if (!parsed.tokens(cell.formula).some(deletedReference)) continue;
+    const at = splitCellId(location.slice(location.lastIndexOf("!") + 1));
+    const shape = at ? relativeForm(cell.normalized_formula || "", at[0], at[1], true) : location;
+    const key = JSON.stringify([sheet, shape]);
+    if (!found.has(key)) found.set(key, []);
+    found.get(key).push(location);
+  }
+  return [...found.values()].map((locations) => finding("deleted_reference_hidden", locations[0], BLOCKING, {
+    after: state(snapshot.cells[locations[0]]), locations: locations.length > 1 ? locations : null,
+  }));
 }
 
 // Port of attestory.core.lint._circular: one finding per loop; formulas that
@@ -6342,6 +6378,7 @@ function lintSnapshot(snapshot, select = null, ignore = null, timeLimit = null) 
     STR002: () => textNumbers(snapshot, grid),
     PERF001: () => volatileFunctions(snapshot, parsed),
     ERR007: () => circularFindings(snapshot),
+    ERR008: () => hiddenDeletedReferences(snapshot, parsed),
     REF001: () => sheetsInText(snapshot, parsed),
     CALC001: () => notSaved(snapshot),
     PERF002: () => wholeLines(snapshot, parsed),
