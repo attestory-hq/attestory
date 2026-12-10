@@ -108,9 +108,10 @@ _B, _R, _I = BLOCKING, REVIEW, INFO
 RULES = (
     Rule("ERR001", "Ranges in conditional sums and lookups line up", "correctness", (_B,), True),
     Rule("ERR002", "Totals don't count a subtotal twice", "correctness", (_B,), True),
-    Rule("ERR003", "No typed numbers next to cell references in formulas", "correctness", (_R,), True, default=False),
+    Rule("ERR003", "No typed numbers next to cell references in formulas", "correctness", (_I,), True, default=False),
     Rule("ERR004", "Dynamic arrays aren't blocked (#SPILL!)", "correctness", (_B,), True),
-    Rule("ERR005", "Approximate lookups use sorted data", "correctness", (_B,), True),
+    # Only a heading out of order above sorted keys: review.
+    Rule("ERR005", "Approximate lookups use sorted data", "correctness", (_B, _R), True),
     # #N/A is often a deliberate "not found": review; other errors blocking.
     Rule("ERR006", "No cells show Excel errors", "correctness", (_B, _R), True),
     # With iterative calculation on, loops are usually deliberate: review.
@@ -123,13 +124,15 @@ RULES = (
          default=False, maturity="experimental"),
     Rule("STR003", "Column totals include the numbers right above them", "structure", (_R, _I), False,
          default=False, maturity="experimental"),
-    Rule("STR004", "Assumptions aren't typed into many formulas", "structure", (_R,), False,
+    Rule("STR004", "Assumptions aren't typed into many formulas", "structure", (_I,), False,
          default=False, maturity="experimental"),
-    Rule("PERF001", "No volatile functions", "performance", (_R, _I), False, default=False),
-    Rule("PERF002", "Array calculations don't run over whole columns", "performance", (_R,), False, default=False),
+    Rule("PERF001", "No volatile functions", "performance", (_I,), False, default=False),
+    Rule("PERF002", "Array calculations don't run over whole columns", "performance", (_I,), False, default=False),
     Rule("REF001", "Sheet names aren't typed as text in INDIRECT", "references", (_R,), False),
-    Rule("CALC001", "Formulas have saved results", "coverage", (_R,), False),
-    Rule("COMP001", "Functions work in Excel 2019 and earlier", "compatibility", (_R,), False, default=False),
+    # Coverage, not a problem: formulas without a saved result limit what can be
+    # checked. Reported for information; never fails at any --fail-on level.
+    Rule("CALC001", "Formulas have saved results", "coverage", (_I,), False),
+    Rule("COMP001", "Functions work in Excel 2019 and earlier", "compatibility", (_I,), False, default=False),
 )
 RULE_BY_CODE = {rule.code: rule for rule in RULES}
 RULE_CODES = tuple(rule.code for rule in RULES)
@@ -491,7 +494,7 @@ def _typed_numbers(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Finding]
                 numbers.append(value)
         if numbers:
             findings.append(
-                make_finding("number_in_formula", location, REVIEW, after=cell_state(cell), constants=numbers)
+                make_finding("number_in_formula", location, INFO, after=cell_state(cell), constants=numbers)
             )
     return findings
 
@@ -573,6 +576,9 @@ def _circular(snapshot: WorkbookSnapshot) -> list[Finding]:
     iterative calculation on, loops are usually deliberate: worth a look."""
     severity = REVIEW if snapshot.iterative_calculation else BLOCKING
     loops = circular(snapshot)
+    # Cells in a loop that exists whichever way IF conditions go; a loop with
+    # none of them runs only through IF branches: worth a look.
+    firm = {cell for loop in circular(snapshot, through_if=False) for cell in loop} if loops else set()
     # Formulas that each use their own result: one finding per sheet.
     own: dict[str, list[str]] = defaultdict(list)
     for cells in loops:
@@ -586,16 +592,19 @@ def _circular(snapshot: WorkbookSnapshot) -> list[Finding]:
     groups = [([cell for loop in same for cell in loop], False, len(same)) for same in copies.values()]
     groups += [(cells, True, 1) for cells in own.values()]
     groups.sort(key=lambda group: _sort_location(group[0][0], snapshot))
-    return [
-        make_finding(
-            "circular_reference", cells[0], severity,
+    findings = []
+    for cells, own_result, repeats in groups:
+        # A loop that exists only through IF branches matters only when the
+        # conditions pick them: worth a look rather than an error.
+        through_if = not any(cell in firm for cell in cells)
+        findings.append(make_finding(
+            "circular_reference", cells[0], REVIEW if through_if else severity,
             after=cell_state(snapshot.cells[cells[0]]), locations=cells,
             sheet=cells[0].rpartition("!")[0] if own_result or repeats > 1 else None,
             iterative=snapshot.iterative_calculation, own_result=own_result,
-            repeats=repeats,
-        )
-        for cells, own_result, repeats in groups
-    ]
+            repeats=repeats, through_if=through_if,
+        ))
+    return findings
 
 
 def _loop_shape(snapshot: WorkbookSnapshot, cells: list[str]) -> tuple:
@@ -627,7 +636,7 @@ def _not_saved(snapshot: WorkbookSnapshot) -> list[Finding]:
             by_sheet[location.rpartition("!")[0]].append(location)
     return [
         make_finding(
-            "result_not_saved", locations[0], REVIEW,
+            "result_not_saved", locations[0], INFO,
             after=cell_state(snapshot.cells[locations[0]]), locations=locations, sheet=sheet,
         )
         for sheet, locations in by_sheet.items()
@@ -740,19 +749,36 @@ def _approximate_lookups(snapshot: WorkbookSnapshot, grid, parsed: _Parsed) -> l
                 continue
             order = "descending" if mode in descending else "ascending"
             pair = [_location(data_sheet, keyed[wrong - 1][0]), _location(data_sheet, keyed[wrong][0])]
-            found.setdefault((sheet, key, name, order), []).append((location, cell, arguments[data], pair))
+            header = _heading_only(grid.get(data_sheet, {}), keyed, mode in descending)
+            found.setdefault((sheet, key, name, order), []).append((location, cell, arguments[data], pair, header))
             break
     findings = []
     for (_, _, name, order), copies in found.items():
-        location, cell, data_range, pair = copies[0]
+        location, cell, data_range, pair, header = copies[0]
         findings.append(
             make_finding(
-                "lookup_on_unsorted_data", location, BLOCKING, after=cell_state(cell),
-                range=data_range, references=pair, function=name, detail=order,
-                locations=[copy[0] for copy in copies] if len(copies) > 1 else None,
+                # Only a heading out of order: Excel usually still finds the right
+                # row, so worth a look rather than an error.
+                "lookup_on_unsorted_data", location, BLOCKING if header is None else REVIEW,
+                after=cell_state(cell), range=data_range, references=pair, function=name, detail=order,
+                header=header, locations=[copy[0] for copy in copies] if len(copies) > 1 else None,
             )
         )
     return findings
+
+
+def _heading_only(cells: dict, keyed: list, descending: bool) -> str | None:
+    """The heading's text when the only keys out of order are text at the top
+    of the range, above numbers (or dates) that are themselves in order: a
+    heading row included in the lookup range. None otherwise."""
+    keys = [key for _, key in keyed]
+    top = 0
+    while top < len(keys) and keys[top][0] == 1:  # text, Excel's sort order puts after numbers
+        top += 1
+    rest = keys[top:]
+    if not top or not rest or any(key[0] != 0 for key in rest) or _out_of_order(rest, descending) is not None:
+        return None
+    return str(cells[keyed[0][0]].value)
 
 
 # ------------------------------------------------------------------ STR001
@@ -1112,7 +1138,7 @@ def _repeated_numbers(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Findi
             entry["shapes"].add(shape)
     findings = [
         make_finding(
-            "number_typed_in_many_formulas", entry["cells"][0], REVIEW,
+            "number_typed_in_many_formulas", entry["cells"][0], INFO,
             after=cell_state(snapshot.cells[entry["cells"][0]]), locations=entry["cells"],
             constants=[value], sheet=sheet, shapes=len(entry["shapes"]),
         )
@@ -1137,7 +1163,7 @@ def _volatile(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Finding]:
     for (sheet, name), locations in by_function.items():
         findings.append(
             make_finding(
-                "volatile_function", locations[0], INFO if name in {"NOW", "TODAY"} else REVIEW,
+                "volatile_function", locations[0], INFO,
                 after=cell_state(snapshot.cells[locations[0]]), locations=locations, function=name,
                 sheet=sheet,
             )
@@ -1212,7 +1238,7 @@ def _whole_lines(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Finding]:
             ranges += [r for r in found if r not in ranges]
     return [
         make_finding(
-            "whole_line_in_array", locations[0], REVIEW,
+            "whole_line_in_array", locations[0], INFO,
             after=cell_state(snapshot.cells[locations[0]]), locations=locations, references=ranges,
             sheet=sheet,
         )
@@ -1239,7 +1265,7 @@ def _recent_functions(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Findi
         newest = max((RECENT_FUNCTIONS[name] for name in functions), key=_VERSIONS.index)
         findings.append(
             make_finding(
-                "recent_function", locations[0], REVIEW,
+                "recent_function", locations[0], INFO,
                 after=cell_state(snapshot.cells[locations[0]]), locations=locations,
                 references=functions, sheet=sheet, version=newest,
             )
@@ -1347,6 +1373,8 @@ def lint(
 
     def counts(code: str) -> bool:
         rule = RULE_BY_CODE[code]
+        if rule.category == "coverage":
+            return False  # what couldn't be checked, not a problem: never fails
         return rule.required or bool(failing & set(rule.severities))
 
     codes = selected_rules(select, ignore)
@@ -1391,7 +1419,7 @@ def lint(
         for finding in found:
             finding.code = code
         findings.extend(found)
-        failed = any(f.severity in failing for f in found)
+        failed = counts(code) and any(f.severity in failing for f in found)
         checks.append(
             Check(
                 code, labels[code], "failed" if failed else "passed",

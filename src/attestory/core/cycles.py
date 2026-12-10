@@ -18,6 +18,7 @@ from bisect import bisect_left, bisect_right
 from collections import defaultdict
 
 from attestory.core.deadline import tick
+from attestory.core.formulas import tokenize
 from attestory.core.reach import formula_inputs, names_by_key, split_location
 from attestory.core.workbook import WorkbookSnapshot
 
@@ -29,13 +30,52 @@ POSITION_ONLY = frozenset(
 )
 
 
-def circular(snapshot: WorkbookSnapshot) -> list[list[str]]:
+def without_if_branches(formula: str) -> str:
+    """The formula with each IF's two results replaced by 0, keeping its
+    condition: what it depends on whichever way the conditions go.
+    =IF(A1>0,B1,C1+D1) becomes =IF(A1>0,0,0)."""
+    tokens = tokenize(formula)
+    if tokens is None or "IF(" not in formula.upper():
+        return formula
+    out: list[str] = []
+    stack: list[list] = []  # [function name or None for a parenthesis, argument index]
+
+    def inside(frames) -> bool:
+        return any(name == "IF(" and arg in (1, 2) for name, arg in frames)
+
+    for token in tokens:
+        if token.type in ("FUNC", "PAREN") and token.subtype == "OPEN":
+            if not inside(stack):
+                out.append(token.value)
+            stack.append([token.value.upper().removeprefix("_XLFN.") if token.type == "FUNC" else None, 0])
+        elif token.type in ("FUNC", "PAREN") and token.subtype == "CLOSE":
+            if stack:
+                stack.pop()
+            if not inside(stack):
+                out.append(token.value)
+        elif token.type == "SEP" and token.subtype == "ARG" and stack:
+            top = stack[-1]
+            if not inside(stack[:-1]):
+                out.append(token.value)
+                top[1] += 1
+                if top[0] == "IF(" and top[1] in (1, 2):
+                    out.append("0")
+            else:
+                top[1] += 1
+        elif not inside(stack):
+            out.append(token.value)
+    return "=" + "".join(out)
+
+
+def circular(snapshot: WorkbookSnapshot, *, through_if: bool = True) -> list[list[str]]:
     """Groups of formula cells that depend on each other (or a cell on itself),
-    each in workbook order; groups ordered by their first cell."""
+    each in workbook order; groups ordered by their first cell. With
+    ``through_if`` False, references inside an IF's two results don't count:
+    the loops that exist whichever way the conditions go."""
     names = names_by_key(snapshot)
     sheets = {name.upper() for name in snapshot.sheets}
     cells = [
-        (location, cell.formula)
+        (location, cell.formula if through_if else without_if_branches(cell.formula))
         for location, cell in snapshot.cells.items()
         if cell.is_formula and cell.formula
     ]

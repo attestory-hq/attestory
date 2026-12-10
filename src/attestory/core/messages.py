@@ -732,6 +732,17 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
                 "calculation until the results settle.",
                 "Check the loop is intended and its results settle.",
             )
+        if data.get("through_if"):
+            return (
+                title,
+                explanation + " The loop runs only through the results of IF functions, so it "
+                "matters only when the conditions pick those results. Excel still reports a "
+                "circular reference, because it counts every reference a formula contains.",
+                (
+                    "Check whether the conditions can pick those results together; if they can, "
+                    "point the reference that closes the loop at an input instead."
+                ),
+            )
         return (
             title,
             explanation + f" Excel can't calculate {'it' if len(cells) == 1 else 'them'}: it warns "
@@ -841,6 +852,23 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
         where = _copies(where, location, data, "look up the same data this way")
         function, order = data.get("function"), data.get("detail")
         first, second = [split_sheet(item)[1] for item in (data.get("references") or ["", ""])[:2]]
+        if data.get("header") is not None:
+            return (
+                "Approximate lookup range includes a heading",
+                (
+                    f"{_upper_first(where)} has the formula {after.get('formula')}. This "
+                    f"{function} matches approximately, which expects {data.get('range')} sorted "
+                    f"in {order} order. Its values are in order except the heading "
+                    f"\"{data['header']}\" in {first}, above them: Excel sorts text after "
+                    "numbers, so the range isn't in the order Excel expects. The lookup usually "
+                    "still finds the right row, but that isn't guaranteed while the heading is "
+                    "in the range."
+                ),
+                (
+                    f"Start the range at {second}, below the heading, or use an exact match "
+                    "(FALSE or 0 as the last argument)."
+                ),
+            )
         return (
             "Approximate lookup on unsorted data",
             (
