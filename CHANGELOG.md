@@ -173,7 +173,7 @@ attestory notify edited.xlsx --before original.xlsx --source claude
   show an error. Off by default; `--select ERR008` runs it. Python and JS.
 
 - **STR003: a total that leaves out the numbers right above it.** A column
-  total `=SUM(D5:D11)` in D13 while D12 holds a number: Excel doesn't extend
+  total `=SUM(B2:B9)` in B11 while B10 holds a number: Excel doesn't extend
   a total's range to a row added right above the total. Worth a look, never a
   failure; only typed numbers count (a formula right above a total is
   usually a subtotal), and it's skipped when the neighbouring totals stop at
