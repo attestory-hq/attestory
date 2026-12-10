@@ -180,6 +180,15 @@ attestory notify edited.xlsx --before original.xlsx --source claude
   the same row (the layout), when another formula adds the cells up, and for
   gaps of three rows or more. Off by default; `--select STR003` runs it. Python and JS.
 
+- **STR004: the same number typed into many formulas.** A number typed into
+  formulas built three or more different ways on one sheet (a rate in a tax
+  line, a margin and a forecast) is listed once per sheet, with every formula:
+  if it's an assumption, a copy missed when it changes keeps the old value.
+  Units, calendar numbers, years and positions (a lookup's column) aren't
+  counted; trade-specific constants can't all be told apart, so the message
+  says the number may be a fixed constant. Worth a look, never a failure. Off
+  by default; ERR003 stays off by default too. Python and JS.
+
 ### Changed
 
 - **ERR001 and ERR005 report a copied formula once.** A misaligned SUMIF
