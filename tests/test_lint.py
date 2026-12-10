@@ -117,6 +117,47 @@ def test_a_sound_workbook_passes_every_rule():
     assert report.baseline_sha256 is None
 
 
+# ------------------------------------------------------------------ levels and coverage
+
+
+def _levels(book, s):
+    _column(s, "A", [2, 3, 4, 5])
+    _column(s, "B", [20, 30, 40, 50])
+    s["B6"], s["B7"] = "=SUM(B2:B5)", "=SUM(B2:B6)"  # ERR002: an error
+    _column(s, "C", ["=B2*2", "=B3*2", "=B4*3", "=B5*2"])  # STR001: a warning
+    s["D2"] = "=TODAY()"  # PERF001: an advisory
+
+
+def test_reports_name_each_level_in_words_and_count_them(tmp_path):
+    from attestory.core.receipt import receipt_body  # the HTML report's body
+
+    path = tmp_path / "levels.xlsx"
+    path.write_bytes(_bytes(_levels))
+    result = CliRunner().invoke(app, ["lint", str(path), "--select", "ERR002,STR001,PERF001"])
+    text = " ".join(result.output.split())
+    assert "1 error, 1 warning, 1 advisory" in text
+    assert "ERROR ERR002 Model!B7" in text and "WARNING STR001 Model!C4" in text
+    assert "ADVISORY PERF001 Model!D2" in text
+    assert "Checked: 1 sheet, 7 formulas, 3 rules. 7 formulas have no saved result." in text
+    report = lint(_snapshot(_levels), select=["ERR002", "STR001", "PERF001"]).to_dict()
+    html = receipt_body(report)
+    for name in ("error", "warning"):
+        assert f">{name}</span>" in html  # the level in words, not only colour
+    assert "<b>1</b> advisory" in html and "Advisories (1)" in html
+
+
+def test_coverage_is_counted_from_the_workbook_whatever_the_rules():
+    snapshot = _snapshot(_levels)
+    every = lint(snapshot, select=["ALL"]).coverage
+    one = lint(snapshot, select=["REF001"]).coverage  # finds nothing here
+    for key in ("sheets", "formulas", "formulas_without_saved_result"):
+        assert every[key] == one[key]
+    assert one == {"sheets": 1, "formulas": 7, "formulas_without_saved_result": 7,
+                   "rules_run": ["REF001"], "rules_stopped": []}
+    stopped = lint(snapshot, select=["ERR002", "REF001"], time_limit=0).coverage
+    assert stopped["rules_stopped"] == ["ERR002", "REF001"] and stopped["rules_run"] == []
+
+
 # ------------------------------------------------------------------ ERR001
 
 

@@ -133,7 +133,21 @@ only `file` and `error`; `lint_workbook` raises an exception instead.
 | `edit_summary` | string | when read | Empty for lint. |
 | `change_list` | null | when read | Always null for lint. |
 | `calculated_results` | array of strings | when read | Empty for lint. |
+| `coverage` | [coverage](#coverage) | when read | What the report covered, counted from the workbook. |
 | `html_report` | string | with `--html-report` or `html_report=` | Where its HTML report was written. |
+
+### coverage
+
+What a lint report covered, counted from the workbook whatever the findings:
+a report with no findings covers these and nothing more.
+
+| Field | Type | Present | Meaning |
+|---|---|---|---|
+| `sheets` | integer | always | Worksheets in the workbook. |
+| `formulas` | integer | always | Formula cells. |
+| `formulas_without_saved_result` | integer | always | Formulas the workbook stores no result for (never calculated, or saved by a tool that doesn't calculate): rules that read what a formula shows can't check them. |
+| `rules_run` | array of strings | always | The rules that ran to the end. |
+| `rules_stopped` | array of strings | always | The rules that stopped at the time limit. |
 
 ### notify
 
@@ -155,7 +169,7 @@ does, and sends nothing.
 |---|---|---|---|
 | `kind` | string | always | What was found; see [finding kinds](#finding-kinds). |
 | `location` | string | always | `Sheet!A1`, a range such as `Sheet!4:4`, a name, `workbook`, `rules` or `change list`. |
-| `severity` | string | always | `blocking` (fails the check), `review` (worth a look; doesn't fail) or `info`. |
+| `severity` | string | always | `blocking` (fails the check), `review` (worth a look; doesn't fail) or `info`. Reports show them as error, warning and advisory. |
 | `title` | string | always | A short title. |
 | `explanation` | string | always | What happened, in plain words. |
 | `next_step` | string | always | What to do. |

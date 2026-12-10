@@ -82,6 +82,9 @@ from attestory.core.workbook import Cell, WorkbookSnapshot
 BLOCKING = "blocking"
 REVIEW = "review"
 INFO = "info"
+# What each severity is called wherever findings are shown. The JSON keeps the
+# severity values; only the display names are these.
+SEVERITY_NAMES = {BLOCKING: "error", REVIEW: "warning", INFO: "advisory"}
 _NO_CELL = Cell(None, None, None, None, "empty")
 
 
@@ -193,6 +196,9 @@ class AuditReport:
     # The change list's requests and their results (docs/CHANGE_LIST.md);
     # None when neither workbook has one and none was given.
     change_list: dict | None = None
+    # What a lint report covered, measured (sheets, formulas, formulas without a
+    # saved result, rules that ran or stopped); None for compare.
+    coverage: dict | None = None
 
     @property
     def passed(self) -> bool:
@@ -217,6 +223,7 @@ class AuditReport:
             "edit_summary": self.edit_summary,
             "change_list": self.change_list,
             "calculated_results": self.calculated_results,
+            **({"coverage": self.coverage} if self.coverage is not None else {}),
         }
 
 

@@ -80,7 +80,7 @@ def test_receipts_cover_every_section(results):
     pages = "".join(python for _, python, _ in results)
     for part in ['class="card blocking"', 'class="card review"', "Requested changes (AI change list)",
                  "Values changed as a result", "Audit details", 'class="compare"', "in 6 ms",
-                 "ERR001 •", "Notes (", "Other changes (", "cells from"]:
+                 "ERR001 •", "Advisories (", "Other changes (", "cells from"]:
         assert part in pages, part
 
 

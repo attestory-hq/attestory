@@ -1394,7 +1394,21 @@ def lint(snapshot: WorkbookSnapshot, select=None, ignore=None, time_limit: float
         findings=findings,
         checks=checks,
         not_inspected=not_inspected,
+        coverage=_coverage(snapshot, codes, stopped),
     )
+
+
+def _coverage(snapshot: WorkbookSnapshot, codes: list[str], stopped: list[str]) -> dict:
+    """What the report covered, counted from the workbook: independent of the
+    findings, so a clean report says what it looked at."""
+    formulas = [cell for cell in snapshot.cells.values() if cell.formula]
+    return {
+        "sheets": len(snapshot.sheets),
+        "formulas": len(formulas),
+        "formulas_without_saved_result": sum(1 for cell in formulas if cell.uncalculated),
+        "rules_run": [code for code in codes if code not in stopped],
+        "rules_stopped": list(stopped),
+    }
 
 
 def _sort_location(location: str, snapshot: WorkbookSnapshot) -> tuple:
