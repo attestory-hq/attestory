@@ -17,11 +17,13 @@ No terminal? Drop a workbook on the
 [browser checker](https://attestory-hq.github.io/attestory/): it runs these rules in the page, with the same
 results (the browser and Python engines are tested against each other).
 
-A workbook **fails** when an `ERR` rule finds a problem; the command then
-exits 1 (2 when a workbook can't be read or a rule code is unknown, 3 when an
-`ERR` rule stopped at the [time limit](#time-limit) and nothing failed). The
-`--json` output is described field by field in [JSON output](JSON.md).
-`STR`, `PERF`, `REF`, `CALC` and `COMP` findings are worth a look and never fail.
+A workbook **fails** when a rule that decides the outcome finds an
+[error](#errors-warnings-and-advisories); the command then exits 1 (2 when a
+workbook can't be read or a rule code is unknown, 3 when such a rule stopped
+at the [time limit](#time-limit) and nothing failed). Warnings and advisories
+don't fail a workbook unless you ask for it with
+[`--fail-on`](#failing-on-warnings). The `--json` output is described field
+by field in [JSON output](JSON.md).
 
 A rule fires where it shouldn't? [Report a false alarm](https://github.com/attestory-hq/attestory/issues/new?template=false_alarm.yml).
 Want a rule that isn't here? See [Rule ideas](RULE_IDEAS.md), and
@@ -119,21 +121,21 @@ Each rule has four properties, independent of each other:
 |---|---|---|---|---|---|---|
 | `ERR001` | Ranges in conditional sums and lookups line up | correctness | on | stable | blocking | yes |
 | `ERR002` | Totals don't count a subtotal twice | correctness | on | stable | blocking | yes |
-| `ERR003` | No typed numbers next to cell references in formulas | correctness | off | stable | review | yes |
+| `ERR003` | No typed numbers next to cell references in formulas | correctness | off | stable | info | yes |
 | `ERR004` | Dynamic arrays aren't blocked (#SPILL!) | correctness | on | stable | blocking | yes |
-| `ERR005` | Approximate lookups use sorted data | correctness | on | stable | blocking | yes |
+| `ERR005` | Approximate lookups use sorted data | correctness | on | stable | blocking, review | yes |
 | `ERR006` | No cells show Excel errors | correctness | on | stable | blocking, review | yes |
 | `ERR007` | No circular references | correctness | on | stable | blocking, review | yes |
 | `ERR008` | No formulas refer to deleted cells behind a result | correctness | off | experimental | blocking | yes |
 | `STR001` | Formulas follow the pattern of their row or column | structure | on | stable | review | no |
 | `STR002` | Columns of numbers hold no numbers stored as text | structure | off | experimental | review | no |
 | `STR003` | Column totals include the numbers right above them | structure | off | experimental | review, info | no |
-| `STR004` | Assumptions aren't typed into many formulas | structure | off | experimental | review | no |
-| `PERF001` | No volatile functions | performance | off | stable | review, info | no |
-| `PERF002` | Array calculations don't run over whole columns | performance | off | stable | review | no |
+| `STR004` | Assumptions aren't typed into many formulas | structure | off | experimental | info | no |
+| `PERF001` | No volatile functions | performance | off | stable | info | no |
+| `PERF002` | Array calculations don't run over whole columns | performance | off | stable | info | no |
 | `REF001` | Sheet names aren't typed as text in INDIRECT | references | on | stable | review | no |
-| `CALC001` | Formulas have saved results | coverage | on | stable | review | no |
-| `COMP001` | Functions work in Excel 2019 and earlier | compatibility | off | stable | review | no |
+| `CALC001` | Formulas have saved results | coverage | on | stable | info | no |
+| `COMP001` | Functions work in Excel 2019 and earlier | compatibility | off | stable | info | no |
 
 ### ERR001: ranges that don't line up
 
@@ -232,6 +234,13 @@ data returns values from the wrong row without an error. An empty argument
 same unsorted data with the same function are one finding that lists every
 formula: sorting the data or matching exactly fixes them all.
 
+When the only value out of order is a heading kept at the top of the range,
+above values that are themselves in order (`"Date"` above sorted dates), the
+finding is a warning, not an error: Excel sorts text after numbers, so the
+range isn't in the order Excel expects, but the lookup usually still finds
+the right row. The message names the heading and suggests starting the
+range below it.
+
 Keys are compared as Excel compares them: numbers (dates and times by the
 number stored, in the workbook's own date system, 1900 or 1904), then text
 ignoring case, then `TRUE`/`FALSE`. Formatting a key as a date doesn't change
@@ -258,7 +267,12 @@ their position or size (`ROW`, `ROWS`, `COLUMN`, `COLUMNS`, `CELL`, `ISREF`,
 ...) aren't, so running counters like `=ROWS($A$2:A2)` aren't reported. When
 the workbook has iterative calculation turned on, loops are usually
 deliberate (interest on an average balance, a timestamp that keeps its first
-value), and they are worth a look rather than a problem. Formulas whose cells
+value), and they are warnings rather than errors. So is a loop that runs only
+through the results of `IF` functions (`=IF($E$1,B1,0)+1` in A1 with
+`=A1*2` in B1): it matters only when the conditions pick those results.
+Excel still reports it as a circular reference, because it counts every
+reference a formula contains, so it's still reported. A loop through an
+`IF`'s condition is an error: the condition is always evaluated. Formulas whose cells
 can't be told from their text (`INDIRECT`, `OFFSET`, other workbooks) are
 skipped, so a loop through one isn't reported.
 
@@ -366,7 +380,7 @@ sheet, such as a tax rate written into a tax line, a margin and a forecast:
 `=B2*0.0725`, `=ROUND(B5*0.0725,0)`, `=0.0725*B7+B6`. If it's an
 assumption, changing it means finding every copy, and a copy that's missed
 keeps the old value without an error. One finding per sheet and number,
-listing every formula; worth a look, never a failure.
+listing every formula; an advisory.
 
 Not counted: one formula copied down or across (that's one way of building
 it), numbers in formulas that read no cell, ordinary numbers and counts (0
@@ -389,7 +403,7 @@ narrower check.
 on every change. `INDIRECT` and `OFFSET` also hide which cells a formula uses
 from Excel's precedent tracing and from reviewers; `NOW`, `TODAY` and `RAND`
 make the saved results depend on when the file was opened. One finding per
-sheet and function.
+sheet and function; advisories.
 
 ### PERF002: whole columns in array calculations (off by default)
 
@@ -418,6 +432,12 @@ the formulas when it opens the file, but previews, other apps and code that
 read the file see the cells as empty. Opening the file in Excel or
 LibreOffice and saving it stores the results. A formula whose result is empty
 text (`=IF(A1="","",...)`) has a saved result and isn't reported.
+
+CALC001 is about coverage, not a problem: rules that read what a formula
+shows can't check a formula without a saved result. Its findings are
+advisories that never fail a workbook, at any `--fail-on` level, and the
+report's coverage counts them (`formulas_without_saved_result` in the
+[JSON](JSON.md#coverage)).
 
 ### COMP001: functions older Excel doesn't have (off by default)
 

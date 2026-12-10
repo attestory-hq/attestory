@@ -191,6 +191,18 @@ attestory notify edited.xlsx --before original.xlsx --source claude
 
 ### Changed
 
+- **Severity by what each finding shows.**
+  - ERR005: when the only value out of order is a heading at the top of the
+    lookup range, above values in order, the finding is a warning
+    (`review`) that names the heading; other unsorted data stays an error.
+  - ERR007: a loop that runs only through the results of `IF` functions is a
+    warning; a loop that exists whichever way the conditions go stays an
+    error (a warning too with iterative calculation on, as before).
+  - Advisories (`info`): ERR003, STR004, PERF001 (all functions, not only
+    NOW and TODAY), PERF002 and COMP001.
+  - CALC001 is about coverage: its findings are advisories that never fail a
+    workbook at any `--fail-on` level, and the report's `coverage` counts the
+    formulas without a saved result. It used to be `review`.
 - **`--fail-on error|warning|advisory`** (and `fail_on` in lint settings,
   `fail_on=` in `lint_workbook`): the lowest level that fails a workbook.
   The default, `error`, is today's behaviour. A lower level also makes the

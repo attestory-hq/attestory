@@ -191,7 +191,7 @@ does, and sends nothing.
 | `code` | string | lint findings | The lint rule's code (`ERR001`...). |
 | `function` | string | some lint findings | The function concerned (`SUMIFS`, `VLOOKUP`...). |
 | `detail` | string | some lint findings, rounded subtotals counted twice, signs flipped, rescaled inputs | A short detail, such as `ascending`; `rounded` when a subtotal counted twice rounds its sum; for `sign_flipped`, what is done with the term now: `added` or `subtracted`; for `input_rescaled`, the factor: `x1000`, `/1000`, `x100` or `/100`. |
-| `header` | string | `ranges_misaligned` when there is one, `lookup_key_changed` | The column header (for a range across a row, the row label) of the range paired with `range`, such as `Region`: the text at the top of the filled cells just above it. For `lookup_key_changed`: the label of the formula's row, which its key used to match. |
+| `header` | string | `ranges_misaligned` when there is one, `lookup_key_changed`, `lookup_on_unsorted_data` when only a heading is out of order | The column header (for a range across a row, the row label) of the range paired with `range`, such as `Region`: the text at the top of the filled cells just above it. For `lookup_key_changed`: the label of the formula's row, which its key used to match. For `lookup_on_unsorted_data`: the heading kept at the top of the lookup range, above values that are in order (the finding is then `review`). |
 | `direction` | string | `ranges_misaligned` | Where each cell of the paired range lies from the value it's matched with: `above`, `below`, `left` or `right`. |
 
 ### cell state
