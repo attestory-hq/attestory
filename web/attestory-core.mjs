@@ -1599,6 +1599,18 @@ function describe(kind, location, data) {
         `${shown}. Formulas that use ${n === 1 ? "this cell" : "these cells"} show an error too, or skip them.`,
         "Fix the formula or the cells it refers to."];
     }
+    case "total_leaves_out_above": {
+      const cells = (data.references || []).map((item) => splitSheet(item)[1]);
+      const values = data.constants || [];
+      const many = cells.length !== 1;
+      const left = many ? `${cells[0]}:${cells[cells.length - 1]}` : cells[0];
+      const holds = many
+        ? `${left}, right above it, hold ${values.join(" and ")} and aren't included`
+        : `${left}, right above it, holds ${values[0]} and isn't included`;
+      return ["Total leaves out the numbers above it",
+        `${upperFirst(where)} adds up ${pyStr(data.range)}, but ${holds}. Excel doesn't extend a total's range to a row added right above the total.`,
+        `If ${left} belong${many ? "" : "s"} in the total, extend the range to ${cells[cells.length - 1] || ""}.`];
+    }
     case "deleted_reference_hidden": {
       where = lintCopies(where, location, data, "are built the same way");
       return ["Formula refers to deleted cells",
@@ -5364,6 +5376,8 @@ export const LINT_RULES = [
   {code: "STR001", label: "Formulas follow the pattern of their row or column", default: true},
   // Experimental (see lint.RULES): off until it tells headings from amounts.
   {code: "STR002", label: "Columns of numbers hold no numbers stored as text", default: false},
+  // Experimental (see lint.RULES): off by default.
+  {code: "STR003", label: "Column totals include the numbers right above them", default: false},
   {code: "PERF001", label: "No volatile functions", default: false},
   {code: "PERF002", label: "Array calculations don't run over whole columns", default: false},
   {code: "REF001", label: "Sheet names aren't typed as text in INDIRECT", default: true},
@@ -6322,6 +6336,58 @@ function blocksWithNumbers(column) {
   return out;
 }
 
+// STR003 (port of attestory.core.lint._totals_short): column totals
+// =SUM(Xa:Xb) that stop one or two rows short of the total, where the rows
+// between hold typed numbers. Not: a neighbour total with the same formula
+// (the layout), formulas between (a subtotal or another kind of line), cells
+// another formula adds up, ranges under three rows.
+const COLUMN_SUM = /^SUM\(\$?([A-Z]{1,3})\$?(\d+):\$?([A-Z]{1,3})\$?(\d+)\)$/;
+const numberText = (value) => String(Number(value));  // 265, not 265.0 (lint._number_text)
+
+function totalsShort(snapshot, grid) {
+  const summed = new Map();  // sheet -> [[location, box]] other formulas add up
+  for (const [location, sheet, cell] of formulaCells(snapshot)) {
+    if (!cell.formula.toUpperCase().includes("SUM")) continue;
+    for (const [, rangeSheet, box] of summedRanges(cell.formula, sheet)) {
+      if (!summed.has(rangeSheet)) summed.set(rangeSheet, []);
+      summed.get(rangeSheet).push([location, box]);
+    }
+  }
+  const out = [];
+  for (const [location, sheet, cell] of formulaCells(snapshot)) {
+    const match = COLUMN_SUM.exec(cell.normalized_formula || "");
+    if (!match || match[1] !== match[3]) continue;
+    const [col, row] = splitCellId(location.slice(location.lastIndexOf("!") + 1));
+    const first = Number(match[2]);
+    const last = Number(match[4]);
+    if (columnIndex(match[1]) !== col || !(row - 1 - last >= 1 && row - 1 - last <= 2) || last - first < 2) continue;
+    const cells = grid.get(sheet) || new Map();
+    const cellAt = (c, r) => (cells.get(at(c, r)) || [null, null])[1];
+    const gap = [];
+    for (let r = last + 1; r < row; r++) gap.push([col, r]);
+    if (![...gap, [col, last]].every(([c, r]) => cellAt(c, r) && cellAt(c, r).value_type === "number")) continue;
+    if (gap.some(([c, r]) => cellAt(c, r).formula)) continue;  // a subtotal or another kind of line
+    const own = relativeForm(cell.normalized_formula, col, row, true);
+    if ([-1, 1].some((step) => {
+      const neighbour = cellAt(col + step, row);
+      return neighbour && neighbour.normalized_formula && relativeForm(neighbour.normalized_formula, col + step, row, true) === own;
+    })) continue;
+    const boxes = summed.get(sheet.toUpperCase()) || [];
+    if (gap.some(([c, r]) => boxes.some(([other, [c1, r1, c2, r2]]) => other !== location && c1 <= c && c <= c2 && r1 <= r && r <= r2))) continue;
+    const values = gap.map(([c, r]) => cellAt(c, r).value);
+    out.push(finding("total_leaves_out_above", location, values.some((v) => Number(v) !== 0) ? REVIEW : INFO, {
+      after: state(cell), range: `${match[1]}${first}:${match[1]}${last}`,
+      references: gap.map((p) => cellLocation(sheet, p)), constants: values.map(numberText),
+    }));
+  }
+  const keyed = out.map((f, i) => [lintPlace(snapshot, f.location), i, f]);
+  keyed.sort((a, b) => {
+    for (let k = 0; k < 3; k++) if (a[0][k] !== b[0][k]) return a[0][k] - b[0][k];
+    return a[1] - b[1];
+  });
+  return keyed.map(([, , f]) => f);
+}
+
 // PERF001
 function volatileFunctions(snapshot, parsed) {
   const byFunction = new Map();
@@ -6365,7 +6431,7 @@ export function lint(snapshot, select = null, ignore = null, timeLimit = null) {
 
 function lintSnapshot(snapshot, select = null, ignore = null, timeLimit = null) {
   const codes = selectedRules(select, ignore);
-  const grid = codes.includes("ERR005") || codes.includes("STR002") ? sheetCells(snapshot) : new Map();
+  const grid = ["ERR005", "STR002", "STR003"].some((code) => codes.includes(code)) ? sheetCells(snapshot) : new Map();
   const parsed = new Parsed();
   const runners = {
     ERR001: () => misalignedRanges(snapshot, parsed),
@@ -6376,6 +6442,7 @@ function lintSnapshot(snapshot, select = null, ignore = null, timeLimit = null) 
     ERR006: () => errorCells(snapshot),
     STR001: () => brokenPatterns(snapshot),
     STR002: () => textNumbers(snapshot, grid),
+    STR003: () => totalsShort(snapshot, grid),
     PERF001: () => volatileFunctions(snapshot, parsed),
     ERR007: () => circularFindings(snapshot),
     ERR008: () => hiddenDeletedReferences(snapshot, parsed),
