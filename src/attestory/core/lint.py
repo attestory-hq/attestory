@@ -84,36 +84,54 @@ from attestory.core.workbook import Cell, WorkbookSnapshot
 
 @dataclass(frozen=True)
 class Rule:
+    """A lint rule's metadata: the one source for every interface (the JS core's
+    LINT_RULES is checked against it). The four properties are independent:
+
+    - ``default``: whether it runs when no rules are selected;
+    - ``maturity``: "stable", "experimental" (measured on few cases, may change)
+      or "deprecated";
+    - ``severities``: what its findings can be: "blocking", "review", "info";
+    - ``required``: whether its check decides the outcome (a required check
+      that fails makes the report FAIL; one that stops, INCOMPLETE).
+    """
+
     code: str
     label: str
-    # Off unless selected: useful, but too common in sound models to report by default.
+    category: str
+    severities: tuple[str, ...]
+    required: bool
     default: bool = True
+    maturity: str = "stable"
 
 
+_B, _R, _I = BLOCKING, REVIEW, INFO
 RULES = (
-    Rule("ERR001", "Ranges in conditional sums and lookups line up"),
-    Rule("ERR002", "Totals don't count a subtotal twice"),
-    Rule("ERR003", "No typed numbers next to cell references in formulas", default=False),
-    Rule("ERR004", "Dynamic arrays aren't blocked (#SPILL!)"),
-    Rule("ERR005", "Approximate lookups use sorted data"),
-    Rule("ERR006", "No cells show Excel errors"),
-    Rule("ERR007", "No circular references"),
-    # Experimental: precise in reviewed workbooks, but measured on few distinct cases.
-    Rule("ERR008", "No formulas refer to deleted cells behind a result", default=False),
-    Rule("STR001", "Formulas follow the pattern of their row or column"),
-    # Experimental: years, codes and footnote markers typed in headings read as
-    # amounts left out of a column. On again once it tells them apart.
-    Rule("STR002", "Columns of numbers hold no numbers stored as text", default=False),
-    # Experimental: measured on few distinct cases so far.
-    Rule("STR003", "Column totals include the numbers right above them", default=False),
-    # Experimental: often a deliberate constant; precision still being measured.
-    Rule("STR004", "Assumptions aren't typed into many formulas", default=False),
-    Rule("PERF001", "No volatile functions", default=False),
-    Rule("PERF002", "Array calculations don't run over whole columns", default=False),
-    Rule("REF001", "Sheet names aren't typed as text in INDIRECT"),
-    Rule("CALC001", "Formulas have saved results"),
-    Rule("COMP001", "Functions work in Excel 2019 and earlier", default=False),
+    Rule("ERR001", "Ranges in conditional sums and lookups line up", "correctness", (_B,), True),
+    Rule("ERR002", "Totals don't count a subtotal twice", "correctness", (_B,), True),
+    Rule("ERR003", "No typed numbers next to cell references in formulas", "correctness", (_R,), True, default=False),
+    Rule("ERR004", "Dynamic arrays aren't blocked (#SPILL!)", "correctness", (_B,), True),
+    Rule("ERR005", "Approximate lookups use sorted data", "correctness", (_B,), True),
+    # #N/A is often a deliberate "not found": review; other errors blocking.
+    Rule("ERR006", "No cells show Excel errors", "correctness", (_B, _R), True),
+    # With iterative calculation on, loops are usually deliberate: review.
+    Rule("ERR007", "No circular references", "correctness", (_B, _R), True),
+    Rule("ERR008", "No formulas refer to deleted cells behind a result", "correctness", (_B,), True,
+         default=False, maturity="experimental"),
+    Rule("STR001", "Formulas follow the pattern of their row or column", "structure", (_R,), False),
+    # Years, codes and footnote markers typed in headings read as amounts.
+    Rule("STR002", "Columns of numbers hold no numbers stored as text", "structure", (_R,), False,
+         default=False, maturity="experimental"),
+    Rule("STR003", "Column totals include the numbers right above them", "structure", (_R, _I), False,
+         default=False, maturity="experimental"),
+    Rule("STR004", "Assumptions aren't typed into many formulas", "structure", (_R,), False,
+         default=False, maturity="experimental"),
+    Rule("PERF001", "No volatile functions", "performance", (_R, _I), False, default=False),
+    Rule("PERF002", "Array calculations don't run over whole columns", "performance", (_R,), False, default=False),
+    Rule("REF001", "Sheet names aren't typed as text in INDIRECT", "references", (_R,), False),
+    Rule("CALC001", "Formulas have saved results", "coverage", (_R,), False),
+    Rule("COMP001", "Functions work in Excel 2019 and earlier", "compatibility", (_R,), False, default=False),
 )
+RULE_BY_CODE = {rule.code: rule for rule in RULES}
 RULE_CODES = tuple(rule.code for rule in RULES)
 
 # Numbers too common in formulas to mean a hidden assumption: units,
@@ -1337,7 +1355,7 @@ def lint(snapshot: WorkbookSnapshot, select=None, ignore=None, time_limit: float
             stopped.append(code)
             checks.append(
                 Check(
-                    code, labels[code], "incomplete", required=code.startswith("ERR"),
+                    code, labels[code], "incomplete", required=RULE_BY_CODE[code].required,
                     detail=f"Stopped after {time_limit:g} s: the workbook is too large to finish this rule in time.",
                 )
             )
@@ -1349,7 +1367,7 @@ def lint(snapshot: WorkbookSnapshot, select=None, ignore=None, time_limit: float
         checks.append(
             Check(
                 code, labels[code], "failed" if failed else "passed",
-                required=code.startswith("ERR"),
+                required=RULE_BY_CODE[code].required,
                 detail=f"{len(found)} finding{'s' if len(found) != 1 else ''}" if found else "",
             )
         )

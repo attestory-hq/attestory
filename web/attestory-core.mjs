@@ -5372,29 +5372,30 @@ export async function auditFiles(original, edited, rules = null, options = {}) {
 // ---------------------------------------------------------------- lint
 // Port of attestory.core.lint: rules that check one workbook on its own.
 
+// Port of attestory.core.lint.RULES: each rule's metadata (default, maturity,
+// severities its findings can have, whether its check decides the outcome).
+// tests/test_rule_metadata.py checks it matches the Python list exactly.
 export const LINT_RULES = [
-  {code: "ERR001", label: "Ranges in conditional sums and lookups line up", default: true},
-  {code: "ERR002", label: "Totals don't count a subtotal twice", default: true},
-  {code: "ERR003", label: "No typed numbers next to cell references in formulas", default: false},
-  {code: "ERR004", label: "Dynamic arrays aren't blocked (#SPILL!)", default: true},
-  {code: "ERR005", label: "Approximate lookups use sorted data", default: true},
-  {code: "ERR006", label: "No cells show Excel errors", default: true},
-  {code: "ERR007", label: "No circular references", default: true},
-  // Experimental (see lint.RULES): off by default.
-  {code: "ERR008", label: "No formulas refer to deleted cells behind a result", default: false},
-  {code: "STR001", label: "Formulas follow the pattern of their row or column", default: true},
-  // Experimental (see lint.RULES): off until it tells headings from amounts.
-  {code: "STR002", label: "Columns of numbers hold no numbers stored as text", default: false},
-  // Experimental (see lint.RULES): off by default.
-  {code: "STR003", label: "Column totals include the numbers right above them", default: false},
-  {code: "STR004", label: "Assumptions aren't typed into many formulas", default: false},
-  {code: "PERF001", label: "No volatile functions", default: false},
-  {code: "PERF002", label: "Array calculations don't run over whole columns", default: false},
-  {code: "REF001", label: "Sheet names aren't typed as text in INDIRECT", default: true},
-  {code: "CALC001", label: "Formulas have saved results", default: true},
-  {code: "COMP001", label: "Functions work in Excel 2019 and earlier", default: false},
+  {code: "ERR001", label: "Ranges in conditional sums and lookups line up", category: "correctness", severities: ["blocking"], required: true, default: true, maturity: "stable"},
+  {code: "ERR002", label: "Totals don't count a subtotal twice", category: "correctness", severities: ["blocking"], required: true, default: true, maturity: "stable"},
+  {code: "ERR003", label: "No typed numbers next to cell references in formulas", category: "correctness", severities: ["review"], required: true, default: false, maturity: "stable"},
+  {code: "ERR004", label: "Dynamic arrays aren't blocked (#SPILL!)", category: "correctness", severities: ["blocking"], required: true, default: true, maturity: "stable"},
+  {code: "ERR005", label: "Approximate lookups use sorted data", category: "correctness", severities: ["blocking"], required: true, default: true, maturity: "stable"},
+  {code: "ERR006", label: "No cells show Excel errors", category: "correctness", severities: ["blocking", "review"], required: true, default: true, maturity: "stable"},
+  {code: "ERR007", label: "No circular references", category: "correctness", severities: ["blocking", "review"], required: true, default: true, maturity: "stable"},
+  {code: "ERR008", label: "No formulas refer to deleted cells behind a result", category: "correctness", severities: ["blocking"], required: true, default: false, maturity: "experimental"},
+  {code: "STR001", label: "Formulas follow the pattern of their row or column", category: "structure", severities: ["review"], required: false, default: true, maturity: "stable"},
+  {code: "STR002", label: "Columns of numbers hold no numbers stored as text", category: "structure", severities: ["review"], required: false, default: false, maturity: "experimental"},
+  {code: "STR003", label: "Column totals include the numbers right above them", category: "structure", severities: ["review", "info"], required: false, default: false, maturity: "experimental"},
+  {code: "STR004", label: "Assumptions aren't typed into many formulas", category: "structure", severities: ["review"], required: false, default: false, maturity: "experimental"},
+  {code: "PERF001", label: "No volatile functions", category: "performance", severities: ["review", "info"], required: false, default: false, maturity: "stable"},
+  {code: "PERF002", label: "Array calculations don't run over whole columns", category: "performance", severities: ["review"], required: false, default: false, maturity: "stable"},
+  {code: "REF001", label: "Sheet names aren't typed as text in INDIRECT", category: "references", severities: ["review"], required: false, default: true, maturity: "stable"},
+  {code: "CALC001", label: "Formulas have saved results", category: "coverage", severities: ["review"], required: false, default: true, maturity: "stable"},
+  {code: "COMP001", label: "Functions work in Excel 2019 and earlier", category: "compatibility", severities: ["review"], required: false, default: false, maturity: "stable"},
 ];
 const LINT_CODES = LINT_RULES.map((rule) => rule.code);
+const LINT_RULE_BY_CODE = new Map(LINT_RULES.map((rule) => [rule.code, rule]));
 const ORDINARY_NUMBERS = new Set(["0", "1", "-1", "2", "12", "100", "365", "1000", "1000000"]);
 const VOLATILE = ["INDIRECT", "OFFSET", "NOW", "TODAY", "RAND", "RANDBETWEEN"];
 // Port of attestory.core.lint._CALLED: every function a rule finds through
@@ -6550,14 +6551,14 @@ function lintSnapshot(snapshot, select = null, ignore = null, timeLimit = null) 
     } catch (error) {
       if (!(error instanceof OutOfTime)) throw error;
       stopped.push(code);
-      checks.push({id: code, label: labels[code], status: "incomplete", required: code.startsWith("ERR"),
+      checks.push({id: code, label: labels[code], status: "incomplete", required: LINT_RULE_BY_CODE.get(code).required,
         detail: `Stopped after ${formatSeconds(timeLimit)} s: the workbook is too large to finish this rule in time.`});
       continue;
     }
     for (const f of found) f.code = code;
     pushAll(findings, found);
     const failed = found.some((f) => f.severity === BLOCKING);
-    checks.push({id: code, label: labels[code], status: failed ? "failed" : "passed", required: code.startsWith("ERR"),
+    checks.push({id: code, label: labels[code], status: failed ? "failed" : "passed", required: LINT_RULE_BY_CODE.get(code).required,
       detail: found.length ? `${found.length} finding${found.length !== 1 ? "s" : ""}` : ""});
   }
   const rank = {[BLOCKING]: 0, [REVIEW]: 1, [INFO]: 2};

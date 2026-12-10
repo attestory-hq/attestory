@@ -64,6 +64,37 @@ ignore = ["STR001"]
 
 ## Rules
 
+Each rule has four properties, independent of each other:
+
+- **On by default**: whether it runs when you don't select rules.
+- **Maturity**: `stable`, or `experimental` (measured on few cases; its
+  behaviour may still change; always off by default), or `deprecated`.
+- **Findings can be**: `blocking` (fails the check), `review` (worth a look)
+  or `info`. Some rules choose per finding, as described in their section.
+- **Decides the outcome**: whether the rule's check decides `PASS`, `FAIL` or
+  `INCOMPLETE`. A blocking finding from such a rule makes the report `FAIL`;
+  the rule stopping at the time limit makes it `INCOMPLETE` when nothing failed.
+
+| Code | Checks | Category | On by default | Maturity | Findings can be | Decides the outcome |
+|---|---|---|---|---|---|---|
+| `ERR001` | Ranges in conditional sums and lookups line up | correctness | on | stable | blocking | yes |
+| `ERR002` | Totals don't count a subtotal twice | correctness | on | stable | blocking | yes |
+| `ERR003` | No typed numbers next to cell references in formulas | correctness | off | stable | review | yes |
+| `ERR004` | Dynamic arrays aren't blocked (#SPILL!) | correctness | on | stable | blocking | yes |
+| `ERR005` | Approximate lookups use sorted data | correctness | on | stable | blocking | yes |
+| `ERR006` | No cells show Excel errors | correctness | on | stable | blocking, review | yes |
+| `ERR007` | No circular references | correctness | on | stable | blocking, review | yes |
+| `ERR008` | No formulas refer to deleted cells behind a result | correctness | off | experimental | blocking | yes |
+| `STR001` | Formulas follow the pattern of their row or column | structure | on | stable | review | no |
+| `STR002` | Columns of numbers hold no numbers stored as text | structure | off | experimental | review | no |
+| `STR003` | Column totals include the numbers right above them | structure | off | experimental | review, info | no |
+| `STR004` | Assumptions aren't typed into many formulas | structure | off | experimental | review | no |
+| `PERF001` | No volatile functions | performance | off | stable | review, info | no |
+| `PERF002` | Array calculations don't run over whole columns | performance | off | stable | review | no |
+| `REF001` | Sheet names aren't typed as text in INDIRECT | references | on | stable | review | no |
+| `CALC001` | Formulas have saved results | coverage | on | stable | review | no |
+| `COMP001` | Functions work in Excel 2019 and earlier | compatibility | off | stable | review | no |
+
 ### ERR001: ranges that don't line up
 
 `SUMIFS`, `COUNTIFS`, `AVERAGEIFS`, `MAXIFS`, `MINIFS`, `SUMIF` and
