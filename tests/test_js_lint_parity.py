@@ -164,8 +164,10 @@ def test_reports_agree_with_themselves(results):
                 continue
             for check in report["checks"]:
                 rule = RULE_BY_CODE[check["id"]]
-                counts = rule.required or bool(failing & set(rule.severities))
-                own = [f for f in report["findings"] if f["code"] == check["id"] and f["severity"] in failing]
+                # Coverage rules (what couldn't be checked) never count and never fail.
+                counts = rule.category != "coverage" and (rule.required or bool(failing & set(rule.severities)))
+                own = [f for f in report["findings"]
+                       if counts and f["code"] == check["id"] and f["severity"] in failing]
                 if check["required"] != counts or (
                     check["status"] != "incomplete" and (check["status"] == "failed") != bool(own)
                 ):

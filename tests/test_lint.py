@@ -224,6 +224,27 @@ def test_an_unknown_threshold_is_refused():
     assert result.exit_code == 2
 
 
+def test_coverage_findings_never_fail_at_any_threshold():
+    def build(book, s):
+        _column(s, "B", [1, 2, 3])
+        s["B5"] = "=SUM(B1:B3)"  # openpyxl saves no result: CALC001
+
+    snapshot = _snapshot(build)
+    for fail_on in ("error", "warning", "advisory"):
+        report = lint(snapshot, select=["CALC001"], fail_on=fail_on)
+        assert [(f.code, f.severity) for f in report.findings] == [("CALC001", "info")]
+        assert report.outcome == "PASS"
+        assert report.coverage["formulas_without_saved_result"] == 1
+        assert [(c.status, c.required) for c in report.checks] == [("passed", False)]
+
+
+def test_advisory_rules_report_info():
+    from attestory.core.lint import RULE_BY_CODE
+
+    for code in ("ERR003", "STR004", "PERF001", "PERF002", "COMP001", "CALC001"):
+        assert RULE_BY_CODE[code].severities == ("info",), code
+
+
 # ------------------------------------------------------------------ ERR001
 
 
@@ -666,6 +687,30 @@ def test_err005_lookups_into_one_unsorted_table_are_one_finding():
     )
     assert "(F2 comes before F3)" in grouped.explanation
     assert report.findings[1].locations is None and report.findings[1].references == ["Model!F2", "Model!F3"]
+
+
+def test_err005_a_heading_above_sorted_keys_is_a_warning():
+    import datetime as dt
+
+    def build(book, s):
+        # A heading kept in the range, above dates that are in order: Excel's
+        # order (numbers before text) is broken only by the heading.
+        _column(s, "A", ["Date", dt.date(2027, 1, 1), dt.date(2027, 2, 1), dt.date(2027, 3, 1)], start=1)
+        _column(s, "B", ["Rate", 1, 2, 3], start=1)
+        s["D2"] = "=VLOOKUP(E2,$A$1:$B$4,2)"
+        # The same heading above numbers out of order: an error.
+        _column(s, "G", ["Units", 30, 10, 20], start=1)
+        s["D3"] = "=VLOOKUP(E3,$G$1:$H$4,2)"
+
+    report = lint(_snapshot(build), select=["ERR005"])
+    assert [(f.location, f.severity, f.header) for f in report.findings] == [
+        ("Model!D3", "blocking", None),
+        ("Model!D2", "review", "Date"),
+    ]
+    heading = report.findings[1]
+    assert heading.title == "Approximate lookup range includes a heading"
+    assert 'except the heading "Date" in A1, above them' in heading.explanation
+    assert heading.next_step.startswith("Start the range at A2, below the heading")
 
 
 def test_err005_dates_sort_with_numbers():
@@ -1111,7 +1156,7 @@ def test_str004_a_number_typed_into_many_different_formulas():
 
     report = lint(_snapshot(build), select=["STR004"])
     assert [(f.location, f.locations, f.constants, f.severity) for f in report.findings] == [
-        ("Model!C2", ["Model!C2", "Model!D5", "Model!E7"], ["0.0725"], "review"),
+        ("Model!C2", ["Model!C2", "Model!D5", "Model!E7"], ["0.0725"], "info"),  # an advisory
     ]
     assert report.findings[0].explanation == (
         "On the Model sheet, the number 0.0725 is typed into 3 formulas, built 3 different ways "
@@ -1154,8 +1199,8 @@ def test_perf001_volatile_functions_grouped_per_sheet():
 
     report = lint(_snapshot(build), select=["PERF001"])
     assert [(f.function, f.locations, f.severity) for f in report.findings] == [
-        ("INDIRECT", ["Model!A1", "Model!A3"], "review"),
-        ("OFFSET", ["Model!A2"], "review"),
+        ("INDIRECT", ["Model!A1", "Model!A3"], "info"),  # advisories, all of them
+        ("OFFSET", ["Model!A2"], "info"),
         ("TODAY", ["Model!A4"], "info"),
     ]
     assert report.outcome == "PASS"
@@ -1178,7 +1223,7 @@ def test_rules_past_the_time_limit_stop_and_say_so():
     # CALC001 reads stored results only: B5 was saved without one.
     assert [f.code for f in report.findings] == ["CALC001"]
     assert report.outcome == "INCOMPLETE"
-    assert report.headline.startswith("No problems found by the rules that finished; 1 thing worth a look.")
+    assert report.headline.startswith("No problems found by the rules that finished.")  # CALC001: coverage
     assert "stopped at the time limit." in report.headline
     stopped = next(c for c in report.checks if c.id == "ERR001")
     assert stopped.detail == "Stopped after 0 s: the workbook is too large to finish this rule in time."
@@ -1485,6 +1530,20 @@ def test_the_same_loop_copied_down_is_one_finding():
     assert repeated.severity == "blocking"
 
 
+def test_a_loop_only_through_if_results_is_a_warning():
+    def build(book, s):
+        s["A1"], s["B1"] = "=IF($E$1,B1,0)+1", "=A1*2"  # only through an IF's result
+        s["A3"], s["B3"] = "=B3+1", "=A3*2"  # a loop whichever way conditions go
+        s["A5"], s["B5"] = "=IF(B5>0,1,0)", "=A5+1"  # through an IF's condition: always evaluated
+
+    report = lint(_snapshot(build), select=["ERR007"])
+    assert [(f.location, f.severity) for f in report.findings] == [
+        ("Model!A3", "blocking"), ("Model!A5", "blocking"), ("Model!A1", "review"),
+    ]
+    assert "runs only through the results of IF functions" in report.findings[2].explanation
+    assert "Excel still reports a circular reference" in report.findings[2].explanation
+
+
 def test_formulas_using_their_own_result_are_grouped_per_sheet_and_deliberate_with_iteration():
     def build(book, s):
         book.calculation.iterate = True
@@ -1513,7 +1572,7 @@ def test_formulas_without_saved_results_are_worth_a_look():
     report = lint(_snapshot(build), select=["CALC001"])
     [finding] = report.findings
     assert (finding.severity, finding.title, finding.locations) == (
-        "review", "3 formulas without saved results", ["Model!B2", "Model!B3", "Model!B4"]
+        "info", "3 formulas without saved results", ["Model!B2", "Model!B3", "Model!B4"]
     )
     assert "previews, other apps and code that read the file see them as empty" in finding.explanation
     assert report.outcome == "PASS"
@@ -1565,7 +1624,7 @@ def test_whole_columns_in_array_calculations_are_reported_off_by_default():
     report = lint(_snapshot(build), select=["PERF002"])
     [finding] = report.findings
     assert (finding.severity, finding.locations, finding.references) == (
-        "review", ["Model!E1", "Model!E4"], ["A:A", "C:C", "$3:$3"]
+        "info", ["Model!E1", "Model!E4"], ["A:A", "C:C", "$3:$3"]
     )
     assert "Excel works through every row of a whole column" in finding.explanation
 

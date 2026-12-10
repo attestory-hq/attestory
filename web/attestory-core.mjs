@@ -1523,6 +1523,11 @@ function describe(kind, location, data) {
           + "(interest on an average balance, for example): Excel repeats the calculation until the results settle.",
         "Check the loop is intended and its results settle."];
       }
+      if (data.through_if) {
+        return [title, `${explanation} The loop runs only through the results of IF functions, so it matters only when the conditions pick those results. `
+          + "Excel still reports a circular reference, because it counts every reference a formula contains.",
+        "Check whether the conditions can pick those results together; if they can, point the reference that closes the loop at an input instead."];
+      }
       return [title, `${explanation} Excel can't calculate ${cells.length === 1 ? "it" : "them"}: it warns about a `
         + "circular reference and shows 0 or an old result until the loop is broken.",
       "Find the reference that closes the loop and point it at an input instead."];
@@ -1631,6 +1636,13 @@ function describe(kind, location, data) {
     case "lookup_on_unsorted_data": {
       where = lintCopies(where, location, data, "look up the same data this way");
       const [first, second] = (data.references || ["", ""]).slice(0, 2).map((item) => splitSheet(item)[1]);
+      if (data.header !== null && data.header !== undefined) {
+        return ["Approximate lookup range includes a heading",
+          `${upperFirst(where)} has the formula ${get(after, "formula")}. This ${data.function} matches approximately, which expects ${pyStr(data.range)} sorted in ${data.detail} order. `
+            + `Its values are in order except the heading "${data.header}" in ${first}, above them: Excel sorts text after numbers, so the range isn't in the order Excel expects. `
+            + "The lookup usually still finds the right row, but that isn't guaranteed while the heading is in the range.",
+          `Start the range at ${second}, below the heading, or use an exact match (FALSE or 0 as the last argument).`];
+      }
       return ["Approximate lookup on unsorted data",
         `${upperFirst(where)} has the formula ${get(after, "formula")}. This ${data.function} matches approximately, which only works when ${pyStr(data.range)} is sorted in ${data.detail} order, and it isn't (${first} comes before ${second}). It can return a value from the wrong row without any error.`,
         "Use an exact match (FALSE or 0 as the last argument), or sort the data if a nearest match is intended, as for rate brackets."];
@@ -5378,21 +5390,21 @@ export async function auditFiles(original, edited, rules = null, options = {}) {
 export const LINT_RULES = [
   {code: "ERR001", label: "Ranges in conditional sums and lookups line up", category: "correctness", severities: ["blocking"], required: true, default: true, maturity: "stable"},
   {code: "ERR002", label: "Totals don't count a subtotal twice", category: "correctness", severities: ["blocking"], required: true, default: true, maturity: "stable"},
-  {code: "ERR003", label: "No typed numbers next to cell references in formulas", category: "correctness", severities: ["review"], required: true, default: false, maturity: "stable"},
+  {code: "ERR003", label: "No typed numbers next to cell references in formulas", category: "correctness", severities: ["info"], required: true, default: false, maturity: "stable"},
   {code: "ERR004", label: "Dynamic arrays aren't blocked (#SPILL!)", category: "correctness", severities: ["blocking"], required: true, default: true, maturity: "stable"},
-  {code: "ERR005", label: "Approximate lookups use sorted data", category: "correctness", severities: ["blocking"], required: true, default: true, maturity: "stable"},
+  {code: "ERR005", label: "Approximate lookups use sorted data", category: "correctness", severities: ["blocking", "review"], required: true, default: true, maturity: "stable"},
   {code: "ERR006", label: "No cells show Excel errors", category: "correctness", severities: ["blocking", "review"], required: true, default: true, maturity: "stable"},
   {code: "ERR007", label: "No circular references", category: "correctness", severities: ["blocking", "review"], required: true, default: true, maturity: "stable"},
   {code: "ERR008", label: "No formulas refer to deleted cells behind a result", category: "correctness", severities: ["blocking"], required: true, default: false, maturity: "experimental"},
   {code: "STR001", label: "Formulas follow the pattern of their row or column", category: "structure", severities: ["review"], required: false, default: true, maturity: "stable"},
   {code: "STR002", label: "Columns of numbers hold no numbers stored as text", category: "structure", severities: ["review"], required: false, default: false, maturity: "experimental"},
   {code: "STR003", label: "Column totals include the numbers right above them", category: "structure", severities: ["review", "info"], required: false, default: false, maturity: "experimental"},
-  {code: "STR004", label: "Assumptions aren't typed into many formulas", category: "structure", severities: ["review"], required: false, default: false, maturity: "experimental"},
-  {code: "PERF001", label: "No volatile functions", category: "performance", severities: ["review", "info"], required: false, default: false, maturity: "stable"},
-  {code: "PERF002", label: "Array calculations don't run over whole columns", category: "performance", severities: ["review"], required: false, default: false, maturity: "stable"},
+  {code: "STR004", label: "Assumptions aren't typed into many formulas", category: "structure", severities: ["info"], required: false, default: false, maturity: "experimental"},
+  {code: "PERF001", label: "No volatile functions", category: "performance", severities: ["info"], required: false, default: false, maturity: "stable"},
+  {code: "PERF002", label: "Array calculations don't run over whole columns", category: "performance", severities: ["info"], required: false, default: false, maturity: "stable"},
   {code: "REF001", label: "Sheet names aren't typed as text in INDIRECT", category: "references", severities: ["review"], required: false, default: true, maturity: "stable"},
-  {code: "CALC001", label: "Formulas have saved results", category: "coverage", severities: ["review"], required: false, default: true, maturity: "stable"},
-  {code: "COMP001", label: "Functions work in Excel 2019 and earlier", category: "compatibility", severities: ["review"], required: false, default: false, maturity: "stable"},
+  {code: "CALC001", label: "Formulas have saved results", category: "coverage", severities: ["info"], required: false, default: true, maturity: "stable"},
+  {code: "COMP001", label: "Functions work in Excel 2019 and earlier", category: "compatibility", severities: ["info"], required: false, default: false, maturity: "stable"},
 ];
 const LINT_CODES = LINT_RULES.map((rule) => rule.code);
 const LINT_RULE_BY_CODE = new Map(LINT_RULES.map((rule) => [rule.code, rule]));
@@ -5700,7 +5712,7 @@ function typedNumbers(snapshot, parsed) {
       if (i > 0 && tokens[i - 1].type === T.OP_PRE && tokens[i - 1].value === "-") value = `-${value}`;
       if (!ORDINARY_NUMBERS.has(value.replace(/^\++/, ""))) numbers.push(value);
     });
-    if (numbers.length) out.push(finding("number_in_formula", location, REVIEW, {after: state(cell), constants: numbers}));
+    if (numbers.length) out.push(finding("number_in_formula", location, INFO, {after: state(cell), constants: numbers}));
   }
   return out;
 }
@@ -5732,10 +5744,48 @@ const POSITION_ONLY = new Set(["ROW", "ROWS", "COLUMN", "COLUMNS", "AREAS", "ISR
   "ISFORMULA", "SHEET", "SHEETS"].map((name) => `${name}(`));
 
 /** Port of attestory.core.cycles.circular: groups of formula cells that depend on each other. */
-export function circular(snapshot) {
+// Port of cycles.without_if_branches: the formula with each IF's two results
+// replaced by 0, keeping its condition.
+export function withoutIfBranches(formula) {
+  if (!formula.toUpperCase().includes("IF(")) return formula;
+  let tokens;
+  try { tokens = tokenize(formula); } catch (error) {
+    if (error instanceof TokenizerError) return formula;
+    throw error;
+  }
+  const out = [];
+  const stack = [];
+  const inside = (frames) => frames.some(([name, arg]) => name === "IF(" && (arg === 1 || arg === 2));
+  for (const t of tokens) {
+    if ((t.type === T.FUNC || t.type === T.PAREN) && t.subtype === T.OPEN) {
+      if (!inside(stack)) out.push(t.value);
+      let name = t.type === T.FUNC ? t.value.toUpperCase() : null;
+      if (name && name.startsWith("_XLFN.")) name = name.slice(6);
+      stack.push([name, 0]);
+    } else if ((t.type === T.FUNC || t.type === T.PAREN) && t.subtype === T.CLOSE) {
+      stack.pop();
+      if (!inside(stack)) out.push(t.value);
+    } else if (t.type === T.SEP && t.subtype === T.ARG && stack.length) {
+      const top = stack[stack.length - 1];
+      if (!inside(stack.slice(0, -1))) {
+        out.push(t.value);
+        top[1] += 1;
+        if (top[0] === "IF(" && (top[1] === 1 || top[1] === 2)) out.push("0");
+      } else {
+        top[1] += 1;
+      }
+    } else if (!inside(stack)) {
+      out.push(t.value);
+    }
+  }
+  return `=${out.join("")}`;
+}
+
+export function circular(snapshot, throughIf = true) {
   const names = upperNames(snapshot);
   const sheets = new Set(snapshot.sheets.map((name) => name.toUpperCase()));
-  const cells = Object.entries(snapshot.cells).filter(([, cell]) => cell.formula).map(([location, cell]) => [location, cell.formula]);
+  const cells = Object.entries(snapshot.cells).filter(([, cell]) => cell.formula)
+    .map(([location, cell]) => [location, throughIf ? cell.formula : withoutIfBranches(cell.formula)]);
   const count = cells.length;
   const points = cells.map(([location]) => splitLocation(location));
   const byColumn = new Map();
@@ -5905,6 +5955,8 @@ function circularFindings(snapshot) {
   const iterative = Boolean(snapshot.iterative_calculation);
   const severity = iterative ? REVIEW : BLOCKING;
   const loops = circular(snapshot);
+  // Cells in a loop that exists whichever way IF conditions go (lint._circular).
+  const firm = new Set(loops.length ? circular(snapshot, false).flat() : []);
   const own = new Map();
   for (const cells of loops) {
     if (cells.length !== 1) continue;
@@ -5927,11 +5979,15 @@ function circularFindings(snapshot) {
     for (let k = 0; k < 3; k++) if (a[0][k] !== b[0][k]) return a[0][k] - b[0][k];
     return a[1] - b[1];
   });
-  return keyed.map(([, , [cells, ownResult, repeats]]) => finding("circular_reference", cells[0], severity, {
-    after: state(snapshot.cells[cells[0]]), locations: cells,
-    sheet: ownResult || repeats > 1 ? cells[0].slice(0, cells[0].lastIndexOf("!")) : null,
-    iterative, own_result: ownResult, repeats,
-  }));
+  return keyed.map(([, , [cells, ownResult, repeats]]) => {
+    // A loop only through IF branches: worth a look rather than an error.
+    const throughIf = !cells.some((cell) => firm.has(cell));
+    return finding("circular_reference", cells[0], throughIf ? REVIEW : severity, {
+      after: state(snapshot.cells[cells[0]]), locations: cells,
+      sheet: ownResult || repeats > 1 ? cells[0].slice(0, cells[0].lastIndexOf("!")) : null,
+      iterative, own_result: ownResult, repeats, through_if: throughIf,
+    });
+  });
 }
 
 // Port of lint._loop_shape: a loop's sheet and each cell's offset from the
@@ -6043,7 +6099,7 @@ function wholeLines(snapshot, parsed) {
     locations.push(location);
     for (const r of found) if (!ranges.includes(r)) ranges.push(r);
   }
-  return [...bySheet].map(([sheet, [locations, ranges]]) => finding("whole_line_in_array", locations[0], REVIEW,
+  return [...bySheet].map(([sheet, [locations, ranges]]) => finding("whole_line_in_array", locations[0], INFO,
     {after: state(snapshot.cells[locations[0]]), locations, references: ranges, sheet}));
 }
 
@@ -6061,7 +6117,7 @@ function recentFunctions(snapshot, parsed) {
   return [...bySheet].map(([sheet, [locations, functions]]) => {
     const version = functions.map((name) => RECENT_FUNCTIONS.get(name))
       .reduce((a, b) => (VERSIONS.indexOf(b) > VERSIONS.indexOf(a) ? b : a));
-    return finding("recent_function", locations[0], REVIEW,
+    return finding("recent_function", locations[0], INFO,
       {after: state(snapshot.cells[locations[0]]), locations, references: functions, sheet, version});
   });
 }
@@ -6075,7 +6131,7 @@ function notSaved(snapshot) {
     if (!bySheet.has(sheet)) bySheet.set(sheet, []);
     bySheet.get(sheet).push(location);
   }
-  return [...bySheet].map(([sheet, locations]) => finding("result_not_saved", locations[0], REVIEW,
+  return [...bySheet].map(([sheet, locations]) => finding("result_not_saved", locations[0], INFO,
     {after: state(snapshot.cells[locations[0]]), locations, sheet}));
 }
 
@@ -6166,18 +6222,31 @@ function approximateLookupsOf(snapshot, grid, parsed) {
       const order = descending.has(mode) ? "descending" : "ascending";
       const pair = [cellLocation(dataSheet, keyed[wrong - 1][0]), cellLocation(dataSheet, keyed[wrong][0])];
       const group = JSON.stringify([sheet, key, name, order]);
+      const header = headingOnly(grid.get(dataSheet) || new Map(), keyed, descending.has(mode));
       if (!found.has(group)) found.set(group, []);
-      found.get(group).push([location, cell, args[data], pair, name, order]);
+      found.get(group).push([location, cell, args[data], pair, name, order, header]);
       break;
     }
   }
   return [...found.values()].map((copies) => {
-    const [location, cell, range, pair, name, order] = copies[0];
-    return finding("lookup_on_unsorted_data", location, BLOCKING, {
-      after: state(cell), range, references: pair, function: name, detail: order,
+    const [location, cell, range, pair, name, order, header] = copies[0];
+    return finding("lookup_on_unsorted_data", location, header === null ? BLOCKING : REVIEW, {
+      after: state(cell), range, references: pair, function: name, detail: order, header,
       locations: copies.length > 1 ? copies.map((c) => c[0]) : null,
     });
   });
+}
+
+// Port of lint._heading_only: the heading's text when the only keys out of
+// order are text at the top of the range, above numbers (or dates) in order.
+function headingOnly(cells, keyed, descending) {
+  const keys = keyed.map(([, k]) => k);
+  let top = 0;
+  while (top < keys.length && keys[top][0] === 1) top++;
+  const rest = keys.slice(top);
+  if (!top || !rest.length || rest.some((k) => k[0] !== 0) || outOfOrder(rest, descending) !== null) return null;
+  const pos = keyed[0][0];
+  return String(cells.get(at(...pos))[1].value);
 }
 
 // STR001
@@ -6464,7 +6533,7 @@ function repeatedNumbers(snapshot, parsed) {
     }
   }
   const out = [...seen.values()].filter((e) => e.shapes.size >= 3).map((e) => finding(
-    "number_typed_in_many_formulas", e.cells[0], REVIEW, {
+    "number_typed_in_many_formulas", e.cells[0], INFO, {
       after: state(snapshot.cells[e.cells[0]]), locations: e.cells, constants: [e.value], sheet: e.sheet,
       shapes: e.shapes.size,
     }));
@@ -6489,7 +6558,7 @@ function volatileFunctions(snapshot, parsed) {
     }
   }
   return [...byFunction.values()].map(([sheet, name, locations]) => finding("volatile_function", locations[0],
-    name === "NOW" || name === "TODAY" ? INFO : REVIEW,
+    INFO,
     {after: state(snapshot.cells[locations[0]]), locations, function: name, sheet}));
 }
 
@@ -6529,7 +6598,9 @@ export function lint(snapshot, select = null, ignore = null, timeLimit = null, f
 function lintSnapshot(snapshot, select = null, ignore = null, timeLimit = null, failOn = "error") {
   const failing = new Set(FAIL_ON[failOn]);
   // A check counts toward the outcome when its rule is required or can produce findings that fail.
-  const counts = (code) => LINT_RULE_BY_CODE.get(code).required || LINT_RULE_BY_CODE.get(code).severities.some((x) => failing.has(x));
+  // Coverage rules (what couldn't be checked) never count and never fail.
+  const counts = (code) => LINT_RULE_BY_CODE.get(code).category !== "coverage"
+    && (LINT_RULE_BY_CODE.get(code).required || LINT_RULE_BY_CODE.get(code).severities.some((x) => failing.has(x)));
   const codes = selectedRules(select, ignore);
   const grid = ["ERR005", "STR002", "STR003"].some((code) => codes.includes(code)) ? sheetCells(snapshot) : new Map();
   const parsed = new Parsed();
@@ -6569,7 +6640,7 @@ function lintSnapshot(snapshot, select = null, ignore = null, timeLimit = null, 
     }
     for (const f of found) f.code = code;
     pushAll(findings, found);
-    const failed = found.some((f) => failing.has(f.severity));
+    const failed = counts(code) && found.some((f) => failing.has(f.severity));
     checks.push({id: code, label: labels[code], status: failed ? "failed" : "passed", required: counts(code),
       detail: found.length ? `${found.length} finding${found.length !== 1 ? "s" : ""}` : ""});
   }
