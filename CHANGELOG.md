@@ -191,6 +191,14 @@ attestory notify edited.xlsx --before original.xlsx --source claude
 
 ### Changed
 
+- **Rule metadata in one place.** Each lint rule now records, separately,
+  whether it's on by default, its maturity (`stable`, `experimental`,
+  `deprecated`), the severities its findings can have, and whether its check
+  decides the outcome. That last one used to follow the rule's code (`ERR`
+  rules decided it); it's now stated per rule, with the same result for every
+  rule today. The JS core's rule list is checked against the Python one, and
+  [docs/LINT.md](docs/LINT.md#rules) has a table of every rule. No finding,
+  severity or outcome changes.
 - **ERR001 and ERR005 report a copied formula once.** A misaligned SUMIF
   copied across 100 columns, or an approximate lookup copied down thousands
   of rows into the same unsorted table, was one blocking finding per cell.
