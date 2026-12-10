@@ -1180,6 +1180,15 @@ function span(location) {
 const MISALIGNED_SIDES = {above: "above", below: "below", left: "to the left of", right: "to the right of"};
 const MISALIGNED_OPPOSITE = {above: "below", below: "above", left: "right", right: "left"};
 
+// Port of messages._copies: a finding over several formulas names them.
+function lintCopies(where, location, data, alike) {
+  const cells = data.locations || [];
+  if (cells.length < 2) return where;
+  const shown = cells.map((cell) => splitSheet(cell)[1]);
+  const listed = shown.slice(0, 5).join(", ") + (shown.length > 5 ? ` and ${shown.length - 5} more` : "");
+  return `${cells.length} formulas on the ${pyStr(splitSheet(location)[0])} sheet (${listed}) ${alike}; ${shown[0]}`;
+}
+
 function describe(kind, location, data) {
   let where = place(location);
   if (data.moved_from) where += ` (previously ${splitSheet(data.moved_from)[1]})`;
@@ -1442,6 +1451,7 @@ function describe(kind, location, data) {
         "Put the formula back, or confirm the deletion was intended."];
     // attestory.core.lint's findings.
     case "ranges_misaligned": {
+      where = lintCopies(where, location, data, "are built the same way");
       const fn = data.function;
       const other = (data.references || [""])[0];
       const direction = data.direction;
@@ -1590,7 +1600,8 @@ function describe(kind, location, data) {
         "Fix the formula or the cells it refers to."];
     }
     case "lookup_on_unsorted_data": {
-      const [first, second] = (data.locations || ["", ""]).slice(0, 2).map((item) => splitSheet(item)[1]);
+      where = lintCopies(where, location, data, "look up the same data this way");
+      const [first, second] = (data.references || ["", ""]).slice(0, 2).map((item) => splitSheet(item)[1]);
       return ["Approximate lookup on unsorted data",
         `${upperFirst(where)} has the formula ${get(after, "formula")}. This ${data.function} matches approximately, which only works when ${pyStr(data.range)} is sorted in ${data.detail} order, and it isn't (${first} comes before ${second}). It can return a value from the wrong row without any error.`,
         "Use an exact match (FALSE or 0 as the last argument), or sort the data if a nearest match is intended, as for rate brackets."];
@@ -5587,8 +5598,10 @@ function matchInside(argument, parsed) {
   return calls.length && calls.at(-1)[0] === "MATCH" ? calls.at(-1)[1] : null;
 }
 
+// Formulas on one sheet with the same shape and misalignment are one finding
+// (lint._misaligned_ranges).
 function misalignedRanges(snapshot, parsed) {
-  const out = [];
+  const found = new Map();
   for (const [location, sheet, cell] of formulaCells(snapshot)) {
     for (const [name, args] of parsed.calls(cell.formula)) {
       const groups = [];
@@ -5609,15 +5622,22 @@ function misalignedRanges(snapshot, parsed) {
         if (problem) {
           const [first, other, how, count, direction, otherArea] = problem;
           const header = rangeLabel(snapshot, otherArea, direction === "left" || direction === "right");
-          out.push(finding("ranges_misaligned", location, BLOCKING,
-            {after: state(cell), range: first, references: [other], function: fn, detail: how,
-             count, direction, header}));
+          const at = splitCellId(location.slice(location.lastIndexOf("!") + 1));
+          const shape = at ? relativeForm(cell.normalized_formula || "", at[0], at[1], true) : location;
+          const id = JSON.stringify([sheet, shape, fn, how, count, direction]);
+          if (!found.has(id)) found.set(id, []);
+          found.get(id).push([location, cell, first, other, header, fn, how, count, direction]);
           break;
         }
       }
     }
   }
-  return out;
+  return [...found.values()].map((copies) => {
+    const [location, cell, first, other, header, fn, how, count, direction] = copies[0];
+    return finding("ranges_misaligned", location, BLOCKING,
+      {after: state(cell), range: first, references: [other], function: fn, detail: how,
+       count, direction, header, locations: copies.length > 1 ? copies.map((c) => c[0]) : null});
+  });
 }
 
 // ERR002
@@ -6058,8 +6078,10 @@ function outOfOrder(keys, descending) {
   return null;
 }
 
+// Lookups on one sheet into the same table with the same function and order
+// are one finding (lint._approximate_lookups).
 function approximateLookupsOf(snapshot, grid, parsed) {
-  const out = [];
+  const found = new Map();
   const lines = new Map();
   for (const [location, sheet, cell] of formulaCells(snapshot)) {
     for (const [name, args] of parsed.calls(cell.formula)) {
@@ -6080,15 +6102,21 @@ function approximateLookupsOf(snapshot, grid, parsed) {
       const keyed = lines.get(id);
       const wrong = outOfOrder(keyed.map(([, k]) => k), descending.has(mode));
       if (wrong === null) continue;
-      out.push(finding("lookup_on_unsorted_data", location, BLOCKING, {
-        after: state(cell), range: args[data],
-        locations: [cellLocation(dataSheet, keyed[wrong - 1][0]), cellLocation(dataSheet, keyed[wrong][0])],
-        function: name, detail: descending.has(mode) ? "descending" : "ascending",
-      }));
+      const order = descending.has(mode) ? "descending" : "ascending";
+      const pair = [cellLocation(dataSheet, keyed[wrong - 1][0]), cellLocation(dataSheet, keyed[wrong][0])];
+      const group = JSON.stringify([sheet, key, name, order]);
+      if (!found.has(group)) found.set(group, []);
+      found.get(group).push([location, cell, args[data], pair, name, order]);
       break;
     }
   }
-  return out;
+  return [...found.values()].map((copies) => {
+    const [location, cell, range, pair, name, order] = copies[0];
+    return finding("lookup_on_unsorted_data", location, BLOCKING, {
+      after: state(cell), range, references: pair, function: name, detail: order,
+      locations: copies.length > 1 ? copies.map((c) => c[0]) : null,
+    });
+  });
 }
 
 // STR001
