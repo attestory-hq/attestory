@@ -85,7 +85,8 @@ def _cases(tmp_path: Path) -> list[dict]:
         builds[f"err002_example_{name}"] = cases._err002_example(subtotal, total)
     # time_limit 0: every rule that looks at a cell stops at once, in both engines.
     options = [{"select": ["ALL"]}, {}, {"select": ["ERR", "STR001"], "ignore": ["ERR006"]},
-               {"select": ["ALL"], "time_limit": 0}]
+               {"select": ["ALL"], "time_limit": 0}, {"select": ["ALL"], "fail_on": "warning"},
+               {"select": ["ALL"], "fail_on": "advisory"}, {"select": ["ALL"], "time_limit": 0, "fail_on": "warning"}]
     out = []
     for name, build in sorted(builds.items()):
         path = tmp_path / f"{name}.xlsx"
@@ -110,7 +111,7 @@ def results(tmp_path_factory):
     for case in manifest["cases"]:
         snapshot = read_workbook(case["edited"])
         report = lint(snapshot, case["lint"].get("select"), case["lint"].get("ignore"),
-                      time_limit=case["lint"].get("time_limit"))
+                      time_limit=case["lint"].get("time_limit"), fail_on=case["lint"].get("fail_on", "error"))
         out.append((case, {"edited": snapshot.to_dict(), "report": report.to_dict()}, javascript[case["id"]]))
     return out
 
@@ -148,28 +149,39 @@ def test_javascript_lints_like_python(results):
 
 def test_reports_agree_with_themselves(results):
     """Outcome, check status, severity and headline tell one story, in both
-    engines: only ERR rules are required, a check fails exactly when one of
-    its findings is blocking, only blocking findings are problems."""
+    engines and at every failure threshold: a check counts toward the outcome
+    when its rule is required or can produce findings that fail; it fails
+    exactly when it has such a finding; blocking findings come only from
+    required rules; the outcome is FAIL exactly when a counted check failed."""
+    from attestory.core.lint import FAIL_ON, RULE_BY_CODE
+
     wrong = []
     for case, python, javascript in results:
+        failing = FAIL_ON[case["lint"].get("fail_on", "error")]
         for engine, result in (("python", python), ("javascript", javascript)):
             report = result.get("report")
             if report is None:
                 continue
-            blocking = [f for f in report["findings"] if f["severity"] == "blocking"]
             for check in report["checks"]:
-                own = [f for f in blocking if f["code"] == check["id"]]
-                if check["required"] != check["id"].startswith("ERR") or (
-                    (check["status"] == "failed") != bool(own)
+                rule = RULE_BY_CODE[check["id"]]
+                counts = rule.required or bool(failing & set(rule.severities))
+                own = [f for f in report["findings"] if f["code"] == check["id"] and f["severity"] in failing]
+                if check["required"] != counts or (
+                    check["status"] != "incomplete" and (check["status"] == "failed") != bool(own)
                 ):
                     wrong.append(f"{case['id']} {engine}: {check}")
-            if any(not f["code"].startswith("ERR") for f in blocking):
+            blocking = [f for f in report["findings"] if f["severity"] == "blocking"]
+            if any(not RULE_BY_CODE[f["code"]].required for f in blocking):
                 wrong.append(f"{case['id']} {engine}: blocking finding from a rule that isn't required")
-            if (report["outcome"] == "FAIL") != bool(blocking) or (
+            failed = any(c["required"] and c["status"] == "failed" for c in report["checks"])
+            if (report["outcome"] == "FAIL") != failed or (
                 ("problem" in report["headline"] and "No problems" not in report["headline"])
                 != bool(blocking)
             ):
                 wrong.append(f"{case['id']} {engine}: {report['outcome']} / {report['headline']}")
+            unfinished = any(c["required"] and c["status"] == "incomplete" for c in report["checks"])
+            if unfinished and report["outcome"] not in ("FAIL", "INCOMPLETE"):  # never a PASS
+                wrong.append(f"{case['id']} {engine}: {report['outcome']} with an unfinished required check")
     assert not wrong, "\n".join(wrong)
 
 

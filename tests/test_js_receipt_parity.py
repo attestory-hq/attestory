@@ -38,7 +38,7 @@ def _python_receipt(case: dict) -> str:
     edited = read_workbook(case["edited"])
     if case.get("lint") is not None:
         report = lint(edited, case["lint"].get("select"), case["lint"].get("ignore"),
-                      time_limit=case["lint"].get("time_limit"))
+                      time_limit=case["lint"].get("time_limit"), fail_on=case["lint"].get("fail_on", "error"))
     else:
         original = read_workbook(case["original"]) if case.get("original") else None
         report = audit(original, edited, case.get("rules"), artifact=case.get("artifact"),
