@@ -191,6 +191,16 @@ attestory notify edited.xlsx --before original.xlsx --source claude
 
 ### Changed
 
+- **Errors, warnings and advisories, in words.** Findings are shown as
+  ERROR, WARNING or ADVISORY in the terminal (with a count of each), and as a
+  labelled badge in the HTML report, the browser checker and the desktop app,
+  not by colour alone. The JSON `severity` values (`blocking`, `review`,
+  `info`) don't change.
+- **What a lint report covered.** Lint reports have a `coverage` object
+  (sheets, formulas, formulas without a saved result, rules that ran and that
+  stopped), shown as a "Checked:" line in the terminal and in the HTML
+  report's "What was checked" panel. It's counted from the workbook, whatever
+  the findings.
 - **Rule metadata in one place.** Each lint rule now records, separately,
   whether it's on by default, its maturity (`stable`, `experimental`,
   `deprecated`), the severities its findings can have, and whether its check

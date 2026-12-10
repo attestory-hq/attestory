@@ -17,6 +17,7 @@ from attestory.cli.common import (
     SEVERITY_COLOURS,
     console,
     print_json,
+    severity_tag,
 )
 
 EXIT_CODES = {"PASS": EXIT_PASS, "FAIL": EXIT_FAIL, "INCOMPLETE": EXIT_INCOMPLETE}
@@ -116,9 +117,8 @@ def print_report(report: dict, before: Path, after: Path) -> None:
             item = group
         else:
             item = finding
-        mark = SEVERITY_COLOURS[finding["severity"]]
         console.print(
-            f"  [{mark}]{escape_markup(item['location'])}[/{mark}]  "
+            f"  {severity_tag(finding['severity'])} {escape_markup(item['location'])}  "
             f"[bold]{escape_markup(item['title'])}[/bold]"
         )
         console.print(Padding(escape_markup(item["explanation"]), (0, 0, 0, 6)), highlight=False)

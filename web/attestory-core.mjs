@@ -6585,8 +6585,26 @@ function lintSnapshot(snapshot, select = null, ignore = null, timeLimit = null) 
     outcome, passed: outcome === "PASS", headline: lintHeadline(findings, codes.length, stopped.length),
     baseline_sha256: null, candidate_sha256: snapshot.sha256, findings, checks, not_inspected: notInspected,
     groups: [], direct_edits: [], knock_on_changes: [], edit_summary: "", change_list: null, calculated_results: [],
+    coverage: lintCoverage(snapshot, codes, stopped),
   };
 }
+
+// Port of attestory.core.lint._coverage: what the report covered, counted from
+// the workbook, independent of the findings.
+function lintCoverage(snapshot, codes, stopped) {
+  const formulas = Object.values(snapshot.cells).filter((cell) => cell.formula);
+  return {
+    sheets: snapshot.sheets.length,
+    formulas: formulas.length,
+    formulas_without_saved_result: formulas.filter((cell) => cell.value_type === "empty").length,
+    rules_run: codes.filter((code) => !stopped.includes(code)),
+    rules_stopped: [...stopped],
+  };
+}
+
+// Port of attestory.core.audit.SEVERITY_NAMES: what each severity is called
+// wherever findings are shown (the JSON keeps the severity values).
+export const SEVERITY_NAMES = {blocking: "error", review: "warning", info: "advisory"};
 
 /** Read one workbook and lint it. */
 export async function lintFile(bytes, select = null, ignore = null) {
@@ -6657,6 +6675,8 @@ export const RECEIPT_CSS = `
 .receipt .stat .icon{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:6px;background:#fbf3c4;font-size:13px;font-weight:700}
 .receipt .card{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--warn);border-radius:8px;padding:12px 16px;margin:12px 0}
 .receipt .card.blocking{border-left-color:var(--fail)}
+.receipt .level{display:inline-block;font-size:11px;font-weight:700;padding:1px 6px;border-radius:4px;margin-right:8px;color:#fff;background:var(--warn);vertical-align:1px}
+.receipt .level.blocking{background:var(--fail)}.receipt .level.info{background:var(--muted)}
 .receipt .card h4{margin:0 0 8px;font-size:14px;text-transform:uppercase;letter-spacing:.02em}
 .receipt .card h4 .where{text-transform:none;letter-spacing:0;font-size:14px;color:var(--ink)}
 .receipt .card p{margin:8px 0 0}.receipt .card .next{color:var(--muted)}
@@ -6739,7 +6759,7 @@ function receiptCompare(f) {
 function receiptCard(f) {
   const moved = f.moved_from ? ` (was ${splitSheet(f.moved_from)[1]})` : "";
   const where = (f.code ? `${f.code} • ` : "") + (f.count ? `${f.count} cells from ${f.location}` : f.location + moved);
-  return `<article class="card ${receiptEsc(f.severity)}"><h4>${receiptEsc(f.title)} <span class="where">• ${receiptEsc(where)}</span></h4>`
+  return `<article class="card ${receiptEsc(f.severity)}"><h4>${receiptLevel(f.severity)}${receiptEsc(f.title)} <span class="where">• ${receiptEsc(where)}</span></h4>`
     + (f.count ? "" : receiptCompare(f)) + `<p>${receiptEsc(f.explanation)}</p>`
     + (f.next_step ? `<p class="next">What to do: ${receiptEsc(f.next_step)}</p>` : "") + "</article>";
 }
@@ -6831,8 +6851,9 @@ function receiptStats(report, meta) {
     tile("✎", (report.direct_edits || []).length, "direct edit", "direct edits");
     tile("↳", (report.knock_on_changes || []).length, "knock-on change", "knock-on changes");
   } else {
-    tile("!", report.findings.filter((f) => f.severity === BLOCKING).length, "problem", "problems");
-    tile("?", report.findings.filter((f) => f.severity === REVIEW).length, "thing worth a look", "things worth a look");
+    tile("!", report.findings.filter((f) => f.severity === BLOCKING).length, "error", "errors");
+    tile("?", report.findings.filter((f) => f.severity === REVIEW).length, "warning", "warnings");
+    tile("i", report.findings.filter((f) => f.severity === INFO).length, "advisory", "advisories");
   }
   if (meta.formulas !== undefined && meta.formulas !== null) tile("ƒx", meta.formulas, "formula in the workbook", "formulas in the workbook");
   const list = report.change_list;
@@ -6859,6 +6880,24 @@ function receiptChangeList(list) {
     `<p>${receiptEsc(list.summary || list.reason)}</p><ul class="rows">${rows}</ul>${unrequested}`, true);
 }
 
+// Port of receipt._level: the finding's level in words, not only colour.
+function receiptLevel(severity) {
+  return `<span class="level ${receiptEsc(severity)}">${receiptEsc(SEVERITY_NAMES[severity] || severity)}</span>`;
+}
+
+// Port of receipt._coverage: what a lint report covered, in one line.
+function receiptCoverage(coverage) {
+  if (!coverage) return "";
+  const rules = coverage.rules_run.length + coverage.rules_stopped.length;
+  let text = `${receiptPlural(coverage.sheets, "sheet", "sheets")}, ${receiptPlural(coverage.formulas, "formula", "formulas")}, `
+    + `${receiptPlural(rules, "rule", "rules")}.`;
+  if (coverage.formulas_without_saved_result) {
+    text += ` ${receiptPlural(coverage.formulas_without_saved_result, "formula has", "formulas have")} no saved result.`;
+  }
+  if (coverage.rules_stopped.length) text += ` Stopped at the time limit: ${coverage.rules_stopped.join(", ")}.`;
+  return `<p class="where">Checked: ${receiptEsc(text)}</p>`;
+}
+
 /** The receipt's body, for a page or a window: everything inside <div class="receipt">. */
 export function receiptBody(report, meta = {}) {
   const f = report.findings;
@@ -6881,9 +6920,9 @@ export function receiptBody(report, meta = {}) {
     + receiptMore(blocking, receiptCard)
     + receiptMore(review, receiptCard)
     + receiptChangeList(report.change_list)
-    + (other.length ? receiptPanel(`${report.baseline_sha256 ? "Other changes" : "Notes"} (${other.length})`, `<ul class="rows">${receiptMore(other, receiptLine)}</ul>`) : "")
+    + (other.length ? receiptPanel(`${report.baseline_sha256 ? "Other changes" : "Advisories"} (${other.length})`, `<ul class="rows">${receiptMore(other, receiptLine)}</ul>`) : "")
     + (results.length ? receiptPanel(`Values changed as a result (${results.length})`, `<ul class="rows">${receiptMore(results, receiptLine)}</ul>`) : "")
-    + receiptPanel(`What was checked (${report.checks.length})`, `<ul class="rows">${checks}</ul>`)
+    + receiptPanel(`What was checked (${report.checks.length})`, receiptCoverage(report.coverage) + `<ul class="rows">${checks}</ul>`)
     + (calculated.length ? receiptPanel(`Calculated by Attestory (${calculated.length})`,
       `<p class="where">${receiptPlural(calculated.length, "formula result wasn't", "formula results weren't")} saved in the file, so Attestory calculated ${calculated.length === 1 ? "it" : "them"} from the saved values.</p>`
       + `<ul>${calculated.slice(0, RECEIPT_LIMIT).map((l) => `<li>${receiptEsc(l)}</li>`).join("")}</ul>`) : "")

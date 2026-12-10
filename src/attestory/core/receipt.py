@@ -33,6 +33,8 @@ RECEIPT_CSS = """
 .receipt .stat .icon{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:6px;background:#fbf3c4;font-size:13px;font-weight:700}
 .receipt .card{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--warn);border-radius:8px;padding:12px 16px;margin:12px 0}
 .receipt .card.blocking{border-left-color:var(--fail)}
+.receipt .level{display:inline-block;font-size:11px;font-weight:700;padding:1px 6px;border-radius:4px;margin-right:8px;color:#fff;background:var(--warn);vertical-align:1px}
+.receipt .level.blocking{background:var(--fail)}.receipt .level.info{background:var(--muted)}
 .receipt .card h4{margin:0 0 8px;font-size:14px;text-transform:uppercase;letter-spacing:.02em}
 .receipt .card h4 .where{text-transform:none;letter-spacing:0;font-size:14px;color:var(--ink)}
 .receipt .card p{margin:8px 0 0}.receipt .card .next{color:var(--muted)}
@@ -89,6 +91,29 @@ def _esc(value) -> str:
     return "".join(_ESCAPES.get(c, c) for c in ("" if value is None else str(value)))
 
 
+def _level(severity: str) -> str:
+    """The finding's level in words (error, warning, advisory), not only colour."""
+    from attestory.core.audit import SEVERITY_NAMES
+
+    return f'<span class="level {_esc(severity)}">{_esc(SEVERITY_NAMES.get(severity, severity))}</span>'
+
+
+def _coverage(coverage: dict | None) -> str:
+    """What a lint report covered, in one line (none for compare)."""
+    if not coverage:
+        return ""
+    rules = len(coverage["rules_run"]) + len(coverage["rules_stopped"])
+    text = (
+        f"{_plural(coverage['sheets'], 'sheet', 'sheets')}, "
+        f"{_plural(coverage['formulas'], 'formula', 'formulas')}, {_plural(rules, 'rule', 'rules')}."
+    )
+    if coverage["formulas_without_saved_result"]:
+        text += f" {_plural(coverage['formulas_without_saved_result'], 'formula has', 'formulas have')} no saved result."
+    if coverage["rules_stopped"]:
+        text += f" Stopped at the time limit: {', '.join(coverage['rules_stopped'])}."
+    return f'<p class="where">Checked: {_esc(text)}</p>'
+
+
 def _plural(n: int, one: str, many: str) -> str:
     return f"{n} {one if n == 1 else many}"
 
@@ -142,7 +167,7 @@ def _card(f: dict) -> str:
         f"{f['count']} cells from {f['location']}" if f.get("count") else f["location"] + moved
     )
     return (
-        f'<article class="card {_esc(f["severity"])}"><h4>{_esc(f["title"])} <span class="where">• {_esc(where)}</span></h4>'
+        f'<article class="card {_esc(f["severity"])}"><h4>{_level(f["severity"])}{_esc(f["title"])} <span class="where">• {_esc(where)}</span></h4>'
         + ("" if f.get("count") else _compare(f))
         + f"<p>{_esc(f['explanation'])}</p>"
         + (f'<p class="next">What to do: {_esc(f["next_step"])}</p>' if f.get("next_step") else "")
@@ -242,8 +267,9 @@ def _stats(report: dict, meta: dict) -> str:
         tile("✎", len(report.get("direct_edits") or []), "direct edit", "direct edits")
         tile("↳", len(report.get("knock_on_changes") or []), "knock-on change", "knock-on changes")
     else:
-        tile("!", sum(1 for f in report["findings"] if f["severity"] == "blocking"), "problem", "problems")
-        tile("?", sum(1 for f in report["findings"] if f["severity"] == "review"), "thing worth a look", "things worth a look")
+        tile("!", sum(1 for f in report["findings"] if f["severity"] == "blocking"), "error", "errors")
+        tile("?", sum(1 for f in report["findings"] if f["severity"] == "review"), "warning", "warnings")
+        tile("i", sum(1 for f in report["findings"] if f["severity"] == "info"), "advisory", "advisories")
     if meta.get("formulas") is not None:
         tile("ƒx", meta["formulas"], "formula in the workbook", "formulas in the workbook")
     change_list = report.get("change_list")
@@ -313,7 +339,7 @@ def receipt_body(report, meta: dict | None = None) -> str:
     )
     calculated = report.get("calculated_results") or []
     details = "".join(f"<dt>{_esc(label)}</dt><dd>{_esc(value)}</dd>" for label, value in meta.get("details") or [])
-    other_title = "Other changes" if report.get("baseline_sha256") else "Notes"
+    other_title = "Other changes" if report.get("baseline_sha256") else "Advisories"
     return (
         '<div class="receipt">'
         f'<p class="lead"><span class="pill {_esc(report["outcome"])}">{_esc(_pill(report))}</span> {_esc(report["headline"])}</p>'
@@ -324,7 +350,7 @@ def receipt_body(report, meta: dict | None = None) -> str:
         + _change_list(report.get("change_list"))
         + (_panel(f"{other_title} ({len(other)})", f'<ul class="rows">{_more(other, _line)}</ul>') if other else "")
         + (_panel(f"Values changed as a result ({len(results)})", f'<ul class="rows">{_more(results, _line)}</ul>') if results else "")
-        + _panel(f"What was checked ({len(report['checks'])})", f'<ul class="rows">{checks}</ul>')
+        + _panel(f"What was checked ({len(report['checks'])})", _coverage(report.get("coverage")) + f'<ul class="rows">{checks}</ul>')
         + (
             _panel(
                 f"Calculated by Attestory ({len(calculated)})",
