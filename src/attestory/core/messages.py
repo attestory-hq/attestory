@@ -785,6 +785,24 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
             ),
             "Fix the formula or the cells it refers to.",
         )
+    if kind == "number_typed_in_many_formulas":
+        cells = [split_sheet(item)[1] for item in data.get("locations") or [location]]
+        listed = ", ".join(cells[:5]) + (f" and {len(cells) - 5} more" if len(cells) > 5 else "")
+        number = (data.get("constants") or [""])[0]
+        return (
+            "Number typed into many formulas",
+            (
+                f"On the {data.get('sheet')} sheet, the number {number} is typed into "
+                f"{len(cells)} formulas, built {data.get('shapes')} different ways ({listed}). It "
+                "may be a fixed constant. If it's an assumption, such as a rate, changing it "
+                "means finding every copy, and a copy that's missed keeps the old value without "
+                "an error."
+            ),
+            (
+                f"If {number} is an assumption, put it in one input cell and refer to that cell; "
+                "if it's a fixed constant, nothing needs to change."
+            ),
+        )
     if kind == "total_leaves_out_above":
         cells = [split_sheet(item)[1] for item in data.get("references") or []]
         values = data.get("constants") or []

@@ -1599,6 +1599,15 @@ function describe(kind, location, data) {
         `${shown}. Formulas that use ${n === 1 ? "this cell" : "these cells"} show an error too, or skip them.`,
         "Fix the formula or the cells it refers to."];
     }
+    case "number_typed_in_many_formulas": {
+      const cells = (data.locations || [location]).map((item) => splitSheet(item)[1]);
+      const listed = cells.slice(0, 5).join(", ") + (cells.length > 5 ? ` and ${cells.length - 5} more` : "");
+      const number = (data.constants || [""])[0];
+      return ["Number typed into many formulas",
+        `On the ${pyStr(data.sheet)} sheet, the number ${number} is typed into ${cells.length} formulas, built ${data.shapes} different ways (${listed}). `
+          + "It may be a fixed constant. If it's an assumption, such as a rate, changing it means finding every copy, and a copy that's missed keeps the old value without an error.",
+        `If ${number} is an assumption, put it in one input cell and refer to that cell; if it's a fixed constant, nothing needs to change.`];
+    }
     case "total_leaves_out_above": {
       const cells = (data.references || []).map((item) => splitSheet(item)[1]);
       const values = data.constants || [];
@@ -5378,6 +5387,7 @@ export const LINT_RULES = [
   {code: "STR002", label: "Columns of numbers hold no numbers stored as text", default: false},
   // Experimental (see lint.RULES): off by default.
   {code: "STR003", label: "Column totals include the numbers right above them", default: false},
+  {code: "STR004", label: "Assumptions aren't typed into many formulas", default: false},
   {code: "PERF001", label: "No volatile functions", default: false},
   {code: "PERF002", label: "Array calculations don't run over whole columns", default: false},
   {code: "REF001", label: "Sheet names aren't typed as text in INDIRECT", default: true},
@@ -6388,6 +6398,83 @@ function totalsShort(snapshot, grid) {
   return keyed.map(([, , f]) => f);
 }
 
+// STR004 (port of attestory.core.lint._repeated_numbers): the same number
+// typed into formulas built three or more different ways on one sheet. One
+// finding per sheet and number, worth a look: it may be a fixed constant.
+const UNIT_NUMBERS = new Set([
+  "3", "4", "5", "6", "7", "8", "9", "10", "0.5",
+  "365.25", "366", "360", "52", "24", "60", "3600", "28", "29", "30", "31", "90", "91", "92", "180",
+  "181", "182", "183", "10000", "100000", "1000000000", "0.01", "0.001", "0.0001", "0.00001",
+]);
+const POSITIONAL = new Set([
+  "VLOOKUP|2", "VLOOKUP|3", "HLOOKUP|2", "HLOOKUP|3", "INDEX|1", "INDEX|2", "MATCH|2", "ROUND|1",
+  "ROUNDUP|1", "ROUNDDOWN|1", "OFFSET|1", "OFFSET|2", "OFFSET|3", "OFFSET|4", "CHOOSE|0", "LEFT|1",
+  "RIGHT|1", "MID|1", "MID|2", "DATE|0", "DATE|1", "DATE|2", "WEEKDAY|1", "TEXT|1", "FIXED|1", "LARGE|1",
+  "SMALL|1", "EDATE|1", "EOMONTH|1", "SUBTOTAL|0", "REPT|1", "PERCENTILE|1",
+]);
+const DATE_PARTS = ["MONTH(", "DAY(", "WEEKDAY(", "YEAR(", "HOUR(", "MINUTE(", "QUARTER("];
+
+// Port of lint._quantities: numbers typed as quantities next to cell references.
+function quantities(tokens, upper) {
+  if (!tokens.some((t) => t.type === T.OPERAND && t.subtype === T.RANGE)) return [];
+  const dateParts = DATE_PARTS.some((part) => upper.includes(part));
+  const found = [];
+  const stack = [];
+  tokens.forEach((token, index) => {
+    if (token.type === T.FUNC && token.subtype === T.OPEN) {
+      let name = token.value.slice(0, -1).toUpperCase();
+      if (name.startsWith("_XLFN.")) name = name.slice(6);
+      stack.push([name, 0]);
+    } else if ((token.type === T.FUNC || token.type === T.PAREN) && token.subtype === T.CLOSE) {
+      stack.pop();
+    } else if (token.type === T.PAREN && token.subtype === T.OPEN) {
+      stack.push([null, 0]);
+    } else if (token.type === T.SEP && token.subtype === T.ARG) {
+      if (stack.length) stack[stack.length - 1][1] += 1;
+    } else if (token.type === T.OPERAND && token.subtype === T.NUMBER) {
+      const value = token.value;
+      if (ORDINARY_NUMBERS.has(value) || UNIT_NUMBERS.has(value)) return;
+      if (/^\d+$/.test(value) && ((Number(value) >= 1900 && Number(value) <= 2100) || (dateParts && Number(value) <= 31))) return;
+      const before = index ? tokens[index - 1] : null;
+      const after = index + 1 < tokens.length ? tokens[index + 1] : null;
+      const whole = before !== null && ((before.type === T.FUNC && before.subtype === T.OPEN) || before.type === T.SEP)
+        && after !== null && ((after.type === T.FUNC && after.subtype === T.CLOSE) || after.type === T.SEP);
+      if (whole && stack.length && POSITIONAL.has(`${stack[stack.length - 1][0]}|${stack[stack.length - 1][1]}`)) return;
+      found.push(value);
+    }
+  });
+  return found;
+}
+
+function repeatedNumbers(snapshot, parsed) {
+  const seen = new Map();
+  for (const [location, sheet, cell] of formulaCells(snapshot)) {
+    if (!cell.normalized_formula) continue;
+    const numbers = quantities(parsed.tokens(cell.formula), cell.formula.toUpperCase());
+    if (!numbers.length) continue;
+    const at = splitCellId(location.slice(location.lastIndexOf("!") + 1));
+    const shape = at ? relativeForm(cell.normalized_formula, at[0], at[1], true) : location;
+    for (const value of new Set(numbers)) {
+      const key = JSON.stringify([sheet, value]);
+      if (!seen.has(key)) seen.set(key, {sheet, value, cells: [], shapes: new Set()});
+      const entry = seen.get(key);
+      entry.cells.push(location);
+      entry.shapes.add(shape);
+    }
+  }
+  const out = [...seen.values()].filter((e) => e.shapes.size >= 3).map((e) => finding(
+    "number_typed_in_many_formulas", e.cells[0], REVIEW, {
+      after: state(snapshot.cells[e.cells[0]]), locations: e.cells, constants: [e.value], sheet: e.sheet,
+      shapes: e.shapes.size,
+    }));
+  const keyed = out.map((f, i) => [lintPlace(snapshot, f.location), i, f]);
+  keyed.sort((a, b) => {
+    for (let k = 0; k < 3; k++) if (a[0][k] !== b[0][k]) return a[0][k] - b[0][k];
+    return a[1] - b[1];
+  });
+  return keyed.map(([, , f]) => f);
+}
+
 // PERF001
 function volatileFunctions(snapshot, parsed) {
   const byFunction = new Map();
@@ -6443,6 +6530,7 @@ function lintSnapshot(snapshot, select = null, ignore = null, timeLimit = null) 
     STR001: () => brokenPatterns(snapshot),
     STR002: () => textNumbers(snapshot, grid),
     STR003: () => totalsShort(snapshot, grid),
+    STR004: () => repeatedNumbers(snapshot, parsed),
     PERF001: () => volatileFunctions(snapshot, parsed),
     ERR007: () => circularFindings(snapshot),
     ERR008: () => hiddenDeletedReferences(snapshot, parsed),

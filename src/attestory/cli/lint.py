@@ -55,8 +55,9 @@ def lint_command(
     approximate lookups on unsorted data, ERR006 Excel errors, ERR007 circular
     references, ERR008 formulas referring to deleted cells behind a result (off by
     default, experimental), STR001 formulas that break their row's pattern, STR002 numbers
-    stored as text and STR003 totals that leave out the numbers right above them
-    (both off by default, experimental), PERF001 volatile functions
+    stored as text, STR003 totals that leave out the numbers right above them and
+    STR004 a number typed into many formulas (all three off by default,
+    experimental), PERF001 volatile functions
     and PERF002 whole columns in array calculations (both off by default), REF001 sheet names typed in
     INDIRECT, CALC001 formulas without saved results, COMP001 functions older
     Excel doesn't have (off by default). Exits 1 when a workbook fails, 3
