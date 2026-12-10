@@ -113,7 +113,7 @@ def test_a_sound_workbook_passes_every_rule():
     report = lint(_snapshot(build), select=["ALL"], ignore=["PERF001", "CALC001"])
     assert report.findings == []
     assert report.outcome == "PASS"
-    assert report.headline == "No problems found by the 13 rules that ran."
+    assert report.headline == "No problems found by the 14 rules that ran."
     assert report.baseline_sha256 is None
 
 
@@ -949,6 +949,44 @@ def test_err008_formulas_that_refer_to_deleted_cells_behind_a_result():
     assert report.findings[1].title == "Formula refers to deleted cells"
     assert report.outcome == "FAIL"
     assert "ERR008" not in selected_rules()  # experimental: off by default
+
+
+# ------------------------------------------------------------------ STR003
+
+
+def test_str003_totals_that_leave_out_the_numbers_right_above_them():
+    def build(book, s):
+        for col in "CEGHJLNP":
+            _column(s, col, [10, 20, 30, 40, 50, 60], start=5)  # rows 5-10
+        s["C11"], s["C12"], s["C13"] = 70, 265, "=SUM(C5:C11)"  # C12 left out
+        s["E11"], s["E12"], s["E13"] = 70, 265, "=SUM(E5:E12)"  # all in
+        for col in "GH":  # a row of totals all stopping at row 11: the layout
+            s[f"{col}11"], s[f"{col}12"], s[f"{col}13"] = 70, 0, f"=SUM({col}5:{col}11)"
+        s["J11"], s["J12"], s["J13"], s["J14"] = 70, 1, 2, 3
+        s["J15"] = "=SUM(J5:J11)"  # three rows between: a separate block
+        s["L11"], s["L12"], s["L13"] = 70, 9, "=SUM(L5:L11)"
+        s["L14"] = "=SUM(L12,L2)"  # L12 is added up elsewhere
+        s["N11"], s["N12"], s["N13"] = 70, 0, "=SUM(N5:N11)"  # only a 0 left out
+        s["P11"], s["P12"], s["P13"] = 5, 7, "=SUM(P5:P10)"  # two rows left out
+        _column(s, "R", [10, 20, 30, 40, 50, 60], start=5)
+        s["R11"], s["R12"], s["R13"] = 70, "=SUM(R10:R11)", "=SUM(R5:R11)"  # a subtotal between
+        book.results = {"Model!R12": 120}
+
+    report = lint(_snapshot(build), select=["STR003"])
+    assert [(f.location, f.references, f.severity) for f in report.findings] == [
+        ("Model!C13", ["Model!C12"], "review"),
+        ("Model!P13", ["Model!P11", "Model!P12"], "review"),
+        ("Model!N13", ["Model!N12"], "info"),  # the report lists review findings first
+    ]
+    first, last = report.findings[0], report.findings[1]
+    assert first.explanation == (
+        "Cell C13 on the Model sheet adds up C5:C11, but C12, right above it, holds 265 and isn't "
+        "included. Excel doesn't extend a total's range to a row added right above the total."
+    )
+    assert first.next_step == "If C12 belongs in the total, extend the range to C12."
+    assert "but P11:P12, right above it, hold 5 and 7 and aren't included" in last.explanation
+    assert report.outcome == "PASS"  # worth a look, never a failure
+    assert "STR003" not in selected_rules()  # experimental: off by default
 
 
 # ------------------------------------------------------------------ PERF001

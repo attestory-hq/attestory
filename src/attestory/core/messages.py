@@ -785,6 +785,25 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
             ),
             "Fix the formula or the cells it refers to.",
         )
+    if kind == "total_leaves_out_above":
+        cells = [split_sheet(item)[1] for item in data.get("references") or []]
+        values = data.get("constants") or []
+        many = len(cells) != 1
+        left = f"{cells[0]}:{cells[-1]}" if many else cells[0]
+        holds = (
+            f"{left}, right above it, hold {' and '.join(values)} and aren't included"
+            if many
+            else f"{left}, right above it, holds {values[0]} and isn't included"
+        )
+        last = cells[-1] if cells else ""
+        return (
+            "Total leaves out the numbers above it",
+            (
+                f"{_upper_first(where)} adds up {data.get('range')}, but {holds}. Excel doesn't "
+                "extend a total's range to a row added right above the total."
+            ),
+            f"If {left} belong{'' if many else 's'} in the total, extend the range to {last}.",
+        )
     if kind == "deleted_reference_hidden":
         where = _copies(where, location, data, "are built the same way")
         return (
