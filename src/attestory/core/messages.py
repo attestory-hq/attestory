@@ -785,6 +785,21 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
             ),
             "Fix the formula or the cells it refers to.",
         )
+    if kind == "deleted_reference_hidden":
+        where = _copies(where, location, data, "are built the same way")
+        return (
+            "Formula refers to deleted cells",
+            (
+                f"{_upper_first(where)} has the formula {after.get('formula')}, which refers to "
+                "#REF!: a cell, range or sheet it used was deleted. It shows no error, because "
+                "IFERROR, an ISERROR or ISNUMBER test, or an IF branch not taken keeps the error "
+                "out of the result, so the result leaves out whatever that reference pointed to."
+            ),
+            (
+                "Find what the formula used to refer to (an earlier version, or the same formula "
+                "in a neighbouring cell) and point it there, or remove that part of the formula."
+            ),
+        )
     if kind == "lookup_on_unsorted_data":
         where = _copies(where, location, data, "look up the same data this way")
         function, order = data.get("function"), data.get("detail")

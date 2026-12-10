@@ -1,13 +1,11 @@
 """The browser's JavaScript core must lint workbooks exactly like
 attestory.core.lint: same findings, wording, checks and report shape."""
 
-import io
 import json
 import shutil
 import subprocess
 from pathlib import Path
 
-import openpyxl
 import pytest
 import test_lint as cases
 
@@ -20,13 +18,7 @@ pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node is no
 
 
 def _book(build) -> bytes:
-    book = openpyxl.Workbook()
-    sheet = book.active
-    sheet.title = "Model"
-    build(book, sheet)
-    buffer = io.BytesIO()
-    book.save(buffer)
-    return buffer.getvalue()
+    return cases._bytes(build)  # with any saved results the build sets
 
 
 def _errors(book, s):
@@ -177,4 +169,4 @@ def test_unknown_rule_fails_in_both(tmp_path):
     manifest.write_text(json.dumps({"cases": [{"id": "x", "edited": str(path), "lint": {"select": ["NOPE"]}}]}))
     subprocess.run(["node", str(DRIVER), str(manifest), str(tmp_path / "o.json")], check=True)
     result = json.loads((tmp_path / "o.json").read_text())["x"]
-    assert result["error"] == "UnknownRuleError: No rule matches 'NOPE'. Rules: ERR001, ERR002, ERR003, ERR004, ERR005, ERR006, ERR007, STR001, STR002, PERF001, PERF002, REF001, CALC001, COMP001."
+    assert result["error"] == "UnknownRuleError: No rule matches 'NOPE'. Rules: ERR001, ERR002, ERR003, ERR004, ERR005, ERR006, ERR007, ERR008, STR001, STR002, PERF001, PERF002, REF001, CALC001, COMP001."

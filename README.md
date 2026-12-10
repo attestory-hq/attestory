@@ -54,6 +54,7 @@ New lint rules are the easiest first change: read
 | ERR005 | An approximate lookup on data that isn't sorted | on |
 | ERR006 | Cells showing Excel errors (`#REF!`, `#DIV/0!`, ...) | on |
 | ERR007 | Circular references | on |
+| ERR008 | Formulas that refer to deleted cells but show no error | off (experimental) |
 | STR001 | A formula that breaks the pattern of its row or column | on |
 | STR002 | Numbers stored as text in a column of numbers | off (experimental) |
 | PERF001, PERF002 | Volatile functions; whole columns in array formulas | off |
