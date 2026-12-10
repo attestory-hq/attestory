@@ -113,7 +113,7 @@ def test_a_sound_workbook_passes_every_rule():
     report = lint(_snapshot(build), select=["ALL"], ignore=["PERF001", "CALC001"])
     assert report.findings == []
     assert report.outcome == "PASS"
-    assert report.headline == "No problems found by the 14 rules that ran."
+    assert report.headline == "No problems found by the 15 rules that ran."
     assert report.baseline_sha256 is None
 
 
@@ -987,6 +987,51 @@ def test_str003_totals_that_leave_out_the_numbers_right_above_them():
     assert "but P11:P12, right above it, hold 5 and 7 and aren't included" in last.explanation
     assert report.outcome == "PASS"  # worth a look, never a failure
     assert "STR003" not in selected_rules()  # experimental: off by default
+
+
+# ------------------------------------------------------------------ STR004
+
+
+def test_str004_a_number_typed_into_many_different_formulas():
+    def build(book, s):
+        _column(s, "B", [100, 200, 300, 400, 500, 600])
+        s["C2"] = "=B2*0.0725"  # a tax rate typed into three different formulas
+        s["D5"] = "=ROUND(B5*0.0725,0)"
+        s["E7"] = "=0.0725*B7+B6"
+        for row in range(2, 8):  # copied down: one formula, built one way
+            s[f"F{row}"] = f"=B{row}*0.045"
+        s["G2"] = "=0.0725*2"  # no cell reference: not counted
+
+    report = lint(_snapshot(build), select=["STR004"])
+    assert [(f.location, f.locations, f.constants, f.severity) for f in report.findings] == [
+        ("Model!C2", ["Model!C2", "Model!D5", "Model!E7"], ["0.0725"], "review"),
+    ]
+    assert report.findings[0].explanation == (
+        "On the Model sheet, the number 0.0725 is typed into 3 formulas, built 3 different ways "
+        "(C2, D5, E7). It may be a fixed constant. If it's an assumption, such as a rate, changing "
+        "it means finding every copy, and a copy that's missed keeps the old value without an error."
+    )
+    assert report.outcome == "PASS"  # worth a look, never a failure
+    assert "STR004" not in selected_rules() and "ERR003" not in selected_rules()
+
+
+def test_str004_quiet_on_units_calendar_numbers_and_positions():
+    # Each number below is typed into three differently built formulas, and is
+    # a unit, a calendar number or a position, not an assumption.
+    def build(book, s):
+        _column(s, "B", [100, 200, 300, 400])
+        s["C2"], s["C3"], s["C4"] = "=B2/365.25", "=(B3-B2)/365.25", "=365.25*B4+1"  # days a year
+        s["D2"], s["D3"], s["D4"] = "=B2*24", "=(B3+B2)*24", "=24/B4"  # hours
+        s["E2"], s["E3"], s["E4"] = "=B2*0.0001", "=(B3-B2)/0.0001", "=0.0001+B4"  # basis points
+        s["F2"] = "=VLOOKUP(A2,$H$1:$Z$9,17,FALSE)"  # a lookup's column number
+        s["F3"] = "=VLOOKUP(A3,$H$1:$Z$9,17,FALSE)*2"
+        s["F4"] = "=HLOOKUP(A4,$H$1:$Z$30,17,FALSE)+B4"
+        s["G2"], s["G3"] = '=IF(MONTH(B2)=11,B2,0)', '=IF(MONTH(B3)=11,B3*2,0)'  # a month number
+        s["G4"] = "=IF(MONTH(B4)=11,1,B4)"
+        s["H2"], s["H3"], s["H4"] = "=ROUND(B2*C2,13)", "=ROUND(B3/C3,13)", "=ROUND(B4+C4,13)"  # digits
+        s["I2"], s["I3"], s["I4"] = "=IF(YEAR(B2)=2025,B2,0)", "=B3*(2025-A3)", "=2025+B4"  # a year
+
+    assert _found(build, "STR004") == []
 
 
 # ------------------------------------------------------------------ PERF001

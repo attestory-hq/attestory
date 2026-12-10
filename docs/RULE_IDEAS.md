@@ -16,18 +16,21 @@ Difficulty:
 
 | # | Idea | Suggested code | Difficulty |
 |---|---|---|---|
-| 1 | [A chained comparison](#1-a-chained-comparison) | ERR008 | Good first issue |
-| 2 | [IF with the same result both ways](#2-if-with-the-same-result-both-ways) | STR003 | Good first issue |
-| 3 | [A date typed as text in a formula](#3-a-date-typed-as-text-in-a-formula) | ERR009 | Good first issue |
-| 4 | [COUNT over a range with no numbers](#4-count-over-a-range-with-no-numbers) | ERR010 | Good first issue |
-| 5 | [A typed criterion that matches nothing](#5-a-typed-criterion-that-matches-nothing) | ERR011 | Medium |
-| 6 | [A total that stops short of the numbers above it](#6-a-total-that-stops-short-of-the-numbers-above-it) | ERR012 | Medium |
+| 1 | [A chained comparison](#1-a-chained-comparison) | ERR009 | Good first issue |
+| 2 | [IF with the same result both ways](#2-if-with-the-same-result-both-ways) | STR005 | Good first issue |
+| 3 | [A date typed as text in a formula](#3-a-date-typed-as-text-in-a-formula) | ERR010 | Good first issue |
+| 4 | [COUNT over a range with no numbers](#4-count-over-a-range-with-no-numbers) | ERR011 | Good first issue |
+| 5 | [A typed criterion that matches nothing](#5-a-typed-criterion-that-matches-nothing) | ERR012 | Medium |
+| 6 | [A total that stops short of the numbers above it](#6-a-total-that-stops-short-of-the-numbers-above-it) | built: STR003 | — |
 | 7 | [A lookup table that slides when copied](#7-a-lookup-table-that-slides-when-copied) | ERR013 | Medium |
-| 8 | [A typed number in a row of formulas](#8-a-typed-number-in-a-row-of-formulas) | STR004 | Medium |
+| 8 | [A typed number in a row of formulas](#8-a-typed-number-in-a-row-of-formulas) | STR006 | Medium |
 | 9 | [A rate typed as a whole number](#9-a-rate-typed-as-a-whole-number) | ERR014 | Hard |
-| 10 | [Dates stored as text](#10-dates-stored-as-text) | STR005 | Hard |
+| 10 | [Dates stored as text](#10-dates-stored-as-text) | STR007 | Hard |
+| 11 | [The same assumption typed with two values](#11-the-same-assumption-typed-with-two-values) | ERR015 | Hard |
 
 ## 1. A chained comparison
+
+**Tried:** precise but rare; a good first issue rather than a rule with reach.
 
 **The mistake.** Excel doesn't read `0<B2<10` as "between 0 and 10". It
 works out `0<B2` first, giving TRUE or FALSE, then compares that with 10.
@@ -50,6 +53,11 @@ with 10 (=IF(0<B2<10, ...)). Excel ranks TRUE and FALSE above every number,
 so the condition is never true. Use AND(0<B2, B2<10) for a range."
 
 ## 2. IF with the same result both ways
+
+**Tried:** most `IF`s with two equal results turn out to be deliberate: a
+branch switched off by hand while a model is reworked (`=IF(B2>0,0,0)`). A
+rule needs a way to tell those from a copy left unchanged, such as reporting
+only results that are formulas reading cells, not typed values.
 
 **The mistake.** An `IF` whose two results are the same formula: usually one
 branch was copied and never changed, so the condition does nothing.
@@ -125,6 +133,8 @@ criterion that's merely absent isn't reported: a region with no sales yet is
 a real 0. `REVIEW`, on by default.
 
 ## 6. A total that stops short of the numbers above it
+
+**Built as STR003** (experimental): see [Lint rules](LINT.md).
 
 **The mistake.** A line is added at the bottom of a list, but the total right
 below still adds up to the old last line.
@@ -224,3 +234,24 @@ whose cells are mostly dates (the snapshot already gives them
 dates come in many regional orders and spellings (`15 Mar 2026`, `2026.03.15`,
 `15-mars-2026`), and a parser loose enough to catch them also catches IDs and
 codes. `REVIEW`, on by default once quiet.
+
+## 11. The same assumption typed with two values
+
+**The mistake.** A rate typed into many formulas on a sheet, and a close but
+different value typed into one or two others: `0.0725` in twenty formulas
+and `0.073` in one. One copy was rounded or mistyped, and the formulas
+disagree without an error.
+
+```
+0.0725 in 20 formulas, 0.073 in 1       flagged
+0.0725 in 20 formulas only              fine (STR004's case)
+12.50, 12.55 and 12.60 as prices per row  fine: different values on purpose
+```
+
+**How.** Per sheet, the numbers typed into formulas (as STR004 reads them),
+then pairs where one value is in many formulas and a value within about 2% is
+in one or two. **Tried:** most such pairs are deliberate (a price per row, a
+fraction per month, a factor per supplier). A rule needs a stronger sign that
+the two are the same quantity, such as the rare value being the common one
+rounded, or both sitting in copies of the same formula. `REVIEW`, off by
+default until it's quiet.
