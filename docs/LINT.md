@@ -48,6 +48,24 @@ how many formulas have no saved result (rules that read what a formula shows
 can't check those). `PASS` means the rules that ran found no error in what
 they covered. It doesn't mean the workbook is right.
 
+## Failing on warnings
+
+By default only errors fail a workbook. `--fail-on` lowers the bar for
+automation that wants it, without changing which rules run:
+
+```sh
+attestory lint Model.xlsx --fail-on warning    # warnings fail too
+attestory lint Model.xlsx --fail-on advisory   # anything at all fails
+```
+
+or `fail_on = "warning"` in [settings](#settings). The level includes the ones
+above it. A rule's check counts toward the outcome when the rule is required
+(see the table below) or can produce findings at that level, so a lower bar
+also turns those rules stopping at the time limit into `INCOMPLETE`: no level
+turns an unfinished check into a `PASS`. Selecting an experimental advisory
+rule never fails a workbook unless you ask for `--fail-on advisory`. Exit
+codes stay the same: 1 for `FAIL`, 3 for `INCOMPLETE`.
+
 ## Time limit
 
 Each rule may take 10 seconds per workbook. On a very large workbook (hundreds
@@ -75,6 +93,7 @@ above it, can choose the rules. The command line wins over the file.
 [lint]
 select = ["ERR", "STR"]   # codes or prefixes; "ALL" for every rule
 ignore = ["ERR006"]
+fail_on = "warning"       # error (the default), warning or advisory
 ```
 
 ```toml

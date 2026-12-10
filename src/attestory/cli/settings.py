@@ -7,6 +7,7 @@ settings file, found in the current folder or the nearest folder above it:
     [lint]
     select = ["ERR", "STR"]
     ignore = ["ERR006"]
+    fail_on = "warning"   # also fail on warnings ("error" by default)
 
     # pyproject.toml
     [tool.attestory.lint]
@@ -53,11 +54,17 @@ def find_settings(start: Path) -> tuple[Path | None, dict]:
                 continue
             if not isinstance(section, dict):
                 raise SettingsError(f"The lint settings in {path} must be a table.")
+            fail_on = section.get("fail_on")
+            if fail_on is not None and fail_on not in ("error", "warning", "advisory"):
+                raise SettingsError(
+                    f"fail_on in {path} must be \"error\", \"warning\" or \"advisory\", not {fail_on!r}."
+                )
             return path, {
                 "select": _codes(section.get("select"), f"select in {path}"),
                 "ignore": _codes(section.get("ignore"), f"ignore in {path}"),
+                "fail_on": fail_on,
             }
-    return None, {"select": None, "ignore": None}
+    return None, {"select": None, "ignore": None, "fail_on": None}
 
 
 def split_codes(text: str | None) -> list[str] | None:

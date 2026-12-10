@@ -210,7 +210,7 @@ does, and sends nothing.
 | `id` | string | always | The check: `baseline`, `formulas_kept`, `numbers_kept`, `units_kept`, `formula_inputs_kept`, `no_new_errors`, `rule`... For lint, the rule's code (`ERR001`...). |
 | `label` | string | always | What it checks, in plain words. |
 | `status` | string | always | `passed`, `failed`, `incomplete` or `not_applicable`. |
-| `required` | boolean | always | Whether its status counts toward the outcome. |
+| `required` | boolean | always | Whether its status counts toward the outcome. For lint: the rule is required, or can produce findings at the `--fail-on` level or above. |
 | `detail` | string | always | Why it failed or couldn't run; empty when it passed. |
 
 ### group

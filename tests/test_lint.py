@@ -158,6 +158,72 @@ def test_coverage_is_counted_from_the_workbook_whatever_the_rules():
     assert stopped["rules_stopped"] == ["ERR002", "REF001"] and stopped["rules_run"] == []
 
 
+# ------------------------------------------------------------------ failure thresholds
+
+
+def _warning_and_advisory(book, s):
+    _column(s, "B", [20, 30, 40, 50])
+    _column(s, "C", ["=B2*2", "=B3*2", "=B4*3", "=B5*2"])  # STR001: a warning
+    s["D2"] = "=TODAY()"  # PERF001: an advisory
+
+
+@pytest.mark.parametrize(("fail_on", "outcome", "exit_code"), [
+    ("error", "PASS", 0), ("warning", "FAIL", 1), ("advisory", "FAIL", 1),
+])
+def test_fail_on_sets_the_lowest_level_that_fails(tmp_path, fail_on, outcome, exit_code):
+    from attestory import lint_workbook
+
+    path = tmp_path / "w.xlsx"
+    path.write_bytes(_bytes(_warning_and_advisory))
+    report = lint_workbook(path, select="STR001,PERF001", fail_on=fail_on)
+    assert report["outcome"] == outcome
+    result = runner.invoke(app, ["lint", str(path), "--select", "STR001,PERF001", "--fail-on", fail_on])
+    assert result.exit_code == exit_code
+    # Advisory alone fails only at the lowest threshold.
+    alone = lint_workbook(path, select="PERF001", fail_on=fail_on)["outcome"]
+    assert alone == ("FAIL" if fail_on == "advisory" else "PASS")
+
+
+def test_an_error_fails_at_every_threshold():
+    snapshot = _snapshot(_levels)
+    for fail_on in ("error", "warning", "advisory"):
+        assert lint(snapshot, select=["ERR002", "STR001"], fail_on=fail_on).outcome == "FAIL"
+
+
+def test_no_threshold_turns_an_unfinished_check_into_a_pass():
+    snapshot = _snapshot(_warning_and_advisory)
+    # ERR002 is required whatever the threshold; STR001 counts from "warning" down.
+    assert lint(snapshot, select=["ERR002"], time_limit=0).outcome == "INCOMPLETE"
+    assert lint(snapshot, select=["STR001"], time_limit=0).outcome == "PASS"  # doesn't count at "error"
+    for fail_on in ("warning", "advisory"):
+        report = lint(snapshot, select=["STR001", "ERR002"], time_limit=0, fail_on=fail_on)
+        assert report.outcome == "INCOMPLETE"
+        assert all(c.required and c.status == "incomplete" for c in report.checks)
+
+
+def test_fail_on_from_settings_and_the_command_line(tmp_path, monkeypatch):
+    path = tmp_path / "w.xlsx"
+    path.write_bytes(_bytes(_warning_and_advisory))
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".attestory.toml").write_text('[lint]\nselect = ["STR001"]\nfail_on = "warning"\n')
+    assert runner.invoke(app, ["lint", str(path)]).exit_code == 1
+    assert runner.invoke(app, ["lint", str(path), "--fail-on", "error"]).exit_code == 0  # the command line wins
+    (tmp_path / ".attestory.toml").write_text('[lint]\nfail_on = "severe"\n')
+    result = runner.invoke(app, ["lint", str(path)])
+    assert result.exit_code == 2 and "fail_on" in result.output
+
+
+def test_an_unknown_threshold_is_refused():
+    from attestory import lint_workbook
+
+    with pytest.raises(ValueError, match="fail_on"):
+        lint(_snapshot(_levels), fail_on="severe")
+    with pytest.raises(ValueError, match="fail_on"):
+        lint_workbook(_bytes(_levels), fail_on="severe")
+    result = runner.invoke(app, ["lint", "missing.xlsx", "--fail-on", "severe"])
+    assert result.exit_code == 2
+
+
 # ------------------------------------------------------------------ ERR001
 
 

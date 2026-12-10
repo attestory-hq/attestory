@@ -6496,10 +6496,14 @@ function volatileFunctions(snapshot, parsed) {
 // Python's f"{seconds:g}" for the limits people set (10, 2.5, 0).
 const formatSeconds = (seconds) => String(Number(Number(seconds).toPrecision(6)));
 
-function lintHeadline(findings, rules, stopped = 0) {
+function lintHeadline(findings, rules, stopped = 0, failOn = "error") {
   const blocking = findings.filter((f) => f.severity === BLOCKING).length;
   const review = findings.filter((f) => f.severity === REVIEW).length;
   const unfinished = stopped ? ` ${stopped} rule${stopped !== 1 ? "s" : ""} stopped at the time limit.` : "";
+  const failing = findings.filter((f) => FAIL_ON[failOn].includes(f.severity) && f.severity !== BLOCKING).length;
+  if (failing && !blocking) {
+    return `${failing} ${failing === 1 ? "finding" : "findings"} at the ${failOn} level or above, which fail the check with --fail-on ${failOn}.${unfinished}`;
+  }
   if (blocking) return `${blocking} problem${blocking !== 1 ? "s" : ""} found. Review ${blocking !== 1 ? "them" : "it"} before sharing this workbook.${unfinished}`;
   if (stopped) {
     const worth = review ? `; ${review} thing${review !== 1 ? "s" : ""} worth a look` : "";
@@ -6513,11 +6517,19 @@ function lintHeadline(findings, rules, stopped = 0) {
 // timeLimit: the seconds each rule may take (null: no limit). A rule that
 // runs past it stops; its findings so far are dropped and its check is
 // incomplete. Nothing failed and a required rule stopped: INCOMPLETE.
-export function lint(snapshot, select = null, ignore = null, timeLimit = null) {
-  try { return lintSnapshot(snapshot, select, ignore, timeLimit); } finally { forgetTokens(); }
+// Port of attestory.core.lint.FAIL_ON: the lowest level that fails a check,
+// and the severities it covers.
+export const FAIL_ON = {error: [BLOCKING], warning: [BLOCKING, REVIEW], advisory: [BLOCKING, REVIEW, INFO]};
+
+export function lint(snapshot, select = null, ignore = null, timeLimit = null, failOn = "error") {
+  if (!(failOn in FAIL_ON)) throw new Error(`fail_on must be one of ${Object.keys(FAIL_ON).join(", ")}, not '${failOn}'.`);
+  try { return lintSnapshot(snapshot, select, ignore, timeLimit, failOn); } finally { forgetTokens(); }
 }
 
-function lintSnapshot(snapshot, select = null, ignore = null, timeLimit = null) {
+function lintSnapshot(snapshot, select = null, ignore = null, timeLimit = null, failOn = "error") {
+  const failing = new Set(FAIL_ON[failOn]);
+  // A check counts toward the outcome when its rule is required or can produce findings that fail.
+  const counts = (code) => LINT_RULE_BY_CODE.get(code).required || LINT_RULE_BY_CODE.get(code).severities.some((x) => failing.has(x));
   const codes = selectedRules(select, ignore);
   const grid = ["ERR005", "STR002", "STR003"].some((code) => codes.includes(code)) ? sheetCells(snapshot) : new Map();
   const parsed = new Parsed();
@@ -6551,14 +6563,14 @@ function lintSnapshot(snapshot, select = null, ignore = null, timeLimit = null) 
     } catch (error) {
       if (!(error instanceof OutOfTime)) throw error;
       stopped.push(code);
-      checks.push({id: code, label: labels[code], status: "incomplete", required: LINT_RULE_BY_CODE.get(code).required,
+      checks.push({id: code, label: labels[code], status: "incomplete", required: counts(code),
         detail: `Stopped after ${formatSeconds(timeLimit)} s: the workbook is too large to finish this rule in time.`});
       continue;
     }
     for (const f of found) f.code = code;
     pushAll(findings, found);
-    const failed = found.some((f) => f.severity === BLOCKING);
-    checks.push({id: code, label: labels[code], status: failed ? "failed" : "passed", required: LINT_RULE_BY_CODE.get(code).required,
+    const failed = found.some((f) => failing.has(f.severity));
+    checks.push({id: code, label: labels[code], status: failed ? "failed" : "passed", required: counts(code),
       detail: found.length ? `${found.length} finding${found.length !== 1 ? "s" : ""}` : ""});
   }
   const rank = {[BLOCKING]: 0, [REVIEW]: 1, [INFO]: 2};
@@ -6582,7 +6594,7 @@ function lintSnapshot(snapshot, select = null, ignore = null, timeLimit = null) 
   const outcome = checks.some((c) => c.status === "failed" && c.required) ? "FAIL"
     : checks.some((c) => c.status === "incomplete" && c.required) ? "INCOMPLETE" : "PASS";
   return {
-    outcome, passed: outcome === "PASS", headline: lintHeadline(findings, codes.length, stopped.length),
+    outcome, passed: outcome === "PASS", headline: lintHeadline(findings, codes.length, stopped.length, failOn),
     baseline_sha256: null, candidate_sha256: snapshot.sha256, findings, checks, not_inspected: notInspected,
     groups: [], direct_edits: [], knock_on_changes: [], edit_summary: "", change_list: null, calculated_results: [],
     coverage: lintCoverage(snapshot, codes, stopped),
@@ -6607,8 +6619,8 @@ function lintCoverage(snapshot, codes, stopped) {
 export const SEVERITY_NAMES = {blocking: "error", review: "warning", info: "advisory"};
 
 /** Read one workbook and lint it. */
-export async function lintFile(bytes, select = null, ignore = null) {
-  return lint(await readWorkbook(bytes), select, ignore);
+export async function lintFile(bytes, select = null, ignore = null, failOn = "error") {
+  return lint(await readWorkbook(bytes), select, ignore, null, failOn);
 }
 
 // Port of attestory.core.audit._lint_findings: the lint rules the audit's own
