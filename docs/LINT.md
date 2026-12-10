@@ -288,6 +288,30 @@ and ranges of fewer than three rows. Worth a look, never a failure; only
 information when the cells left out hold 0. Off by default while it's
 measured on more workbooks.
 
+### STR004: the same number typed into many formulas (off by default, experimental)
+
+A number typed into formulas built three or more different ways on one
+sheet, such as a tax rate written into a tax line, a margin and a forecast:
+`=B2*0.0725`, `=ROUND(B5*0.0725,0)`, `=0.0725*B7+B6`. If it's an
+assumption, changing it means finding every copy, and a copy that's missed
+keeps the old value without an error. One finding per sheet and number,
+listing every formula; worth a look, never a failure.
+
+Not counted: one formula copied down or across (that's one way of building
+it), numbers in formulas that read no cell, ordinary numbers and counts (0
+to 10, 12, 100, a half), units and calendar numbers (days in a year or a
+month, hours, minutes, quarters, thousands, basis points), years, numbers
+that are a position rather than a quantity (a lookup's column, `ROUND`'s
+digits, `DATE`'s parts), and day or month numbers in formulas using `MONTH`,
+`DAY` and the like.
+
+**Limitations.** A workbook often has constants specific to its trade that
+no list can know: hours in a peak period, trading days in a year, a degree-day
+base. STR004 reports those too, which is why its message says the number may
+be a fixed constant and why it's off by default. ERR003, which reports every
+typed number next to a cell reference, stays off by default; STR004 is the
+narrower check.
+
 ### PERF001: volatile functions (off by default)
 
 `INDIRECT`, `OFFSET`, `NOW`, `TODAY`, `RAND` and `RANDBETWEEN` recalculate

@@ -15,6 +15,8 @@ in the same plain language and report format. Each rule has a code:
 - STR001 a formula that breaks the pattern of its row or column;
 - STR003 a column total that leaves out the numbers right above it (off by
   default, experimental);
+- STR004 the same number typed into many different formulas on a sheet (off
+  by default, experimental);
 - STR002 numbers stored as text in a column of numbers (off by default,
   experimental: it can't yet tell a year or code typed in a heading from an
   amount);
@@ -104,6 +106,8 @@ RULES = (
     Rule("STR002", "Columns of numbers hold no numbers stored as text", default=False),
     # Experimental: measured on few distinct cases so far.
     Rule("STR003", "Column totals include the numbers right above them", default=False),
+    # Experimental: often a deliberate constant; precision still being measured.
+    Rule("STR004", "Assumptions aren't typed into many formulas", default=False),
     Rule("PERF001", "No volatile functions", default=False),
     Rule("PERF002", "Array calculations don't run over whole columns", default=False),
     Rule("REF001", "Sheet names aren't typed as text in INDIRECT"),
@@ -1007,6 +1011,100 @@ def _totals_short(snapshot: WorkbookSnapshot, grid) -> list[Finding]:
     return findings
 
 
+# ------------------------------------------------------------------ STR004
+
+# Units and calendar numbers, ordinary in formulas: days in a year or a month,
+# hours, minutes, months and quarters, powers of ten (thousands, basis points).
+# Small whole numbers and a half are counts and ratios, not assumptions.
+_UNIT_NUMBERS = {
+    "3", "4", "5", "6", "7", "8", "9", "10", "0.5",
+    "365.25", "366", "360", "52", "24", "60", "3600", "28", "29", "30", "31", "90", "91", "92", "180",
+    "181", "182", "183", "10000", "100000", "1000000000", "0.01", "0.001", "0.0001", "0.00001",
+}
+# (function, argument) holding a position, a count or a date part, not a quantity.
+_POSITIONAL = {
+    ("VLOOKUP", 2), ("VLOOKUP", 3), ("HLOOKUP", 2), ("HLOOKUP", 3), ("INDEX", 1), ("INDEX", 2),
+    ("MATCH", 2), ("ROUND", 1), ("ROUNDUP", 1), ("ROUNDDOWN", 1), ("OFFSET", 1), ("OFFSET", 2),
+    ("OFFSET", 3), ("OFFSET", 4), ("CHOOSE", 0), ("LEFT", 1), ("RIGHT", 1), ("MID", 1), ("MID", 2),
+    ("DATE", 0), ("DATE", 1), ("DATE", 2), ("WEEKDAY", 1), ("TEXT", 1), ("FIXED", 1), ("LARGE", 1),
+    ("SMALL", 1), ("EDATE", 1), ("EOMONTH", 1), ("SUBTOTAL", 0), ("REPT", 1), ("PERCENTILE", 1),
+}
+_DATE_PARTS = ("MONTH(", "DAY(", "WEEKDAY(", "YEAR(", "HOUR(", "MINUTE(", "QUARTER(")
+
+
+def _quantities(tokens, upper: str) -> list[str]:
+    """The numbers a formula types as quantities next to cell references: not
+    ordinary numbers (0, 1, 12, ...), units or calendar numbers, years, a
+    number that is a whole positional argument (a lookup's column, ROUND's
+    digits), nor a day or month number in a formula with MONTH, DAY, ... ."""
+    if not any(t.type == "OPERAND" and t.subtype == "RANGE" for t in tokens):
+        return []
+    date_parts = any(part in upper for part in _DATE_PARTS)
+    found, stack = [], []  # stack: [function name, argument index]
+    for index, token in enumerate(tokens):
+        if token.type == "FUNC" and token.subtype == "OPEN":
+            stack.append([token.value[:-1].upper().removeprefix("_XLFN."), 0])
+        elif token.type == "FUNC" and token.subtype == "CLOSE":
+            if stack:
+                stack.pop()
+        elif token.type == "PAREN" and token.subtype == "OPEN":
+            stack.append([None, 0])
+        elif token.type == "PAREN" and token.subtype == "CLOSE":
+            if stack:
+                stack.pop()
+        elif token.type == "SEP" and token.subtype == "ARG":
+            if stack:
+                stack[-1][1] += 1
+        elif token.type == "OPERAND" and token.subtype == "NUMBER":
+            value = token.value
+            if value in _ORDINARY_NUMBERS or value in _UNIT_NUMBERS:
+                continue
+            if value.isdigit() and (1900 <= int(value) <= 2100 or (date_parts and int(value) <= 31)):
+                continue
+            before = tokens[index - 1] if index else None
+            after = tokens[index + 1] if index + 1 < len(tokens) else None
+            whole = (
+                before is not None and (before.type == "FUNC" and before.subtype == "OPEN" or before.type == "SEP")
+                and after is not None and (after.type == "FUNC" and after.subtype == "CLOSE" or after.type == "SEP")
+            )
+            if whole and stack and (stack[-1][0], stack[-1][1]) in _POSITIONAL:
+                continue
+            found.append(value)
+    return found
+
+
+def _repeated_numbers(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Finding]:
+    """The same number typed into formulas built three or more different ways
+    on one sheet (a rate in a tax line, a margin and a forecast): if it's an
+    assumption, changing it means finding every copy. One formula copied down
+    or across is one way, so a column of =B2*0.05 alone isn't reported. One
+    finding per sheet and number, worth a look: it may be a fixed constant."""
+    seen: dict[tuple[str, str], dict] = {}
+    for location, sheet, cell in _formulas(snapshot):
+        if not cell.normalized_formula:
+            continue
+        numbers = _quantities(parsed.tokens(cell.formula), cell.formula.upper())
+        if not numbers:
+            continue
+        at = split_cell_id(location.rpartition("!")[2])
+        shape = relative_form(cell.normalized_formula, *at, absolute=True) if at else location
+        for value in dict.fromkeys(numbers):
+            entry = seen.setdefault((sheet, value), {"cells": [], "shapes": set()})
+            entry["cells"].append(location)
+            entry["shapes"].add(shape)
+    findings = [
+        make_finding(
+            "number_typed_in_many_formulas", entry["cells"][0], REVIEW,
+            after=cell_state(snapshot.cells[entry["cells"][0]]), locations=entry["cells"],
+            constants=[value], sheet=sheet, shapes=len(entry["shapes"]),
+        )
+        for (sheet, value), entry in seen.items()
+        if len(entry["shapes"]) >= 3
+    ]
+    findings.sort(key=lambda finding: _sort_location(finding.location, snapshot))
+    return findings
+
+
 # ------------------------------------------------------------------ PERF001
 
 
@@ -1218,6 +1316,7 @@ def lint(snapshot: WorkbookSnapshot, select=None, ignore=None, time_limit: float
         "STR001": lambda: _broken_patterns(snapshot),
         "STR002": lambda: _text_numbers(snapshot, grid),
         "STR003": lambda: _totals_short(snapshot, grid),
+        "STR004": lambda: _repeated_numbers(snapshot, parsed),
         "PERF001": lambda: _volatile(snapshot, parsed),
         "ERR007": lambda: _circular(snapshot),
         "ERR008": lambda: _hidden_deleted_references(snapshot, parsed),

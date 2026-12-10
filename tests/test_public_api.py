@@ -104,7 +104,7 @@ def test_lint_workbook_select_takes_text_or_a_list(tmp_path: Path, select):
     report = lint_workbook(_misaligned(tmp_path / "Sales.xlsx"), select=select)
     assert {check["id"] for check in report["checks"]} <= {
         code for code in ("ERR001", "ERR002", "ERR003", "ERR004", "ERR005", "ERR006", "ERR007", "ERR008",
-                          "STR001", "STR002", "STR003")
+                          "STR001", "STR002", "STR003", "STR004")
     }
     assert "ERR001" in {check["id"] for check in report["checks"]}
     assert report["outcome"] == "FAIL"
