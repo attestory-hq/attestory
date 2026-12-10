@@ -257,7 +257,7 @@ nothing, which can be intended, so it is worth a look rather than a problem.
 Formulas whose result depends on itself, directly (`=SUM(B2:B10)` in B10) or
 through other cells (A1 uses B1, which uses A1). Excel can't calculate them:
 it warns and shows 0 or an old result. One finding per loop; the same loop
-copied down or across (J20 and K20 needing each other, then J21 and K21, ...)
+copied down or across (D5 and E5 needing each other, then D6 and E6, ...)
 is one finding listing every copy, and formulas that each use their own
 result are reported together, one finding per sheet.
 
@@ -286,9 +286,9 @@ shows a normal-looking result: a total that silently skips a line, a lookup
 on a deleted table that returns 0 on every row, a flag that can never be 1.
 Nothing in the cell shows the reference is gone.
 
-    =IF(ISNUMBER(#REF!),1,0)                   flagged: always 0
+    =IF(ISNUMBER(#REF!),"Y","N")               flagged: always "N"
     =IFERROR(VLOOKUP(A2,#REF!,3,FALSE),0)      flagged: a deleted lookup table
-    =IF(H32,#REF!," ")                         flagged: an error waiting for H32
+    =IF(F2,#REF!,"")                           flagged: an error waiting for F2
     =B5+#REF!                                  not flagged here: it shows #REF! (ERR006)
     ="#REF!"&A1                                not flagged: text, not a reference
 
@@ -360,9 +360,9 @@ total, while those rows hold typed numbers. Excel doesn't extend a total's range
 to a row inserted (or filled in) right above the total: it's outside the
 range, so the amount is left out and the total shows no error.
 
-    D13: =SUM(D5:D11)    D12 holds 265     flagged: D12 is left out
-    D13: =SUM(D5:D12)                      not flagged
-    D13: =SUM(D5:D11)    D12 is empty      not flagged
+    B11: =SUM(B2:B9)     B10 holds 480     flagged: B10 is left out
+    B11: =SUM(B2:B10)                      not flagged
+    B11: =SUM(B2:B9)     B10 is empty      not flagged
 
 Not reported: a total whose neighbour on the left or right has the same
 formula (a whole row of totals stopping at the same row is the layout, such

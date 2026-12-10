@@ -992,7 +992,7 @@ _COLUMN_SUM = re.compile(r"^SUM\(\$?([A-Z]{1,3})\$?(\d+):\$?([A-Z]{1,3})\$?(\d+)
 
 
 def _number_text(value) -> str:
-    """A number as the message shows it: 265, not 265.0."""
+    """A number as the message shows it: 480, not 480.0."""
     number = float(value)
     return str(int(number)) if number.is_integer() else repr(number)
 
