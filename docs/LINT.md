@@ -27,6 +27,27 @@ A rule fires where it shouldn't? [Report a false alarm](https://github.com/attes
 Want a rule that isn't here? See [Rule ideas](RULE_IDEAS.md), and
 [Writing a lint rule](WRITING_A_RULE.md) to add one.
 
+## Errors, warnings and advisories
+
+Every finding has a level, shown in words in the terminal, the HTML report,
+the browser checker and the desktop app:
+
+- **Error**: a calculation that is demonstrably broken within what the rule
+  checks: an error shown, a blocked array, cells added twice, ranges paired
+  one row apart. An error from a rule that decides the outcome fails the
+  check. The finding states what Excel does, not what the author meant.
+- **Warning**: a pattern worth a look that may be deliberate, such as a
+  formula that differs from its neighbours. It doesn't fail the check.
+- **Advisory**: a practice, performance or compatibility note. It never
+  says a result is wrong and doesn't fail the check.
+
+In JSON these are the `severity` values `blocking`, `review` and `info`.
+
+A report also says what it covered: how many sheets, formulas and rules, and
+how many formulas have no saved result (rules that read what a formula shows
+can't check those). `PASS` means the rules that ran found no error in what
+they covered. It doesn't mean the workbook is right.
+
 ## Time limit
 
 Each rule may take 10 seconds per workbook. On a very large workbook (hundreds

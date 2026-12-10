@@ -12,9 +12,10 @@ from attestory.cli.common import (
     EXIT_FAIL,
     EXIT_INCOMPLETE,
     READ_ERRORS,
-    SEVERITY_COLOURS,
     console,
     print_json,
+    severity_counts,
+    severity_tag,
 )
 from attestory.cli.settings import SettingsError, find_settings, split_codes
 from attestory.core.lint import UnknownRuleError, selected_rules
@@ -124,11 +125,13 @@ def print_lint_report(entry: dict) -> None:
         f"{escape_markup(entry['headline'])}",
         soft_wrap=True,
     )
+    counts = severity_counts(entry["findings"])
+    if counts:
+        console.print(f"  {counts}")
     for finding in entry["findings"]:
-        mark = SEVERITY_COLOURS.get(finding["severity"], "dim")
         console.print(
-            f"  [{mark}]{finding.get('code', '')}[/{mark}] {escape_markup(finding['location'])}  "
-            f"[bold]{escape_markup(finding['title'])}[/bold]"
+            f"  {severity_tag(finding['severity'])} {finding.get('code', '')} "
+            f"{escape_markup(finding['location'])}  [bold]{escape_markup(finding['title'])}[/bold]"
         )
         console.print(
             Padding(escape_markup(finding["explanation"]), (0, 0, 0, 6)), highlight=False
@@ -136,5 +139,19 @@ def print_lint_report(entry: dict) -> None:
         console.print(
             Padding(f"[dim]What to do: {escape_markup(finding['next_step'])}[/dim]", (0, 0, 0, 6))
         )
+    coverage = entry.get("coverage")
+    if coverage:
+        rules = len(coverage["rules_run"]) + len(coverage["rules_stopped"])
+        line = (
+            f"Checked: {coverage['sheets']} sheet{'s' if coverage['sheets'] != 1 else ''}, "
+            f"{coverage['formulas']:,} formula{'s' if coverage['formulas'] != 1 else ''}, "
+            f"{rules} rule{'s' if rules != 1 else ''}."
+        )
+        if coverage["formulas_without_saved_result"]:
+            n = coverage["formulas_without_saved_result"]
+            line += f" {n:,} formula{'s have' if n != 1 else ' has'} no saved result."
+        if coverage["rules_stopped"]:
+            line += f" Stopped at the time limit: {', '.join(coverage['rules_stopped'])}."
+        console.print(f"  [dim]{line}[/dim]")
     if "html_report" in entry:
         console.print(f"  Report: {escape_markup(entry['html_report'])}", soft_wrap=True)

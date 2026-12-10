@@ -103,7 +103,7 @@ def test_the_doc_has_every_table():
     assert set(TABLES) == {
         "compare", "compare error", "lint", "lint result", "finding", "cell state",
         "check", "group", "change list", "request", "request check",
-        "notify", "desktop app request", "desktop app heartbeat",
+        "notify", "desktop app request", "desktop app heartbeat", "coverage",
     }
 
 
