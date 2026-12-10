@@ -113,7 +113,10 @@ export function summaryLine(report, facts) {
     parts.push(plural((report.direct_edits || []).length, "cell edited", "cells edited"),
       plural(typedOver, "formula typed over", "formulas typed over"));
   } else {
-    parts.push(plural(report.findings.filter((f) => f.severity === "blocking").length, "problem", "problems"));
+    // The levels by name, as the report shows them (error, warning).
+    parts.push(plural(report.findings.filter((f) => f.severity === "blocking").length, "error", "errors"));
+    const warnings = report.findings.filter((f) => f.severity === "review").length;
+    if (warnings) parts.push(plural(warnings, "warning", "warnings"));
   }
   return parts.join(" • ");
 }
