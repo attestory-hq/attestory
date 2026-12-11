@@ -742,14 +742,18 @@ def _out_of_order(values: list, descending: bool) -> int | None:
 
 def _approximate_lookups(snapshot: WorkbookSnapshot, grid, parsed: _Parsed) -> list[Finding]:
     """Approximate lookups on data that isn't sorted. Lookups on one sheet into
-    the same table with the same function and order are one finding: the fix
-    (sort the table, or match exactly) is the same for each.
+    the same table with the same function, order and class are one finding:
+    the fix (sort the table, or match exactly) is the same for each.
 
     Every lookup in a formula is checked, nested ones included, so one into
     sorted data, or with only a heading out of order, hides none after it.
     A formula with lookups into two tables is in two findings, listed in the
     same order however the formula is written; the same lookup twice is in
-    one."""
+    one.
+
+    Keys in Excel's order (numbers, text, FALSE, TRUE) are no finding. Else
+    the order that counts is among the keys of the lookup value's type, since
+    an approximate lookup skips keys of another type (see _lookup_class)."""
     found: dict[tuple, list] = {}
     lines: dict[tuple, list] = {}
     for location, sheet, cell in _formulas(snapshot):
@@ -776,31 +780,44 @@ def _approximate_lookups(snapshot: WorkbookSnapshot, grid, parsed: _Parsed) -> l
             if key not in lines:
                 lines[key] = _line(grid.get(data_sheet, {}), *key[1:], snapshot.date1904)
             keyed = lines[key]
-            wrong = _out_of_order([key for _, key in keyed], mode in descending)
-            if wrong is None:
+            descend = mode in descending
+            if _out_of_order([key for _, key in keyed], descend) is None:
                 continue
-            order = "descending" if mode in descending else "ascending"
-            pair = [_location(data_sheet, keyed[wrong - 1][0]), _location(data_sheet, keyed[wrong][0])]
-            header = _heading_only(grid.get(data_sheet, {}), keyed, mode in descending)
-            breaks = _breaks(data_sheet, keyed, mode in descending)
-            copies = found.setdefault((sheet, key, name, order), [])
+            order = "descending" if descend else "ascending"
+            wanted = _lookup_type(arguments[0] if arguments else "", sheet, snapshot)
+            kind, key_type, (before, after), others = _lookup_class(keyed, descend, wanted)
+            pair = [_location(data_sheet, before), _location(data_sheet, after)]
+            others = [_location(data_sheet, at) for at in others]
+            header = str(grid[data_sheet][keyed[0][0]].value) if kind == "heading" else None
+            breaks = _breaks(data_sheet, keyed, descend)
+            copies = found.setdefault((sheet, key, name, order, kind, key_type), [])
             if not copies or copies[-1][0] != location:  # the same lookup again in this formula
-                copies.append((location, cell, arguments[data], pair, header, breaks))
+                copies.append((location, cell, arguments[data], pair, header, breaks, others))
     findings = []
     sheets = {name: index for index, name in enumerate(snapshot.sheets)}
+    kinds = {"unsorted": 0, "heading": 1, "mixed": 2}
 
     def place(group):
-        (_, (data_sheet, *line), name, order), copies = group
-        return (_sort_location(copies[0][0], snapshot), sheets.get(data_sheet, len(sheets)), *line, name, order)
+        (_, (data_sheet, *line), name, order, kind, key_type), copies = group
+        return (
+            _sort_location(copies[0][0], snapshot), sheets.get(data_sheet, len(sheets)), *line, name, order,
+            kinds[kind], key_type or "",
+        )
 
-    for (_, _, name, order), copies in sorted(found.items(), key=place):
-        location, cell, data_range, pair, header, breaks = copies[0]
+    for (_, _, name, order, kind, key_type), copies in sorted(found.items(), key=place):
+        location, cell, data_range, pair, header, breaks, others = copies[0]
         finding = make_finding(
-            # Only a heading out of order: Excel usually still finds the right
-            # row, so worth a look rather than an error.
-            "lookup_on_unsorted_data", location, BLOCKING if header is None else REVIEW,
+            # Keys of the lookup's type out of order: an error. Only other
+            # types out of Excel's order (a heading above the keys, text the
+            # lookup skips): worth a look, Excel usually still finds the row.
+            "lookup_on_unsorted_data", location, BLOCKING if kind == "unsorted" else REVIEW,
             after=cell_state(cell), range=data_range, references=pair, function=name, detail=order,
             header=header, locations=[copy[0] for copy in copies] if len(copies) > 1 else None,
+            key_type=_KEY_TYPES.get(key_type), others=others, lookup_class=kind,
+            other_types=sorted({_KEY_TYPES[_order_key(snapshot.cells[at], snapshot.date1904)[0]] for at in others}),
+            numbers_as_text=bool(others) and all(
+                looks_numeric(snapshot.cells[cell_at].value) for cell_at in others
+            ),
         )
         # Every place the keys go out of order, not only the first.
         finding.evidence = Evidence((name, order), breaks)
@@ -822,18 +839,67 @@ def _breaks(sheet: str, keyed: list, descending: bool) -> frozenset:
     return frozenset(found)
 
 
-def _heading_only(cells: dict, keyed: list, descending: bool) -> str | None:
-    """The heading's text when the only keys out of order are text at the top
-    of the range, above numbers (or dates) that are themselves in order: a
-    heading row included in the lookup range. None otherwise."""
-    keys = [key for _, key in keyed]
-    top = 0
-    while top < len(keys) and keys[top][0] == 1:  # text, Excel's sort order puts after numbers
-        top += 1
-    rest = keys[top:]
-    if not top or not rest or any(key[0] != 0 for key in rest) or _out_of_order(rest, descending) is not None:
+_KEY_TYPES = {0: "number", 1: "text", 2: "boolean"}  # _order_key's first item
+_NUMBER_LITERAL = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+
+
+def _lookup_type(argument: str, sheet: str, snapshot: WorkbookSnapshot) -> int | None:
+    """The type of the value a lookup looks up, as _order_key's first item
+    (0 number or date, 1 text, 2 TRUE/FALSE), when the formula shows it: a
+    typed value, or one cell with a value. None for an expression, an empty
+    or uncalculated cell, or an error."""
+    text = argument.strip()
+    if text.upper() in {"TRUE", "FALSE"}:
+        return 2
+    if len(text) >= 2 and text[0] == text[-1] == '"':
+        return 1
+    if _NUMBER_LITERAL.fullmatch(text):
+        return 0
+    area = _area(text, sheet, snapshot) if text else None
+    if area is None or area[1][0] != area[1][2] or area[1][1] != area[1][3]:
         return None
-    return str(cells[keyed[0][0]].value)
+    cell = snapshot.cells.get(_location(area[0], area[1][:2]))
+    key = _order_key(cell, snapshot.date1904) if cell is not None else None
+    return key[0] if key is not None else None
+
+
+def _lookup_class(keyed: list, descending: bool, wanted: int | None):
+    """What's out of order in keys that aren't in Excel's order:
+    (kind, key type, pair of positions to name, positions of keys of other types).
+
+    An approximate lookup compares the value it looks up with keys of its own
+    type and skips the others (Excel's LOOKUP(9.99E+307, A:A) idiom relies on
+    this), so the order that counts is among those. ``wanted`` is the lookup
+    value's type; when it can't be told, the keys' own main type counts, and
+    with no main type (as many text keys as numbers) nothing can be said.
+
+    - "unsorted": keys of that type out of order (the pair is the first two).
+    - "heading": they're in order, and the others are text at the top that
+      doesn't look like numbers: a heading kept in the range.
+    - "mixed": they're in order, and the others are among them, look like
+      numbers, are TRUE/FALSE, or the type can't be told.
+    """
+    keys = [key for _, key in keyed]
+    wrong = _out_of_order(keys, descending)
+    first = (keyed[wrong - 1][0], keyed[wrong][0])
+    if wanted is None:
+        counts: dict[int, int] = {}
+        for key in keys:
+            counts[key[0]] = counts.get(key[0], 0) + 1
+        most = max(counts.values())
+        leaders = [kind for kind, count in counts.items() if count == most]
+        wanted = leaders[0] if len(leaders) == 1 else None
+    if wanted is None:
+        return "mixed", None, first, []
+    same = [(at, key) for at, key in keyed if key[0] == wanted]
+    wrong = _out_of_order([key for _, key in same], descending)
+    if wrong is not None:
+        return "unsorted", wanted, (same[wrong - 1][0], same[wrong][0]), []
+    others = [index for index, (_, key) in enumerate(keyed) if key[0] != wanted]
+    on_top = others == list(range(len(others)))
+    text = all(keyed[index][1][0] == 1 and not looks_numeric(keyed[index][1][1]) for index in others)
+    kind = "heading" if on_top and text else "mixed"
+    return kind, wanted, first, [keyed[index][0] for index in others]
 
 
 # ------------------------------------------------------------------ STR001
