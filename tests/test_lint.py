@@ -1627,11 +1627,68 @@ def test_err007_with_iteration_on_both_kinds_stay_apart():
     assert [(f.severity, f.locations) for f in report.findings] == [
         ("review", ["Model!A1"]), ("review", ["Model!B2"]),
     ]
-    # Both are deliberate-looking with iteration on (the wording says so for
-    # both), but they stay two findings: each is classed on its own.
     for finding in report.findings:
         assert "Iterative calculation is on in this workbook" in finding.explanation
+    if_only, firm = report.findings
+    assert "runs only through the results of IF functions" in if_only.explanation
+    assert "IF functions" not in firm.explanation
     assert report.outcome == "PASS"
+
+
+# Conditionality (a loop only through IF results) and iterative calculation
+# are independent: each is said, and kept in the JSON, whatever the other.
+
+_IF_SENTENCE = (
+    "The loop runs only through the results of IF functions, so it matters only when the "
+    "conditions pick those results."
+)
+_ITERATIVE_SENTENCE = (
+    "Iterative calculation is on in this workbook, so the loop may be deliberate (interest on "
+    "an average balance, for example): Excel repeats the calculation up to its iteration limit, "
+    "and the results may not settle."
+)
+_UNCALCULABLE = "Excel can't calculate it"
+_EXCEL_WARNS = "Excel still reports a circular reference"
+
+
+@pytest.mark.parametrize(
+    ("formulas", "iterate", "severity", "said", "not_said"),
+    [
+        (_FIRM, False, "blocking", [_UNCALCULABLE], [_IF_SENTENCE, _ITERATIVE_SENTENCE]),
+        (_IF_ONLY, False, "review", [_IF_SENTENCE, _EXCEL_WARNS], [_ITERATIVE_SENTENCE, _UNCALCULABLE]),
+        (_FIRM, True, "review", [_ITERATIVE_SENTENCE], [_IF_SENTENCE, _UNCALCULABLE]),
+        # With iteration on Excel doesn't warn: it iterates, so that sentence goes.
+        (_IF_ONLY, True, "review", [_IF_SENTENCE, _ITERATIVE_SENTENCE], [_UNCALCULABLE, _EXCEL_WARNS]),
+    ],
+    ids=["unconditional", "conditional", "unconditional-iterative", "conditional-iterative"],
+)
+def test_err007_conditional_and_iterative_are_both_said(formulas, iterate, severity, said, not_said):
+    (finding,) = lint(_snapshot(_own_results(formulas, iterate=iterate)), select=["ERR007"]).findings
+    assert finding.severity == severity
+    for sentence in said:
+        assert sentence in finding.explanation
+    for sentence in not_said:
+        assert sentence not in finding.explanation
+    assert "until the results settle" not in finding.explanation  # no promise it converges
+    if formulas is _IF_ONLY and iterate:
+        assert finding.explanation.index(_IF_SENTENCE) < finding.explanation.index(_ITERATIVE_SENTENCE)
+        assert finding.next_step == (
+            "Check whether the conditions can pick those results together; if they can, check "
+            "the loop is intended and its results settle."
+        )
+
+
+def test_err007_conditional_and_iterative_are_in_the_json():
+    found = {}
+    for name, formulas in (("conditional", _IF_ONLY), ("unconditional", _FIRM)):
+        for iterate in (False, True):
+            report = lint(_snapshot(_own_results(formulas, iterate=iterate)), select=["ERR007"])
+            (finding,) = report.to_dict()["findings"]
+            found[(name, iterate)] = (finding["through_if"], finding["iterative"])
+    assert found == {
+        ("conditional", False): (True, False), ("conditional", True): (True, True),
+        ("unconditional", False): (False, False), ("unconditional", True): (False, True),
+    }
 
 
 def test_err007_a_connected_loop_stays_one_finding():
