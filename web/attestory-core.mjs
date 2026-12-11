@@ -3176,6 +3176,13 @@ function state(cell) {
   return s;
 }
 
+// Port of audit.Evidence: what a lint finding shows, to tell whether the
+// original had the same. Kept beside the finding, never in its JSON.
+const EVIDENCE = new WeakMap();
+const evidence = (signature, parts = []) => ({signature: JSON.stringify(signature), parts: new Set(parts)});
+const evidenceWithin = (shows, earlier) => earlier !== undefined && shows.signature === earlier.signature
+  && [...shows.parts].every((part) => earlier.parts.has(part));
+
 function finding(kind, location, severity, data = {}) {
   const [title, explanation, nextStep] = describe(kind, location, data);
   const f = {kind, location, severity, title, explanation, next_step: nextStep};
@@ -5709,9 +5716,12 @@ function misalignedRanges(snapshot, parsed) {
   const groups = [...found.values()].map((copies) => [place(copies), copies]);
   return groups.sort((a, b) => compare(a[0], b[0])).map(([, copies]) => {
     const [location, cell, first, other, header, fn, how, count, direction] = copies[0];
-    return finding("ranges_misaligned", location, BLOCKING,
+    const f = finding("ranges_misaligned", location, BLOCKING,
       {after: state(cell), range: first, references: [other], function: fn, detail: how,
        count, direction, header, locations: copies.length > 1 ? copies.map((c) => c[0]) : null});
+    // How far out of line, and which way: further apart is another mistake.
+    EVIDENCE.set(f, evidence([fn, count, direction]));
+    return f;
   });
 }
 
@@ -6255,11 +6265,12 @@ function approximateLookupsOf(snapshot, grid, parsed) {
       const pair = [cellLocation(dataSheet, keyed[wrong - 1][0]), cellLocation(dataSheet, keyed[wrong][0])];
       const group = JSON.stringify([sheet, key, name, order]);
       const header = headingOnly(grid.get(dataSheet) || new Map(), keyed, descending.has(mode));
+      const breaks = keyBreaks(dataSheet, keyed, descending.has(mode));
       if (!found.has(group)) found.set(group, {key, copies: []});
       const copies = found.get(group).copies;
       // The same lookup again in this formula: already listed.
       if (!copies.length || copies[copies.length - 1][0] !== location) {
-        copies.push([location, cell, args[data], pair, name, order, header]);
+        copies.push([location, cell, args[data], pair, name, order, header, breaks]);
       }
     }
   }
@@ -6279,12 +6290,27 @@ function approximateLookupsOf(snapshot, grid, parsed) {
   };
   const groups = [...found.values()].map((group) => [place(group), group.copies]);
   return groups.sort((a, b) => compare(a[0], b[0])).map(([, copies]) => {
-    const [location, cell, range, pair, name, order, header] = copies[0];
-    return finding("lookup_on_unsorted_data", location, header === null ? BLOCKING : REVIEW, {
+    const [location, cell, range, pair, name, order, header, breaks] = copies[0];
+    const f = finding("lookup_on_unsorted_data", location, header === null ? BLOCKING : REVIEW, {
       after: state(cell), range, references: pair, function: name, detail: order, header,
       locations: copies.length > 1 ? copies.map((c) => c[0]) : null,
     });
+    // Every place the keys go out of order, not only the first.
+    EVIDENCE.set(f, evidence([name, order], breaks));
+    return f;
   });
+}
+
+// Port of lint._breaks: each pair of neighbouring keys out of order.
+function keyBreaks(sheet, keyed, descending) {
+  const found = [];
+  for (let i = 1; i < keyed.length; i++) {
+    const c = keyCompare(keyed[i][1], keyed[i - 1][1]);
+    if (descending ? c > 0 : c < 0) {
+      found.push(JSON.stringify([cellLocation(sheet, keyed[i - 1][0]), cellLocation(sheet, keyed[i][0])]));
+    }
+  }
+  return found;
 }
 
 // Port of lint._heading_only: the heading's text when the only keys out of
@@ -6769,15 +6795,35 @@ function lintFindings(layout, candidate, reported) {
     if (location.endsWith(DELETED_SUFFIX)) continue;
     aligned[location] = isFormula(cell) && cell.normalized_formula ? {...cell, formula: `=${cell.normalized_formula}`} : cell;
   }
-  const earlier = new Set(lintSnapshot({...candidate, cells: aligned}, AUDIT_LINT_RULES).findings
-    .map((f) => JSON.stringify([f.code, f.location])));
+  const earlier = new Map();
+  for (const f of lintSnapshot({...candidate, cells: aligned}, AUDIT_LINT_RULES).findings) {
+    for (const location of f.locations || [f.location]) {
+      const key = JSON.stringify([f.code, location]);
+      if (!earlier.has(key)) earlier.set(key, []);
+      earlier.get(key).push(f);
+    }
+  }
   for (const f of found) {
-    if (earlier.has(JSON.stringify([f.code, f.location]))) {
+    if (alreadyThere(f, earlier)) {
       f.severity = INFO;
       f.explanation += " The original workbook already had this.";
     }
   }
   return found;
+}
+
+const SEVERITY_RANK = {[INFO]: 0, [REVIEW]: 1, [BLOCKING]: 2};
+
+// Port of audit._already_there: the original had the same rule at each of the
+// finding's places, at the same severity or higher, showing nothing it didn't.
+// A cell can have several findings of one rule: one of them must cover it.
+function alreadyThere(f, earlier) {
+  const shows = EVIDENCE.get(f);
+  const covers = (before) => SEVERITY_RANK[f.severity] <= SEVERITY_RANK[before.severity]
+    && (shows === undefined || evidenceWithin(shows, EVIDENCE.get(before)));
+  return (f.locations || [f.location]).every(
+    (location) => (earlier.get(JSON.stringify([f.code, location])) || []).some(covers),
+  );
 }
 
 // ---------------------------------------------------------------- receipt

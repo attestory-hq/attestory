@@ -369,6 +369,20 @@ attestory notify edited.xlsx --before original.xlsx --source claude
   the results may not settle, and findings gain `through_if` and
   `iterative` in the JSON ([docs/JSON.md](docs/JSON.md)). No severity
   changes.
+- `compare` let an edit make an ERR001 or ERR005 finding worse without
+  failing, when the original already had one in the same cell: a lookup
+  whose only out-of-order key was its heading (a warning) whose keys the
+  edit put out of order (an error), more keys out of order, or ranges moved
+  from one row apart to three. A finding now counts as the original's only
+  when it is no more severe and shows nothing new: no key pair out of order
+  and no offset the original didn't have, and no copy of the formula the
+  edit added. Unchanged findings stay information, also after inserted
+  rows or a renamed sheet; one that got milder (an error down to a warning)
+  stays information too. When the edit fixed the first of several copies,
+  the others no longer fail as new. A cell with two findings of one rule
+  (two tables looked up, two offsets) has each matched with the original's
+  for the same table or offset. Same in the browser checker and the
+  desktop app. The JSON doesn't change.
 - The release workflow's smoke test looked for the report the 0.4 demo wrote
   in `.attestory/reports/`; it now checks the 0.5 demo's report and runs
   `compare` and `lint`. Without this, publishing 0.5.0 would fail.

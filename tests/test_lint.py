@@ -1624,6 +1624,186 @@ def test_audit_doesnt_list_a_number_replaced_by_text_twice():
     assert kinds == ["number_stored_as_text"]
 
 
+# A finding the original had at the same place is old only when it is no worse
+# than it was: same rule, no higher severity, nothing out of order or out of
+# line that the original didn't already have. Each pair: the original, the
+# edit, and the compare outcome with the lint findings it must list.
+
+
+def _rates(keys, result, *, top=1, sheet="Model", note="Notes"):
+    """Approximate MATCH on the keys in column A, with its saved result."""
+
+    def build(book, s):
+        s.title = sheet
+        _column(s, "A", keys, start=top)
+        s[f"F{top}"] = note
+        s[f"D{top}"] = f"=MATCH(7,A{top}:A{top + len(keys) - 1},1)"
+        book.results = {f"{sheet}!D{top}": result}
+
+    return build
+
+
+_HEADED_KEYS = ["Rate", 2, 5, 8, 11, 14]  # only the heading is out of order: WARNING
+_UNSORTED_KEYS = ["Rate", 2, 9, 8, 11, 14]  # 9 before 8: ERROR
+_WORSE_KEYS = ["Rate", 2, 9, 8, 11, 10]  # and 11 before 10 too
+
+
+def _sums_by_region(formulas, results, *, note="Notes"):
+    """SUMIFS over regions in A and amounts in B, with their saved results."""
+
+    def build(book, s):
+        _column(s, "A", ["East", "West", "East", "North", "East", "West", "East"])
+        _column(s, "B", [12, 23, 34, 45, 56, 67, 78])
+        _column(s, "C", ["East", "West"])
+        s["F1"] = note
+        for ref, formula in formulas.items():
+            s[ref] = formula
+        book.results = {f"Model!{ref}": value for ref, value in results.items()}
+
+    return build
+
+
+def _two_tables(a_keys, b_keys, *, note="Notes"):
+    """One formula looking up two tables, A and B, with its saved result."""
+
+    def build(book, s):
+        _column(s, "A", a_keys, start=1)
+        _column(s, "B", b_keys, start=1)
+        s["F1"] = note
+        s["D1"] = "=MATCH(7,A1:A6,1)+MATCH(7,B1:B6,1)"
+        book.results = {"Model!D1": 4}
+
+    return build
+
+
+_OFF_BY_ONE = '=SUMIFS(B3:B6,A2:A5,"East")'
+# The criteria start one row above the sum range, and one row below it.
+_TWO_OFFSETS = '=SUMIFS(B3:B6,A2:A5,"East",A4:A7,"East")'
+_COPIED = "=SUMIFS($B$3:$B$6,$A$2:$A$5,C{row})"  # copied down: one finding for the copies
+
+EVIDENCE_PAIRS = {
+    # WARNING -> ERROR at the same place: the edit made the keys unsorted.
+    "lookup_heading_to_unsorted": (
+        _rates(_HEADED_KEYS, 3), _rates(_UNSORTED_KEYS, 2),
+        "FAIL", [("ERR005", "Model!D1", "blocking")],
+    ),
+    # ERROR -> ERROR, the same keys out of order; an unrelated edit elsewhere.
+    "lookup_unsorted_unchanged": (
+        _rates(_UNSORTED_KEYS, 2), _rates(_UNSORTED_KEYS, 2, note="Checked"),
+        "PASS", [("ERR005", "Model!D1", "info")],
+    ),
+    # ERROR -> WARNING: the edit sorted the keys; only the heading is left.
+    "lookup_unsorted_to_heading": (
+        _rates(_UNSORTED_KEYS, 2), _rates(_HEADED_KEYS, 3),
+        "PASS", [("ERR005", "Model!D1", "info")],
+    ),
+    # ERROR -> another ERROR at the same place: more keys out of order.
+    "lookup_unsorted_worse": (
+        _rates(_UNSORTED_KEYS, 2), _rates(_WORSE_KEYS, 2),
+        "FAIL", [("ERR005", "Model!D1", "blocking")],
+    ),
+    # The same unsorted keys, moved down by two inserted rows.
+    "lookup_unsorted_rows_inserted": (
+        _rates(_UNSORTED_KEYS, 2), _rates(_UNSORTED_KEYS, 2, top=3),
+        "PASS", [("ERR005", "Model!D3", "info")],
+    ),
+    # The same unsorted keys on a renamed sheet.
+    "lookup_unsorted_sheet_renamed": (
+        _rates(_UNSORTED_KEYS, 2), _rates(_UNSORTED_KEYS, 2, sheet="Rates"),
+        "PASS", [("ERR005", "Rates!D1", "info")],
+    ),
+    # ERR001: ranges 1 row apart, then 3 rows apart, in the same formula.
+    "ranges_one_to_three_rows": (
+        _sums_by_region({"D2": _OFF_BY_ONE}, {"D2": 68}),
+        _sums_by_region({"D2": '=SUMIFS(B5:B8,A2:A5,"East")'}, {"D2": 112}),
+        "FAIL", [("ERR001", "Model!D2", "blocking")],
+    ),
+    # ERROR -> ERROR, unchanged, with an unrelated edit.
+    "ranges_unchanged": (
+        _sums_by_region({"D2": _OFF_BY_ONE}, {"D2": 68}),
+        _sums_by_region({"D2": _OFF_BY_ONE}, {"D2": 68}, note="Checked"),
+        "PASS", [("ERR001", "Model!D2", "info")],
+    ),
+    # Two copies out of line; the edit fixes the first. The second, where the
+    # finding now starts, was already there.
+    "ranges_first_copy_fixed": (
+        _sums_by_region({"D2": _COPIED.format(row=2), "D3": _COPIED.format(row=3)}, {"D2": 68, "D3": 34}),
+        _sums_by_region({"D2": "=SUMIFS($B$2:$B$5,$A$2:$A$5,C2)", "D3": _COPIED.format(row=3)}, {"D2": 46, "D3": 34}),
+        "PASS", [("ERR001", "Model!D3", "info")],
+    ),
+    # One copy out of line, copied to a new cell: a new copy of the mistake.
+    "ranges_copied_to_new_cell": (
+        _sums_by_region({"D2": _COPIED.format(row=2)}, {"D2": 68}),
+        _sums_by_region({"D2": _COPIED.format(row=2), "D3": _COPIED.format(row=3)}, {"D2": 68, "D3": 34}),
+        "FAIL", [("ERR001", "Model!D2", "blocking")],
+    ),
+    # One cell, two findings of one rule (two tables looked up, two offsets):
+    # each is matched with the original's finding for the same table or offset.
+    "lookups_two_tables_unchanged": (
+        _two_tables(_UNSORTED_KEYS, _HEADED_KEYS), _two_tables(_UNSORTED_KEYS, _HEADED_KEYS, note="Checked"),
+        "PASS", [("ERR005", "Model!D1", "info"), ("ERR005", "Model!D1", "info")],
+    ),
+    "lookups_two_tables_one_worse": (
+        _two_tables(_UNSORTED_KEYS, _HEADED_KEYS), _two_tables(_UNSORTED_KEYS, _UNSORTED_KEYS),
+        "FAIL", [("ERR005", "Model!D1", "blocking"), ("ERR005", "Model!D1", "info")],
+    ),
+    "ranges_two_offsets_unchanged": (
+        _sums_by_region({"D2": _TWO_OFFSETS}, {"D2": 68}),
+        _sums_by_region({"D2": _TWO_OFFSETS}, {"D2": 68}, note="Checked"),
+        "PASS", [("ERR001", "Model!D2", "info"), ("ERR001", "Model!D2", "info")],
+    ),
+    "ranges_second_offset_added": (
+        _sums_by_region({"D2": _OFF_BY_ONE}, {"D2": 68}),
+        _sums_by_region({"D2": _TWO_OFFSETS}, {"D2": 68}),
+        "FAIL", [("ERR001", "Model!D2", "blocking"), ("ERR001", "Model!D2", "info")],
+    ),
+}
+
+
+def test_each_finding_in_a_shared_cell_is_matched_with_its_own():
+    from attestory.core import audit
+
+    def shown(name):
+        before, after, _, _ = EVIDENCE_PAIRS[name]
+        return [(f.severity, f.range, f.direction) for f in audit(*_pair(before, after)).findings if f.code]
+
+    # B's keys went out of order; A's were already.
+    assert shown("lookups_two_tables_one_worse") == [("blocking", "B1:B6", None), ("info", "A1:A6", None)]
+    # The criteria range one row below the sum range is new; the one above was there.
+    assert shown("ranges_second_offset_added") == [("blocking", "B3:B6", "below"), ("info", "B3:B6", "above")]
+
+
+@pytest.mark.parametrize("name", sorted(EVIDENCE_PAIRS))
+def test_audit_compares_lint_findings_by_what_they_show(name):
+    from attestory.core import audit
+
+    before, after, outcome, expected = EVIDENCE_PAIRS[name]
+    report = audit(*_pair(before, after))
+    assert [(f.code, f.location, f.severity) for f in report.findings if f.code] == expected
+    assert report.outcome == outcome
+
+
+def test_a_finding_that_got_milder_is_still_the_originals():
+    from attestory.core import audit
+
+    report = audit(*_pair(_rates(_UNSORTED_KEYS, 2), _rates(_HEADED_KEYS, 3)))
+    (finding,) = [f for f in report.findings if f.code]
+    assert finding.severity == "info"
+    assert finding.explanation.endswith("The original workbook already had this.")
+    assert next(c for c in report.checks if c.id == "no_new_formula_mistakes").status == "passed"
+
+
+def test_what_findings_show_stays_out_of_the_json():
+    from attestory.core import audit
+
+    before, after, _, _ = EVIDENCE_PAIRS["lookup_unsorted_unchanged"]
+    finding = next(f for f in audit(*_pair(before, after)).to_dict()["findings"] if f.get("code"))
+    assert set(finding) <= {
+        "kind", "location", "severity", "title", "explanation", "next_step", "after", "range",
+        "references", "code", "function", "detail", "header", "direction", "count", "locations",
+    }
+
+
 # ------------------------------------------------------------------ ERR007
 
 
