@@ -273,6 +273,20 @@ copied down or across (D5 and E5 needing each other, then D6 and E6, ...)
 is one finding listing every copy, and formulas that each use their own
 result are reported together, one finding per sheet.
 
+Each loop is classed on its own before loops are grouped: a loop that runs
+only through the results of IF functions (`=IF(C1,A1,0)` in A1) is a warning,
+any other loop an error (with iterative calculation off). Only loops of the
+same class share a finding, so `=B2+1` in B2 is its own error and leaves A1's
+warning as it is. A loop of connected cells is one finding, an error when any
+part of it runs whichever way the IF conditions go.
+
+Whether a loop runs only through IF results and whether iterative calculation
+is on are independent, and the finding says each that applies: a loop only
+through IF results in a workbook with iteration on says both (and isn't
+claimed to be active, nor to settle). The JSON keeps both as `through_if`
+and `iterative`. With iteration on every loop is a warning, but loops only
+through IF results and other loops are still separate findings.
+
 Excel counts every cell of a range a formula reads, so `=INDEX(B:B, 3)` in B2
 is a loop even though it returns B3. Ranges given to functions that only use
 their position or size (`ROW`, `ROWS`, `COLUMN`, `COLUMNS`, `CELL`, `ISREF`,
