@@ -492,6 +492,40 @@ def test_err001_copies_with_the_same_call_twice_list_each_copy_once():
     assert found == [("Model!D1", "$E$1:$E$4", ["$C$2:$C$5"], "start 1 row apart", ["Model!D1", "Model!D2"])]
 
 
+# Every range out of line in a call is reported, one finding per offset: a
+# second range further out isn't hidden behind the first.
+
+
+def test_err001_every_range_out_of_line_in_a_call():
+    found = _err001_findings({"D1": '=SUMIFS(E1:E4,C2:C5,"x",A4:A7,">2")'})
+    assert found == [
+        ("Model!D1", "E1:E4", ["C2:C5"], "start 1 row apart", None),
+        ("Model!D1", "E1:E4", ["A4:A7"], "start 3 rows apart", None),
+    ]
+
+
+def test_err001_ranges_out_of_line_the_same_way_are_one_finding():
+    # Both criteria start one row below the sum range: one offset, one finding.
+    found = _err001_findings({"D1": '=SUMIFS(E1:E4,C2:C5,"x",A2:A5,">2")'})
+    assert found == [("Model!D1", "E1:E4", ["C2:C5"], "start 1 row apart", None)]
+
+
+def test_err001_findings_dont_depend_on_the_order_of_the_calls():
+    one, three = 'SUMIFS(E1:E4,C2:C5,"x")', 'SUMIFS(E1:E4,A4:A7,">2")'
+    forward = _err001_findings({"D1": f"={one}+{three}"})
+    reverse = _err001_findings({"D1": f"={three}+{one}"})
+    assert [f[2:4] for f in forward] == [f[2:4] for f in reverse] == [
+        (["C2:C5"], "start 1 row apart"), (["A4:A7"], "start 3 rows apart"),
+    ]
+
+
+def test_err001_a_second_offset_is_reported_with_its_own_count():
+    report = _err001_report({"D1": '=SUMIFS(E1:E4,C2:C5,"x",A4:A7,">2")'})
+    assert report.outcome == "FAIL"
+    assert [f.direction for f in report.findings] == ["below", "below"]
+    assert [f.detail for f in report.findings] == ["start 1 row apart", "start 3 rows apart"]
+
+
 # ------------------------------------------------------------------ ERR002
 
 
