@@ -1518,15 +1518,22 @@ function describe(kind, location, data) {
         const on = sheets.size === 1 ? ` on the ${[...sheets][0]} sheet` : "";
         explanation = `${cells.length} cells${on} depend on each other in a loop (${listed}): each result needs the others first.`;
       }
+      // Conditionality and iterative calculation are independent: each is said
+      // when it applies (messages.describe).
+      if (data.through_if) {
+        explanation += " The loop runs only through the results of IF functions, so it matters only when the conditions pick those results.";
+      }
       if (data.iterative) {
-        return [title, `${explanation} Iterative calculation is on in this workbook, so the loop may be deliberate `
-          + "(interest on an average balance, for example): Excel repeats the calculation until the results settle.",
-        "Check the loop is intended and its results settle."];
+        explanation += " Iterative calculation is on in this workbook, so the loop may be deliberate "
+          + "(interest on an average balance, for example): Excel repeats the calculation up to its iteration limit, "
+          + "and the results may not settle.";
+        return [title, explanation, data.through_if
+          ? "Check whether the conditions can pick those results together; if they can, check the loop is intended and its results settle."
+          : "Check the loop is intended and its results settle."];
       }
       if (data.through_if) {
-        return [title, `${explanation} The loop runs only through the results of IF functions, so it matters only when the conditions pick those results. `
-          + "Excel still reports a circular reference, because it counts every reference a formula contains.",
-        "Check whether the conditions can pick those results together; if they can, point the reference that closes the loop at an input instead."];
+        return [title, `${explanation} Excel still reports a circular reference, because it counts every reference a formula contains.`,
+          "Check whether the conditions can pick those results together; if they can, point the reference that closes the loop at an input instead."];
       }
       return [title, `${explanation} Excel can't calculate ${cells.length === 1 ? "it" : "them"}: it warns about a `
         + "circular reference and shows 0 or an old result until the loop is broken.",
@@ -3197,6 +3204,12 @@ function finding(kind, location, severity, data = {}) {
   if (data.detail) f.detail = data.detail;
   if (data.header) f.header = data.header;
   if (data.direction) f.direction = data.direction;
+  if (kind === "circular_reference") {
+    // Whether the loop runs only through IF results, and whether iterative
+    // calculation is on: independent (audit.Finding).
+    if (data.through_if !== undefined && data.through_if !== null) f.through_if = data.through_if;
+    if (data.iterative !== undefined && data.iterative !== null) f.iterative = data.iterative;
+  }
   return f;
 }
 
@@ -5588,27 +5601,27 @@ function orientation(b) {
   return null;
 }
 
-// Port of attestory.core.lint._misalignment: [first, other, how, count,
-// direction, other's area].
-function misalignment(areas) {
+// Port of attestory.core.lint._misalignments: each range out of line with the
+// first, as [first, other, how, count, direction, other's area].
+function misalignments(areas) {
   const [firstText, [, first]] = areas[0];
   const shape = orientation(first);
-  if (shape === null) return null;
+  if (shape === null) return [];
+  const found = [];
   for (const [text, area] of areas.slice(1)) {
     const b = area[1];
     if (orientation(b) !== shape) continue;
     if ((shape === "column" || shape === "block") && b[1] !== first[1]) {
       const offset = b[1] - first[1];
       const rows = Math.abs(offset);
-      return [firstText, text, `start ${rows} row${rows !== 1 ? "s" : ""} apart`, rows, offset > 0 ? "below" : "above", area];
-    }
-    if (shape === "row" && b[0] !== first[0]) {
+      found.push([firstText, text, `start ${rows} row${rows !== 1 ? "s" : ""} apart`, rows, offset > 0 ? "below" : "above", area]);
+    } else if (shape === "row" && b[0] !== first[0]) {
       const offset = b[0] - first[0];
       const cols = Math.abs(offset);
-      return [firstText, text, `start ${cols} column${cols !== 1 ? "s" : ""} apart`, cols, offset > 0 ? "right" : "left", area];
+      found.push([firstText, text, `start ${cols} column${cols !== 1 ? "s" : ""} apart`, cols, offset > 0 ? "right" : "left", area]);
     }
   }
-  return null;
+  return found;
 }
 
 const LABEL_LENGTH = 40;
@@ -5672,21 +5685,36 @@ function misalignedRanges(snapshot, parsed) {
         if (areas.some(([, area]) => area === null)) continue;
         if (fn === "SUMIF" || fn === "AVERAGEIF") areas[1] = [areas[1][0], sumRangeAsRead(areas[0][1], areas[1][1])];
         if (fn === "INDEX/MATCH" && orientation(areas[0][1][1]) === "block") continue;
-        const problem = misalignment(areas);
-        if (problem) {
-          const [first, other, how, count, direction, otherArea] = problem;
-          const header = rangeLabel(snapshot, otherArea, direction === "left" || direction === "right");
+        for (const [first, other, how, count, direction, otherArea] of misalignments(areas)) {
           const at = splitCellId(location.slice(location.lastIndexOf("!") + 1));
           const shape = at ? relativeForm(cell.normalized_formula || "", at[0], at[1], true) : location;
           const id = JSON.stringify([sheet, shape, fn, how, count, direction]);
           if (!found.has(id)) found.set(id, []);
-          found.get(id).push([location, cell, first, other, header, fn, how, count, direction]);
-          break;
+          const copies = found.get(id);
+          // The same offset again in this formula: the cell is already listed.
+          if (copies.length && copies[copies.length - 1][0] === location) continue;
+          const header = rangeLabel(snapshot, otherArea, direction === "left" || direction === "right");
+          copies.push([location, cell, first, other, header, fn, how, count, direction, otherArea]);
         }
       }
     }
   }
-  return [...found.values()].map((copies) => {
+  // By cell, then offset, function and the other range: not the order the
+  // formula is written in (lint._misaligned_ranges).
+  const sheets = new Map(snapshot.sheets.map((name, index) => [name, index]));
+  const sheetIndex = (name) => (sheets.has(name) ? sheets.get(name) : sheets.size);
+  const place = (copies) => {
+    const [location, , , , , fn, , count, direction, [otherSheet, box]] = copies[0];
+    const bang = location.lastIndexOf("!");
+    const [col, row] = splitCellId(location.slice(bang + 1)) || [0, 0];
+    return [sheetIndex(location.slice(0, bang)), row, col, count, direction, fn, sheetIndex(otherSheet), ...box];
+  };
+  const compare = (a, b) => {
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
+    return 0;
+  };
+  const groups = [...found.values()].map((copies) => [place(copies), copies]);
+  return groups.sort((a, b) => compare(a[0], b[0])).map(([, copies]) => {
     const [location, cell, first, other, header, fn, how, count, direction] = copies[0];
     const f = finding("ranges_misaligned", location, BLOCKING,
       {after: state(cell), range: first, references: [other], function: fn, detail: how,
@@ -5967,37 +5995,40 @@ function circularFindings(snapshot) {
   const loops = circular(snapshot);
   // Cells in a loop that exists whichever way IF conditions go (lint._circular).
   const firm = new Set(loops.length ? circular(snapshot, false).flat() : []);
+  // Each loop is classed on its own before grouping, and only loops of the
+  // same class are grouped: another formula's loop never changes a loop's class.
+  const onlyThroughIf = (cells) => !cells.some((cell) => firm.has(cell));
   const own = new Map();
   for (const cells of loops) {
     if (cells.length !== 1) continue;
-    const sheet = cells[0].slice(0, cells[0].lastIndexOf("!"));
-    if (!own.has(sheet)) own.set(sheet, []);
-    own.get(sheet).push(cells[0]);
+    const throughIf = onlyThroughIf(cells);
+    const key = JSON.stringify([cells[0].slice(0, cells[0].lastIndexOf("!")), throughIf]);
+    if (!own.has(key)) own.set(key, [[], throughIf]);
+    own.get(key)[0].push(cells[0]);
   }
   // The same loop copied down (or across): one finding, with every copy.
   const copies = new Map();
   for (const cells of loops) {
     if (cells.length < 2) continue;
-    const key = loopShape(snapshot, cells);
-    if (!copies.has(key)) copies.set(key, []);
-    copies.get(key).push(cells);
+    const throughIf = onlyThroughIf(cells);
+    const key = JSON.stringify([loopShape(snapshot, cells), throughIf]);
+    if (!copies.has(key)) copies.set(key, [[], throughIf]);
+    copies.get(key)[0].push(cells);
   }
-  const groups = [...[...copies.values()].map((same) => [same.flat(), false, same.length]),
-    ...[...own.values()].map((cells) => [cells, true, 1])];
+  const groups = [...[...copies.values()].map(([same, throughIf]) => [same.flat(), false, same.length, throughIf]),
+    ...[...own.values()].map(([cells, throughIf]) => [cells, true, 1, throughIf])];
   const keyed = groups.map((group, i) => [lintPlace(snapshot, group[0][0]), i, group]);
   keyed.sort((a, b) => {
     for (let k = 0; k < 3; k++) if (a[0][k] !== b[0][k]) return a[0][k] - b[0][k];
     return a[1] - b[1];
   });
-  return keyed.map(([, , [cells, ownResult, repeats]]) => {
-    // A loop only through IF branches: worth a look rather than an error.
-    const throughIf = !cells.some((cell) => firm.has(cell));
-    return finding("circular_reference", cells[0], throughIf ? REVIEW : severity, {
+  // A loop only through IF branches: worth a look rather than an error.
+  return keyed.map(([, , [cells, ownResult, repeats, throughIf]]) => finding(
+    "circular_reference", cells[0], throughIf ? REVIEW : severity, {
       after: state(snapshot.cells[cells[0]]), locations: cells,
       sheet: ownResult || repeats > 1 ? cells[0].slice(0, cells[0].lastIndexOf("!")) : null,
       iterative, own_result: ownResult, repeats, through_if: throughIf,
-    });
-  });
+    }));
 }
 
 // Port of lint._loop_shape: a loop's sheet and each cell's offset from the
@@ -6206,7 +6237,8 @@ function outOfOrder(keys, descending) {
 }
 
 // Lookups on one sheet into the same table with the same function and order
-// are one finding (lint._approximate_lookups).
+// are one finding (lint._approximate_lookups). Every lookup in a formula is
+// checked; the findings come out in the same order however it's written.
 function approximateLookupsOf(snapshot, grid, parsed) {
   const found = new Map();
   const lines = new Map();
@@ -6234,12 +6266,30 @@ function approximateLookupsOf(snapshot, grid, parsed) {
       const group = JSON.stringify([sheet, key, name, order]);
       const header = headingOnly(grid.get(dataSheet) || new Map(), keyed, descending.has(mode));
       const breaks = keyBreaks(dataSheet, keyed, descending.has(mode));
-      if (!found.has(group)) found.set(group, []);
-      found.get(group).push([location, cell, args[data], pair, name, order, header, breaks]);
-      break;
+      if (!found.has(group)) found.set(group, {key, copies: []});
+      const copies = found.get(group).copies;
+      // The same lookup again in this formula: already listed.
+      if (!copies.length || copies[copies.length - 1][0] !== location) {
+        copies.push([location, cell, args[data], pair, name, order, header, breaks]);
+      }
     }
   }
-  return [...found.values()].map((copies) => {
+  const sheets = new Map(snapshot.sheets.map((name, index) => [name, index]));
+  const where = (location) => {
+    const bang = location.lastIndexOf("!");
+    const [col, row] = splitCellId(location.slice(bang + 1)) || [0, 0];
+    const sheet = location.slice(0, bang);
+    return [sheets.has(sheet) ? sheets.get(sheet) : sheets.size, row, col];
+  };
+  const place = ({key: [dataSheet, ...line], copies}) => [
+    ...where(copies[0][0]), sheets.has(dataSheet) ? sheets.get(dataSheet) : sheets.size, ...line, copies[0][4], copies[0][5],
+  ];
+  const compare = (a, b) => {
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
+    return 0;
+  };
+  const groups = [...found.values()].map((group) => [place(group), group.copies]);
+  return groups.sort((a, b) => compare(a[0], b[0])).map(([, copies]) => {
     const [location, cell, range, pair, name, order, header, breaks] = copies[0];
     const f = finding("lookup_on_unsorted_data", location, header === null ? BLOCKING : REVIEW, {
       after: state(cell), range, references: pair, function: name, detail: order, header,

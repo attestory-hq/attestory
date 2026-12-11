@@ -458,6 +458,74 @@ def test_err001_index_match_says_which_value_it_returns():
     assert without.explanation.endswith("Check whether that offset is intentional.")
 
 
+def _err001_report(formulas: dict):
+    def build(book, s):
+        _column(s, "C", ["x", "y", "x", "z", "y", "x"], start=1)
+        _column(s, "E", [10, 20, 30, 40, 50, 60], start=1)
+        _column(s, "A", [1, 2, 3, 4, 5, 6, 7], start=1)
+        for ref, formula in formulas.items():
+            s[ref] = formula
+
+    return lint(_snapshot(build), select=["ERR001"])
+
+
+def _err001_findings(formulas: dict) -> list:
+    return [
+        (f.location, f.range, f.references, f.detail, f.locations)
+        for f in _err001_report(formulas).findings
+    ]
+
+
+def test_err001_the_same_misaligned_call_twice_lists_the_cell_once():
+    formula = {"D1": '=SUMIFS(E1:E4,C2:C5,"x")+SUMIFS(E1:E4,C2:C5,"y")'}
+    assert _err001_findings(formula) == [("Model!D1", "E1:E4", ["C2:C5"], "start 1 row apart", None)]
+    (finding,) = _err001_report(formula).findings
+    # One cell, not "2 formulas on the Model sheet (D1, D1)".
+    assert finding.explanation.startswith("Cell D1 on the Model sheet has the formula")
+
+
+def test_err001_copies_with_the_same_call_twice_list_each_copy_once():
+    found = _err001_findings({
+        f"D{row}": f'=SUMIFS($E$1:$E$4,$C$2:$C$5,F{row})-SUMIFS($E$1:$E$4,$C$2:$C$5,G{row})'
+        for row in (1, 2)
+    })
+    assert found == [("Model!D1", "$E$1:$E$4", ["$C$2:$C$5"], "start 1 row apart", ["Model!D1", "Model!D2"])]
+
+
+# Every range out of line in a call is reported, one finding per offset: a
+# second range further out isn't hidden behind the first.
+
+
+def test_err001_every_range_out_of_line_in_a_call():
+    found = _err001_findings({"D1": '=SUMIFS(E1:E4,C2:C5,"x",A4:A7,">2")'})
+    assert found == [
+        ("Model!D1", "E1:E4", ["C2:C5"], "start 1 row apart", None),
+        ("Model!D1", "E1:E4", ["A4:A7"], "start 3 rows apart", None),
+    ]
+
+
+def test_err001_ranges_out_of_line_the_same_way_are_one_finding():
+    # Both criteria start one row below the sum range: one offset, one finding.
+    found = _err001_findings({"D1": '=SUMIFS(E1:E4,C2:C5,"x",A2:A5,">2")'})
+    assert found == [("Model!D1", "E1:E4", ["C2:C5"], "start 1 row apart", None)]
+
+
+def test_err001_findings_dont_depend_on_the_order_of_the_calls():
+    one, three = 'SUMIFS(E1:E4,C2:C5,"x")', 'SUMIFS(E1:E4,A4:A7,">2")'
+    forward = _err001_findings({"D1": f"={one}+{three}"})
+    reverse = _err001_findings({"D1": f"={three}+{one}"})
+    assert [f[2:4] for f in forward] == [f[2:4] for f in reverse] == [
+        (["C2:C5"], "start 1 row apart"), (["A4:A7"], "start 3 rows apart"),
+    ]
+
+
+def test_err001_a_second_offset_is_reported_with_its_own_count():
+    report = _err001_report({"D1": '=SUMIFS(E1:E4,C2:C5,"x",A4:A7,">2")'})
+    assert report.outcome == "FAIL"
+    assert [f.direction for f in report.findings] == ["below", "below"]
+    assert [f.detail for f in report.findings] == ["start 1 row apart", "start 3 rows apart"]
+
+
 # ------------------------------------------------------------------ ERR002
 
 
@@ -731,6 +799,94 @@ def test_err005_text_order_ignores_case_and_numbers_come_first():
         s["C2"] = "=MATCH(3,A2:A7)"
 
     assert _found(build, "ERR005") == []
+
+
+# Every approximate lookup in a formula is checked, not only the first one
+# found wrong: a heading-only warning can't hide an error after it.
+
+
+def _lookups(formulas: dict):
+    def build(book, s):
+        _column(s, "A", ["Rate", 1, 2, 3], start=1)  # only the heading out of order: warning
+        _column(s, "B", [1, 3, 2], start=1)  # unsorted: error
+        _column(s, "C", [4, 9, 6], start=1)  # unsorted: error
+        _column(s, "F", [1, 2, 3], start=1)  # sorted: fine
+        _column(s, "G", [10, 20, 30], start=1)
+        for ref, formula in formulas.items():
+            s[ref] = formula
+
+    return build
+
+
+def _lookup_findings(formulas: dict) -> tuple[str, list]:
+    report = lint(_snapshot(_lookups(formulas)), select=["ERR005"])
+    return report.outcome, [
+        (f.location, f.severity, f.function, f.range, f.references, f.detail, f.header, f.locations)
+        for f in report.findings
+    ]
+
+
+_HEADING = ("review", "MATCH", "A1:A4", ["Model!A1", "Model!A2"], "ascending", "Rate", None)
+_UNSORTED = ("blocking", "MATCH", "B1:B3", ["Model!B2", "Model!B3"], "ascending", None, None)
+
+
+def test_err005_a_warning_before_an_error_still_fails():
+    outcome, found = _lookup_findings({"D1": "=MATCH(2,A1:A4,1)+MATCH(2,B1:B3,1)"})
+    assert outcome == "FAIL"
+    assert found == [("Model!D1", *_UNSORTED), ("Model!D1", *_HEADING)]
+
+
+def test_err005_reversed_operands_give_the_same_findings():
+    forward = _lookup_findings({"D1": "=MATCH(2,A1:A4,1)+MATCH(2,B1:B3,1)"})
+    reverse = _lookup_findings({"D1": "=MATCH(2,B1:B3,1)+MATCH(2,A1:A4,1)"})
+    assert forward == reverse
+    assert reverse[0] == "FAIL" and len(reverse[1]) == 2
+
+
+def test_err005_every_unsorted_lookup_in_a_formula_is_found():
+    outcome, found = _lookup_findings({"D1": "=MATCH(2,B1:B3,1)+MATCH(5,C1:C3,1)"})
+    assert outcome == "FAIL"
+    assert [(f[0], f[1], f[3]) for f in found] == [
+        ("Model!D1", "blocking", "B1:B3"), ("Model!D1", "blocking", "C1:C3"),
+    ]
+
+
+def test_err005_a_sound_lookup_then_an_unsorted_one():
+    outcome, found = _lookup_findings({"D1": "=VLOOKUP(2,F1:G3,2)+MATCH(2,B1:B3,1)"})
+    assert outcome == "FAIL"
+    assert found == [("Model!D1", *_UNSORTED)]
+
+
+def test_err005_nested_lookups_are_checked():
+    outcome, found = _lookup_findings({
+        "D1": "=INDEX(G1:G3,MATCH(2,A1:A4,1)+MATCH(2,B1:B3,1))",
+        "D2": "=IFERROR(MATCH(2,A1:A4,1),MATCH(2,B1:B3,1))",
+    })
+    assert outcome == "FAIL"
+    assert found == [
+        ("Model!D1", *_UNSORTED[:-1], ["Model!D1", "Model!D2"]),
+        ("Model!D1", *_HEADING[:-1], ["Model!D1", "Model!D2"]),
+    ]
+
+
+def test_err005_the_same_lookup_twice_is_one_finding():
+    outcome, found = _lookup_findings({
+        "D1": "=MATCH(2,B1:B3,1)+MATCH(2,B1:B3,1)",
+        "D2": "=MATCH(2,B1:B3,1)*2+MATCH(3,B1:B3,1)",  # another key, the same data
+    })
+    assert outcome == "FAIL"
+    assert found == [("Model!D1", *_UNSORTED[:-1], ["Model!D1", "Model!D2"])]
+
+
+def test_err005_copies_of_a_formula_with_two_lookups_stay_grouped():
+    outcome, found = _lookup_findings({
+        f"D{row}": f"=MATCH(E{row},$A$1:$A$4,1)+MATCH(E{row},$B$1:$B$3,1)" for row in (1, 2, 3)
+    })
+    assert outcome == "FAIL"
+    copies = ["Model!D1", "Model!D2", "Model!D3"]
+    assert [(f[0], f[1], f[3], f[7]) for f in found] == [
+        ("Model!D1", "blocking", "$B$1:$B$3", copies), ("Model!D1", "review", "$A$1:$A$4", copies),
+    ]
 
 
 # ------------------------------------------------------------------ STR001
@@ -1487,9 +1643,9 @@ def _rates(keys, result, *, top=1, sheet="Model", note="Notes"):
     return build
 
 
-_HEADED = ["Rate", 2, 5, 8, 11, 14]  # only the heading is out of order: WARNING
-_UNSORTED = ["Rate", 2, 9, 8, 11, 14]  # 9 before 8: ERROR
-_WORSE = ["Rate", 2, 9, 8, 11, 10]  # and 11 before 10 too
+_HEADED_KEYS = ["Rate", 2, 5, 8, 11, 14]  # only the heading is out of order: WARNING
+_UNSORTED_KEYS = ["Rate", 2, 9, 8, 11, 14]  # 9 before 8: ERROR
+_WORSE_KEYS = ["Rate", 2, 9, 8, 11, 10]  # and 11 before 10 too
 
 
 def _sums_by_region(formulas, results, *, note="Notes"):
@@ -1513,32 +1669,32 @@ _COPIED = "=SUMIFS($B$3:$B$6,$A$2:$A$5,C{row})"  # copied down: one finding for 
 EVIDENCE_PAIRS = {
     # WARNING -> ERROR at the same place: the edit made the keys unsorted.
     "lookup_heading_to_unsorted": (
-        _rates(_HEADED, 3), _rates(_UNSORTED, 2),
+        _rates(_HEADED_KEYS, 3), _rates(_UNSORTED_KEYS, 2),
         "FAIL", [("ERR005", "Model!D1", "blocking")],
     ),
     # ERROR -> ERROR, the same keys out of order; an unrelated edit elsewhere.
     "lookup_unsorted_unchanged": (
-        _rates(_UNSORTED, 2), _rates(_UNSORTED, 2, note="Checked"),
+        _rates(_UNSORTED_KEYS, 2), _rates(_UNSORTED_KEYS, 2, note="Checked"),
         "PASS", [("ERR005", "Model!D1", "info")],
     ),
     # ERROR -> WARNING: the edit sorted the keys; only the heading is left.
     "lookup_unsorted_to_heading": (
-        _rates(_UNSORTED, 2), _rates(_HEADED, 3),
+        _rates(_UNSORTED_KEYS, 2), _rates(_HEADED_KEYS, 3),
         "PASS", [("ERR005", "Model!D1", "info")],
     ),
     # ERROR -> another ERROR at the same place: more keys out of order.
     "lookup_unsorted_worse": (
-        _rates(_UNSORTED, 2), _rates(_WORSE, 2),
+        _rates(_UNSORTED_KEYS, 2), _rates(_WORSE_KEYS, 2),
         "FAIL", [("ERR005", "Model!D1", "blocking")],
     ),
     # The same unsorted keys, moved down by two inserted rows.
     "lookup_unsorted_rows_inserted": (
-        _rates(_UNSORTED, 2), _rates(_UNSORTED, 2, top=3),
+        _rates(_UNSORTED_KEYS, 2), _rates(_UNSORTED_KEYS, 2, top=3),
         "PASS", [("ERR005", "Model!D3", "info")],
     ),
     # The same unsorted keys on a renamed sheet.
     "lookup_unsorted_sheet_renamed": (
-        _rates(_UNSORTED, 2), _rates(_UNSORTED, 2, sheet="Rates"),
+        _rates(_UNSORTED_KEYS, 2), _rates(_UNSORTED_KEYS, 2, sheet="Rates"),
         "PASS", [("ERR005", "Rates!D1", "info")],
     ),
     # ERR001: ranges 1 row apart, then 3 rows apart, in the same formula.
@@ -1582,7 +1738,7 @@ def test_audit_compares_lint_findings_by_what_they_show(name):
 def test_a_finding_that_got_milder_is_still_the_originals():
     from attestory.core import audit
 
-    report = audit(*_pair(_rates(_UNSORTED, 2), _rates(_HEADED, 3)))
+    report = audit(*_pair(_rates(_UNSORTED_KEYS, 2), _rates(_HEADED_KEYS, 3)))
     (finding,) = [f for f in report.findings if f.code]
     assert finding.severity == "info"
     assert finding.explanation.endswith("The original workbook already had this.")
@@ -1690,6 +1846,174 @@ def test_formulas_using_their_own_result_are_grouped_per_sheet_and_deliberate_wi
     )
     assert "Iterative calculation is on in this workbook" in finding.explanation
     assert report.outcome == "PASS"
+
+
+# A loop's severity is its own: formulas that each use their own result are
+# grouped only with others of the same kind (through IF results or not), so an
+# unrelated formula never changes how another loop is classed.
+
+
+def _own_results(formulas: dict, *, iterate=False):
+    def build(book, s):
+        book.calculation.iterate = iterate
+        s["C1"] = False
+        for ref, formula in formulas.items():
+            s[ref] = formula
+
+    return build
+
+
+_IF_ONLY = {"A1": "=IF(C1,A1,0)"}  # uses itself only through an IF result: warning
+_FIRM = {"B2": "=B2+1"}  # uses itself whatever happens: error
+
+
+def _err007(build) -> tuple[str, list]:
+    report = lint(_snapshot(build), select=["ERR007"])
+    return report.outcome, [(f.severity, f.locations) for f in report.findings]
+
+
+def test_err007_an_unrelated_error_doesnt_escalate_a_warning():
+    assert _err007(_own_results(_IF_ONLY)) == ("PASS", [("review", ["Model!A1"])])
+    assert _err007(_own_results({**_IF_ONLY, **_FIRM})) == (
+        "FAIL", [("blocking", ["Model!B2"]), ("review", ["Model!A1"])],
+    )
+
+
+def test_err007_an_unrelated_warning_doesnt_downgrade_an_error():
+    assert _err007(_own_results(_FIRM)) == ("FAIL", [("blocking", ["Model!B2"])])
+    assert _err007(_own_results({**_FIRM, **_IF_ONLY})) == (
+        "FAIL", [("blocking", ["Model!B2"]), ("review", ["Model!A1"])],
+    )
+
+
+def test_err007_each_finding_describes_only_its_own_formulas():
+    report = lint(_snapshot(_own_results({**_IF_ONLY, **_FIRM})), select=["ERR007"])
+    firm, if_only = report.findings
+    assert firm.explanation.startswith("Cell B2 on the Model sheet has the formula =B2+1")
+    assert "Excel can't calculate" in firm.explanation and "IF" not in firm.explanation
+    assert if_only.explanation.startswith("Cell A1 on the Model sheet has the formula =IF(C1,A1,0)")
+    assert "runs only through the results of IF functions" in if_only.explanation
+    assert "can't calculate" not in if_only.explanation  # not claimed active without evidence
+
+
+def test_err007_grouping_keeps_every_cell_of_each_kind():
+    report = lint(_snapshot(_own_results({
+        "A1": "=IF(C1,A1,0)", "A3": "=IF(C1,A3*2,1)",  # through IF results
+        "B2": "=B2+1", "B4": "=B4*2",  # whatever happens
+    })), select=["ERR007"])
+    assert [(f.severity, f.title, f.locations) for f in report.findings] == [
+        ("blocking", "2 formulas use their own result", ["Model!B2", "Model!B4"]),
+        ("review", "2 formulas use their own result", ["Model!A1", "Model!A3"]),
+    ]
+    assert report.findings[1].explanation.startswith(
+        "2 formulas on the Model sheet each use their own result (A1, A3), as A1 does with =IF(C1,A1,0)."
+    )
+
+
+def test_err007_with_iteration_on_both_kinds_stay_apart():
+    report = lint(_snapshot(_own_results({**_IF_ONLY, **_FIRM}, iterate=True)), select=["ERR007"])
+    assert [(f.severity, f.locations) for f in report.findings] == [
+        ("review", ["Model!A1"]), ("review", ["Model!B2"]),
+    ]
+    for finding in report.findings:
+        assert "Iterative calculation is on in this workbook" in finding.explanation
+    if_only, firm = report.findings
+    assert "runs only through the results of IF functions" in if_only.explanation
+    assert "IF functions" not in firm.explanation
+    assert report.outcome == "PASS"
+
+
+# Conditionality (a loop only through IF results) and iterative calculation
+# are independent: each is said, and kept in the JSON, whatever the other.
+
+_IF_SENTENCE = (
+    "The loop runs only through the results of IF functions, so it matters only when the "
+    "conditions pick those results."
+)
+_ITERATIVE_SENTENCE = (
+    "Iterative calculation is on in this workbook, so the loop may be deliberate (interest on "
+    "an average balance, for example): Excel repeats the calculation up to its iteration limit, "
+    "and the results may not settle."
+)
+_UNCALCULABLE = "Excel can't calculate it"
+_EXCEL_WARNS = "Excel still reports a circular reference"
+
+
+@pytest.mark.parametrize(
+    ("formulas", "iterate", "severity", "said", "not_said"),
+    [
+        (_FIRM, False, "blocking", [_UNCALCULABLE], [_IF_SENTENCE, _ITERATIVE_SENTENCE]),
+        (_IF_ONLY, False, "review", [_IF_SENTENCE, _EXCEL_WARNS], [_ITERATIVE_SENTENCE, _UNCALCULABLE]),
+        (_FIRM, True, "review", [_ITERATIVE_SENTENCE], [_IF_SENTENCE, _UNCALCULABLE]),
+        # With iteration on Excel doesn't warn: it iterates, so that sentence goes.
+        (_IF_ONLY, True, "review", [_IF_SENTENCE, _ITERATIVE_SENTENCE], [_UNCALCULABLE, _EXCEL_WARNS]),
+    ],
+    ids=["unconditional", "conditional", "unconditional-iterative", "conditional-iterative"],
+)
+def test_err007_conditional_and_iterative_are_both_said(formulas, iterate, severity, said, not_said):
+    (finding,) = lint(_snapshot(_own_results(formulas, iterate=iterate)), select=["ERR007"]).findings
+    assert finding.severity == severity
+    for sentence in said:
+        assert sentence in finding.explanation
+    for sentence in not_said:
+        assert sentence not in finding.explanation
+    assert "until the results settle" not in finding.explanation  # no promise it converges
+    if formulas is _IF_ONLY and iterate:
+        assert finding.explanation.index(_IF_SENTENCE) < finding.explanation.index(_ITERATIVE_SENTENCE)
+        assert finding.next_step == (
+            "Check whether the conditions can pick those results together; if they can, check "
+            "the loop is intended and its results settle."
+        )
+
+
+def test_err007_conditional_and_iterative_are_in_the_json():
+    found = {}
+    for name, formulas in (("conditional", _IF_ONLY), ("unconditional", _FIRM)):
+        for iterate in (False, True):
+            report = lint(_snapshot(_own_results(formulas, iterate=iterate)), select=["ERR007"])
+            (finding,) = report.to_dict()["findings"]
+            found[(name, iterate)] = (finding["through_if"], finding["iterative"])
+    assert found == {
+        ("conditional", False): (True, False), ("conditional", True): (True, True),
+        ("unconditional", False): (False, False), ("unconditional", True): (False, True),
+    }
+
+
+def test_err007_a_connected_loop_stays_one_finding():
+    # D1 and E1 need each other whatever happens; F1 joins the loop only
+    # through an IF result. One loop: one finding, an error.
+    build = _own_results({"D1": "=E1+F1", "E1": "=D1*2", "F1": "=IF(C1,D1,0)"})
+    assert _err007(build) == ("FAIL", [("blocking", ["Model!D1", "Model!E1", "Model!F1"])])
+
+
+def test_err007_copied_loops_through_if_and_not_are_separate_findings():
+    formulas = {}
+    for row in (1, 2, 3):  # D needs E through an IF result; G and H need each other
+        formulas[f"D{row}"], formulas[f"E{row}"] = f"=IF($C$1,E{row},0)", f"=D{row}+1"
+        formulas[f"G{row}"], formulas[f"H{row}"] = f"=H{row}+1", f"=G{row}*2"
+    report = lint(_snapshot(_own_results(formulas)), select=["ERR007"])
+    assert [(f.severity, f.location, len(f.locations)) for f in report.findings] == [
+        ("blocking", "Model!G1", 6), ("review", "Model!D1", 6),
+    ]
+
+
+def test_err007_cli_json_and_html_class_each_formula_the_same(tmp_path):
+    from attestory.core.receipt import receipt_body
+
+    path = tmp_path / "loops.xlsx"
+    path.write_bytes(_bytes(_own_results({**_IF_ONLY, **_FIRM})))
+    text = " ".join(CliRunner().invoke(app, ["lint", str(path), "--select", "ERR007"]).output.split())
+    assert "FAIL" in text and "1 error, 1 warning" in text
+    assert "ERROR ERR007 Model!B2" in text and "WARNING ERR007 Model!A1" in text
+    data = json.loads(CliRunner().invoke(app, ["lint", str(path), "--select", "ERR007", "--json"]).output)
+    result = data["results"][0]
+    assert result["outcome"] == "FAIL"
+    assert [(f["severity"], f["locations"]) for f in result["findings"]] == [
+        ("blocking", ["Model!B2"]), ("review", ["Model!A1"]),
+    ]
+    html = receipt_body(result)
+    assert ">error</span>" in html and ">warning</span>" in html
+    assert html.index("=B2+1") < html.index("=IF(C1,A1,0)")  # the error first, then the warning
 
 
 # ------------------------------------------------------------------ CALC001
