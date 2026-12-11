@@ -548,6 +548,9 @@ def test_err002_total_that_adds_a_subtotal_twice():
 # total in F2. Expected: None, or (cells counted twice, detail) for a finding
 # at F2 about the subtotal B5.
 ERR002_EXAMPLES = {
+    "grouped_subtotal_and_range": ("=((SUM((B2:B4))))", "=SUM(((B2:B5)))", (["B2:B4"], None)),
+    "grouped_range_cancelled": (None, "=SUM((B2:B5))-(B5)", None),
+    "grouped_range_in_product": (None, "=SUM((B2:B5)*2)", None),
     "sum_over_items_and_subtotal": (None, "=SUM(B2:B5)", (["B2:B4"], None)),  # 120
     "subtotal_subtracted_once": (None, "=SUM(B2:B5)-B5", None),  # 60
     "subtotal_subtracted_then_a_constant": (None, "=SUM(B2:B5)-B5+2", None),  # 62
@@ -616,7 +619,7 @@ def _err002_example(subtotal, total):
 def test_err002_examples(name):
     subtotal, total, expected = ERR002_EXAMPLES[name]
     findings = lint(_snapshot(_err002_example(subtotal, total)), select=["ERR002"]).findings
-    assert [(f.code, f.location, f.locations) for f in findings] == (
+    assert [(f.code, f.location, f.subtotal_locations) for f in findings] == (
         [("ERR002", "Model!F2", ["Model!B5"])] if expected else []
     )
     if expected:

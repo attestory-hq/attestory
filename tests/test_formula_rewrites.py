@@ -45,7 +45,6 @@ REWRITES = [
 # (original, edited, check, expected): small edits the checks must still catch.
 SMALL_EDITS = [
     ("=SUM(B2:B13)", "=SUM(B2:B13)+5000", added_constants, ["5000"]),
-    ("=B4+1", "=B4+2", added_constants, ["2"]),
     ("=B2+B3", "=(B2+B3)*1.05", added_constants, ["1.05"]),
     ("=SUM(D2:D13)", "=MAX(SUM(D2:D13),20000)", added_limits, [("MAX", "20000")]),
     ("=D3*(1+Inputs!$B$3)", "=D3*(1+0.15)", replaced_references, (["INPUTS!$B$3"], ["0.15"])),

@@ -41,13 +41,13 @@ def test_both_engines_ran(failures):
 
 @pytest.mark.parametrize("key", sorted(FIXTURES))
 @pytest.mark.parametrize("javascript", [False, True], ids=["python", "javascript"])
-def test_known_defect_is_still_there(key, javascript):
-    """Each known defect's minimal case. When one starts passing, the defect is
-    fixed: remove it from regressions.py (strict xfail fails the run)."""
+def test_regression_fixture(key, javascript):
     if javascript and not node_available():
         pytest.skip("node is not installed")
-    defect = BY_KEY[key]
     problems = FIXTURES[key](javascript=javascript)
-    if problems:
-        pytest.xfail(f"{defect.issue}: {defect.summary}")
-    pytest.fail(f"{key} no longer fails: remove it from tests/metamorphic/regressions.py")
+    if key in BY_KEY:
+        defect = BY_KEY[key]
+        if problems:
+            pytest.xfail(f"{defect.issue}: {defect.summary}")
+        pytest.fail(f"{key} now passes: remove its known-defect entry and keep the fixture")
+    assert not problems, problems

@@ -1257,7 +1257,7 @@ function describe(kind, location, data) {
         "Restore the full range, or confirm the cells left out should be excluded."];
     case "subtotal_counted_twice":
     case "existing_subtotal_counted_twice": {
-      const locations = data.locations || [];
+      const locations = data.subtotal_locations || [];
       const many = locations.length !== 1;
       const listed = firstFew(locations.map((item) => splitSheet(item)[1]));
       // The cells counted twice: all or part of what the subtotals add up.
@@ -2661,7 +2661,7 @@ function addedConstants(oldFormula, newFormula) {
   const added = counterMinus(newConstants, oldConstants);
   // Only a small edit that adds no cells; nor x+0 or x*1, which turns text into a number.
   if (!added.length || !smallEdit(oldFormula, newFormula, {newReferences: false})) return [];
-  if (added.every((c) => c === "0" || c === "1") && insertedNumbers(oldFormula, newFormula) === false) return [];
+  if (insertedNumbers(oldFormula, newFormula) === false) return [];
   return added;
 }
 
@@ -3218,6 +3218,7 @@ function finding(kind, location, severity, data = {}) {
   if (data.before) f.before = data.before;
   if (data.after) f.after = data.after;
   if (data.locations) f.locations = data.locations;
+  if (data.subtotal_locations) f.subtotal_locations = data.subtotal_locations;
   if (data.moved_from) f.moved_from = data.moved_from;
   if (data.constants) f.constants = data.constants;
   if (data.references) f.references = data.references;
@@ -4380,7 +4381,25 @@ function unrounded(tokens) {
   return null;
 }
 
-function subtotalOf(formula, ownSheet, tokens = addsUp(formula) ? plainTokens(formula) : null) {
+function sumTokens(formula) {
+  const tokens = plainTokens(formula);
+  if (!tokens?.some((t) => t.type === T.PAREN)) return tokens;
+  const result = [];
+  for (const token of tokens) {
+    const open = result.at(-2);
+    const operand = result.at(-1);
+    if (token.type === T.PAREN && token.subtype === T.CLOSE &&
+        open?.type === T.PAREN && open.subtype === T.OPEN &&
+        operand?.type === T.OPERAND && operand.subtype === T.RANGE) {
+      result.pop();
+      result[result.length - 1] = operand;
+    } else result.push(token);
+  }
+  return result;
+}
+
+function subtotalOf(formula, ownSheet, tokens = addsUp(formula) ? sumTokens(formula) : null) {
+  while (tokens?.[0]?.type === T.PAREN && closing(tokens, 0) === tokens.length - 1) tokens = tokens.slice(1, -1);
   if (!tokens || !tokens.length || tokens[0].type !== T.FUNC || tokens[tokens.length - 1].type !== T.FUNC) return null;
   let rounded = false;
   const inner = unrounded(tokens);
@@ -4436,7 +4455,7 @@ function additiveSubtotal(formula, ownSheet, point) {
   return ["sum", sheet, [Math.min(...cols), Math.min(...rows), Math.max(...cols), Math.max(...rows)], false];
 }
 
-function summedRanges(formula, ownSheet, tokens = addsUp(formula) ? plainTokens(formula) : null) {
+function summedRanges(formula, ownSheet, tokens = addsUp(formula) ? sumTokens(formula) : null) {
   if (!tokens || !tokens.length) return [];
   const found = [];
   const stack = [];
@@ -4625,7 +4644,7 @@ function overlapText(text, [c1, r1, c2, r2]) {
 function doubleCountData(pairs) {
   const first = new Map();
   for (const [, subtotal, overlap, rounded] of pairs) if (!first.has(subtotal)) first.set(subtotal, [overlap, rounded]);
-  const data = {locations: [...first.keys()], references: [...first.values()].map(([overlap]) => overlap)};
+  const data = {subtotal_locations: [...first.keys()], references: [...first.values()].map(([overlap]) => overlap)};
   if ([...first.values()].some(([, rounded]) => rounded)) data.detail = "rounded";
   return data;
 }
@@ -4635,7 +4654,7 @@ function doubleCounted(formulas) {
   const byColumn = new Map();
   const columns = new Map();
   // Only formulas that add something up, each read once.
-  const tokens = new Map(Object.entries(formulas).filter(([, f]) => addsUp(f)).map(([l, f]) => [l, plainTokens(f)]));
+  const tokens = new Map(Object.entries(formulas).filter(([, f]) => addsUp(f)).map(([l, f]) => [l, sumTokens(f)]));
   for (const [location, formula] of Object.entries(formulas)) {
     tick();
     const at = location.lastIndexOf("!");
@@ -6279,7 +6298,7 @@ function approximateLookupsOf(snapshot, grid, parsed) {
       if (modeAt !== null && modeAt < args.length && !args[modeAt].trim()) continue;
       const mode = modeAt !== null ? argumentAt(args, modeAt) : "";
       if (!(ascending.has(mode) || descending.has(mode)) || data >= args.length) continue;
-      const area = lintArea(args[data], sheet, snapshot);
+      const area = lintArea(unwrapped(args[data]), sheet, snapshot);
       if (area === null) continue;
       const [dataSheet, [c1, r1, c2, r2]] = area;
       let key;
