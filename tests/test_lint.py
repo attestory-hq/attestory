@@ -1663,7 +1663,22 @@ def _sums_by_region(formulas, results, *, note="Notes"):
     return build
 
 
+def _two_tables(a_keys, b_keys, *, note="Notes"):
+    """One formula looking up two tables, A and B, with its saved result."""
+
+    def build(book, s):
+        _column(s, "A", a_keys, start=1)
+        _column(s, "B", b_keys, start=1)
+        s["F1"] = note
+        s["D1"] = "=MATCH(7,A1:A6,1)+MATCH(7,B1:B6,1)"
+        book.results = {"Model!D1": 4}
+
+    return build
+
+
 _OFF_BY_ONE = '=SUMIFS(B3:B6,A2:A5,"East")'
+# The criteria start one row above the sum range, and one row below it.
+_TWO_OFFSETS = '=SUMIFS(B3:B6,A2:A5,"East",A4:A7,"East")'
 _COPIED = "=SUMIFS($B$3:$B$6,$A$2:$A$5,C{row})"  # copied down: one finding for the copies
 
 EVIDENCE_PAIRS = {
@@ -1722,7 +1737,40 @@ EVIDENCE_PAIRS = {
         _sums_by_region({"D2": _COPIED.format(row=2), "D3": _COPIED.format(row=3)}, {"D2": 68, "D3": 34}),
         "FAIL", [("ERR001", "Model!D2", "blocking")],
     ),
+    # One cell, two findings of one rule (two tables looked up, two offsets):
+    # each is matched with the original's finding for the same table or offset.
+    "lookups_two_tables_unchanged": (
+        _two_tables(_UNSORTED_KEYS, _HEADED_KEYS), _two_tables(_UNSORTED_KEYS, _HEADED_KEYS, note="Checked"),
+        "PASS", [("ERR005", "Model!D1", "info"), ("ERR005", "Model!D1", "info")],
+    ),
+    "lookups_two_tables_one_worse": (
+        _two_tables(_UNSORTED_KEYS, _HEADED_KEYS), _two_tables(_UNSORTED_KEYS, _UNSORTED_KEYS),
+        "FAIL", [("ERR005", "Model!D1", "blocking"), ("ERR005", "Model!D1", "info")],
+    ),
+    "ranges_two_offsets_unchanged": (
+        _sums_by_region({"D2": _TWO_OFFSETS}, {"D2": 68}),
+        _sums_by_region({"D2": _TWO_OFFSETS}, {"D2": 68}, note="Checked"),
+        "PASS", [("ERR001", "Model!D2", "info"), ("ERR001", "Model!D2", "info")],
+    ),
+    "ranges_second_offset_added": (
+        _sums_by_region({"D2": _OFF_BY_ONE}, {"D2": 68}),
+        _sums_by_region({"D2": _TWO_OFFSETS}, {"D2": 68}),
+        "FAIL", [("ERR001", "Model!D2", "blocking"), ("ERR001", "Model!D2", "info")],
+    ),
 }
+
+
+def test_each_finding_in_a_shared_cell_is_matched_with_its_own():
+    from attestory.core import audit
+
+    def shown(name):
+        before, after, _, _ = EVIDENCE_PAIRS[name]
+        return [(f.severity, f.range, f.direction) for f in audit(*_pair(before, after)).findings if f.code]
+
+    # B's keys went out of order; A's were already.
+    assert shown("lookups_two_tables_one_worse") == [("blocking", "B1:B6", None), ("info", "A1:A6", None)]
+    # The criteria range one row below the sum range is new; the one above was there.
+    assert shown("ranges_second_offset_added") == [("blocking", "B3:B6", "below"), ("info", "B3:B6", "above")]
 
 
 @pytest.mark.parametrize("name", sorted(EVIDENCE_PAIRS))
