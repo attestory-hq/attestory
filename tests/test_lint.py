@@ -1560,6 +1560,117 @@ def test_formulas_using_their_own_result_are_grouped_per_sheet_and_deliberate_wi
     assert report.outcome == "PASS"
 
 
+# A loop's severity is its own: formulas that each use their own result are
+# grouped only with others of the same kind (through IF results or not), so an
+# unrelated formula never changes how another loop is classed.
+
+
+def _own_results(formulas: dict, *, iterate=False):
+    def build(book, s):
+        book.calculation.iterate = iterate
+        s["C1"] = False
+        for ref, formula in formulas.items():
+            s[ref] = formula
+
+    return build
+
+
+_IF_ONLY = {"A1": "=IF(C1,A1,0)"}  # uses itself only through an IF result: warning
+_FIRM = {"B2": "=B2+1"}  # uses itself whatever happens: error
+
+
+def _err007(build) -> tuple[str, list]:
+    report = lint(_snapshot(build), select=["ERR007"])
+    return report.outcome, [(f.severity, f.locations) for f in report.findings]
+
+
+def test_err007_an_unrelated_error_doesnt_escalate_a_warning():
+    assert _err007(_own_results(_IF_ONLY)) == ("PASS", [("review", ["Model!A1"])])
+    assert _err007(_own_results({**_IF_ONLY, **_FIRM})) == (
+        "FAIL", [("blocking", ["Model!B2"]), ("review", ["Model!A1"])],
+    )
+
+
+def test_err007_an_unrelated_warning_doesnt_downgrade_an_error():
+    assert _err007(_own_results(_FIRM)) == ("FAIL", [("blocking", ["Model!B2"])])
+    assert _err007(_own_results({**_FIRM, **_IF_ONLY})) == (
+        "FAIL", [("blocking", ["Model!B2"]), ("review", ["Model!A1"])],
+    )
+
+
+def test_err007_each_finding_describes_only_its_own_formulas():
+    report = lint(_snapshot(_own_results({**_IF_ONLY, **_FIRM})), select=["ERR007"])
+    firm, if_only = report.findings
+    assert firm.explanation.startswith("Cell B2 on the Model sheet has the formula =B2+1")
+    assert "Excel can't calculate" in firm.explanation and "IF" not in firm.explanation
+    assert if_only.explanation.startswith("Cell A1 on the Model sheet has the formula =IF(C1,A1,0)")
+    assert "runs only through the results of IF functions" in if_only.explanation
+    assert "can't calculate" not in if_only.explanation  # not claimed active without evidence
+
+
+def test_err007_grouping_keeps_every_cell_of_each_kind():
+    report = lint(_snapshot(_own_results({
+        "A1": "=IF(C1,A1,0)", "A3": "=IF(C1,A3*2,1)",  # through IF results
+        "B2": "=B2+1", "B4": "=B4*2",  # whatever happens
+    })), select=["ERR007"])
+    assert [(f.severity, f.title, f.locations) for f in report.findings] == [
+        ("blocking", "2 formulas use their own result", ["Model!B2", "Model!B4"]),
+        ("review", "2 formulas use their own result", ["Model!A1", "Model!A3"]),
+    ]
+    assert report.findings[1].explanation.startswith(
+        "2 formulas on the Model sheet each use their own result (A1, A3), as A1 does with =IF(C1,A1,0)."
+    )
+
+
+def test_err007_with_iteration_on_both_kinds_stay_apart():
+    report = lint(_snapshot(_own_results({**_IF_ONLY, **_FIRM}, iterate=True)), select=["ERR007"])
+    assert [(f.severity, f.locations) for f in report.findings] == [
+        ("review", ["Model!A1"]), ("review", ["Model!B2"]),
+    ]
+    # Both are deliberate-looking with iteration on (the wording says so for
+    # both), but they stay two findings: each is classed on its own.
+    for finding in report.findings:
+        assert "Iterative calculation is on in this workbook" in finding.explanation
+    assert report.outcome == "PASS"
+
+
+def test_err007_a_connected_loop_stays_one_finding():
+    # D1 and E1 need each other whatever happens; F1 joins the loop only
+    # through an IF result. One loop: one finding, an error.
+    build = _own_results({"D1": "=E1+F1", "E1": "=D1*2", "F1": "=IF(C1,D1,0)"})
+    assert _err007(build) == ("FAIL", [("blocking", ["Model!D1", "Model!E1", "Model!F1"])])
+
+
+def test_err007_copied_loops_through_if_and_not_are_separate_findings():
+    formulas = {}
+    for row in (1, 2, 3):  # D needs E through an IF result; G and H need each other
+        formulas[f"D{row}"], formulas[f"E{row}"] = f"=IF($C$1,E{row},0)", f"=D{row}+1"
+        formulas[f"G{row}"], formulas[f"H{row}"] = f"=H{row}+1", f"=G{row}*2"
+    report = lint(_snapshot(_own_results(formulas)), select=["ERR007"])
+    assert [(f.severity, f.location, len(f.locations)) for f in report.findings] == [
+        ("blocking", "Model!G1", 6), ("review", "Model!D1", 6),
+    ]
+
+
+def test_err007_cli_json_and_html_class_each_formula_the_same(tmp_path):
+    from attestory.core.receipt import receipt_body
+
+    path = tmp_path / "loops.xlsx"
+    path.write_bytes(_bytes(_own_results({**_IF_ONLY, **_FIRM})))
+    text = " ".join(CliRunner().invoke(app, ["lint", str(path), "--select", "ERR007"]).output.split())
+    assert "FAIL" in text and "1 error, 1 warning" in text
+    assert "ERROR ERR007 Model!B2" in text and "WARNING ERR007 Model!A1" in text
+    data = json.loads(CliRunner().invoke(app, ["lint", str(path), "--select", "ERR007", "--json"]).output)
+    result = data["results"][0]
+    assert result["outcome"] == "FAIL"
+    assert [(f["severity"], f["locations"]) for f in result["findings"]] == [
+        ("blocking", ["Model!B2"]), ("review", ["Model!A1"]),
+    ]
+    html = receipt_body(result)
+    assert ">error</span>" in html and ">warning</span>" in html
+    assert html.index("=B2+1") < html.index("=IF(C1,A1,0)")  # the error first, then the warning
+
+
 # ------------------------------------------------------------------ CALC001
 
 
