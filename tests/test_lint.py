@@ -801,6 +801,94 @@ def test_err005_text_order_ignores_case_and_numbers_come_first():
     assert _found(build, "ERR005") == []
 
 
+# Every approximate lookup in a formula is checked, not only the first one
+# found wrong: a heading-only warning can't hide an error after it.
+
+
+def _lookups(formulas: dict):
+    def build(book, s):
+        _column(s, "A", ["Rate", 1, 2, 3], start=1)  # only the heading out of order: warning
+        _column(s, "B", [1, 3, 2], start=1)  # unsorted: error
+        _column(s, "C", [4, 9, 6], start=1)  # unsorted: error
+        _column(s, "F", [1, 2, 3], start=1)  # sorted: fine
+        _column(s, "G", [10, 20, 30], start=1)
+        for ref, formula in formulas.items():
+            s[ref] = formula
+
+    return build
+
+
+def _lookup_findings(formulas: dict) -> tuple[str, list]:
+    report = lint(_snapshot(_lookups(formulas)), select=["ERR005"])
+    return report.outcome, [
+        (f.location, f.severity, f.function, f.range, f.references, f.detail, f.header, f.locations)
+        for f in report.findings
+    ]
+
+
+_HEADING = ("review", "MATCH", "A1:A4", ["Model!A1", "Model!A2"], "ascending", "Rate", None)
+_UNSORTED = ("blocking", "MATCH", "B1:B3", ["Model!B2", "Model!B3"], "ascending", None, None)
+
+
+def test_err005_a_warning_before_an_error_still_fails():
+    outcome, found = _lookup_findings({"D1": "=MATCH(2,A1:A4,1)+MATCH(2,B1:B3,1)"})
+    assert outcome == "FAIL"
+    assert found == [("Model!D1", *_UNSORTED), ("Model!D1", *_HEADING)]
+
+
+def test_err005_reversed_operands_give_the_same_findings():
+    forward = _lookup_findings({"D1": "=MATCH(2,A1:A4,1)+MATCH(2,B1:B3,1)"})
+    reverse = _lookup_findings({"D1": "=MATCH(2,B1:B3,1)+MATCH(2,A1:A4,1)"})
+    assert forward == reverse
+    assert reverse[0] == "FAIL" and len(reverse[1]) == 2
+
+
+def test_err005_every_unsorted_lookup_in_a_formula_is_found():
+    outcome, found = _lookup_findings({"D1": "=MATCH(2,B1:B3,1)+MATCH(5,C1:C3,1)"})
+    assert outcome == "FAIL"
+    assert [(f[0], f[1], f[3]) for f in found] == [
+        ("Model!D1", "blocking", "B1:B3"), ("Model!D1", "blocking", "C1:C3"),
+    ]
+
+
+def test_err005_a_sound_lookup_then_an_unsorted_one():
+    outcome, found = _lookup_findings({"D1": "=VLOOKUP(2,F1:G3,2)+MATCH(2,B1:B3,1)"})
+    assert outcome == "FAIL"
+    assert found == [("Model!D1", *_UNSORTED)]
+
+
+def test_err005_nested_lookups_are_checked():
+    outcome, found = _lookup_findings({
+        "D1": "=INDEX(G1:G3,MATCH(2,A1:A4,1)+MATCH(2,B1:B3,1))",
+        "D2": "=IFERROR(MATCH(2,A1:A4,1),MATCH(2,B1:B3,1))",
+    })
+    assert outcome == "FAIL"
+    assert found == [
+        ("Model!D1", *_UNSORTED[:-1], ["Model!D1", "Model!D2"]),
+        ("Model!D1", *_HEADING[:-1], ["Model!D1", "Model!D2"]),
+    ]
+
+
+def test_err005_the_same_lookup_twice_is_one_finding():
+    outcome, found = _lookup_findings({
+        "D1": "=MATCH(2,B1:B3,1)+MATCH(2,B1:B3,1)",
+        "D2": "=MATCH(2,B1:B3,1)*2+MATCH(3,B1:B3,1)",  # another key, the same data
+    })
+    assert outcome == "FAIL"
+    assert found == [("Model!D1", *_UNSORTED[:-1], ["Model!D1", "Model!D2"])]
+
+
+def test_err005_copies_of_a_formula_with_two_lookups_stay_grouped():
+    outcome, found = _lookup_findings({
+        f"D{row}": f"=MATCH(E{row},$A$1:$A$4,1)+MATCH(E{row},$B$1:$B$3,1)" for row in (1, 2, 3)
+    })
+    assert outcome == "FAIL"
+    copies = ["Model!D1", "Model!D2", "Model!D3"]
+    assert [(f[0], f[1], f[3], f[7]) for f in found] == [
+        ("Model!D1", "blocking", "$B$1:$B$3", copies), ("Model!D1", "review", "$A$1:$A$4", copies),
+    ]
+
+
 # ------------------------------------------------------------------ STR001
 
 
