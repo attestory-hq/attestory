@@ -163,6 +163,12 @@ whole expressions and other workbooks are skipped, since their cells can't be
 told from the formula. Copies of one misaligned formula on a sheet (as Excel
 copies it, across or down) are one finding that lists every copy.
 
+Every range in a call is compared with the first, and each different offset
+is its own finding: in `=SUMIFS(C2:C9, A3:A10, "North", B5:B12, ">0")` the
+criteria start 1 and 3 rows from the sum range, two findings. Ranges out of
+line by the same offset are one finding. A formula's findings are listed the
+same way however its calls are ordered.
+
 ### ERR002: a subtotal counted twice
 
 A total whose range includes a subtotal and some or all of the cells that
