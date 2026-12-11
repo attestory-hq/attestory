@@ -92,6 +92,24 @@ def _count(number: int, singular: str, plural: str) -> str:
     return f"{number} {singular if number == 1 else plural}"
 
 
+@dataclass(frozen=True)
+class Evidence:
+    """What a lint finding shows, to tell whether the original had the same.
+
+    ``signature`` must match exactly (ERR001: the function, how many rows or
+    columns apart and which way); ``parts`` are the separate things wrong
+    (ERR005: each pair of neighbouring keys out of order), and a finding with
+    only parts the original had is no new mistake. Kept on a finding as the
+    attribute ``evidence``, never in its JSON.
+    """
+
+    signature: tuple
+    parts: frozenset = frozenset()
+
+    def within(self, earlier: Evidence | None) -> bool:
+        return earlier is not None and self.signature == earlier.signature and self.parts <= earlier.parts
+
+
 @dataclass
 class Finding:
     kind: str
@@ -1661,8 +1679,8 @@ def _lint_findings(
     """Lint findings on the edited workbook, as part of the audit.
 
     A finding the original (as aligned with the edit) didn't have keeps its
-    severity; one it had becomes information, so mistakes made before the
-    edit never fail it. Without an original, every finding is new, as for
+    severity; one it had, no worse, becomes information, so mistakes made
+    before the edit never fail it (see _already_there). Without an original, every finding is new, as for
     subtotals counted twice. Cells the audit already reported as numbers
     replaced by text aren't listed again.
     """
@@ -1690,15 +1708,34 @@ def _lint_findings(
         for location, cell in layout.cells.items()
         if not location.endswith(DELETED_SUFFIX)
     }
-    earlier = {
-        (f.code, f.location)
-        for f in lint(replace(candidate, cells=aligned), select=list(AUDIT_LINT_RULES)).findings
-    }
+    earlier = {}
+    for f in lint(replace(candidate, cells=aligned), select=list(AUDIT_LINT_RULES)).findings:
+        for location in f.locations or [f.location]:
+            earlier[(f.code, location)] = f
     for finding in found:
-        if (finding.code, finding.location) in earlier:
+        if _already_there(finding, earlier):
             finding.severity = INFO
             finding.explanation += _ALREADY_THERE
     return found
+
+
+_RANK = {INFO: 0, REVIEW: 1, BLOCKING: 2}
+
+
+def _already_there(finding: Finding, earlier: dict) -> bool:
+    """Whether the original (as aligned with the edit) had this finding: the
+    same rule at each of its places, at the same severity or higher, showing
+    nothing it didn't (see Evidence). A finding that became more severe, is in
+    a new place (a copy of the formula the edit added) or shows something new
+    (keys further out of order, ranges further apart) is the edit's."""
+    for location in finding.locations or [finding.location]:
+        before = earlier.get((finding.code, location))
+        if before is None or _RANK[finding.severity] > _RANK[before.severity]:
+            return False
+        evidence = getattr(finding, "evidence", None)
+        if evidence is not None and not evidence.within(getattr(before, "evidence", None)):
+            return False
+    return True
 
 
 def missing_sheets(

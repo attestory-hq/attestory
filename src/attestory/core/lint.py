@@ -53,6 +53,7 @@ from attestory.core.audit import (
     REVIEW,
     AuditReport,
     Check,
+    Evidence,
     Finding,
     _plain_spelling,
     as_written,
@@ -442,14 +443,15 @@ def _misaligned_ranges(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Find
     findings = []
     for (_, _, function, how, count, direction), copies in found.items():
         location, cell, first, other, header = copies[0]
-        findings.append(
-            make_finding(
-                "ranges_misaligned", location, BLOCKING, after=cell_state(cell),
-                range=first, references=[other], function=function, detail=how,
-                count=count, direction=direction, header=header,
-                locations=[copy[0] for copy in copies] if len(copies) > 1 else None,
-            )
+        finding = make_finding(
+            "ranges_misaligned", location, BLOCKING, after=cell_state(cell),
+            range=first, references=[other], function=function, detail=how,
+            count=count, direction=direction, header=header,
+            locations=[copy[0] for copy in copies] if len(copies) > 1 else None,
         )
+        # How far out of line, and which way: further apart is another mistake.
+        finding.evidence = Evidence((function, count, direction))
+        findings.append(finding)
     return findings
 
 
@@ -750,21 +752,39 @@ def _approximate_lookups(snapshot: WorkbookSnapshot, grid, parsed: _Parsed) -> l
             order = "descending" if mode in descending else "ascending"
             pair = [_location(data_sheet, keyed[wrong - 1][0]), _location(data_sheet, keyed[wrong][0])]
             header = _heading_only(grid.get(data_sheet, {}), keyed, mode in descending)
-            found.setdefault((sheet, key, name, order), []).append((location, cell, arguments[data], pair, header))
+            breaks = _breaks(data_sheet, keyed, mode in descending)
+            found.setdefault((sheet, key, name, order), []).append(
+                (location, cell, arguments[data], pair, header, breaks)
+            )
             break
     findings = []
     for (_, _, name, order), copies in found.items():
-        location, cell, data_range, pair, header = copies[0]
-        findings.append(
-            make_finding(
-                # Only a heading out of order: Excel usually still finds the right
-                # row, so worth a look rather than an error.
-                "lookup_on_unsorted_data", location, BLOCKING if header is None else REVIEW,
-                after=cell_state(cell), range=data_range, references=pair, function=name, detail=order,
-                header=header, locations=[copy[0] for copy in copies] if len(copies) > 1 else None,
-            )
+        location, cell, data_range, pair, header, breaks = copies[0]
+        finding = make_finding(
+            # Only a heading out of order: Excel usually still finds the right
+            # row, so worth a look rather than an error.
+            "lookup_on_unsorted_data", location, BLOCKING if header is None else REVIEW,
+            after=cell_state(cell), range=data_range, references=pair, function=name, detail=order,
+            header=header, locations=[copy[0] for copy in copies] if len(copies) > 1 else None,
         )
+        # Every place the keys go out of order, not only the first.
+        finding.evidence = Evidence((name, order), breaks)
+        findings.append(finding)
     return findings
+
+
+def _breaks(sheet: str, keyed: list, descending: bool) -> frozenset:
+    """Each pair of neighbouring keys out of order, as (cell, next cell)."""
+    found = set()
+    for i in range(1, len(keyed)):
+        before, now = keyed[i - 1][1], keyed[i][1]
+        try:
+            wrong = now > before if descending else now < before
+        except TypeError:
+            wrong = True
+        if wrong:
+            found.add((_location(sheet, keyed[i - 1][0]), _location(sheet, keyed[i][0])))
+    return frozenset(found)
 
 
 def _heading_only(cells: dict, keyed: list, descending: bool) -> str | None:
