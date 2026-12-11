@@ -6211,7 +6211,8 @@ function outOfOrder(keys, descending) {
 }
 
 // Lookups on one sheet into the same table with the same function and order
-// are one finding (lint._approximate_lookups).
+// are one finding (lint._approximate_lookups). Every lookup in a formula is
+// checked; the findings come out in the same order however it's written.
 function approximateLookupsOf(snapshot, grid, parsed) {
   const found = new Map();
   const lines = new Map();
@@ -6238,12 +6239,30 @@ function approximateLookupsOf(snapshot, grid, parsed) {
       const pair = [cellLocation(dataSheet, keyed[wrong - 1][0]), cellLocation(dataSheet, keyed[wrong][0])];
       const group = JSON.stringify([sheet, key, name, order]);
       const header = headingOnly(grid.get(dataSheet) || new Map(), keyed, descending.has(mode));
-      if (!found.has(group)) found.set(group, []);
-      found.get(group).push([location, cell, args[data], pair, name, order, header]);
-      break;
+      if (!found.has(group)) found.set(group, {key, copies: []});
+      const copies = found.get(group).copies;
+      // The same lookup again in this formula: already listed.
+      if (!copies.length || copies[copies.length - 1][0] !== location) {
+        copies.push([location, cell, args[data], pair, name, order, header]);
+      }
     }
   }
-  return [...found.values()].map((copies) => {
+  const sheets = new Map(snapshot.sheets.map((name, index) => [name, index]));
+  const where = (location) => {
+    const bang = location.lastIndexOf("!");
+    const [col, row] = splitCellId(location.slice(bang + 1)) || [0, 0];
+    const sheet = location.slice(0, bang);
+    return [sheets.has(sheet) ? sheets.get(sheet) : sheets.size, row, col];
+  };
+  const place = ({key: [dataSheet, ...line], copies}) => [
+    ...where(copies[0][0]), sheets.has(dataSheet) ? sheets.get(dataSheet) : sheets.size, ...line, copies[0][4], copies[0][5],
+  ];
+  const compare = (a, b) => {
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
+    return 0;
+  };
+  const groups = [...found.values()].map((group) => [place(group), group.copies]);
+  return groups.sort((a, b) => compare(a[0], b[0])).map(([, copies]) => {
     const [location, cell, range, pair, name, order, header] = copies[0];
     return finding("lookup_on_unsorted_data", location, header === null ? BLOCKING : REVIEW, {
       after: state(cell), range, references: pair, function: name, detail: order, header,
