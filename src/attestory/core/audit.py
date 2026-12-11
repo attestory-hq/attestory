@@ -143,6 +143,10 @@ class Finding:
     # from the value it's matched with: above, below, left or right.
     header: str | None = None
     direction: str | None = None
+    # circular_reference: whether the loop runs only through the results of IF
+    # functions, and whether iterative calculation is on. Independent.
+    through_if: bool | None = None
+    iterative: bool | None = None
 
 
 @dataclass
@@ -261,6 +265,8 @@ def make_finding(kind: str, location: str, severity: str, **data) -> Finding:
         detail=data.get("detail"),
         header=data.get("header"),
         direction=data.get("direction"),
+        through_if=data.get("through_if") if kind == "circular_reference" else None,
+        iterative=data.get("iterative") if kind == "circular_reference" else None,
     )
 
 

@@ -1518,15 +1518,22 @@ function describe(kind, location, data) {
         const on = sheets.size === 1 ? ` on the ${[...sheets][0]} sheet` : "";
         explanation = `${cells.length} cells${on} depend on each other in a loop (${listed}): each result needs the others first.`;
       }
+      // Conditionality and iterative calculation are independent: each is said
+      // when it applies (messages.describe).
+      if (data.through_if) {
+        explanation += " The loop runs only through the results of IF functions, so it matters only when the conditions pick those results.";
+      }
       if (data.iterative) {
-        return [title, `${explanation} Iterative calculation is on in this workbook, so the loop may be deliberate `
-          + "(interest on an average balance, for example): Excel repeats the calculation until the results settle.",
-        "Check the loop is intended and its results settle."];
+        explanation += " Iterative calculation is on in this workbook, so the loop may be deliberate "
+          + "(interest on an average balance, for example): Excel repeats the calculation up to its iteration limit, "
+          + "and the results may not settle.";
+        return [title, explanation, data.through_if
+          ? "Check whether the conditions can pick those results together; if they can, check the loop is intended and its results settle."
+          : "Check the loop is intended and its results settle."];
       }
       if (data.through_if) {
-        return [title, `${explanation} The loop runs only through the results of IF functions, so it matters only when the conditions pick those results. `
-          + "Excel still reports a circular reference, because it counts every reference a formula contains.",
-        "Check whether the conditions can pick those results together; if they can, point the reference that closes the loop at an input instead."];
+        return [title, `${explanation} Excel still reports a circular reference, because it counts every reference a formula contains.`,
+          "Check whether the conditions can pick those results together; if they can, point the reference that closes the loop at an input instead."];
       }
       return [title, `${explanation} Excel can't calculate ${cells.length === 1 ? "it" : "them"}: it warns about a `
         + "circular reference and shows 0 or an old result until the loop is broken.",
@@ -3190,6 +3197,12 @@ function finding(kind, location, severity, data = {}) {
   if (data.detail) f.detail = data.detail;
   if (data.header) f.header = data.header;
   if (data.direction) f.direction = data.direction;
+  if (kind === "circular_reference") {
+    // Whether the loop runs only through IF results, and whether iterative
+    // calculation is on: independent (audit.Finding).
+    if (data.through_if !== undefined && data.through_if !== null) f.through_if = data.through_if;
+    if (data.iterative !== undefined && data.iterative !== null) f.iterative = data.iterative;
+  }
   return f;
 }
 
