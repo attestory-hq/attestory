@@ -19,6 +19,7 @@ import test_core_layout as layouts
 import test_direct_edits as direct_edits
 import test_errors_and_lookups as masking
 import test_formula_rewrites as rewrites
+import test_lint as lint_cases
 import test_resaved_workbooks as resaved
 import test_subtotals as subtotals
 from openpyxl.chart import BarChart, Reference
@@ -993,6 +994,16 @@ def _lint_cases() -> list[tuple]:
         ("lint_lookup_unsorted_added", book(sales), book({**sales, "F2": "b", "F3": "a"}), None),
         ("lint_number_as_text", book(sales), book({**sales, "H4": "3"}), None),
         ("lint_number_as_text_new", book(sales), book({**sales, "H8": "7", "H9": 8}), None),
+        *_evidence_cases(),
+    ]
+
+
+def _evidence_cases() -> list[tuple]:
+    """Lint findings at the same place that got worse, changed, moved or stayed
+    as they were (test_lint.EVIDENCE_PAIRS)."""
+    return [
+        (f"lint_evidence_{name}", lint_cases._bytes(before), lint_cases._bytes(after), None)
+        for name, (before, after, _, _) in lint_cases.EVIDENCE_PAIRS.items()
     ]
 
 
@@ -1127,6 +1138,22 @@ def test_javascript_matches_python(results):
         if found:
             differences.append(f"{case['id']}: {found}")
     assert not differences, "\n".join(differences)
+
+
+def test_javascript_compares_lint_findings_by_what_they_show(results):
+    """Not only the same as Python: right. Each pair's outcome and lint findings
+    as test_lint.EVIDENCE_PAIRS expects them."""
+    wrong = []
+    for case, _, javascript in results:
+        name = case["id"].removeprefix("lint_evidence_")
+        if name == case["id"] or "error" in javascript:
+            continue
+        _, _, outcome, expected = lint_cases.EVIDENCE_PAIRS[name]
+        report = javascript["report"]
+        found = [(f["code"], f["location"], f["severity"]) for f in report["findings"] if f.get("code")]
+        if (report["outcome"], found) != (outcome, expected):
+            wrong.append(f"{name}: {report['outcome']} {found}, expected {outcome} {expected}")
+    assert not wrong, "\n".join(wrong)
 
 
 def test_unreadable_files_fail_in_both(tmp_path: Path):
