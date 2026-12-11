@@ -354,6 +354,21 @@ attestory notify edited.xlsx --before original.xlsx --source claude
   `locations` was `[D1, D1]` and its message counted "2 formulas on the
   Model sheet (D1, D1)". Each cell is now listed once. Same in the browser
   checker and the desktop app.
+- ERR007 grouped every formula that uses its own result on a sheet into one
+  finding and classed the group by its worst member. With `=IF(C1,A1,0)` in
+  A1 (a warning: the loop runs only through an IF result), an unrelated
+  `=B2+1` in B2 made both one error that called both uncalculable. Each loop
+  is now classed on its own, and only loops of the same class are grouped:
+  B2 is an error, A1 stays a warning, in the CLI, JSON and HTML report.
+  Copied loops are grouped the same way. Same in the browser checker and
+  the desktop app.
+- ERR007 with iterative calculation on dropped the explanation that a loop
+  runs only through IF results, and said Excel repeats the calculation
+  "until the results settle". Both explanations are now given when both
+  apply, the iterative one says Excel repeats up to its iteration limit and
+  the results may not settle, and findings gain `through_if` and
+  `iterative` in the JSON ([docs/JSON.md](docs/JSON.md)). No severity
+  changes.
 - The release workflow's smoke test looked for the report the 0.4 demo wrote
   in `.attestory/reports/`; it now checks the 0.5 demo's report and runs
   `compare` and `lint`. Without this, publishing 0.5.0 would fail.

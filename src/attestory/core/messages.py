@@ -724,20 +724,35 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
                 f"{len(cells)} cells{on} depend on each other in a loop ({listed}): each "
                 "result needs the others first."
             )
-        if data.get("iterative"):
-            return (
-                title,
-                explanation + " Iterative calculation is on in this workbook, so the loop may be "
-                "deliberate (interest on an average balance, for example): Excel repeats the "
-                "calculation until the results settle.",
-                "Check the loop is intended and its results settle.",
+        # Whether the loop runs only through IF results and whether iterative
+        # calculation is on are independent: each is said when it applies.
+        through_if, iterative = data.get("through_if"), data.get("iterative")
+        if through_if:
+            explanation += (
+                " The loop runs only through the results of IF functions, so it matters only "
+                "when the conditions pick those results."
             )
-        if data.get("through_if"):
+        if iterative:
+            explanation += (
+                " Iterative calculation is on in this workbook, so the loop may be deliberate "
+                "(interest on an average balance, for example): Excel repeats the calculation up "
+                "to its iteration limit, and the results may not settle."
+            )
+            if through_if:
+                return (
+                    title,
+                    explanation,
+                    (
+                        "Check whether the conditions can pick those results together; if they "
+                        "can, check the loop is intended and its results settle."
+                    ),
+                )
+            return title, explanation, "Check the loop is intended and its results settle."
+        if through_if:
             return (
                 title,
-                explanation + " The loop runs only through the results of IF functions, so it "
-                "matters only when the conditions pick those results. Excel still reports a "
-                "circular reference, because it counts every reference a formula contains.",
+                explanation + " Excel still reports a circular reference, because it counts "
+                "every reference a formula contains.",
                 (
                     "Check whether the conditions can pick those results together; if they can, "
                     "point the reference that closes the loop at an input instead."
