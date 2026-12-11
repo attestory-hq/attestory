@@ -324,10 +324,10 @@ def _orientation(box) -> str | None:
     return None
 
 
-def _misalignment(areas):
-    """The first pair of ranges that don't start on the same row (or column):
+def _misalignments(areas) -> list:
+    """Each range that doesn't start on the same row (or column) as the first:
     (first range, other range, "start 1 row apart", offset, direction, other's
-    area). The offset is how many rows (or columns) the other range starts
+    area), in the order of the arguments. The offset is how many rows (or columns) the other range starts
     after the first; the direction is where each paired cell lies from the
     value it's matched with.
 
@@ -338,7 +338,8 @@ def _misalignment(areas):
     (first_text, (_, first)), rest = areas[0], areas[1:]
     shape = _orientation(first)
     if shape is None:
-        return None
+        return []
+    found = []
     for text, area in rest:
         box = area[1]
         if _orientation(box) != shape:
@@ -347,13 +348,13 @@ def _misalignment(areas):
             offset = box[1] - first[1]
             rows = abs(offset)
             how = f"start {rows} row{'s' if rows != 1 else ''} apart"
-            return first_text, text, how, rows, "below" if offset > 0 else "above", area
-        if shape == "row" and box[0] != first[0]:
+            found.append((first_text, text, how, rows, "below" if offset > 0 else "above", area))
+        elif shape == "row" and box[0] != first[0]:
             offset = box[0] - first[0]
             cols = abs(offset)
             how = f"start {cols} column{'s' if cols != 1 else ''} apart"
-            return first_text, text, how, cols, "right" if offset > 0 else "left", area
-    return None
+            found.append((first_text, text, how, cols, "right" if offset > 0 else "left", area))
+    return found
 
 
 _LABEL_LENGTH = 40  # longer text isn't taken as a header
@@ -408,7 +409,12 @@ def _match_inside(argument: str, parsed: _Parsed) -> list[str] | None:
 def _misaligned_ranges(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Finding]:
     """Ranges that don't line up. Copies of one formula on a sheet (the same
     form as Excel copies it) with the same misalignment are one finding, which
-    lists each copy once, also when the formula repeats the call."""
+    lists each copy once, also when the formula repeats the call.
+
+    Every range out of line in a call is checked: one finding per offset, so
+    ranges out of line the same way are one finding, and one further out isn't
+    hidden behind the first. Findings are listed by cell, then offset, not in
+    the order the formula is written."""
     found: dict[tuple, list] = {}
     for location, sheet, cell in _formulas(snapshot):
         for name, arguments in parsed.calls(cell.formula):
@@ -430,19 +436,27 @@ def _misaligned_ranges(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Find
                     areas[1] = (areas[1][0], _sum_range_as_read(areas[0][1], areas[1][1]))
                 if function == "INDEX/MATCH" and _orientation(areas[0][1][1]) == "block":
                     continue  # a table read by row and column
-                problem = _misalignment(areas)
-                if problem:
-                    first, other, how, count, direction, other_area = problem
-                    header = _range_label(snapshot, other_area, direction in {"left", "right"})
+                for first, other, how, count, direction, other_area in _misalignments(areas):
                     at = split_cell_id(location.rpartition("!")[2])
                     shape = relative_form(cell.normalized_formula or "", *at, absolute=True) if at else location
                     copies = found.setdefault((sheet, shape, function, how, count, direction), [])
-                    if not copies or copies[-1][0] != location:  # the same call again in this formula
-                        copies.append((location, cell, first, other, header))
-                    break
+                    if copies and copies[-1][0] == location:
+                        continue  # the same offset again in this formula: already listed
+                    header = _range_label(snapshot, other_area, direction in {"left", "right"})
+                    copies.append((location, cell, first, other, header, other_area))
+    sheets = {name: index for index, name in enumerate(snapshot.sheets)}
+
+    def place(group):
+        (_, _, function, _, count, direction), copies = group
+        other_sheet, box = copies[0][5]
+        return (
+            _sort_location(copies[0][0], snapshot), count, direction, function,
+            sheets.get(other_sheet, len(sheets)), *box,
+        )
+
     findings = []
-    for (_, _, function, how, count, direction), copies in found.items():
-        location, cell, first, other, header = copies[0]
+    for (_, _, function, how, count, direction), copies in sorted(found.items(), key=place):
+        location, cell, first, other, header, _ = copies[0]
         findings.append(
             make_finding(
                 "ranges_misaligned", location, BLOCKING, after=cell_state(cell),

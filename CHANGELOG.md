@@ -343,6 +343,12 @@ attestory notify edited.xlsx --before original.xlsx --source claude
   looked up is its own finding, the same lookup twice in a formula is listed
   once, and the findings come out in the same order whichever way the
   formula is written. Same in the browser checker and the desktop app.
+- ERR001 reported only the first range out of line in a call: in
+  `=SUMIFS(E1:E4,C2:C5,"x",A4:A7,">2")` it named C2:C5 (1 row apart) and
+  not A4:A7 (3 rows apart). Each offset is now its own finding; ranges out
+  of line by the same offset are still one. Findings in one cell are listed
+  by offset, not in the order the formula's calls are written. Same in the
+  browser checker and the desktop app.
 - ERR001 listed a cell twice when its formula repeats a misaligned call, as
   `=SUMIFS(E1:E4,C2:C5,"x")+SUMIFS(E1:E4,C2:C5,"y")`: the finding's
   `locations` was `[D1, D1]` and its message counted "2 formulas on the
