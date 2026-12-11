@@ -515,7 +515,7 @@ def added_constants(old_formula: str | None, new_formula: str | None) -> list[st
     # typed adjustment; nor is x+0 or x*1, which turns text into a number.
     if not added or not _small_edit(old_formula, new_formula, new_references=False):
         return []
-    if set(added) <= {"0", "1"} and _inserted_numbers(old_formula, new_formula) is False:
+    if _inserted_numbers(old_formula, new_formula) is False:
         return []
     return added
 

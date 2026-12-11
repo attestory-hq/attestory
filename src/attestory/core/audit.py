@@ -168,6 +168,8 @@ class Finding:
     # lookup_on_unsorted_data: the type of keys whose order was checked, the
     # lookup value's (number, text or boolean); None when it can't be told.
     key_type: str | None = None
+    # Subtotals whose inputs are also included in the total at location.
+    subtotal_locations: list[str] | None = None
 
 
 @dataclass
@@ -271,6 +273,7 @@ def make_finding(kind: str, location: str, severity: str, **data) -> Finding:
         before=data.get("before"),
         after=data.get("after"),
         locations=data.get("locations"),
+        subtotal_locations=data.get("subtotal_locations"),
         moved_from=data.get("moved_from"),
         constants=data.get("constants"),
         references=data.get("references"),
