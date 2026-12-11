@@ -573,30 +573,39 @@ def _hidden_deleted_references(snapshot: WorkbookSnapshot, parsed: _Parsed) -> l
 
 def _circular(snapshot: WorkbookSnapshot) -> list[Finding]:
     """Formulas that depend on their own result, one finding per loop. With
-    iterative calculation on, loops are usually deliberate: worth a look."""
+    iterative calculation on, loops are usually deliberate: worth a look.
+
+    Each loop is classed on its own (through IF results only, or not) before
+    loops are grouped, and only loops of the same class are grouped: another
+    formula's loop never changes how a loop is reported."""
     severity = REVIEW if snapshot.iterative_calculation else BLOCKING
     loops = circular(snapshot)
-    # Cells in a loop that exists whichever way IF conditions go; a loop with
-    # none of them runs only through IF branches: worth a look.
+    # Cells in a loop that exists whichever way IF conditions go. A loop with
+    # none of them runs only through IF branches: it matters only when the
+    # conditions pick them, so it's worth a look rather than an error.
     firm = {cell for loop in circular(snapshot, through_if=False) for cell in loop} if loops else set()
-    # Formulas that each use their own result: one finding per sheet.
-    own: dict[str, list[str]] = defaultdict(list)
+
+    def only_through_if(cells) -> bool:
+        return not any(cell in firm for cell in cells)
+
+    # Formulas that each use their own result: one finding per sheet and class.
+    own: dict[tuple[str, bool], list[str]] = defaultdict(list)
     for cells in loops:
         if len(cells) == 1:
-            own[cells[0].rpartition("!")[0]].append(cells[0])
+            own[(cells[0].rpartition("!")[0], only_through_if(cells))].append(cells[0])
     # The same loop copied down (or across): one finding, with every copy.
     copies: dict[tuple, list[list[str]]] = {}
     for cells in loops:
         if len(cells) > 1:
-            copies.setdefault(_loop_shape(snapshot, cells), []).append(cells)
-    groups = [([cell for loop in same for cell in loop], False, len(same)) for same in copies.values()]
-    groups += [(cells, True, 1) for cells in own.values()]
+            copies.setdefault((_loop_shape(snapshot, cells), only_through_if(cells)), []).append(cells)
+    groups = [
+        ([cell for loop in same for cell in loop], False, len(same), through_if)
+        for (_, through_if), same in copies.items()
+    ]
+    groups += [(cells, True, 1, through_if) for (_, through_if), cells in own.items()]
     groups.sort(key=lambda group: _sort_location(group[0][0], snapshot))
     findings = []
-    for cells, own_result, repeats in groups:
-        # A loop that exists only through IF branches matters only when the
-        # conditions pick them: worth a look rather than an error.
-        through_if = not any(cell in firm for cell in cells)
+    for cells, own_result, repeats, through_if in groups:
         findings.append(make_finding(
             "circular_reference", cells[0], REVIEW if through_if else severity,
             after=cell_state(snapshot.cells[cells[0]]), locations=cells,

@@ -5957,37 +5957,40 @@ function circularFindings(snapshot) {
   const loops = circular(snapshot);
   // Cells in a loop that exists whichever way IF conditions go (lint._circular).
   const firm = new Set(loops.length ? circular(snapshot, false).flat() : []);
+  // Each loop is classed on its own before grouping, and only loops of the
+  // same class are grouped: another formula's loop never changes a loop's class.
+  const onlyThroughIf = (cells) => !cells.some((cell) => firm.has(cell));
   const own = new Map();
   for (const cells of loops) {
     if (cells.length !== 1) continue;
-    const sheet = cells[0].slice(0, cells[0].lastIndexOf("!"));
-    if (!own.has(sheet)) own.set(sheet, []);
-    own.get(sheet).push(cells[0]);
+    const throughIf = onlyThroughIf(cells);
+    const key = JSON.stringify([cells[0].slice(0, cells[0].lastIndexOf("!")), throughIf]);
+    if (!own.has(key)) own.set(key, [[], throughIf]);
+    own.get(key)[0].push(cells[0]);
   }
   // The same loop copied down (or across): one finding, with every copy.
   const copies = new Map();
   for (const cells of loops) {
     if (cells.length < 2) continue;
-    const key = loopShape(snapshot, cells);
-    if (!copies.has(key)) copies.set(key, []);
-    copies.get(key).push(cells);
+    const throughIf = onlyThroughIf(cells);
+    const key = JSON.stringify([loopShape(snapshot, cells), throughIf]);
+    if (!copies.has(key)) copies.set(key, [[], throughIf]);
+    copies.get(key)[0].push(cells);
   }
-  const groups = [...[...copies.values()].map((same) => [same.flat(), false, same.length]),
-    ...[...own.values()].map((cells) => [cells, true, 1])];
+  const groups = [...[...copies.values()].map(([same, throughIf]) => [same.flat(), false, same.length, throughIf]),
+    ...[...own.values()].map(([cells, throughIf]) => [cells, true, 1, throughIf])];
   const keyed = groups.map((group, i) => [lintPlace(snapshot, group[0][0]), i, group]);
   keyed.sort((a, b) => {
     for (let k = 0; k < 3; k++) if (a[0][k] !== b[0][k]) return a[0][k] - b[0][k];
     return a[1] - b[1];
   });
-  return keyed.map(([, , [cells, ownResult, repeats]]) => {
-    // A loop only through IF branches: worth a look rather than an error.
-    const throughIf = !cells.some((cell) => firm.has(cell));
-    return finding("circular_reference", cells[0], throughIf ? REVIEW : severity, {
+  // A loop only through IF branches: worth a look rather than an error.
+  return keyed.map(([, , [cells, ownResult, repeats, throughIf]]) => finding(
+    "circular_reference", cells[0], throughIf ? REVIEW : severity, {
       after: state(snapshot.cells[cells[0]]), locations: cells,
       sheet: ownResult || repeats > 1 ? cells[0].slice(0, cells[0].lastIndexOf("!")) : null,
       iterative, own_result: ownResult, repeats, through_if: throughIf,
-    });
-  });
+    }));
 }
 
 // Port of lint._loop_shape: a loop's sheet and each cell's offset from the
