@@ -335,6 +335,14 @@ attestory notify edited.xlsx --before original.xlsx --source claude
 
 ### Fixed
 
+- ERR005 checked only the first approximate lookup in a formula that it found
+  on unsorted data, so the outcome depended on the order of the formula.
+  `=MATCH(2,A1:A4,1)+MATCH(2,B1:B3,1)`, with only a heading out of order in
+  A1:A4 and B1:B3 unsorted, passed with a warning; written the other way
+  round it failed. Every lookup is now checked, nested ones too; each table
+  looked up is its own finding, the same lookup twice in a formula is listed
+  once, and the findings come out in the same order whichever way the
+  formula is written. Same in the browser checker and the desktop app.
 - ERR001 listed a cell twice when its formula repeats a misaligned call, as
   `=SUMIFS(E1:E4,C2:C5,"x")+SUMIFS(E1:E4,C2:C5,"y")`: the finding's
   `locations` was `[D1, D1]` and its message counted "2 formulas on the
