@@ -343,6 +343,13 @@ attestory notify edited.xlsx --before original.xlsx --source claude
   B2 is an error, A1 stays a warning, in the CLI, JSON and HTML report.
   Copied loops are grouped the same way. Same in the browser checker and
   the desktop app.
+- ERR007 with iterative calculation on dropped the explanation that a loop
+  runs only through IF results, and said Excel repeats the calculation
+  "until the results settle". Both explanations are now given when both
+  apply, the iterative one says Excel repeats up to its iteration limit and
+  the results may not settle, and findings gain `through_if` and
+  `iterative` in the JSON ([docs/JSON.md](docs/JSON.md)). No severity
+  changes.
 - The release workflow's smoke test looked for the report the 0.4 demo wrote
   in `.attestory/reports/`; it now checks the 0.5 demo's report and runs
   `compare` and `lint`. Without this, publishing 0.5.0 would fail.
