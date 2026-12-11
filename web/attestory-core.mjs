@@ -5673,7 +5673,11 @@ function misalignedRanges(snapshot, parsed) {
           const shape = at ? relativeForm(cell.normalized_formula || "", at[0], at[1], true) : location;
           const id = JSON.stringify([sheet, shape, fn, how, count, direction]);
           if (!found.has(id)) found.set(id, []);
-          found.get(id).push([location, cell, first, other, header, fn, how, count, direction]);
+          const copies = found.get(id);
+          // The same call again in this formula: the cell is already listed.
+          if (!copies.length || copies[copies.length - 1][0] !== location) {
+            copies.push([location, cell, first, other, header, fn, how, count, direction]);
+          }
           break;
         }
       }

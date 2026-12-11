@@ -343,6 +343,11 @@ attestory notify edited.xlsx --before original.xlsx --source claude
   looked up is its own finding, the same lookup twice in a formula is listed
   once, and the findings come out in the same order whichever way the
   formula is written. Same in the browser checker and the desktop app.
+- ERR001 listed a cell twice when its formula repeats a misaligned call, as
+  `=SUMIFS(E1:E4,C2:C5,"x")+SUMIFS(E1:E4,C2:C5,"y")`: the finding's
+  `locations` was `[D1, D1]` and its message counted "2 formulas on the
+  Model sheet (D1, D1)". Each cell is now listed once. Same in the browser
+  checker and the desktop app.
 - The release workflow's smoke test looked for the report the 0.4 demo wrote
   in `.attestory/reports/`; it now checks the 0.5 demo's report and runs
   `compare` and `lint`. Without this, publishing 0.5.0 would fail.
