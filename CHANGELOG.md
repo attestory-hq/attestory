@@ -379,7 +379,9 @@ attestory notify edited.xlsx --before original.xlsx --source claude
   edit added. Unchanged findings stay information, also after inserted
   rows or a renamed sheet; one that got milder (an error down to a warning)
   stays information too. When the edit fixed the first of several copies,
-  the others no longer fail as new. Same in the browser checker and the
+  the others no longer fail as new. A cell with two findings of one rule
+  (two tables looked up, two offsets) has each matched with the original's
+  for the same table or offset. Same in the browser checker and the
   desktop app. The JSON doesn't change.
 - The release workflow's smoke test looked for the report the 0.4 demo wrote
   in `.attestory/reports/`; it now checks the 0.5 demo's report and runs

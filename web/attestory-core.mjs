@@ -6797,7 +6797,11 @@ function lintFindings(layout, candidate, reported) {
   }
   const earlier = new Map();
   for (const f of lintSnapshot({...candidate, cells: aligned}, AUDIT_LINT_RULES).findings) {
-    for (const location of f.locations || [f.location]) earlier.set(JSON.stringify([f.code, location]), f);
+    for (const location of f.locations || [f.location]) {
+      const key = JSON.stringify([f.code, location]);
+      if (!earlier.has(key)) earlier.set(key, []);
+      earlier.get(key).push(f);
+    }
   }
   for (const f of found) {
     if (alreadyThere(f, earlier)) {
@@ -6812,14 +6816,14 @@ const SEVERITY_RANK = {[INFO]: 0, [REVIEW]: 1, [BLOCKING]: 2};
 
 // Port of audit._already_there: the original had the same rule at each of the
 // finding's places, at the same severity or higher, showing nothing it didn't.
+// A cell can have several findings of one rule: one of them must cover it.
 function alreadyThere(f, earlier) {
-  for (const location of f.locations || [f.location]) {
-    const before = earlier.get(JSON.stringify([f.code, location]));
-    if (before === undefined || SEVERITY_RANK[f.severity] > SEVERITY_RANK[before.severity]) return false;
-    const shows = EVIDENCE.get(f);
-    if (shows !== undefined && !evidenceWithin(shows, EVIDENCE.get(before))) return false;
-  }
-  return true;
+  const shows = EVIDENCE.get(f);
+  const covers = (before) => SEVERITY_RANK[f.severity] <= SEVERITY_RANK[before.severity]
+    && (shows === undefined || evidenceWithin(shows, EVIDENCE.get(before)));
+  return (f.locations || [f.location]).every(
+    (location) => (earlier.get(JSON.stringify([f.code, location])) || []).some(covers),
+  );
 }
 
 // ---------------------------------------------------------------- receipt

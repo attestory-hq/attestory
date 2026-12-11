@@ -1714,10 +1714,10 @@ def _lint_findings(
         for location, cell in layout.cells.items()
         if not location.endswith(DELETED_SUFFIX)
     }
-    earlier = {}
+    earlier: dict[tuple[str, str], list[Finding]] = {}
     for f in lint(replace(candidate, cells=aligned), select=list(AUDIT_LINT_RULES)).findings:
         for location in f.locations or [f.location]:
-            earlier[(f.code, location)] = f
+            earlier.setdefault((f.code, location), []).append(f)
     for finding in found:
         if _already_there(finding, earlier):
             finding.severity = INFO
@@ -1733,15 +1733,22 @@ def _already_there(finding: Finding, earlier: dict) -> bool:
     same rule at each of its places, at the same severity or higher, showing
     nothing it didn't (see Evidence). A finding that became more severe, is in
     a new place (a copy of the formula the edit added) or shows something new
-    (keys further out of order, ranges further apart) is the edit's."""
-    for location in finding.locations or [finding.location]:
-        before = earlier.get((finding.code, location))
-        if before is None or _RANK[finding.severity] > _RANK[before.severity]:
-            return False
-        evidence = getattr(finding, "evidence", None)
-        if evidence is not None and not evidence.within(getattr(before, "evidence", None)):
-            return False
-    return True
+    (keys further out of order, ranges further apart) is the edit's.
+
+    A cell can have several findings of one rule (two tables looked up, two
+    offsets): each is compared with each of the original's there, and one of
+    them must cover it."""
+    evidence = getattr(finding, "evidence", None)
+
+    def covers(before: Finding) -> bool:
+        return _RANK[finding.severity] <= _RANK[before.severity] and (
+            evidence is None or evidence.within(getattr(before, "evidence", None))
+        )
+
+    return all(
+        any(covers(before) for before in earlier.get((finding.code, location), []))
+        for location in finding.locations or [finding.location]
+    )
 
 
 def missing_sheets(
