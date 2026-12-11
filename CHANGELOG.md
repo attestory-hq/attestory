@@ -335,6 +335,18 @@ attestory notify edited.xlsx --before original.xlsx --source claude
 
 ### Fixed
 
+- ERR005 compared every key in Excel's overall order (numbers, then text,
+  then TRUE/FALSE), so text among sorted numbers was an error
+  (`1, "unknown", 2, 3` with a number looked up), text keys out of order
+  above numbers were only a warning when text is looked up (`"Z", "A", 1, 2`
+  with `"M"`), and numbers stored as text at the top were called a heading.
+  The order that counts is now among the keys of the lookup value's type
+  (read from the formula; otherwise the keys' main type), since an
+  approximate lookup skips keys of another type: those out of order are an
+  error; in order, with a heading above them or other types among them, a
+  warning with its own wording. Findings gain `key_type` in the JSON
+  ([docs/JSON.md](docs/JSON.md)). Same in the browser checker and the
+  desktop app.
 - ERR005 checked only the first approximate lookup in a formula that it found
   on unsorted data, so the outcome depended on the order of the formula.
   `=MATCH(2,A1:A4,1)+MATCH(2,B1:B3,1)`, with only a heading out of order in
