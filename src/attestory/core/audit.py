@@ -165,6 +165,9 @@ class Finding:
     # functions, and whether iterative calculation is on. Independent.
     through_if: bool | None = None
     iterative: bool | None = None
+    # lookup_on_unsorted_data: the type of keys whose order was checked, the
+    # lookup value's (number, text or boolean); None when it can't be told.
+    key_type: str | None = None
 
 
 @dataclass
@@ -285,6 +288,7 @@ def make_finding(kind: str, location: str, severity: str, **data) -> Finding:
         direction=data.get("direction"),
         through_if=data.get("through_if") if kind == "circular_reference" else None,
         iterative=data.get("iterative") if kind == "circular_reference" else None,
+        key_type=data.get("key_type") if kind == "lookup_on_unsorted_data" else None,
     )
 
 
