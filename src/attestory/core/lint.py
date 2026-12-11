@@ -407,7 +407,8 @@ def _match_inside(argument: str, parsed: _Parsed) -> list[str] | None:
 
 def _misaligned_ranges(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Finding]:
     """Ranges that don't line up. Copies of one formula on a sheet (the same
-    form as Excel copies it) with the same misalignment are one finding."""
+    form as Excel copies it) with the same misalignment are one finding, which
+    lists each copy once, also when the formula repeats the call."""
     found: dict[tuple, list] = {}
     for location, sheet, cell in _formulas(snapshot):
         for name, arguments in parsed.calls(cell.formula):
@@ -435,9 +436,9 @@ def _misaligned_ranges(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Find
                     header = _range_label(snapshot, other_area, direction in {"left", "right"})
                     at = split_cell_id(location.rpartition("!")[2])
                     shape = relative_form(cell.normalized_formula or "", *at, absolute=True) if at else location
-                    found.setdefault((sheet, shape, function, how, count, direction), []).append(
-                        (location, cell, first, other, header)
-                    )
+                    copies = found.setdefault((sheet, shape, function, how, count, direction), [])
+                    if not copies or copies[-1][0] != location:  # the same call again in this formula
+                        copies.append((location, cell, first, other, header))
                     break
     findings = []
     for (_, _, function, how, count, direction), copies in found.items():
