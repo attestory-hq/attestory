@@ -717,7 +717,13 @@ def _out_of_order(values: list, descending: bool) -> int | None:
 def _approximate_lookups(snapshot: WorkbookSnapshot, grid, parsed: _Parsed) -> list[Finding]:
     """Approximate lookups on data that isn't sorted. Lookups on one sheet into
     the same table with the same function and order are one finding: the fix
-    (sort the table, or match exactly) is the same for each."""
+    (sort the table, or match exactly) is the same for each.
+
+    Every lookup in a formula is checked, nested ones included, so one into
+    sorted data, or with only a heading out of order, hides none after it.
+    A formula with lookups into two tables is in two findings, listed in the
+    same order however the formula is written; the same lookup twice is in
+    one."""
     found: dict[tuple, list] = {}
     lines: dict[tuple, list] = {}
     for location, sheet, cell in _formulas(snapshot):
@@ -750,10 +756,17 @@ def _approximate_lookups(snapshot: WorkbookSnapshot, grid, parsed: _Parsed) -> l
             order = "descending" if mode in descending else "ascending"
             pair = [_location(data_sheet, keyed[wrong - 1][0]), _location(data_sheet, keyed[wrong][0])]
             header = _heading_only(grid.get(data_sheet, {}), keyed, mode in descending)
-            found.setdefault((sheet, key, name, order), []).append((location, cell, arguments[data], pair, header))
-            break
+            copies = found.setdefault((sheet, key, name, order), [])
+            if not copies or copies[-1][0] != location:  # the same lookup again in this formula
+                copies.append((location, cell, arguments[data], pair, header))
     findings = []
-    for (_, _, name, order), copies in found.items():
+    sheets = {name: index for index, name in enumerate(snapshot.sheets)}
+
+    def place(group):
+        (_, (data_sheet, *line), name, order), copies = group
+        return (_sort_location(copies[0][0], snapshot), sheets.get(data_sheet, len(sheets)), *line, name, order)
+
+    for (_, _, name, order), copies in sorted(found.items(), key=place):
         location, cell, data_range, pair, header = copies[0]
         findings.append(
             make_finding(
