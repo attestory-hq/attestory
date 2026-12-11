@@ -335,6 +335,25 @@ attestory notify edited.xlsx --before original.xlsx --source claude
 
 ### Fixed
 
+- ERR005 checked only the first approximate lookup in a formula that it found
+  on unsorted data, so the outcome depended on the order of the formula.
+  `=MATCH(2,A1:A4,1)+MATCH(2,B1:B3,1)`, with only a heading out of order in
+  A1:A4 and B1:B3 unsorted, passed with a warning; written the other way
+  round it failed. Every lookup is now checked, nested ones too; each table
+  looked up is its own finding, the same lookup twice in a formula is listed
+  once, and the findings come out in the same order whichever way the
+  formula is written. Same in the browser checker and the desktop app.
+- ERR001 reported only the first range out of line in a call: in
+  `=SUMIFS(E1:E4,C2:C5,"x",A4:A7,">2")` it named C2:C5 (1 row apart) and
+  not A4:A7 (3 rows apart). Each offset is now its own finding; ranges out
+  of line by the same offset are still one. Findings in one cell are listed
+  by offset, not in the order the formula's calls are written. Same in the
+  browser checker and the desktop app.
+- ERR001 listed a cell twice when its formula repeats a misaligned call, as
+  `=SUMIFS(E1:E4,C2:C5,"x")+SUMIFS(E1:E4,C2:C5,"y")`: the finding's
+  `locations` was `[D1, D1]` and its message counted "2 formulas on the
+  Model sheet (D1, D1)". Each cell is now listed once. Same in the browser
+  checker and the desktop app.
 - ERR007 grouped every formula that uses its own result on a sheet into one
   finding and classed the group by its worst member. With `=IF(C1,A1,0)` in
   A1 (a warning: the loop runs only through an IF result), an unrelated

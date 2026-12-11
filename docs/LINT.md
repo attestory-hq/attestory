@@ -163,6 +163,12 @@ whole expressions and other workbooks are skipped, since their cells can't be
 told from the formula. Copies of one misaligned formula on a sheet (as Excel
 copies it, across or down) are one finding that lists every copy.
 
+Every range in a call is compared with the first, and each different offset
+is its own finding: in `=SUMIFS(C2:C9, A3:A10, "North", B5:B12, ">0")` the
+criteria start 1 and 3 rows from the sum range, two findings. Ranges out of
+line by the same offset are one finding. A formula's findings are listed the
+same way however its calls are ordered.
+
 ### ERR002: a subtotal counted twice
 
 A total whose range includes a subtotal and some or all of the cells that
@@ -233,6 +239,12 @@ data returns values from the wrong row without an error. An empty argument
 (`MATCH(k, A2:A9,)`) means 0, an exact match. Lookups on one sheet into the
 same unsorted data with the same function are one finding that lists every
 formula: sorting the data or matching exactly fixes them all.
+
+Every lookup in a formula is checked, nested ones included: in
+`=MATCH(2,A1:A4,1)+MATCH(2,B1:B3,1)` each `MATCH` is its own finding, and a
+warning for the first never hides an error for the second. The findings are
+the same, in the same order, however the formula is written; the same lookup
+twice in a formula is listed once.
 
 When the only value out of order is a heading kept at the top of the range,
 above values that are themselves in order (`"Date"` above sorted dates), the

@@ -5594,27 +5594,27 @@ function orientation(b) {
   return null;
 }
 
-// Port of attestory.core.lint._misalignment: [first, other, how, count,
-// direction, other's area].
-function misalignment(areas) {
+// Port of attestory.core.lint._misalignments: each range out of line with the
+// first, as [first, other, how, count, direction, other's area].
+function misalignments(areas) {
   const [firstText, [, first]] = areas[0];
   const shape = orientation(first);
-  if (shape === null) return null;
+  if (shape === null) return [];
+  const found = [];
   for (const [text, area] of areas.slice(1)) {
     const b = area[1];
     if (orientation(b) !== shape) continue;
     if ((shape === "column" || shape === "block") && b[1] !== first[1]) {
       const offset = b[1] - first[1];
       const rows = Math.abs(offset);
-      return [firstText, text, `start ${rows} row${rows !== 1 ? "s" : ""} apart`, rows, offset > 0 ? "below" : "above", area];
-    }
-    if (shape === "row" && b[0] !== first[0]) {
+      found.push([firstText, text, `start ${rows} row${rows !== 1 ? "s" : ""} apart`, rows, offset > 0 ? "below" : "above", area]);
+    } else if (shape === "row" && b[0] !== first[0]) {
       const offset = b[0] - first[0];
       const cols = Math.abs(offset);
-      return [firstText, text, `start ${cols} column${cols !== 1 ? "s" : ""} apart`, cols, offset > 0 ? "right" : "left", area];
+      found.push([firstText, text, `start ${cols} column${cols !== 1 ? "s" : ""} apart`, cols, offset > 0 ? "right" : "left", area]);
     }
   }
-  return null;
+  return found;
 }
 
 const LABEL_LENGTH = 40;
@@ -5678,21 +5678,36 @@ function misalignedRanges(snapshot, parsed) {
         if (areas.some(([, area]) => area === null)) continue;
         if (fn === "SUMIF" || fn === "AVERAGEIF") areas[1] = [areas[1][0], sumRangeAsRead(areas[0][1], areas[1][1])];
         if (fn === "INDEX/MATCH" && orientation(areas[0][1][1]) === "block") continue;
-        const problem = misalignment(areas);
-        if (problem) {
-          const [first, other, how, count, direction, otherArea] = problem;
-          const header = rangeLabel(snapshot, otherArea, direction === "left" || direction === "right");
+        for (const [first, other, how, count, direction, otherArea] of misalignments(areas)) {
           const at = splitCellId(location.slice(location.lastIndexOf("!") + 1));
           const shape = at ? relativeForm(cell.normalized_formula || "", at[0], at[1], true) : location;
           const id = JSON.stringify([sheet, shape, fn, how, count, direction]);
           if (!found.has(id)) found.set(id, []);
-          found.get(id).push([location, cell, first, other, header, fn, how, count, direction]);
-          break;
+          const copies = found.get(id);
+          // The same offset again in this formula: the cell is already listed.
+          if (copies.length && copies[copies.length - 1][0] === location) continue;
+          const header = rangeLabel(snapshot, otherArea, direction === "left" || direction === "right");
+          copies.push([location, cell, first, other, header, fn, how, count, direction, otherArea]);
         }
       }
     }
   }
-  return [...found.values()].map((copies) => {
+  // By cell, then offset, function and the other range: not the order the
+  // formula is written in (lint._misaligned_ranges).
+  const sheets = new Map(snapshot.sheets.map((name, index) => [name, index]));
+  const sheetIndex = (name) => (sheets.has(name) ? sheets.get(name) : sheets.size);
+  const place = (copies) => {
+    const [location, , , , , fn, , count, direction, [otherSheet, box]] = copies[0];
+    const bang = location.lastIndexOf("!");
+    const [col, row] = splitCellId(location.slice(bang + 1)) || [0, 0];
+    return [sheetIndex(location.slice(0, bang)), row, col, count, direction, fn, sheetIndex(otherSheet), ...box];
+  };
+  const compare = (a, b) => {
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
+    return 0;
+  };
+  const groups = [...found.values()].map((copies) => [place(copies), copies]);
+  return groups.sort((a, b) => compare(a[0], b[0])).map(([, copies]) => {
     const [location, cell, first, other, header, fn, how, count, direction] = copies[0];
     return finding("ranges_misaligned", location, BLOCKING,
       {after: state(cell), range: first, references: [other], function: fn, detail: how,
@@ -6212,7 +6227,8 @@ function outOfOrder(keys, descending) {
 }
 
 // Lookups on one sheet into the same table with the same function and order
-// are one finding (lint._approximate_lookups).
+// are one finding (lint._approximate_lookups). Every lookup in a formula is
+// checked; the findings come out in the same order however it's written.
 function approximateLookupsOf(snapshot, grid, parsed) {
   const found = new Map();
   const lines = new Map();
@@ -6239,12 +6255,30 @@ function approximateLookupsOf(snapshot, grid, parsed) {
       const pair = [cellLocation(dataSheet, keyed[wrong - 1][0]), cellLocation(dataSheet, keyed[wrong][0])];
       const group = JSON.stringify([sheet, key, name, order]);
       const header = headingOnly(grid.get(dataSheet) || new Map(), keyed, descending.has(mode));
-      if (!found.has(group)) found.set(group, []);
-      found.get(group).push([location, cell, args[data], pair, name, order, header]);
-      break;
+      if (!found.has(group)) found.set(group, {key, copies: []});
+      const copies = found.get(group).copies;
+      // The same lookup again in this formula: already listed.
+      if (!copies.length || copies[copies.length - 1][0] !== location) {
+        copies.push([location, cell, args[data], pair, name, order, header]);
+      }
     }
   }
-  return [...found.values()].map((copies) => {
+  const sheets = new Map(snapshot.sheets.map((name, index) => [name, index]));
+  const where = (location) => {
+    const bang = location.lastIndexOf("!");
+    const [col, row] = splitCellId(location.slice(bang + 1)) || [0, 0];
+    const sheet = location.slice(0, bang);
+    return [sheets.has(sheet) ? sheets.get(sheet) : sheets.size, row, col];
+  };
+  const place = ({key: [dataSheet, ...line], copies}) => [
+    ...where(copies[0][0]), sheets.has(dataSheet) ? sheets.get(dataSheet) : sheets.size, ...line, copies[0][4], copies[0][5],
+  ];
+  const compare = (a, b) => {
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
+    return 0;
+  };
+  const groups = [...found.values()].map((group) => [place(group), group.copies]);
+  return groups.sort((a, b) => compare(a[0], b[0])).map(([, copies]) => {
     const [location, cell, range, pair, name, order, header] = copies[0];
     return finding("lookup_on_unsorted_data", location, header === null ? BLOCKING : REVIEW, {
       after: state(cell), range, references: pair, function: name, detail: order, header,
