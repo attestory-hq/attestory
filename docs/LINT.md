@@ -246,12 +246,33 @@ warning for the first never hides an error for the second. The findings are
 the same, in the same order, however the formula is written; the same lookup
 twice in a formula is listed once.
 
-When the only value out of order is a heading kept at the top of the range,
-above values that are themselves in order (`"Date"` above sorted dates), the
-finding is a warning, not an error: Excel sorts text after numbers, so the
-range isn't in the order Excel expects, but the lookup usually still finds
-the right row. The message names the heading and suggests starting the
-range below it.
+Keys in Excel's order (numbers, then text, then FALSE, then TRUE; the reverse
+for `MATCH(..., -1)`) are never reported. Otherwise the order that counts is
+among the keys of the type of the value looked up, because an approximate
+lookup skips keys of another type: numbers out of order under a number
+looked up are an error, text in the middle of them isn't.
+
+- **Error:** keys of the lookup value's type out of order (`1, 4, 3` with a
+  number looked up; `"Z", "A"` with text looked up).
+- **Warning, heading:** those keys are in order, with text that doesn't look
+  like a number above them (`"Rate"` or `"Date", "Units"` above sorted
+  numbers). The lookup usually still finds the right row.
+- **Warning, mixed types:** those keys are in order, with keys of another
+  type among them, numbers stored as text (`"100", "200"` above `300, 400`),
+  or TRUE/FALSE: the lookup usually never matches those cells.
+
+The type looked up is read from the formula: a typed value, or a cell with a
+value. For an expression, or an empty or uncalculated cell, the keys' own main
+type counts; with as many text keys as numbers nothing can be said, and the
+finding is a warning. The JSON's `key_type` says which type's order was
+checked. Blank cells, errors and formulas without a saved result are skipped:
+they're never the reason for an error, and their own order isn't checked.
+
+Compatibility: Microsoft documents the sort order and that approximate
+lookups need sorted data, not how they treat keys of another type. That they
+skip them is what the common `LOOKUP(9.99E+307, A:A)` and `LOOKUP(2, 1/(...))`
+idioms rely on; Attestory assumes it, which is why mixed types are a warning
+rather than silence.
 
 Keys are compared as Excel compares them: numbers (dates and times by the
 number stored, in the workbook's own date system, 1900 or 1904), then text

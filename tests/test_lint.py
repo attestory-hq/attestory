@@ -889,6 +889,127 @@ def test_err005_copies_of_a_formula_with_two_lookups_stay_grouped():
     ]
 
 
+# The order that counts is among the keys of the lookup value's own type: an
+# approximate lookup skips keys of another type (the LOOKUP(9.99E+307, A:A)
+# idiom relies on this). Those keys out of order: an error. In order, with
+# text above them or other types among them: a warning. When the lookup
+# value's type can't be told (an expression, an empty or uncalculated cell),
+# the keys' own main type counts, and a tie is a warning.
+
+
+def _keyed(keys, lookup, *, mode="1", extra=None, results=None):
+    """MATCH(lookup, A1:A<n>, mode) in D1 over ``keys`` in column A."""
+
+    def build(book, s):
+        _column(s, "A", keys, start=1)
+        for ref, value in (extra or {}).items():
+            s[ref] = value
+        s["D1"] = f"=MATCH({lookup},A1:A{len(keys)},{mode})"
+        if results:
+            book.results = results
+
+    return build
+
+
+def _err005_class(build) -> list:
+    """(severity, key_type, header) of each ERR005 finding: the class."""
+    return [(f.severity, f.key_type, f.header) for f in lint(_snapshot(build), select=["ERR005"]).findings]
+
+
+_NO_FINDING: list = []
+
+
+def test_err005_the_lookup_value_type_decides_which_order_counts():
+    cases = [
+        # (keys, lookup value, expected)
+        (["Rate", 1, 2, 3], "2", [("review", "number", "Rate")]),
+        ([1, "unknown", 2, 3], "2", [("review", "number", None)]),  # text the lookup skips
+        (["Z", "A", 1, 2], "2", [("review", "number", "Z")]),  # text above sorted numbers
+        (["Z", "A", 1, 2], '"M"', [("blocking", "text", None)]),  # the text keys are out of order
+        (["Date", "Units", 1, 2, 3], "2", [("review", "number", "Date")]),  # two rows of text above
+        (["Rate", 1, 4, 3], "2", [("blocking", "number", None)]),
+        (["100", "200", 300, 400], "350", [("review", "number", None)]),  # numbers stored as text: no heading
+        (["100", "200", 300, 400], '"150"', [("review", "text", None)]),
+        ([1, 2, 2, 3], "2", _NO_FINDING),  # equal keys are in order
+        ([3, 2, 1], "2", [("blocking", "number", None)]),
+        ([1, 2, True, False], "2", [("review", "number", None)]),  # booleans the lookup skips
+        ([True, False], "TRUE", [("blocking", "boolean", None)]),  # FALSE sorts before TRUE
+    ]
+    for keys, lookup, expected in cases:
+        assert _err005_class(_keyed(keys, lookup)) == expected, (keys, lookup)
+
+
+def test_err005_descending_mode_checks_descending_order():
+    assert _err005_class(_keyed([3, 2, 1], "2", mode="-1")) == _NO_FINDING
+    assert _err005_class(_keyed([1, 3, 2], "2", mode="-1")) == [("blocking", "number", None)]
+    # TRUE/FALSE, text, then numbers when descending: the text above isn't out of
+    # Excel's descending order at all.
+    assert _err005_class(_keyed(["Rate", 3, 2, 1], "2", mode="-1")) == _NO_FINDING
+    assert _err005_class(_keyed([3, "x", 2, 1], "2", mode="-1")) == [("review", "number", None)]
+
+
+def test_err005_lookup_value_from_a_cell_or_an_expression():
+    keys = [1, "unknown", 3, 2]  # numbers out of order, text among them
+    assert _err005_class(_keyed(keys, "E1", extra={"E1": 2})) == [("blocking", "number", None)]
+    assert _err005_class(_keyed(keys, "E1", extra={"E1": "unknown"})) == [("review", "text", None)]
+    # An expression, or an empty cell: the keys' main type (numbers) counts.
+    assert _err005_class(_keyed(keys, "E1*2", extra={"E1": 1})) == [("blocking", "number", None)]
+    assert _err005_class(_keyed(keys, "E1")) == [("blocking", "number", None)]
+    # As many text keys as numbers, and no way to tell which are looked up: a warning.
+    assert _err005_class(_keyed(["b", "a", 1, 2], "E1*2", extra={"E1": 1})) == [("review", None, None)]
+
+
+def test_err005_dates_and_blanks():
+    import datetime as dt
+
+    jan, feb, mar = dt.date(2027, 1, 1), dt.date(2027, 2, 1), dt.date(2027, 3, 1)
+    assert _err005_class(_keyed(["When", jan, feb, mar], "E1", extra={"E1": feb})) == [
+        ("review", "number", "When")
+    ]
+    assert _err005_class(_keyed([jan, mar, feb], "E1", extra={"E1": feb})) == [("blocking", "number", None)]
+    # Blank cells are skipped: the keys around them still count.
+    assert _err005_class(_keyed([1, None, 2, 3], "2")) == _NO_FINDING
+    assert _err005_class(_keyed([1, None, 3, 2], "2")) == [("blocking", "number", None)]
+
+
+def test_err005_keys_made_by_formulas():
+    formulas = ["=10", "=30", "=20"]
+    # With saved results, their values count like typed ones.
+    saved = {"Model!A1": 10, "Model!A2": 30, "Model!A3": 20}
+    assert _err005_class(_keyed(formulas, "25", results=saved)) == [("blocking", "number", None)]
+    # Without saved results they can't be compared: never an error on their account.
+    assert _err005_class(_keyed(formulas, "25")) == _NO_FINDING
+    # Typed keys out of order around one without a saved result: still an error.
+    assert _err005_class(_keyed([10, "=5+5", 30, 20], "25")) == [("blocking", "number", None)]
+
+
+def test_err005_copies_whose_lookups_differ_in_type_are_separate_findings():
+    def build(book, s):
+        _column(s, "A", [1, "unknown", 3, 2], start=1)
+        s["E1"], s["E2"] = 2, "unknown"
+        s["D1"], s["D2"] = "=MATCH(E1,$A$1:$A$4,1)", "=MATCH(E2,$A$1:$A$4,1)"
+
+    report = lint(_snapshot(build), select=["ERR005"])
+    assert [(f.location, f.severity, f.key_type, f.locations) for f in report.findings] == [
+        ("Model!D1", "blocking", "number", None), ("Model!D2", "review", "text", None),
+    ]
+
+
+def test_err005_warning_wording_says_what_is_known_and_no_more():
+    (mixed,) = lint(_snapshot(_keyed([1, "unknown", 2, 3], "2")), select=["ERR005"]).findings
+    assert mixed.title == "Approximate lookup range mixes types"
+    assert "Its numbers are in order, with 1 text cell (A2) among them." in mixed.explanation
+    assert "usually skips" in mixed.explanation and "wrong row" not in mixed.explanation
+    (as_text,) = lint(_snapshot(_keyed(["100", "200", 300, 400], "350")), select=["ERR005"]).findings
+    assert "look like numbers but are text" in as_text.explanation
+    (two_rows,) = lint(_snapshot(_keyed(["Date", "Units", 1, 2, 3], "2")), select=["ERR005"]).findings
+    assert two_rows.title == "Approximate lookup range includes text above its values"
+    assert '2 text cells above them (A1:A2, "Date" first)' in two_rows.explanation
+    (unsorted,) = lint(_snapshot(_keyed(["Rate", 1, 4, 3], "2")), select=["ERR005"]).findings
+    assert "(A3 comes before A4)" in unsorted.explanation  # the numbers out of order, not the heading
+    assert "can return a value from the wrong row" in unsorted.explanation
+
+
 # ------------------------------------------------------------------ STR001
 
 
@@ -1801,6 +1922,7 @@ def test_what_findings_show_stays_out_of_the_json():
     assert set(finding) <= {
         "kind", "location", "severity", "title", "explanation", "next_step", "after", "range",
         "references", "code", "function", "detail", "header", "direction", "count", "locations",
+        "key_type",  # documented in docs/JSON.md: the type of keys whose order was checked
     }
 
 
