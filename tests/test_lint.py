@@ -1922,6 +1922,7 @@ def test_what_findings_show_stays_out_of_the_json():
     assert set(finding) <= {
         "kind", "location", "severity", "title", "explanation", "next_step", "after", "range",
         "references", "code", "function", "detail", "header", "direction", "count", "locations",
+        "key_type",  # documented in docs/JSON.md: the type of keys whose order was checked
     }
 
 
