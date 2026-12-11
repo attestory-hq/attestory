@@ -460,6 +460,18 @@ or ERR005 fails the check. One the original already had is listed as
 information ("The original workbook already had this.") and never fails it.
 Moved rows and renamed sheets are taken into account when comparing.
 
+"Already had" means the same rule in the same cells, no more severe, and
+showing nothing new. So the edit's finding still fails the check when it:
+
+- went from a warning to an error (an ERR005 lookup whose only out-of-order
+  key was its heading, and whose keys are now out of order themselves);
+- shows a pair of keys out of order (ERR005) or an offset (ERR001: further
+  apart, or the other way) the original didn't have;
+- covers a copy of the formula the original didn't have.
+
+A finding that got milder, such as fewer keys out of order, is still the
+original's. The finding's wording is never compared.
+
 ## What lint doesn't do
 
 - It doesn't fix the workbook. Each finding says what to change; none of
