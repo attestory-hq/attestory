@@ -163,6 +163,12 @@ whole expressions and other workbooks are skipped, since their cells can't be
 told from the formula. Copies of one misaligned formula on a sheet (as Excel
 copies it, across or down) are one finding that lists every copy.
 
+Every range in a call is compared with the first, and each different offset
+is its own finding: in `=SUMIFS(C2:C9, A3:A10, "North", B5:B12, ">0")` the
+criteria start 1 and 3 rows from the sum range, two findings. Ranges out of
+line by the same offset are one finding. A formula's findings are listed the
+same way however its calls are ordered.
+
 ### ERR002: a subtotal counted twice
 
 A total whose range includes a subtotal and some or all of the cells that
@@ -234,6 +240,12 @@ data returns values from the wrong row without an error. An empty argument
 same unsorted data with the same function are one finding that lists every
 formula: sorting the data or matching exactly fixes them all.
 
+Every lookup in a formula is checked, nested ones included: in
+`=MATCH(2,A1:A4,1)+MATCH(2,B1:B3,1)` each `MATCH` is its own finding, and a
+warning for the first never hides an error for the second. The findings are
+the same, in the same order, however the formula is written; the same lookup
+twice in a formula is listed once.
+
 When the only value out of order is a heading kept at the top of the range,
 above values that are themselves in order (`"Date"` above sorted dates), the
 finding is a warning, not an error: Excel sorts text after numbers, so the
@@ -260,6 +272,20 @@ it warns and shows 0 or an old result. One finding per loop; the same loop
 copied down or across (D5 and E5 needing each other, then D6 and E6, ...)
 is one finding listing every copy, and formulas that each use their own
 result are reported together, one finding per sheet.
+
+Each loop is classed on its own before loops are grouped: a loop that runs
+only through the results of IF functions (`=IF(C1,A1,0)` in A1) is a warning,
+any other loop an error (with iterative calculation off). Only loops of the
+same class share a finding, so `=B2+1` in B2 is its own error and leaves A1's
+warning as it is. A loop of connected cells is one finding, an error when any
+part of it runs whichever way the IF conditions go.
+
+Whether a loop runs only through IF results and whether iterative calculation
+is on are independent, and the finding says each that applies: a loop only
+through IF results in a workbook with iteration on says both (and isn't
+claimed to be active, nor to settle). The JSON keeps both as `through_if`
+and `iterative`. With iteration on every loop is a warning, but loops only
+through IF results and other loops are still separate findings.
 
 Excel counts every cell of a range a formula reads, so `=INDEX(B:B, 3)` in B2
 is a loop even though it returns B3. Ranges given to functions that only use
