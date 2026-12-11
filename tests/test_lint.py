@@ -458,6 +458,40 @@ def test_err001_index_match_says_which_value_it_returns():
     assert without.explanation.endswith("Check whether that offset is intentional.")
 
 
+def _err001_report(formulas: dict):
+    def build(book, s):
+        _column(s, "C", ["x", "y", "x", "z", "y", "x"], start=1)
+        _column(s, "E", [10, 20, 30, 40, 50, 60], start=1)
+        _column(s, "A", [1, 2, 3, 4, 5, 6, 7], start=1)
+        for ref, formula in formulas.items():
+            s[ref] = formula
+
+    return lint(_snapshot(build), select=["ERR001"])
+
+
+def _err001_findings(formulas: dict) -> list:
+    return [
+        (f.location, f.range, f.references, f.detail, f.locations)
+        for f in _err001_report(formulas).findings
+    ]
+
+
+def test_err001_the_same_misaligned_call_twice_lists_the_cell_once():
+    formula = {"D1": '=SUMIFS(E1:E4,C2:C5,"x")+SUMIFS(E1:E4,C2:C5,"y")'}
+    assert _err001_findings(formula) == [("Model!D1", "E1:E4", ["C2:C5"], "start 1 row apart", None)]
+    (finding,) = _err001_report(formula).findings
+    # One cell, not "2 formulas on the Model sheet (D1, D1)".
+    assert finding.explanation.startswith("Cell D1 on the Model sheet has the formula")
+
+
+def test_err001_copies_with_the_same_call_twice_list_each_copy_once():
+    found = _err001_findings({
+        f"D{row}": f'=SUMIFS($E$1:$E$4,$C$2:$C$5,F{row})-SUMIFS($E$1:$E$4,$C$2:$C$5,G{row})'
+        for row in (1, 2)
+    })
+    assert found == [("Model!D1", "$E$1:$E$4", ["$C$2:$C$5"], "start 1 row apart", ["Model!D1", "Model!D2"])]
+
+
 # ------------------------------------------------------------------ ERR002
 
 
