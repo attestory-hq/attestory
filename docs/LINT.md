@@ -234,6 +234,12 @@ data returns values from the wrong row without an error. An empty argument
 same unsorted data with the same function are one finding that lists every
 formula: sorting the data or matching exactly fixes them all.
 
+Every lookup in a formula is checked, nested ones included: in
+`=MATCH(2,A1:A4,1)+MATCH(2,B1:B3,1)` each `MATCH` is its own finding, and a
+warning for the first never hides an error for the second. The findings are
+the same, in the same order, however the formula is written; the same lookup
+twice in a formula is listed once.
+
 When the only value out of order is a heading kept at the top of the range,
 above values that are themselves in order (`"Date"` above sorted dates), the
 finding is a warning, not an error: Excel sorts text after numbers, so the
