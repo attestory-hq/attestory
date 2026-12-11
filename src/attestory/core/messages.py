@@ -867,6 +867,64 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
         where = _copies(where, location, data, "look up the same data this way")
         function, order = data.get("function"), data.get("detail")
         first, second = [split_sheet(item)[1] for item in (data.get("references") or ["", ""])[:2]]
+        others = [split_sheet(item)[1] for item in data.get("others") or []]
+        compared = {"number": "numbers", "text": "text values", "boolean": "TRUE/FALSE values"}
+        if data.get("lookup_class") == "mixed":
+            if data.get("key_type") is None:
+                what = (
+                    "Its keys mix types out of Excel's order (numbers, then text, then "
+                    f"TRUE/FALSE; {first} comes before {second}), and the formula doesn't "
+                    "show the type of the value it looks up, so which keys it compares "
+                    "can't be told."
+                )
+            else:
+                listed = ", ".join(others[:5]) + (f" and {len(others) - 5} more" if len(others) > 5 else "")
+                many = len(others) != 1
+                types = data.get("other_types") or []
+                named = {"number": "number", "text": "text", "boolean": "TRUE/FALSE"}
+                kind = f"{named[types[0]]} " if len(types) == 1 else ""
+                cells = f"{len(others)} {kind}cell{'s' if many else ''}"
+                if not kind:
+                    cells += " of other types"
+                what = (
+                    f"Its {compared[data['key_type']]} are in order, with {cells} ({listed}) "
+                    "among them"
+                    + (" that look like numbers but are text" if data.get("numbers_as_text") else "")
+                    + ". An approximate lookup usually skips keys of another type than the "
+                    "value it looks up, so those cells are usually never matched."
+                )
+            return (
+                "Approximate lookup range mixes types",
+                (
+                    f"{_upper_first(where)} has the formula {after.get('formula')}. This "
+                    f"{function} matches approximately, which expects {data.get('range')} sorted "
+                    f"in {order} order. {what}"
+                ),
+                (
+                    "If those cells are meant to be found, give them the same type as the "
+                    "rest (numbers stored as text: convert them to numbers); if not, leave "
+                    "them out of the range. Or use an exact match (FALSE or 0 as the last "
+                    "argument)."
+                ),
+            )
+        if data.get("header") is not None and len(others) > 1:
+            span = f"{others[0]}:{others[-1]}"
+            return (
+                "Approximate lookup range includes text above its values",
+                (
+                    f"{_upper_first(where)} has the formula {after.get('formula')}. This "
+                    f"{function} matches approximately, which expects {data.get('range')} sorted "
+                    f"in {order} order. Its values are in order except {len(others)} text cells "
+                    f"above them ({span}, \"{data['header']}\" first): Excel sorts text after "
+                    "numbers, so the range isn't in the order Excel expects. The lookup usually "
+                    "still finds the right row, but that isn't guaranteed while the text is in "
+                    "the range."
+                ),
+                (
+                    f"Start the range below {others[-1]}, or use an exact match "
+                    "(FALSE or 0 as the last argument)."
+                ),
+            )
         if data.get("header") is not None:
             return (
                 "Approximate lookup range includes a heading",

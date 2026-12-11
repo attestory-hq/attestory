@@ -1643,6 +1643,35 @@ function describe(kind, location, data) {
     case "lookup_on_unsorted_data": {
       where = lintCopies(where, location, data, "look up the same data this way");
       const [first, second] = (data.references || ["", ""]).slice(0, 2).map((item) => splitSheet(item)[1]);
+      const others = (data.others || []).map((item) => splitSheet(item)[1]);
+      const compared = {number: "numbers", text: "text values", boolean: "TRUE/FALSE values"};
+      const expects = `${upperFirst(where)} has the formula ${get(after, "formula")}. This ${data.function} matches approximately, which expects ${pyStr(data.range)} sorted in ${data.detail} order. `;
+      if (data.lookup_class === "mixed") {
+        let what;
+        if (!data.key_type) {
+          what = `Its keys mix types out of Excel's order (numbers, then text, then TRUE/FALSE; ${first} comes before ${second}), `
+            + "and the formula doesn't show the type of the value it looks up, so which keys it compares can't be told.";
+        } else {
+          const listed = others.slice(0, 5).join(", ") + (others.length > 5 ? ` and ${others.length - 5} more` : "");
+          const many = others.length !== 1;
+          const types = data.other_types || [];
+          const named = {number: "number", text: "text", boolean: "TRUE/FALSE"};
+          const kind = types.length === 1 ? `${named[types[0]]} ` : "";
+          let cells = `${others.length} ${kind}cell${many ? "s" : ""}`;
+          if (!kind) cells += " of other types";
+          what = `Its ${compared[data.key_type]} are in order, with ${cells} (${listed}) among them`
+            + (data.numbers_as_text ? " that look like numbers but are text" : "")
+            + ". An approximate lookup usually skips keys of another type than the value it looks up, so those cells are usually never matched.";
+        }
+        return ["Approximate lookup range mixes types", expects + what,
+          "If those cells are meant to be found, give them the same type as the rest (numbers stored as text: convert them to numbers); if not, leave them out of the range. Or use an exact match (FALSE or 0 as the last argument)."];
+      }
+      if (data.header !== null && data.header !== undefined && others.length > 1) {
+        return ["Approximate lookup range includes text above its values",
+          expects + `Its values are in order except ${others.length} text cells above them (${others[0]}:${others[others.length - 1]}, "${data.header}" first): Excel sorts text after numbers, so the range isn't in the order Excel expects. `
+            + "The lookup usually still finds the right row, but that isn't guaranteed while the text is in the range.",
+          `Start the range below ${others[others.length - 1]}, or use an exact match (FALSE or 0 as the last argument).`];
+      }
       if (data.header !== null && data.header !== undefined) {
         return ["Approximate lookup range includes a heading",
           `${upperFirst(where)} has the formula ${get(after, "formula")}. This ${data.function} matches approximately, which expects ${pyStr(data.range)} sorted in ${data.detail} order. `
@@ -3210,6 +3239,7 @@ function finding(kind, location, severity, data = {}) {
     if (data.through_if !== undefined && data.through_if !== null) f.through_if = data.through_if;
     if (data.iterative !== undefined && data.iterative !== null) f.iterative = data.iterative;
   }
+  if (kind === "lookup_on_unsorted_data" && data.key_type) f.key_type = data.key_type;
   return f;
 }
 
@@ -6259,18 +6289,21 @@ function approximateLookupsOf(snapshot, grid, parsed) {
       const id = JSON.stringify(key);
       if (!lines.has(id)) lines.set(id, lookupLine(grid.get(dataSheet) || new Map(), ...key.slice(1), Boolean(snapshot.date1904)));
       const keyed = lines.get(id);
-      const wrong = outOfOrder(keyed.map(([, k]) => k), descending.has(mode));
-      if (wrong === null) continue;
-      const order = descending.has(mode) ? "descending" : "ascending";
-      const pair = [cellLocation(dataSheet, keyed[wrong - 1][0]), cellLocation(dataSheet, keyed[wrong][0])];
-      const group = JSON.stringify([sheet, key, name, order]);
-      const header = headingOnly(grid.get(dataSheet) || new Map(), keyed, descending.has(mode));
-      const breaks = keyBreaks(dataSheet, keyed, descending.has(mode));
-      if (!found.has(group)) found.set(group, {key, copies: []});
+      const descend = descending.has(mode);
+      if (outOfOrder(keyed.map(([, k]) => k), descend) === null) continue;
+      const order = descend ? "descending" : "ascending";
+      const wanted = lookupType(args.length ? args[0] : "", sheet, snapshot);
+      const [kind, keyType, [before, after], otherAt] = lookupClass(keyed, descend, wanted);
+      const pair = [cellLocation(dataSheet, before), cellLocation(dataSheet, after)];
+      const others = otherAt.map((pos) => cellLocation(dataSheet, pos));
+      const header = kind === "heading" ? String(grid.get(dataSheet).get(at(...keyed[0][0]))[1].value) : null;
+      const breaks = keyBreaks(dataSheet, keyed, descend);
+      const group = JSON.stringify([sheet, key, name, order, kind, keyType]);
+      if (!found.has(group)) found.set(group, {key, kind, keyType, copies: []});
       const copies = found.get(group).copies;
       // The same lookup again in this formula: already listed.
       if (!copies.length || copies[copies.length - 1][0] !== location) {
-        copies.push([location, cell, args[data], pair, name, order, header, breaks]);
+        copies.push([location, cell, args[data], pair, name, order, header, breaks, others]);
       }
     }
   }
@@ -6281,19 +6314,26 @@ function approximateLookupsOf(snapshot, grid, parsed) {
     const sheet = location.slice(0, bang);
     return [sheets.has(sheet) ? sheets.get(sheet) : sheets.size, row, col];
   };
-  const place = ({key: [dataSheet, ...line], copies}) => [
+  const kinds = {unsorted: 0, heading: 1, mixed: 2};
+  const place = ({key: [dataSheet, ...line], kind, keyType, copies}) => [
     ...where(copies[0][0]), sheets.has(dataSheet) ? sheets.get(dataSheet) : sheets.size, ...line, copies[0][4], copies[0][5],
+    kinds[kind], keyType === null ? "" : String(keyType),
   ];
   const compare = (a, b) => {
     for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
     return 0;
   };
-  const groups = [...found.values()].map((group) => [place(group), group.copies]);
-  return groups.sort((a, b) => compare(a[0], b[0])).map(([, copies]) => {
-    const [location, cell, range, pair, name, order, header, breaks] = copies[0];
-    const f = finding("lookup_on_unsorted_data", location, header === null ? BLOCKING : REVIEW, {
+  const groups = [...found.values()].map((group) => [place(group), group]);
+  return groups.sort((a, b) => compare(a[0], b[0])).map(([, {kind, keyType, copies}]) => {
+    const [location, cell, range, pair, name, order, header, breaks, others] = copies[0];
+    // Keys of the lookup's type out of order: an error. Only other types out of
+    // Excel's order: worth a look (lint._approximate_lookups).
+    const f = finding("lookup_on_unsorted_data", location, kind === "unsorted" ? BLOCKING : REVIEW, {
       after: state(cell), range, references: pair, function: name, detail: order, header,
       locations: copies.length > 1 ? copies.map((c) => c[0]) : null,
+      key_type: keyType === null ? null : KEY_TYPES[keyType], others, lookup_class: kind,
+      other_types: [...new Set(others.map((loc) => KEY_TYPES[orderKey(snapshot.cells[loc], Boolean(snapshot.date1904))[0]]))].sort(),
+      numbers_as_text: others.length > 0 && others.every((loc) => looksNumeric(snapshot.cells[loc].value)),
     });
     // Every place the keys go out of order, not only the first.
     EVIDENCE.set(f, evidence([name, order], breaks));
@@ -6313,16 +6353,46 @@ function keyBreaks(sheet, keyed, descending) {
   return found;
 }
 
-// Port of lint._heading_only: the heading's text when the only keys out of
-// order are text at the top of the range, above numbers (or dates) in order.
-function headingOnly(cells, keyed, descending) {
+const KEY_TYPES = {0: "number", 1: "text", 2: "boolean"};
+const NUMBER_LITERAL = /^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/;
+
+// Port of lint._lookup_type: the type of the value a lookup looks up (0 number
+// or date, 1 text, 2 TRUE/FALSE) when the formula shows it; null otherwise.
+function lookupType(argument, sheet, snapshot) {
+  const text = argument.trim();
+  if (text.toUpperCase() === "TRUE" || text.toUpperCase() === "FALSE") return 2;
+  if (text.length >= 2 && text[0] === '"' && text[text.length - 1] === '"') return 1;
+  if (NUMBER_LITERAL.test(text)) return 0;
+  const area = text ? lintArea(text, sheet, snapshot) : null;
+  if (area === null || area[1][0] !== area[1][2] || area[1][1] !== area[1][3]) return null;
+  const cell = snapshot.cells[cellLocation(area[0], area[1].slice(0, 2))];
+  const key = cell === undefined ? null : orderKey(cell, Boolean(snapshot.date1904));
+  return key === null ? null : key[0];
+}
+
+// Port of lint._lookup_class: [kind, key type, pair of positions, positions of
+// keys of other types]. The order that counts is among the keys of the lookup
+// value's type (or the keys' main type when it can't be told).
+function lookupClass(keyed, descending, wanted) {
   const keys = keyed.map(([, k]) => k);
-  let top = 0;
-  while (top < keys.length && keys[top][0] === 1) top++;
-  const rest = keys.slice(top);
-  if (!top || !rest.length || rest.some((k) => k[0] !== 0) || outOfOrder(rest, descending) !== null) return null;
-  const pos = keyed[0][0];
-  return String(cells.get(at(...pos))[1].value);
+  let wrong = outOfOrder(keys, descending);
+  const first = [keyed[wrong - 1][0], keyed[wrong][0]];
+  if (wanted === null) {
+    const counts = new Map();
+    for (const k of keys) counts.set(k[0], (counts.get(k[0]) || 0) + 1);
+    const most = Math.max(...counts.values());
+    const leaders = [...counts].filter(([, count]) => count === most).map(([kind]) => kind);
+    wanted = leaders.length === 1 ? leaders[0] : null;
+  }
+  if (wanted === null) return ["mixed", null, first, []];
+  const same = keyed.filter(([, k]) => k[0] === wanted);
+  wrong = outOfOrder(same.map(([, k]) => k), descending);
+  if (wrong !== null) return ["unsorted", wanted, [same[wrong - 1][0], same[wrong][0]], []];
+  const others = [];
+  keyed.forEach(([, k], index) => { if (k[0] !== wanted) others.push(index); });
+  const onTop = others.every((index, i) => index === i);
+  const text = others.every((index) => keyed[index][1][0] === 1 && !looksNumeric(keyed[index][1][1]));
+  return [onTop && text ? "heading" : "mixed", wanted, first, others.map((index) => keyed[index][0])];
 }
 
 // STR001
