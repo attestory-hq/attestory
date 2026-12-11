@@ -36,6 +36,12 @@ If the summary says tests were **skipped**, read why (`pytest -rs`): the
 parity tests skip without Node, and one browser test skips without Chrome.
 A change to the checks needs the parity tests to run.
 
+The metamorphic tests (`tests/test_metamorphic.py`, [docs/METAMORPHIC.md](docs/METAMORPHIC.md))
+generate small workbooks, transform them in ways whose effect is known, and
+check that effect in Python and JavaScript. They catch mistakes both cores
+share, which parity can't. For a change to a rule, also run more seeds:
+`python scripts/metamorphic.py`.
+
 ## Where things are
 
 | Folder | What's in it |
