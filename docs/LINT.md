@@ -496,7 +496,10 @@ showing nothing new. So the edit's finding still fails the check when it:
 - covers a copy of the formula the original didn't have.
 
 A finding that got milder, such as fewer keys out of order, is still the
-original's. The finding's wording is never compared.
+original's. When a cell has two findings of one rule (a formula looking up
+two tables, or with ranges out of line two ways), each is compared with the
+original's for the same table or offset. The finding's wording is never
+compared.
 
 ## What lint doesn't do
 
