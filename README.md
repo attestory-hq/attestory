@@ -7,8 +7,10 @@
 
 # Find the formulas that are quietly wrong.
 
-**Attestory is an open-source linter for Excel.** Check a workbook for formula
-mistakes or compare two versions to see what an edit broke.
+**Catch Excel mistakes before they become expensive.**
+
+Attestory is an open-source Excel linter. Check a workbook for formula mistakes
+or compare two versions to see what an edit broke.
 
 [**Open Attestory in your browser**](https://attestory-hq.github.io/attestory/)
 
