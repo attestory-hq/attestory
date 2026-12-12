@@ -338,7 +338,7 @@ app's own tests.
     checking and rejecting inbox requests, and the heartbeat. `src/pins.rs`
     is `PinnedFiles`: pinned workbooks, their renames and disappearances.
 - `src-tauri/icons/tray/`: the four tray icons, drawn by
-  `node scripts/make-tray-icons.mjs`.
+  the [shared artwork generator](../CONTRIBUTING.md#regenerate-the-logo-and-checker-images).
 
 ## Adding a source
 

@@ -75,26 +75,28 @@ attestory lint attestory-demo/Sales.xlsx --select ALL
 python scripts/build_web.py --out site/index.html   # then open site/index.html
 ```
 
-## Regenerate the README checker capture
+## Regenerate the logo and checker images
 
-When the public Sales.xlsx sample or the browser checker changes, regenerate
-the 1200-pixel capture from the maintained sample layout:
+[The desktop SVG](desktop/ui/attestory.svg) contains the shared artwork.
+Its group named `mark` supplies the grid and tilted cell for icons. The
+wordmark uses fixed outlines so the lettering stays the same on every system.
+Keep both parts self-contained for offline use.
 
-```sh
-python -m pip install pillow
-python scripts/capture_readme.py
-```
-
-Review [docs/assets/sales-checker.png](docs/assets/sales-checker.png) at GitHub
-mobile width and in the PyPI README preview. It should keep the misaligned
-ranges, plain-language finding and official Attestory wordmark readable.
-
-For a launch or challenge update, regenerate the 1200 × 630 shared-card PNG:
+After editing the artwork, the Sales.xlsx puzzle or the example report,
+run these commands from the repository root with the Python project installed.
+The extra tools are only needed to regenerate assets.
 
 ```sh
-python scripts/capture_social.py
+npm install --no-save --package-lock=false sharp@0.33.5 png2icons@2.0.1 playwright-core@1.49.1
+npx playwright-core install chromium
+node scripts/build_brand.cjs
 python scripts/build_web.py --out site/index.html
 ```
+
+Set `CHROMIUM` to use an existing browser executable. The script embeds the
+logo in the checker and both report generators, exports desktop and tray
+icons, and captures the local checker and report. Check the README images
+at mobile width and review the 1200 × 630 social preview before publishing.
 
 The build publishes [web/social-preview.png](web/social-preview.png) beside
 the page and supplies it through absolute Open Graph and Twitter metadata.
