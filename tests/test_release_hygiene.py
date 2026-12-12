@@ -28,7 +28,7 @@ def test_readme_links_are_absolute():
         if target.startswith(REPOSITORY):
             path = re.sub(r"^(blob|raw)/main/", "", target[len(REPOSITORY) :])
             path = path.partition("#")[0]
-            if not path.startswith(("actions/", "issues", "pulls")):
+            if not path.startswith(("actions/", "issues", "pulls", "releases/")):
                 assert (ROOT / path).exists(), target
 
 
@@ -74,7 +74,10 @@ def test_readme_leads_with_the_browser_demo():
     assert "No account. No upload." in readme
     assert "Sales.xlsx browser example" in readme
     assert "desktop app is in **preview**" in readme
-    assert "signed public installers do not exist yet" in readme
+    assert "**Desktop preview** builds are unsigned" in readme
+    assert "Download for Windows" in readme
+    assert "Download for Mac" in readme
+    assert "All downloads" in readme
     assert "Formula replaced by a displayed value" in readme
 
 
