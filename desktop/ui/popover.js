@@ -45,18 +45,11 @@ async function render() {
   const s = await invoke("tray_summary");
   $("pill").className = `pill ${s.light}`;
   $("pill").textContent = s.label;
-  $("pinned").innerHTML = s.pinned.map(row).join("");
-  const discovery = s.excel_message != null;
   const message = s.excel_message ? `<li class="muted">${esc(s.excel_message)}</li>` : "";
-  const other = discovery ? s.workbooks.findIndex((w) => !w.excel) : -1;
+  const other = s.workbooks.findIndex((w) => !w.excel);
   $("books").innerHTML = message + s.workbooks.map((w, i) =>
-    (i === other ? '<li class="muted">Pins and agent requests</li>' : "") + row(w)).join("") +
-    (s.more ? `<li class="muted small">And ${s.more} more in Attestory.</li>` : "");
-  $("pinned-head").hidden = !s.pinned.length;
-  $("others-head").hidden = !s.pinned.length || !s.workbooks.length;
-  $("empty").hidden = discovery || s.workbooks.length + s.pinned.length > 0;
-  $("empty").textContent = s.paused ? "Checking is paused."
-    : "No workbook in use. Open one in Excel, or let a program save one, and its saves are checked here. Pin the ones you care about most.";
+    (i === other ? '<li class="muted">Pins and agent requests</li>' : "") + row(w)).join("");
+  $("empty").hidden = true;
   for (const button of document.querySelectorAll("[data-action]")) {
     const {action, path} = button.dataset;
     const fail = (e) => { $("empty").hidden = false; $("empty").textContent = String(e); };

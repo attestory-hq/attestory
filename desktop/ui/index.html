@@ -15,6 +15,16 @@
   </header>
 
   <main>
+    <section id="workbooks-section">
+      <h2>Open workbooks</h2>
+      <p class="muted">Attestory checks the saved file when it appears here. Later saves are compared with that first copy.</p>
+      <div class="actions">
+        <label><input id="paused" type="checkbox"> Pause checking</label>
+        <label title="The tray colour and notifications follow pinned workbooks only"><input id="pinned-only" type="checkbox"> Only alert me about pinned workbooks</label>
+      </div>
+      <ul id="active" class="rows"></ul>
+    </section>
+
     <section id="check-section" class="onboarding" aria-labelledby="checker-headline">
       <div class="picker">
         <h1 id="checker-headline">Find the formulas that are quietly wrong.</h1>
@@ -57,29 +67,7 @@
       </aside>
     </section>
 
-    <section id="workbooks-section">
-      <h2>Workbooks in use</h2>
-      <p class="muted">Attestory checks workbooks open in Excel each time they're saved, compared with how they were when opened.
-        It also checks workbooks a program or an AI agent saved in the last 5 minutes, on its own.
-        Pin the workbooks you care about most (or drop them here): they're checked whenever they change, even when they aren't open,
-        against the last version that passed.</p>
-      <div class="actions">
-        <label><input id="paused" type="checkbox"> Pause checking</label>
-        <label title="The tray colour and notifications follow pinned workbooks only"><input id="pinned-only" type="checkbox"> Only alert me about pinned workbooks</label>
-      </div>
-      <ul id="active" class="rows"></ul>
-    </section>
-
     <section>
-      <div id="location-settings" hidden>
-        <h2>Where Attestory looks</h2>
-        <p class="muted">Workbooks in these folders and the folders inside them. Attestory only notices files as they're opened or written; it never reads the others.</p>
-        <ul id="locations" class="rows"></ul>
-        <div class="actions">
-          <button id="add-location" type="button">Add location…</button>
-          <button id="reset-locations" type="button" hidden>Use the usual locations</button>
-        </div>
-      </div>
       <div class="actions">
         <label>Check after saves stop for <input id="quiet" type="number" min="2" max="600" step="1"> seconds</label>
       </div>
