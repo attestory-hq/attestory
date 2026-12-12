@@ -25,10 +25,12 @@ const RESULT = {PASS: "Passed", FAIL: "Needs a look", INCOMPLETE: "Not fully che
 const shown = (w) => (w.last_pinned && w.last_pinned.outcome !== "PASS" && (!w.last || w.last.outcome === "PASS")) ? w.last_pinned : w.last;
 
 function row(w) {
+  if (w.unavailable) return `<li><div class="name"><b title="${esc(w.path)}">${esc(w.name)}</b></div>` +
+    `<div class="muted small">${esc(w.label)} • ${esc(w.unavailable)}</div></li>`;
   const last = shown(w);
   const pinnedReport = last && last === w.last_pinned;
   const state = w.checking ? `<span class="st busy">Checking…</span>`
-    : !last ? `<span class="st idle">${w.pinned ? "No change yet" : "Waiting for a save"}</span>`
+    : !last ? `<span class="st idle">${w.excel ? "Pending" : w.pinned ? "No change yet" : "Waiting for a save"}</span>`
     : `<span class="st ${last.outcome === "PASS" ? "pass" : "fail"}">${esc(RESULT[last.outcome] || last.outcome)}</span>`;
   const detail = w.checking ? "" : last ? `${esc(last.headline)} <span class="muted">${esc(ago(last.checked_ms))}</span>` : "";
   const label = w.pinned && !w.label.startsWith("Pinned") ? `Pinned • ${w.label}` : w.label;
@@ -44,11 +46,15 @@ async function render() {
   $("pill").className = `pill ${s.light}`;
   $("pill").textContent = s.label;
   $("pinned").innerHTML = s.pinned.map(row).join("");
-  $("books").innerHTML = s.workbooks.map(row).join("") +
+  const discovery = s.excel_message != null;
+  const message = s.excel_message ? `<li class="muted">${esc(s.excel_message)}</li>` : "";
+  const other = discovery ? s.workbooks.findIndex((w) => !w.excel) : -1;
+  $("books").innerHTML = message + s.workbooks.map((w, i) =>
+    (i === other ? '<li class="muted">Pins and agent requests</li>' : "") + row(w)).join("") +
     (s.more ? `<li class="muted small">And ${s.more} more in Attestory.</li>` : "");
   $("pinned-head").hidden = !s.pinned.length;
   $("others-head").hidden = !s.pinned.length || !s.workbooks.length;
-  $("empty").hidden = s.workbooks.length + s.pinned.length > 0;
+  $("empty").hidden = discovery || s.workbooks.length + s.pinned.length > 0;
   $("empty").textContent = s.paused ? "Checking is paused."
     : "No workbook in use. Open one in Excel, or let a program save one, and its saves are checked here. Pin the ones you care about most.";
   for (const button of document.querySelectorAll("[data-action]")) {

@@ -71,12 +71,14 @@
     </section>
 
     <section>
-      <h2>Where Attestory looks</h2>
-      <p class="muted">Workbooks in these folders and the folders inside them. Attestory only notices files as they're opened or written; it never reads the others.</p>
-      <ul id="locations" class="rows"></ul>
-      <div class="actions">
-        <button id="add-location" type="button">Add location…</button>
-        <button id="reset-locations" type="button" hidden>Use the usual locations</button>
+      <div id="location-settings" hidden>
+        <h2>Where Attestory looks</h2>
+        <p class="muted">Workbooks in these folders and the folders inside them. Attestory only notices files as they're opened or written; it never reads the others.</p>
+        <ul id="locations" class="rows"></ul>
+        <div class="actions">
+          <button id="add-location" type="button">Add location…</button>
+          <button id="reset-locations" type="button" hidden>Use the usual locations</button>
+        </div>
       </div>
       <div class="actions">
         <label>Check after saves stop for <input id="quiet" type="number" min="2" max="600" step="1"> seconds</label>

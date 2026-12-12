@@ -51,6 +51,8 @@ const LOCATION_REFRESH: Duration = Duration::from_secs(5);
 const POPOVER_ROWS: usize = 5;
 
 pub enum Msg {
+    #[cfg(any(windows, target_os = "macos"))]
+    Excel(crate::watch::excel::Snapshot),
     Fs(Event),
     /// The watcher may have missed changes: look again.
     Rescan,
@@ -63,6 +65,8 @@ pub struct Checker {
     dir: PathBuf,
     store: Store,
     active: Mutex<Active>,
+    #[cfg(any(windows, target_os = "macos"))]
+    excel: std::sync::Arc<Mutex<crate::watch::excel::Snapshot>>,
     tx: Mutex<Option<Sender<Msg>>>,
     /// A workbook to check in the window ("Check with Attestory", `--check`),
     /// until the window takes it.
@@ -92,6 +96,8 @@ impl Checker {
             store: Store::open(&dir),
             dir,
             active: Mutex::new(Active::new()),
+            #[cfg(any(windows, target_os = "macos"))]
+            excel: Default::default(),
             tx: Mutex::new(None),
             check_request: Mutex::new(None),
             refresh_due: AtomicBool::new(false),
@@ -136,6 +142,20 @@ pub fn start(app: &AppHandle) {
         // Folders of pinned workbooks outside the locations: their files only.
         let mut pin_folders = Folders::non_recursive();
         let mut scope = Scope::default();
+        #[cfg(any(windows, target_os = "macos"))]
+        let mut observed = crate::watch::excel::SavedFiles::default();
+        #[cfg(any(windows, target_os = "macos"))]
+        let mut sources = {
+            let mut excel = crate::watch::excel::Excel::default();
+            excel.snapshot = app.state::<Checker>().excel.clone();
+            crate::excel::start(move |snapshot| tx.send(Msg::Excel(snapshot)).is_ok());
+            Sources::new(vec![
+                Box::new(excel),
+                Box::new(crate::watch::requests::AgentRequests::new(&inbox, MAX_WORKBOOK_BYTES)),
+                Box::new(crate::watch::pins::PinnedFiles::new()),
+            ])
+        };
+        #[cfg(not(any(windows, target_os = "macos")))]
         let mut sources = Sources::standard(&inbox, MAX_WORKBOOK_BYTES);
         let mut pipeline = Pipeline::new();
         let mut settings = Settings::default();
@@ -147,7 +167,9 @@ pub fn start(app: &AppHandle) {
             if reload {
                 reload = false;
                 settings = settings_path(&app).map(|p| load_settings(&p)).unwrap_or_default();
-                locations = locations_of(&settings, &defaults(&app));
+                if !crate::EXCEL_DISCOVERY {
+                    locations = locations_of(&settings, &defaults(&app));
+                }
                 let pinned: Vec<PathBuf> = settings.pinned.iter().map(PathBuf::from).collect();
                 prepare_pins(&app, &pinned);
                 scope = Scope { locations: locations.clone(), pinned };
@@ -162,6 +184,33 @@ pub fn start(app: &AppHandle) {
                 refresh(&app);
             }
             match rx.recv_timeout(TICK) {
+                #[cfg(any(windows, target_os = "macos"))]
+                Ok(Msg::Excel(snapshot)) => {
+                    let checker = app.state::<Checker>();
+                    // Publish names before touching possibly slow network files.
+                    let mut current = checker.excel.lock().unwrap();
+                    let changed = *current != snapshot;
+                    if changed { current.clone_from(&snapshot); }
+                    drop(current);
+                    if changed { redraw(&app); }
+                    if settings.watching() {
+                        // Record final writes before releasing closed sessions.
+                        for (path, available) in observed.poll(&snapshot, fingerprint) {
+                            if !available {
+                                unreadable(&app, &path, "The saved file is missing or inaccessible.");
+                                continue;
+                            }
+                            let mut active = checker.active.lock().unwrap();
+                            if let Some(book) = active.books.get_mut(&path) {
+                                match book.copy {
+                                    crate::active::Copy::Failed(_) if book.seen.is_none() => book.copy = crate::active::Copy::Wanted(0),
+                                    crate::active::Copy::Wanted(_) => {}
+                                    _ => pipeline.debouncer.record(&path, Instant::now()),
+                                }
+                            }
+                        }
+                    }
+                }
                 Ok(Msg::Fs(event)) => {
                     folders.on_event(&mut watcher, &event);
                     pin_folders.on_event(&mut watcher, &event);
@@ -209,10 +258,12 @@ pub fn start(app: &AppHandle) {
             }
             let updates = sources.tick(now);
             apply(&app, &mut pipeline, updates);
-            make_copies(&app);
+            make_copies(&app, settings.watching());
             if settings.watching() {
                 // A workbook an agent told us about is checked wherever it is.
-                let tracked = |p: &Path| !p.starts_with(&dir) && (in_locations(&locations, p) || sources.holder(p).is_some());
+                let tracked = |p: &Path| !p.starts_with(&dir) && (in_locations(&locations, p)
+                    || sources.holder(p).is_some()
+                    || (crate::EXCEL_DISCOVERY && app.state::<Checker>().active.lock().unwrap().is_closing(p)));
                 let ready = pipeline.take_ready(now, settings.quiet(), tracked, MAX_WORKBOOK_BYTES);
                 for read in ready {
                     match read {
@@ -341,13 +392,30 @@ pub const HEARTBEAT_FILE: &str = "app-running.json";
 
 /// Copy workbooks just opened in Excel as they are, and the versions before
 /// agents' edits, to compare saves with.
-fn make_copies(app: &AppHandle) {
+fn make_copies(app: &AppHandle, watching: bool) {
     let checker = app.state::<Checker>();
     let wanted = checker.active.lock().unwrap().copies_wanted();
     for (path, from) in wanted {
+        let opening = crate::EXCEL_DISCOVERY && matches!(checker.active.lock().unwrap().books[&path].baseline,
+            crate::watch::sources::Baseline::CopyNow { .. });
+        if opening && !watching { continue; }
         let read = read_complete(&from, MAX_WORKBOOK_BYTES);
         let seen = if from == path { fingerprint(&path) } else { None };
-        checker.active.lock().unwrap().copy_read(&checker.store, &path, read, seen);
+        let mut active = checker.active.lock().unwrap();
+        let bytes = active.copy_read(&checker.store, &path, read, seen);
+        if !opening { continue; }
+        if let Some(bytes) = bytes {
+            let request = active.opened(&path, bytes, seen, Instant::now());
+            drop(active);
+            if let Some(request) = request {
+                let _ = app.emit("check-requested", request);
+                refresh(app);
+            }
+        } else if let crate::active::Copy::Failed(reason) = active.books[&path].copy.clone() {
+            drop(active);
+            let reason = std::fs::File::open(&path).err().map(|e| e.to_string()).unwrap_or(reason);
+            unreadable(app, &path, &reason);
+        }
     }
 }
 
@@ -417,6 +485,8 @@ pub enum Light {
 /// One workbook in use, for the window and the popover.
 #[derive(Clone, Serialize)]
 pub struct BookStatus {
+    excel: bool,
+    unavailable: Option<String>,
     path: String,
     name: String,
     /// "Open in Excel", "Saved by a program", "Edited by claude".
@@ -436,6 +506,8 @@ fn statuses(active: &Active) -> Vec<BookStatus> {
         .books
         .iter()
         .map(|(path, book)| BookStatus {
+            excel: crate::EXCEL_DISCOVERY && matches!(book.baseline, crate::watch::sources::Baseline::CopyNow { .. }),
+            unavailable: None,
             path: path.to_string_lossy().into_owned(),
             name: name_of(path),
             label: book.label.to_string(),
@@ -450,6 +522,49 @@ fn statuses(active: &Active) -> Vec<BookStatus> {
     // The latest activity first.
     list.sort_by_key(|b| (std::cmp::Reverse(b.last.as_ref().map(|c| c.checked_ms).unwrap_or(b.since_ms)), b.name.clone()));
     list
+}
+
+// Keep the Excel inventory separate from explicit pins and agent requests.
+// A closing session can finish its receipt without remaining in the list.
+fn display(checker: &Checker) -> (Vec<BookStatus>, Option<&'static str>) {
+    let sessions = statuses(&checker.active.lock().unwrap());
+    #[cfg(not(any(windows, target_os = "macos")))]
+    return (sessions, None);
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        let snapshot = checker.excel.lock().unwrap();
+        let mut rows = Vec::new();
+        for book in &snapshot.books {
+            let path = book.file.as_ref().map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_else(|_| book.location.clone());
+            let mut row = sessions.iter().find(|s| s.path == path).cloned().unwrap_or_else(|| BookStatus {
+                name: book.name.clone(), path, label: String::new(), since_ms: now_ms(),
+                excel: true, unavailable: None, checking: false, last: None,
+                pinned: false, last_pinned: None, pin_since_ms: None,
+            });
+            row.excel = true;
+            row.name.clone_from(&book.name);
+            row.unavailable = book.file.as_ref().err().map(|s| s.to_string());
+            row.label = if book.active { "Active in Excel" } else { "Open in Excel" }.into();
+            if book.read_only { row.label.push_str(" • Read-only"); }
+            rows.push(row);
+        }
+        let message = if snapshot.disconnected {
+            if cfg!(target_os = "macos") {
+                "Couldn’t connect to Excel. Check System Settings → Privacy & Security → Automation."
+            } else {
+                "Couldn’t connect to Excel"
+            }
+        } else if rows.is_empty() {
+            "No workbooks open"
+        } else {
+            ""
+        };
+        rows.extend(sessions.into_iter().filter(|s| {
+            !s.excel && !snapshot.books.iter().any(|b| b.file.as_ref().is_ok_and(|p| p == Path::new(&s.path)))
+        }));
+        (rows, Some(message))
+    }
 }
 
 /// The worse of a workbook's two results (compared with what it was
@@ -534,8 +649,12 @@ const REDRAW_EVERY: Duration = Duration::from_millis(250);
 fn redraw(app: &AppHandle) {
     let settings = settings_path(app).map(|p| load_settings(&p)).unwrap_or_default();
     let checker = app.state::<Checker>();
-    let books = statuses(&checker.active.lock().unwrap());
+    let (books, message) = display(&checker);
     let (state, tooltip) = light(&books, !settings.watching(), settings.pinned_only_alerts);
+    let tooltip = match message {
+        Some(msg) if !msg.is_empty() && state == Light::Idle && settings.watching() => format!("Attestory — {msg}"),
+        _ => tooltip,
+    };
     if let Some(tray) = app.tray_by_id("main") {
         let bytes = match state {
             Light::Idle => ICON_IDLE,
@@ -762,6 +881,7 @@ pub fn take_check_request(app: AppHandle) -> Option<String> {
 
 #[derive(Serialize)]
 pub struct ActiveStatus {
+    excel_message: Option<&'static str>,
     paused: bool,
     pinned_only_alerts: bool,
     workbooks: Vec<BookStatus>,
@@ -770,8 +890,8 @@ pub struct ActiveStatus {
 #[tauri::command]
 pub fn active_status(app: AppHandle) -> ActiveStatus {
     let settings = settings_path(&app).map(|p| load_settings(&p)).unwrap_or_default();
-    let workbooks = statuses(&app.state::<Checker>().active.lock().unwrap());
-    ActiveStatus { paused: !settings.watching(), pinned_only_alerts: settings.pinned_only_alerts, workbooks }
+    let (workbooks, excel_message) = display(&app.state::<Checker>());
+    ActiveStatus { excel_message, paused: !settings.watching(), pinned_only_alerts: settings.pinned_only_alerts, workbooks }
 }
 
 /// A workbook's latest report; `pinned` for its comparison with the pinned baseline.
@@ -791,6 +911,7 @@ pub fn open_report(app: AppHandle, path: String, pinned: Option<bool>) -> Result
 /// What the tray popover shows.
 #[derive(Serialize)]
 pub struct TraySummary {
+    excel_message: Option<&'static str>,
     /// idle, busy, pass or fail: the tray icon's state.
     light: &'static str,
     /// "PASS • 0 issues", "Checking…", "Paused"…
@@ -807,7 +928,7 @@ pub struct TraySummary {
 #[tauri::command]
 pub fn tray_summary(app: AppHandle) -> TraySummary {
     let settings = settings_path(&app).map(|p| load_settings(&p)).unwrap_or_default();
-    let all = statuses(&app.state::<Checker>().active.lock().unwrap());
+    let (all, excel_message) = display(&app.state::<Checker>());
     let (state, _) = light(&all, !settings.watching(), settings.pinned_only_alerts);
     let counted = || all.iter().filter(|b| b.pinned || !settings.pinned_only_alerts);
     let headline = counted().filter_map(worst).find(|c| c.needs_attention()).or_else(|| counted().find_map(worst));
@@ -817,10 +938,12 @@ pub fn tray_summary(app: AppHandle) -> TraySummary {
         (_, Some(check)) => outcome_label(check).replacen(" (", " • ", 1).replace(')', ""),
         _ => "Ready".to_string(),
     };
-    let (pinned, mut books): (Vec<BookStatus>, Vec<BookStatus>) = all.iter().cloned().partition(|b| b.pinned);
-    let more = books.len().saturating_sub(POPOVER_ROWS);
-    books.truncate(POPOVER_ROWS);
+    let (pinned, mut books): (Vec<BookStatus>, Vec<BookStatus>) = all.iter().cloned().partition(|b| !crate::EXCEL_DISCOVERY && b.pinned);
+    let limit = if crate::EXCEL_DISCOVERY { books.len() } else { POPOVER_ROWS };
+    let more = books.len().saturating_sub(limit);
+    books.truncate(limit);
     TraySummary {
+        excel_message,
         light: match state {
             Light::Idle => "idle",
             Light::Busy => "busy",
@@ -901,6 +1024,8 @@ mod tests {
 
     fn book(name: &str, checking: bool, last: Option<(&str, u32, u64)>) -> BookStatus {
         BookStatus {
+            excel: false,
+            unavailable: None,
             path: format!("/w/{name}"),
             name: name.into(),
             label: "Open in Excel".into(),

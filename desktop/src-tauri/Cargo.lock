@@ -213,6 +213,7 @@ version = "0.1.0"
 dependencies = [
  "attestory-watcher",
  "notify",
+ "percent-encoding",
  "serde",
  "serde_json",
  "tauri",
@@ -221,6 +222,8 @@ dependencies = [
  "tauri-plugin-notification",
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
+ "windows",
+ "winreg",
 ]
 
 [[package]]

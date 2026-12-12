@@ -77,9 +77,11 @@ const OUTCOME = {PASS: "Passed", FAIL: "Needs a look", INCOMPLETE: "Not fully ch
 const state = (check) => `<span class="st ${check.outcome === "PASS" ? "passed" : "failed"}">${esc(OUTCOME[check.outcome] || check.outcome)}</span>`;
 
 function row(w, i) {
+  if (w.unavailable) return `<li><span class="grow"><b>${esc(w.name)}</b> <span class="tag">${esc(w.label)}</span><br>` +
+    `${esc(w.unavailable)}<br><span class="where">${esc(w.path)}</span></span></li>`;
   const last = w.last;
   const head = w.checking ? `<span class="st incomplete">Checking…</span>`
-    : !last ? `<span class="st not_applicable">${w.pinned ? "Pinned" : "Waiting for a save"}</span>` : state(last);
+    : !last ? `<span class="st not_applicable">${w.excel ? "Pending" : w.pinned ? "Pinned" : "Waiting for a save"}</span>` : state(last);
   const waiting = w.pinned
     ? `Checked whenever it changes, against the last version that passed${w.pin_since_ms ? ` (from ${esc(when(w.pin_since_ms))})` : ""}.`
     : `${esc(w.label)} since ${esc(when(w.since_ms))}. Each save is checked once the saves stop.`;
@@ -106,9 +108,13 @@ async function renderActive() {
   const status = await invoke("active_status");
   $("paused").checked = status.paused;
   $("pinned-only").checked = status.pinned_only_alerts;
-  // Pinned workbooks first.
-  const list = [...status.workbooks.filter((w) => w.pinned), ...status.workbooks.filter((w) => !w.pinned)];
-  $("active").innerHTML = list.map(row).join("") || `<li class="muted">${status.paused ? "Paused." :
+  // Discovery already puts the active workbook first.
+  const discovery = status.excel_message != null;
+  const list = discovery ? status.workbooks : [...status.workbooks.filter((w) => w.pinned), ...status.workbooks.filter((w) => !w.pinned)];
+  const message = status.excel_message ? `<li class="muted">${esc(status.excel_message)}</li>` : "";
+  const other = discovery ? list.findIndex((w) => !w.excel) : -1;
+  $("active").innerHTML = message + list.map((w, i) =>
+    (i === other ? '<li class="muted">Pins and agent requests</li>' : "") + row(w, i)).join("") || `<li class="muted">${status.paused ? "Paused." :
     "No workbook in use. Open one in Excel, or let a program save one, in a location below. Drop a workbook here to pin it."}</li>`;
   const on = (attribute, action) => {
     for (const button of $("active").querySelectorAll(`[data-${attribute}]`)) {
@@ -180,6 +186,14 @@ async function renderSettings(view) {
   view = view ?? await invoke("get_settings");
   $("paused").checked = view.paused;
   if (document.activeElement !== $("quiet")) $("quiet").value = view.quiet_seconds;
+  if (["windows", "macos"].includes(view.platform)) {
+    const section = $("workbooks-section");
+    section.querySelector("h2").textContent = "Open in Excel";
+    section.querySelector("p").textContent = "Attestory checks the saved file when it appears here. Later saves are compared with that first copy.";
+    $("check-section").before(section);
+    return;
+  }
+  $("location-settings").hidden = false;
   $("locations").innerHTML = view.locations.length
     ? view.locations.map((path, i) =>
       `<li><span class="grow">${esc(path)}</span>` +
