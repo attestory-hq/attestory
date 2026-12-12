@@ -4,13 +4,13 @@
 body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: var(--bg); }
 header.masthead { padding: 18px 28px; background: var(--citron); }
 .brand img { display: block; }
-h1 { margin: 0 0 12px; font-size: clamp(38px, 5.2vw, 64px); line-height: 1.02; letter-spacing: -0.045em; text-wrap: balance; }
+h1 { margin: 0 0 12px; font-size: clamp(38px, 4vw, 48px); line-height: 1.02; letter-spacing: -0.045em; text-wrap: balance; }
 h2 { font-size: 18px; margin: 0 0 6px; }
 main { padding: 12px 28px 40px; max-width: 1240px; }
 section { padding: 18px 0; border-bottom: 1px solid var(--line); }
 section.onboarding { display: grid; grid-template-columns: minmax(280px, 0.72fr) minmax(440px, 1.28fr); gap: 38px; align-items: start; padding-top: 18px; border-bottom: 0; }
 .picker { min-width: 0; }
-.lede { max-width: 32em; color: var(--muted); font-size: 20px; line-height: 1.35; }
+.lede { text-wrap: balance; max-width: 32em; color: var(--muted); font-size: 20px; line-height: 1.35; }
 .choose { background: var(--citron); color: var(--ink); min-height: 50px; padding: 10px 18px; border: 2px solid var(--ink); border-radius: 7px; font-size: 18px; font-weight: 800; }
 .chosen-name { display: block; margin-top: 7px; max-width: 100%; font-size: 13px; color: var(--muted); }
 .compare-link { display: inline-block; margin: 10px 0 0; padding: 0; border: 0; background: transparent; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
