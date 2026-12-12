@@ -9,6 +9,7 @@
 - Comparing a SUM with its replacement by a numeric formula such as `=30`
   now fails with `reference_replaced` (#249).
 
+- The [challenge page](https://attestory-hq.github.io/attestory/challenges/) lets contributors play the Sales cases, see open reports and track results across releases.
 - CI reports a standalone lint scorecard for 38 labelled lookup, conditional
   sum and subtotal cases in Python and JavaScript.
 - The checker’s desktop and browser first screens now share the approved
