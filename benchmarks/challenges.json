@@ -1,0 +1,9 @@
+[
+  {"issue": 256, "title": "Halve a total without raising a false alarm", "cases": ["total-factor"], "reporter": "Guillaume2104", "pr": 258, "author": "Guillaume2104"},
+  {"issue": 255, "title": "Catch a subtotal split across adjacent ranges", "cases": ["subtotal-split", "subtotal-currency"], "reporter": "Guillaume2104", "pr": 258, "author": "Guillaume2104"},
+  {"issue": 254, "title": "Keep checking sales when a criterion uses OFFSET", "cases": ["sales-offset"], "reporter": "Guillaume2104", "pr": 257, "author": "Guillaume2104"},
+  {"issue": 253, "title": "Allow a lookup to skip its header", "cases": ["lookup-offset"], "reporter": "Guillaume2104", "pr": 257, "author": "Guillaume2104"},
+  {"issue": 252, "title": "Spot a shifted MATCH inside parentheses", "cases": ["lookup-grouped", "lookup-unary", "lookup-nested"], "reporter": "Guillaume2104", "pr": 257, "author": "Guillaume2104"},
+  {"issue": 248, "title": "Recognise a subtotal with its details subtracted", "cases": ["total-difference"], "reporter": "Guillaume2104", "pr": 250, "author": "Guillaume2104"},
+  {"issue": 247, "title": "Detect a double count across separate terms", "cases": ["total-split", "total-two"], "reporter": "Guillaume2104", "pr": 250, "author": "Guillaume2104"}
+]

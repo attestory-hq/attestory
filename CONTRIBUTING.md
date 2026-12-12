@@ -10,6 +10,52 @@ Reports are just as welcome: a
 or a [missed problem](https://github.com/attestory-hq/attestory/issues/new?template=missed_problem.yml)
 with one formula is often enough to fix a rule.
 
+## Formula challenges
+
+[Play a round or browse open challenges](https://attestory-hq.github.io/attestory/challenges/).
+You can help without writing code. Report a [missed mistake](https://github.com/attestory-hq/attestory/issues/new?template=missed_problem.yml)
+or a [false alarm](https://github.com/attestory-hq/attestory/issues/new?template=false_alarm.yml).
+Give the cell address, formula, nearby values, expected answer, actual answer
+and Attestory verdict. Use invented data. Leave out client names and files.
+
+For a confirmed detection bug, link the issue and follow these steps.
+
+1. Build the smallest failing workbook with openpyxl. Include a correct
+   look-alike and verify the test fails before the fix.
+2. Add an equivalent rewrite or example to the [metamorphic suite](docs/METAMORPHIC.md)
+   when the expected behaviour survives a transformation. Check the rule,
+   location and severity in both engines. Explain when this does not apply.
+3. Add a labelled benchmark case where applicable. Use [the standalone Sales
+   set](docs/BENCHMARK.md#standalone-lint-benchmark) for ERR001 and ERR002
+   or the [version-pair benchmark](docs/BENCHMARK.md#version-pair-benchmark)
+   for edit checks. Calculate the expected value independently. Keep historical
+   case IDs and inputs stable. Add new IDs for new examples.
+4. Run the benchmark before and after fixing Python and JavaScript. Include
+   the score change, any new false alarms and the test commands in the PR.
+   A confirmed new miss is useful even if the score drops.
+5. For a public Sales challenge, add an entry in `benchmarks/challenges.json`
+   with the issue number, plain-language title, case IDs and the reporter's
+   public GitHub login. Add the PR number and author together when available.
+   Verify attribution against the issue and PR. List newer reports first.
+   GitHub's missed problem and false alarm labels distinguish discoveries.
+   The scorecard counts a challenge as solved once both engines pass all its
+   cases. It credits discoveries and patches independently.
+
+### Preview the scorecard
+
+```sh
+python scripts/build_web.py --out site/index.html
+python scripts/benchmark_lint.py --out site/challenges
+python scripts/build_challenges.py
+python -m http.server 8000 --bind 127.0.0.1 --directory site
+```
+
+Open `http://127.0.0.1:8000/challenges/`. Pages regenerates the scorecard
+and README badge on deployment. The history in `benchmarks/lint_history.json`
+compares the original 38 cases only. For a release, replay the same inputs on
+its tagged engines and record the union of both engines' incorrect case IDs
+with the exact revision. Keep held-out evaluation separate.
+
 ## Set up (about 5 minutes)
 
 You need:
