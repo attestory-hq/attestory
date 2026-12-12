@@ -7,141 +7,90 @@
 
 # Find the formulas that are quietly wrong.
 
-[**Try it on a sample workbook**](https://attestory-hq.github.io/attestory/)
+**Attestory is an open-source linter for Excel.** Check a workbook for formula
+mistakes or compare two versions to see what an edit broke.
 
-No account. No upload. The Excel workbook stays on your device and the check
-runs in your browser.
+[**Open Attestory in your browser**](https://attestory-hq.github.io/attestory/)
 
-## Start with your task
+Try the built-in `Sales.xlsx` sample or drop in your own workbook.
+No account. No upload.
 
-### Check one workbook in the browser
+## What Attestory catches
 
-Open the [Attestory browser checker](https://attestory-hq.github.io/attestory/)
-on desktop or iPad. Select or drop an `.xlsx` workbook to check it immediately,
-or reveal the earlier-file picker to [compare two versions](https://github.com/attestory-hq/attestory/blob/main/docs/EXCEL_AUDIT.md).
-The public `Sales.xlsx` sample is ready to explore on the first screen.
+**One row off, 3,200 short.** Excel accepts `=SUMIFS(B3:B10,A2:A9,"North")`.
+North in A2 counts South’s sale in B3. Aligning the ranges changes the total from **2,400** to **5,600**.
 
-[![Sales.xlsx browser example with A2:A9 in a blue region outline and B3:B10 in a dashed orange amount outline, starting one row apart; B10 is empty and each North sale is matched one row above](https://github.com/attestory-hq/attestory/raw/main/docs/assets/sales-checker.png)](https://attestory-hq.github.io/attestory/?challenge=sumifs-misaligned)
+[![Sales.xlsx browser example showing B3:B10 starting one row below A2:A9 and ending at empty B10](https://github.com/attestory-hq/attestory/raw/main/docs/assets/sales-checker.png)](https://attestory-hq.github.io/attestory/?challenge=sumifs-misaligned)
 
-**Misaligned sales total.** `=SUMIFS(B3:B10,A2:A9,"North")` starts the
-amount range in row 3 and the region range in row 2. Each sale is matched
-with the region one row above it.
+| Mistake | What to look for |
+| --- | --- |
+| Shifted ranges | `B3:B10` starts one row below `A2:A9`. Use `B2:B9` in the example above. |
+| Double-counted subtotal | `SUM(B2:B6)` includes both the sales in B2:B5 and their subtotal in B6. |
+| Formula replaced by a displayed value | An edit replaces `=SUM(B2:B3)` with `412000`. The total stops updating. |
 
-**Double-counted subtotal.** A grand total can add a subtotal and also add
-the cells that make up that subtotal. ERR002 identifies it instead of letting
-the double count pass unnoticed.
+## Quick start
 
-**Formula replaced by a displayed value.** This example needs two workbook
-versions. A forecast is `=SUM(B2:B3)` before an edit, then `412000` after:
-the number is still visible, but it no longer responds to the inputs.
+### Command line and Python
 
-### Check workbooks as you save them on desktop
-
-Attestory's desktop app is in **preview**. It is designed to check workbooks
-while you save them. **Desktop preview** builds are unsigned.
-
-- [**Download for Windows**](https://github.com/attestory-hq/attestory/releases/download/desktop-v0.1.0/attestory-windows-x64.exe)
-- [**Download for Mac**](https://github.com/attestory-hq/attestory/releases/download/desktop-v0.1.0/Attestory-macos-universal.dmg)
-- [**All downloads**](https://github.com/attestory-hq/attestory/releases/tag/desktop-v0.1.0)
-
-On first launch, Windows may warn that the publisher could not be verified;
-choose **More info**, then **Run anyway**. On macOS, open the app once,
-close the warning, then allow it under **System Settings → Privacy & Security**
-with **Open Anyway**. Select a folder in the first-run window, then save a
-workbook in an Excel location to see its result.
-
-The browser checker remains available for managed devices and anyone who
-cannot run an unsigned desktop build. Linux users can use the
-[browser checker](https://attestory-hq.github.io/attestory/) or CLI. Desktop
-folder watching on Linux is not offered in this preview;
-[request folder watching](https://github.com/attestory-hq/attestory/issues/new?title=Desktop+folder+watching).
-
-### Automate checks with the CLI or Python
-
-Python 3.11 or newer is required:
+Generate sample workbooks and HTML reports with Python 3.11 or newer.
 
 ```sh
 python -m pip install attestory
 attestory demo
-attestory lint Model.xlsx --html-report report.html
 ```
 
-`attestory demo` writes a local example directory with the misaligned sales
-sample, the fixed workbook and a two-version forecast edit. Then use
-`attestory lint Model.xlsx` or `attestory compare Model-before.xlsx Model.xlsx`
-in a script or CI job.
-
-## What a result means
-
-Attestory uses fixed, local rules with no AI. The same file gives the same
-answer, it does not upload the workbook, and the rules are inspectable in
-[`src/attestory/core`](https://github.com/attestory-hq/attestory/blob/main/src/attestory/core/audit.py).
-The report separates blocking findings, review items and the checks that ran.
-
-**PASS** means no finding reached the configured failure threshold. Warnings
-and advisories may still appear. PASS does not mean the model is financially
-correct, every possible Excel mistake was covered,
-or every formula value was recalculated. **FAIL** means a reported check found
-a specific issue; **INCOMPLETE** means a required check could not finish.
-
-The browser, CLI and Python library run the same Excel workbook checks, but
-their scopes differ: the browser is immediate and local, the desktop preview
-watches saves, and the CLI/Python support automation and saved reports.
-
-False alarm? [Report it](https://github.com/attestory-hq/attestory/issues/new?template=false_alarm.yml)
-with an anonymized formula or small anonymized workbook. Do not include
-private cell values or complete confidential workbooks.
-
-## Limits
-
-- `.xlsx` and `.xlsm` files only. Macros are not run.
-- Files saved by scripts may omit formula results. Attestory calculates simple
-  arithmetic and common functions, but open and save the file in Excel when
-  needed to obtain a saved result.
-- A PASS is a check for the listed rules, not proof that the workbook is
-  financially right.
-
-## Reference
-
-- [Lint rule catalog and coverage](https://github.com/attestory-hq/attestory/blob/main/docs/LINT.md)
-- [Excel verification coverage](https://github.com/attestory-hq/attestory/blob/main/docs/EXCEL_AUDIT.md)
-- [JSON output](https://github.com/attestory-hq/attestory/blob/main/docs/JSON.md)
-- [Python and agent integrations](https://github.com/attestory-hq/attestory/blob/main/docs/INTEGRATIONS.md)
-- [Desktop preview and build instructions](https://github.com/attestory-hq/attestory/blob/main/desktop/README.md)
-- [AI tools with Attestory](https://github.com/attestory-hq/attestory/blob/main/docs/AI_TOOLS.md)
-- [Change lists](https://github.com/attestory-hq/attestory/blob/main/docs/CHANGE_LIST.md)
-- [Claude for Excel skill](https://github.com/attestory-hq/attestory/blob/main/skills/claude-excel/README.md)
-
-For CI and agents:
-
-```sh
-attestory lint Model.xlsx --json
-attestory compare Model-before.xlsx Model.xlsx --json
-```
-
-Both commands print JSON and use their process exit code. Exit `0` means PASS,
-`1` means FAIL, `2` means the check could not run, and `3` means a required
-check stopped incomplete.
+The shifted range triggers **FAIL** in Python.
 
 ```python
 import attestory
 
-report = attestory.compare_workbooks("Model-before.xlsx", "Model.xlsx")
-if report["outcome"] != "PASS":
-    print(report["headline"])
-attestory.lint_workbook(edited_bytes, select="ERR")
+report = attestory.lint_workbook("attestory-demo/Sales.xlsx")
+print(report["outcome"], report["headline"])
 ```
 
-## Project status and contributing
+Save a report or compare versions in CI.
 
-Attestory is free and open source under Apache-2.0.
+```sh
+attestory lint Model.xlsx --html-report report.html
+attestory compare Model-before.xlsx Model.xlsx --json
+```
 
-- [Contributing](https://github.com/attestory-hq/attestory/blob/main/CONTRIBUTING.md)
-- [Writing a lint rule](https://github.com/attestory-hq/attestory/blob/main/docs/WRITING_A_RULE.md)
-- [Full rule catalog](https://github.com/attestory-hq/attestory/blob/main/docs/LINT.md)
-- [Roadmap](https://github.com/attestory-hq/attestory/blob/main/docs/ROADMAP.md)
-- [Code of conduct](https://github.com/attestory-hq/attestory/blob/main/CODE_OF_CONDUCT.md)
-- [Security policy](https://github.com/attestory-hq/attestory/blob/main/SECURITY.md)
-- [Changelog](https://github.com/attestory-hq/attestory/blob/main/CHANGELOG.md)
+### Desktop
 
-Apache-2.0. See [LICENSE](https://github.com/attestory-hq/attestory/blob/main/LICENSE).
+The desktop app is in **preview**. It checks workbooks as you save them.
+**Desktop preview** builds are unsigned. [Installation guide](https://github.com/attestory-hq/attestory/blob/main/desktop/README.md#install-the-preview)
+
+[**Download for Windows**](https://github.com/attestory-hq/attestory/releases/download/desktop-v0.1.0/attestory-windows-x64.exe) ·
+[**Download for Mac**](https://github.com/attestory-hq/attestory/releases/download/desktop-v0.1.0/Attestory-macos-universal.dmg) ·
+[**All downloads**](https://github.com/attestory-hq/attestory/releases/tag/desktop-v0.1.0)
+
+Linux users can use the browser or CLI. Linux folder watching is not offered in this preview.
+
+## How checks work
+
+Attestory runs [inspectable rules](https://github.com/attestory-hq/attestory/blob/main/docs/LINT.md) locally without AI.
+Reports identify the cells to review.
+
+| Result | Meaning |
+| --- | --- |
+| **PASS** | No finding reached the configured failure threshold. Warnings may remain. |
+| **FAIL** | A finding reached the threshold. Review the flagged cells. |
+| **INCOMPLETE** | A required check could not finish. |
+
+Attestory reads `.xlsx` and `.xlsm` files without running macros. If a script
+omitted formula results, open and save the file in Excel before checking again.
+A pass covers only the checks listed in the report.
+
+## Help us catch the next mistake
+
+One formula is enough. Use invented names and numbers in public reports.
+
+- **Use Excel?** [Share a missed mistake](https://github.com/attestory-hq/attestory/issues/new?template=missed_problem.yml) or [report a false alarm](https://github.com/attestory-hq/attestory/issues/new?template=false_alarm.yml). Include the cell and expected result.
+- **Test spreadsheets?** [Suggest a check](https://github.com/attestory-hq/attestory/issues/new?template=rule_idea.yml) with two examples, one that should trigger it and one that should pass.
+- **Write Python?** Pick a [starter rule](https://github.com/attestory-hq/attestory/blob/main/docs/RULE_IDEAS.md) and [build it step by step](https://github.com/attestory-hq/attestory/blob/main/docs/WRITING_A_RULE.md).
+
+## Documentation
+
+- **Workbook reviewers** · [Excel coverage](https://github.com/attestory-hq/attestory/blob/main/docs/EXCEL_AUDIT.md) · [Change lists](https://github.com/attestory-hq/attestory/blob/main/docs/CHANGE_LIST.md)
+- **Automation** · [Python and CI](https://github.com/attestory-hq/attestory/blob/main/docs/INTEGRATIONS.md) · [JSON output](https://github.com/attestory-hq/attestory/blob/main/docs/JSON.md) · [AI tools](https://github.com/attestory-hq/attestory/blob/main/docs/AI_TOOLS.md) · [Claude for Excel](https://github.com/attestory-hq/attestory/blob/main/skills/claude-excel/README.md)
+- **Project** · [Contributing](https://github.com/attestory-hq/attestory/blob/main/CONTRIBUTING.md) · [Roadmap](https://github.com/attestory-hq/attestory/blob/main/docs/ROADMAP.md) · [Changelog](https://github.com/attestory-hq/attestory/blob/main/CHANGELOG.md) · [Apache-2.0](https://github.com/attestory-hq/attestory/blob/main/LICENSE)

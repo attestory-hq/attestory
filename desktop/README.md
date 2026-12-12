@@ -12,6 +12,17 @@ Status: preview. Signed installers
 Maintainers publish and verify public desktop assets in
 [Desktop preview releases](../docs/DESKTOP_RELEASES.md).
 
+## Install the preview
+
+Download the [Windows or Mac installer](https://github.com/attestory-hq/attestory/releases/tag/desktop-v0.1.0).
+These builds are unsigned. Windows may show an unknown publisher warning
+and macOS may block the first launch. If you cannot verify the download
+or your device requires signed software, use the
+[browser checker](https://attestory-hq.github.io/attestory/).
+
+On first launch, select a folder where you keep workbooks. Open a workbook
+in that folder in Excel and save it to see the check result.
+
 ## What it checks
 
 Only workbooks in use right now, in the app's locations:
