@@ -62,6 +62,7 @@ workbook, word for word. Any change to a check is made in both.
 | Lint rules | `pytest tests/test_lint.py` |
 | JavaScript matches Python (lint) | `pytest tests/test_js_lint_parity.py` |
 | JavaScript matches Python (compare, reading, receipts) | `pytest tests/test_js_parity.py tests/test_js_receipt_parity.py` |
+| [Standalone lint scorecard](docs/BENCHMARK.md#standalone-lint-benchmark) | `python scripts/benchmark_lint.py --out /tmp/attestory-lint` |
 | The labelled corpus of edits | `pytest tests/test_corpus.py` |
 | JSON output matches docs/JSON.md | `pytest tests/test_json_format.py` |
 | Style and imports, as CI runs it | `ruff check .` |

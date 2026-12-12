@@ -57,7 +57,7 @@ def node_available() -> bool:
     return shutil.which("node") is not None
 
 
-def run_python(jobs: dict[str, Job]) -> dict[str, Result]:
+def run_python(jobs: dict[str, Job], *, rules=RULES) -> dict[str, Result]:
     from attestory.core import audit, read_workbook
     from attestory.core.lint import lint
 
@@ -66,7 +66,7 @@ def run_python(jobs: dict[str, Job]) -> dict[str, Result]:
         try:
             edited = read_workbook(build(job.edited))
             if job.original is None:
-                report = lint(edited, select=RULES).to_dict()
+                report = lint(edited, select=rules).to_dict()
             else:
                 report = audit(read_workbook(build(job.original)), edited).to_dict()
             out[name] = reduce(report)
@@ -75,7 +75,7 @@ def run_python(jobs: dict[str, Job]) -> dict[str, Result]:
     return out
 
 
-def run_javascript(jobs: dict[str, Job]) -> dict[str, Result]:
+def run_javascript(jobs: dict[str, Job], *, rules=RULES) -> dict[str, Result]:
     """All jobs in one Node process, through tests/js/parity_driver.mjs."""
     with tempfile.TemporaryDirectory(prefix="attestory-metamorphic-") as folder:
         folder = Path(folder)
@@ -92,7 +92,7 @@ def run_javascript(jobs: dict[str, Job]) -> dict[str, Result]:
                     built[key].write_bytes(build(model))
                 entry[side] = str(built[key])
             if job.original is None:
-                entry["lint"] = {"select": RULES}
+                entry["lint"] = {"select": rules}
             manifest.append(entry)
         (folder / "manifest.json").write_text(json.dumps({"cases": manifest}), encoding="utf-8")
         run = subprocess.run(
