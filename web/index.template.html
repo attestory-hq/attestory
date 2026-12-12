@@ -112,28 +112,36 @@ footer{color:var(--muted);font-size:14px}
 .puzzle h2{font-size:18px;margin-bottom:4px}
 .puzzle-sub{color:var(--muted);font-size:14px;margin-bottom:12px}
 .sheet{border:1px solid var(--line);border-radius:4px;overflow:hidden;font-size:14px}
-.sheetgrid{display:grid;grid-template-columns:36px repeat(3,minmax(58px,1fr));min-width:0}
+.sheetgrid{display:grid;grid-template-columns:36px repeat(2,minmax(58px,1fr));min-width:0}
 .sheetgrid>*{border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:6px 7px;min-height:36px}
-.sheetgrid>*:nth-child(4n){border-right:0}.sheetgrid>*:nth-last-child(-n+4){border-bottom:0}
+.sheetgrid>*:nth-child(3n){border-right:0}.sheetgrid>*:nth-last-child(-n+3){border-bottom:0}
 .sheetgrid .corner,.sheetgrid .rownum{background:var(--tray);color:var(--muted);text-align:center}
 .sheetgrid .amount-range{border-left:4px dashed var(--orange);background:light-dark(#fff7ef,#402e20)}
 .sheetgrid .region-range{border-left:4px solid light-dark(#1e5aa8,#87afff)}
+.sheetgrid .range-a-top{border-top:3px solid light-dark(#1e5aa8,#87afff)}
+.sheetgrid .range-a-bottom{border-bottom:3px solid light-dark(#1e5aa8,#87afff)}
+.sheetgrid .range-b-top{border-top:3px dashed var(--orange)}
+.sheetgrid .range-b-bottom{border-bottom:3px dashed var(--orange)}
 .sheetgrid .problem{outline:3px solid var(--orange);outline-offset:-3px;background:light-dark(#fff1ed,#40231f)}
 .sheetgrid .formula{font-family:ui-monospace,Consolas,monospace;font-size:12px;word-break:break-word}
 .range-legend{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 0;font-size:12px}
 .range-legend span{border-radius:3px;padding:3px 6px}
 .range-legend .amount{border:2px dashed var(--orange);color:light-dark(#7a3300,#ffdcbc)}
 .range-legend .region{border-left:3px solid light-dark(#1e5aa8,#87afff);background:var(--tray)}
-.sheetgrid.fixed .amount-range{border-left-style:solid;border-left-color:var(--pass)}
+.sheetgrid.fixed .amount-range{border-left-style:solid;border-left-color:var(--pass);background:light-dark(#edf8ed,#203920)}
+.sheetgrid.fixed .range-b-top{border-top:3px solid var(--pass);border-top-style:solid}
+.sheetgrid.fixed .range-b-bottom{border-bottom:3px solid var(--pass);border-bottom-style:solid}
 .puzzle.fixed .puzzle-sub{color:var(--pass)}
-.puzzle-result{display:none;margin-top:10px;font-size:14px;font-weight:700}
-.puzzle.fixed .puzzle-result{display:block;color:var(--pass)}
+.puzzle-result-block{display:grid;gap:8px;margin-top:12px}
+.puzzle-result-block code{display:block;border:1px solid var(--line);border-radius:4px;padding:8px;font-size:14px;overflow-wrap:anywhere}
+.puzzle-result-block strong{display:block;font-size:14px}
+.puzzle.fixed .puzzle-result-block strong{color:var(--pass)}
 .puzzleactions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .puzzleactions button.primary{background:var(--lime);color:#111;border-color:var(--ink)}
 .finding-lead{display:grid;grid-template-columns:auto 1fr;gap:14px;align-items:center;border:1px solid var(--line);border-left:5px solid var(--fail);border-radius:6px;padding:12px 16px;margin:0 0 16px}
 .finding-lead strong{font-size:clamp(24px,4vw,38px);line-height:1}
 .finding-lead span{font-size:15px}
-@media(max-width:860px){.onboarding{grid-template-columns:minmax(0,1fr)}.trays{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.actions{grid-column:1/-1;flex-direction:row;flex-wrap:wrap}.cols{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:1100px){.onboarding{grid-template-columns:minmax(0,1fr)}.onboarding .puzzle{width:100%}.trays{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.actions{grid-column:1/-1;flex-direction:row;flex-wrap:wrap}.cols{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:600px){.masthead{align-items:flex-start}.github{font-size:14px}.onboarding{gap:16px}.trays{grid-template-columns:minmax(0,1fr)}.tray{min-height:104px}.sliphead{grid-template-columns:minmax(0,1fr)}.stamp{justify-self:start}.finding-lead{grid-template-columns:minmax(0,1fr)}.sheetgrid{grid-template-columns:36px repeat(3,minmax(58px,1fr));font-size:12px}.sheetgrid>*{padding:5px 4px}}
 @media(prefers-reduced-motion:reduce){.stamp{transform:none}.tray{transition:none}}
 </style>
@@ -171,23 +179,22 @@ footer{color:var(--muted);font-size:14px}
         <p class="puzzle-sub">Sales.xlsx · a North total</p>
         <div class="sheet" role="table" aria-label="A small spreadsheet: Region, Amount, and North total">
           <div class="sheetgrid" id="puzzle-grid" role="row">
-            <span class="corner" role="columnheader"></span><span role="columnheader">A Region</span><span role="columnheader">B Amount</span><span role="columnheader">D/E</span>
-            <span class="rownum" role="rowheader">2</span><span class="region-range" role="cell">North</span><span class="amount-range" role="cell">1,200</span><span role="cell">North total</span>
-            <span class="rownum" role="rowheader">3</span><span class="region-range" role="cell">South</span><span class="amount-range" role="cell">900</span><span role="cell"></span>
-            <span class="rownum" role="rowheader">4</span><span class="region-range" role="cell">North</span><span class="amount-range" role="cell">1,500</span><span role="cell"></span>
-            <span class="rownum" role="rowheader">5</span><span class="region-range" role="cell">East</span><span class="amount-range" role="cell">700</span><span role="cell"></span>
-            <span class="rownum" role="rowheader">6</span><span class="region-range" role="cell">South</span><span class="amount-range" role="cell">1,100</span><span role="cell"></span>
-            <span class="rownum" role="rowheader">7</span><span class="region-range" role="cell">North</span><span class="amount-range" role="cell">1,300</span><span role="cell"></span>
-            <span class="rownum" role="rowheader">8</span><span class="region-range" role="cell">East</span><span class="amount-range" role="cell">800</span><span role="cell"></span>
-            <span class="rownum" role="rowheader">9</span><span class="region-range" role="cell">North</span><span class="amount-range" role="cell">1,600</span><span role="cell"></span>
-            <span class="rownum" role="rowheader">10</span><span role="cell">blank row</span><span role="cell">B10 empty</span><span role="cell" class="formula problem" id="puzzle-formula">=SUMIFS(B3:B10,<br>A2:A9,"North")<br>Sales!E2 = <b id="puzzle-total">2,400</b></span>
+            <span class="corner" role="columnheader"></span><span role="columnheader">A · Region</span><span role="columnheader">B · Amount</span>
+            <span class="rownum" role="rowheader">2</span><span class="region-range range-a-top" id="a2" role="cell">North</span><span id="b2" role="cell">1,200</span>
+            <span class="rownum" role="rowheader">3</span><span class="region-range" id="a3" role="cell">South</span><span class="amount-range range-b-top" id="b3" role="cell">900</span>
+            <span class="rownum" role="rowheader">4</span><span class="region-range" id="a4" role="cell">North</span><span class="amount-range" id="b4" role="cell">1,500</span>
+            <span class="rownum" role="rowheader">5</span><span class="region-range" id="a5" role="cell">East</span><span class="amount-range" id="b5" role="cell">700</span>
+            <span class="rownum" role="rowheader">6</span><span class="region-range" id="a6" role="cell">South</span><span class="amount-range" id="b6" role="cell">1,100</span>
+            <span class="rownum" role="rowheader">7</span><span class="region-range" id="a7" role="cell">North</span><span class="amount-range" id="b7" role="cell">1,300</span>
+            <span class="rownum" role="rowheader">8</span><span class="region-range" id="a8" role="cell">East</span><span class="amount-range" id="b8" role="cell">800</span>
+            <span class="rownum" role="rowheader">9</span><span class="region-range range-a-bottom" id="a9" role="cell">North</span><span class="amount-range" id="b9" role="cell">1,600</span>
+            <span class="rownum" role="rowheader">10</span><span role="cell" aria-label="Blank row omitted by range">blank</span><span class="amount-range range-b-bottom" id="b10" role="cell" aria-label="B10 empty">B10 empty</span>
           </div>
         </div>
-        <div class="range-legend" aria-label="Range explanation">
-          <span class="region">A2:A9 · fixed region range</span>
-          <span class="amount" id="amount-range">B3:B10 · offset amount range</span>
+        <div class="puzzle-result-block" id="puzzle-result-block" aria-live="polite">
+          <code id="puzzle-formula">=SUMIFS(B3:B10,A2:A9,"North")</code>
+          <strong id="puzzle-result">North total · Sales!E2 = <span id="puzzle-total">2,400</span></strong>
         </div>
-        <p class="puzzle-result" id="puzzle-result">PASS · Sales!E2 = 5,600</p>
         <div class="puzzleactions">
           <button class="primary" id="puzzle-reveal" type="button">Reveal the finding</button>
           <button id="puzzle-fix" type="button">See the fix</button>
@@ -492,8 +499,17 @@ function trySample() {
 function trySampleFixed() {
   $("puzzle").classList.add("fixed");
   $("puzzle-grid").classList.add("fixed");
-  $("puzzle-formula").innerHTML = '=SUMIFS(B2:B9,<br>A2:A9,"North")<br>Sales!E2 = <b id="puzzle-total">5,600</b>';
-  $("amount-range").textContent = "B2:B9 · aligned amount range";
+  for (const id of ["b3", "b4", "b5", "b6", "b7", "b8", "b9", "b10"]) {
+    $(id).classList.remove("amount-range", "range-b-top", "range-b-bottom");
+  }
+  for (const id of ["b2", "b3", "b4", "b5", "b6", "b7", "b8", "b9"]) {
+    $(id).classList.add("amount-range");
+  }
+  $("b2").classList.add("range-b-top");
+  $("b9").classList.add("range-b-bottom");
+  $("puzzle-formula").textContent = '=SUMIFS(B2:B9,A2:A9,"North")';
+  $("puzzle-total").textContent = "5,600";
+  $("puzzle-result").setAttribute("aria-label", "North total, Sales exclamation mark E2, 5,600");
   return check(new Uint8Array(), sampleBytes(sample.lint.fixed),
     {edited: sample.lint.fixed_name, when: new Date().toLocaleString(), example: true, sample: "lint-fixed",
      done: "The fixed sample passes: the ranges start on the same row."});
