@@ -209,7 +209,7 @@ the saved file, so it doesn't matter which tool, script or person edited it.
 See [Using Attestory with AI tools](https://github.com/attestory-hq/attestory/blob/main/docs/AI_TOOLS.md).
 
 **Can it check every save automatically?** The [desktop app](https://github.com/attestory-hq/attestory/blob/main/desktop/README.md),
-in preview, checks workbooks as you save them.
+in preview, checks workbooks as you save them. See the [desktop downloads and build instructions](https://github.com/attestory-hq/attestory/blob/main/desktop/README.md#run-it-without-installing).
 
 **Does it keep a history of versions?** No: each check reads the files you
 give it and stores nothing. Version history in the desktop app is on the

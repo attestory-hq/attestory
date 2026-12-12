@@ -1,8 +1,7 @@
 # Builds the desktop app's installers when a tag like desktop-v0.1.0 is pushed
 # and publishes them, with a SHA-256 checksum for each, as a GitHub pre-release
 # named "Attestory desktop 0.1.0 (preview)". The installers aren't signed yet
-# (#123). The release stays a draft until every installer and checksum is
-# attached, so nobody downloads from a half-finished release.
+# (#123). Only publish after all four builds and their checksums pass.
 name: Desktop release
 
 on:
@@ -19,12 +18,10 @@ concurrency:
 
 jobs:
   prepare:
-    # Never release installers whose version differs from the tag: Tauri names
-    # the files after desktop/src-tauri/tauri.conf.json's version.
-    name: Check the tag and create a draft release
+    name: Check the tag against the desktop version
     runs-on: ubuntu-24.04
     permissions:
-      contents: write
+      contents: read
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
@@ -43,16 +40,35 @@ jobs:
           fi
           echo "version=$app_version" >> "$GITHUB_OUTPUT"
 
-      - name: Create the draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-          VERSION: ${{ steps.version.outputs.version }}
+  build:
+    needs: prepare
+    uses: ./.github/workflows/desktop.yml
+
+  publish:
+    needs: [prepare, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - name: Collect and verify the four builds
         run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG already exists; installers will be replaced."
-            exit 0
-          fi
+          mkdir release
+          for os in windows-latest macos-latest ubuntu-24.04 ubuntu-24.04-arm; do
+            gh run download "$GITHUB_RUN_ID" -n "attestory-desktop-$os" -D "$os"
+            (cd "$os" && sha256sum --check ./*.sha256)
+            for file in "$os"/*; do
+              test ! -e "release/${file##*/}"
+              cp "$file" release/
+            done
+          done
+      - name: Publish the preview
+        run: |
           cat > notes.md <<'EOF'
           A preview of the Attestory desktop app. It checks every saved workbook
           in the folders you track, shows the result in the menu bar or system
@@ -79,133 +95,5 @@ jobs:
           Each file has a `.sha256` file with its SHA-256 checksum, if you
           want to check the download.
           EOF
-          gh release create "$TAG" \
-            --draft \
-            --prerelease \
-            --verify-tag \
-            --title "Attestory desktop $VERSION (preview)" \
-            --notes-file notes.md
-
-  build:
-    name: Build (${{ matrix.os }})
-    needs: prepare
-    permissions:
-      contents: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # `files` are the installers; `portable` is the file that runs without
-          # installing or admin rights, uploaded under a fixed name.
-          - os: windows-latest
-            bundles: msi,nsis
-            args: ""
-            bundle_dir: desktop/src-tauri/target/release/bundle
-            files: "msi/*.msi nsis/*-setup.exe"
-            portable: ../attestory-desktop.exe=attestory-windows-x64.exe
-          - os: macos-latest
-            # One .dmg for Apple silicon and Intel Macs.
-            bundles: app,dmg
-            args: --target universal-apple-darwin
-            rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
-            bundle_dir: desktop/src-tauri/target/universal-apple-darwin/release/bundle
-            files: ""
-            portable: dmg/*.dmg=Attestory-macos-universal.dmg
-          - os: ubuntu-24.04
-            bundles: deb,appimage
-            args: ""
-            bundle_dir: desktop/src-tauri/target/release/bundle
-            files: "deb/*.deb"
-            portable: appimage/*.AppImage=attestory-linux-x64.AppImage
-          - os: ubuntu-24.04-arm
-            bundles: deb,appimage
-            args: ""
-            bundle_dir: desktop/src-tauri/target/release/bundle
-            files: "deb/*.deb"
-            portable: appimage/*.AppImage=attestory-linux-arm64.AppImage
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        shell: bash
-        working-directory: desktop
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 22
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          targets: ${{ matrix.rust_targets }}
-      - name: Install Linux libraries
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev \
-            libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
-      - run: npm ci || npm install
-      - run: npm run sync-core
-      - name: Rust tests
-        run: cargo test
-        working-directory: desktop/src-tauri
-      - name: Build
-        run: npx tauri build --bundles ${{ matrix.bundles }} ${{ matrix.args }}
-
-      - name: Checksum and upload the installers
-        working-directory: ${{ matrix.bundle_dir }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-          FILES: ${{ matrix.files }}
-          PORTABLE: ${{ matrix.portable }}
-        run: |
-          shopt -s nullglob
-          mkdir -p "$RUNNER_TEMP/release"
-          portable=(${PORTABLE%%=*})
-          if [ ${#portable[@]} -ne 1 ]; then
-            echo "::error::Expected one file matching ${PORTABLE%%=*}, found ${#portable[@]}."
-            exit 1
-          fi
-          cp "${portable[0]}" "$RUNNER_TEMP/release/${PORTABLE#*=}"
-          for pattern in $FILES; do
-            matches=($pattern)
-            if [ ${#matches[@]} -eq 0 ]; then
-              echo "::error::No installer matches $pattern."
-              exit 1
-            fi
-            for file in "${matches[@]}"; do
-              cp "$file" "$RUNNER_TEMP/release/"
-            done
-          done
-          cd "$RUNNER_TEMP/release"
-          for file in *; do
-            if command -v sha256sum >/dev/null; then
-              sha256sum "$file" > "$file.sha256"
-            else
-              shasum -a 256 "$file" > "$file.sha256"
-            fi
-            cat "$file.sha256"
-          done
-          gh release upload "$TAG" --clobber --repo "$GITHUB_REPOSITORY" ./*
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: attestory-desktop-${{ matrix.os }}
-          path: ${{ runner.temp }}/release/
-          if-no-files-found: error
-
-  publish:
-    # Only once every platform's installers are attached.
-    name: Publish the pre-release
-    needs: build
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - name: Publish
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" \
-            --draft=false --prerelease --latest=false
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY"
+          gh release create "$TAG" release/* --verify-tag --prerelease --latest=false \
+            --title "Attestory desktop $VERSION (preview)" --notes-file notes.md

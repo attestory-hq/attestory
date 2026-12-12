@@ -633,7 +633,8 @@ mod tests {
         let (migrated, changed) = migrate_settings(settings, &defaults);
         assert!(changed);
         // A folder inside a default location adds nothing; a paused one is left out.
-        assert_eq!(migrated.locations, Some(vec!["/home/u/Desktop".into(), "/home/u/Documents".into(), "/work/models".into()]));
+        let paths: Vec<_> = migrated.locations.as_ref().unwrap().iter().map(PathBuf::from).collect();
+        assert_eq!(paths, vec![defaults[0].clone(), defaults[1].clone(), PathBuf::from("/work/models")]);
         // Saved and read again: nothing left to migrate.
         let again = parse_settings(&serde_json::to_string(&migrated).unwrap());
         assert!(again.old_folders.is_empty());

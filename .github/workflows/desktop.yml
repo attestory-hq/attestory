@@ -17,6 +17,7 @@ on:
       - "desktop/**"
       - "web/attestory-core.mjs"
       - ".github/workflows/desktop.yml"
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -76,9 +77,10 @@ jobs:
         working-directory: desktop/watcher
       - name: Build
         run: npx tauri build --bundles ${{ matrix.bundles }} ${{ matrix.args }}
-      - name: Collect the portable file
+      - name: Collect installers and portable files
         working-directory: desktop/src-tauri/${{ matrix.target_dir }}
         env:
+          OS: ${{ matrix.os }}
           PORTABLE: ${{ matrix.portable }}
         run: |
           shopt -s nullglob
@@ -89,14 +91,23 @@ jobs:
             echo "::error::Expected one file matching $source, found ${#matches[@]}."
             exit 1
           fi
-          mkdir -p "$RUNNER_TEMP/portable"
-          cp "${matches[0]}" "$RUNNER_TEMP/portable/$name"
-          chmod +x "$RUNNER_TEMP/portable/$name"
-          ls -l "$RUNNER_TEMP/portable"
+          out="$RUNNER_TEMP/release"
+          mkdir -p "$out"
+          cp "${matches[0]}" "$out/$name"
+          case "$OS" in
+            windows-*) cp bundle/msi/*.msi "$out/"; cp bundle/nsis/*-setup.exe "$out/" ;;
+            ubuntu-*) cp bundle/deb/*.deb "$out/" ;;
+          esac
+          cd "$out"
+          for file in *; do
+            if command -v sha256sum >/dev/null; then
+              sha256sum "$file" > "$file.sha256"
+            else
+              shasum -a 256 "$file" > "$file.sha256"
+            fi
+          done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: attestory-desktop-${{ matrix.os }}
-          path: |
-            desktop/src-tauri/${{ matrix.target_dir }}/bundle/
-            ${{ runner.temp }}/portable/
+          path: ${{ runner.temp }}/release/
           if-no-files-found: error
