@@ -1,5 +1,10 @@
 ![Attestory wordmark on the citron banner](https://github.com/attestory-hq/attestory/raw/main/docs/assets/attestory-banner.jpg)
 
+[![CI](https://github.com/attestory-hq/attestory/actions/workflows/ci.yml/badge.svg)](https://github.com/attestory-hq/attestory/actions/workflows/ci.yml)
+[![PyPI version](https://img.shields.io/pypi/v/attestory.svg)](https://pypi.org/project/attestory/)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](https://github.com/attestory-hq/attestory/blob/main/LICENSE)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
+
 # Find the formulas that are quietly wrong.
 
 [**Try it on a sample workbook**](https://attestory-hq.github.io/attestory/)
@@ -128,11 +133,6 @@ attestory.lint_workbook(edited_bytes, select="ERR")
 ```
 
 ## Project status and contributing
-
-[![CI](https://github.com/attestory-hq/attestory/actions/workflows/ci.yml/badge.svg)](https://github.com/attestory-hq/attestory/actions/workflows/ci.yml)
-[![PyPI version](https://img.shields.io/pypi/v/attestory.svg)](https://pypi.org/project/attestory/)
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](https://github.com/attestory-hq/attestory/blob/main/LICENSE)
-[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
 
 Attestory is free and open source under Apache-2.0.
 
