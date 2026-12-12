@@ -7,6 +7,7 @@ import re
 import sys
 import tomllib
 from pathlib import Path
+from urllib.parse import unquote
 
 import yaml
 
@@ -96,7 +97,7 @@ def test_readme_capture_is_linked_and_regeneration_is_documented():
     assert capture.is_file()
     assert capture.stat().st_size > 10_000
     contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
-    assert "python scripts/capture_readme.py" in contributing
+    assert "node scripts/build_brand.cjs" in contributing
 
 
 def test_launch_assets_use_the_two_column_sales_worksheet():
@@ -105,12 +106,27 @@ def test_launch_assets_use_the_two_column_sales_worksheet():
     assert "B3:B10" in readme
     assert "D/E" not in readme
 
-    capture_readme = (ROOT / "scripts" / "capture_readme.py").read_text(encoding="utf-8")
-    capture_social = (ROOT / "scripts" / "capture_social.py").read_text(encoding="utf-8")
-    assert "D/E" not in capture_readme
-    assert "D/E" not in capture_social
-    assert '"A  Region"' in capture_readme
-    assert '"B  Amount"' in capture_readme
+    template = (ROOT / "web/index.template.html").read_text(encoding="utf-8")
+    assert "A · Region" in template and "B · Amount" in template
+    generator = (ROOT / "scripts/build_brand.cjs").read_text(encoding="utf-8")
+    assert 'page.locator("#puzzle")' in generator
+    assert "docs/assets/sales-checker.png" in generator
+    assert "web/social-preview.png" in generator
+
+
+def test_brand_artwork_matches_the_desktop_svg():
+    artwork = (ROOT / "desktop/ui/attestory.svg").read_text(encoding="utf-8")
+    shapes = re.sub(r"\s*\n\s*", "", artwork.split("</title>")[1].split("</svg>")[0])
+    for filename in (
+        "web/index.template.html", "web/social-preview.svg", "web/attestory-core.mjs",
+        "src/attestory/core/receipt.py", "docs/examples/sample_report.html", "docs/assets/sales-example.svg",
+    ):
+        assert shapes in (ROOT / filename).read_text(encoding="utf-8"), filename
+    for page in ("index", "welcome", "popover"):
+        assert 'src="attestory.svg"' in (ROOT / f"desktop/ui/{page}.html").read_text(encoding="utf-8")
+    template = (ROOT / "web/index.template.html").read_text(encoding="utf-8")
+    favicon = unquote(template.split("data:image/svg+xml,", 1)[1].split('"', 1)[0])
+    assert shapes.split(">", 1)[1].split("</g>")[0] in favicon
 
 
 def test_launch_visual_evidence_and_social_asset():
