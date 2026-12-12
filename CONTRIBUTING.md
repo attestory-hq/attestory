@@ -10,9 +10,6 @@ Reports are just as welcome: a
 or a [missed problem](https://github.com/attestory-hq/attestory/issues/new?template=missed_problem.yml)
 with one formula is often enough to fix a rule.
 
-By taking part you agree to the [code of conduct](CODE_OF_CONDUCT.md).
-Security problems go to [SECURITY](SECURITY.md), not to a public issue.
-
 ## Set up (about 5 minutes)
 
 You need:

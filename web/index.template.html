@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="See what an Excel formula catches. Check a workbook privately, explore a SUMIFS puzzle, and challenge a colleague.">
-<meta property="og:title" content="Find the formulas quietly wrong - Attestory">
+<meta name="description" content="Find formula mistakes that Excel accepts. Check a workbook privately, explore a SUMIFS puzzle, and challenge a colleague.">
+<meta property="og:title" content="Attestory — Catch Excel formula mistakes">
 <meta property="og:description" content="This SUMIFS formula looks right, but its ranges start one row apart. Spot the mistake and fix it.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://attestory-hq.github.io/attestory/?challenge=sumifs-misaligned">
@@ -13,7 +13,7 @@
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Attestory Sales.xlsx puzzle asking whether the North sales total is wrong">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Find the formulas quietly wrong - Attestory">
+<meta name="twitter:title" content="Attestory — Catch Excel formula mistakes">
 <meta name="twitter:description" content="A hands-on Excel SUMIFS challenge from Attestory.">
 <meta name="twitter:image" content="https://attestory-hq.github.io/attestory/social-preview.png">
 <meta name="twitter:image:alt" content="Attestory Sales.xlsx puzzle with misaligned SUMIFS ranges">
@@ -22,67 +22,40 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
 <title>Attestory: Find the formulas quietly wrong</title>
 <style>
-/* VOICE work: a reviewer's tool, calm and exact
-   IDEA an audit slip stamped by the checker, laid on a desk beside the workbook
-   PICTURE the report itself: a large outcome stamp, then each finding in plain words
-   COLOUR white desk, black ink, concrete #d8d8d4 trays, safety yellow for "not fully checked"
-   TYPE the system's own sans-serif (the page loads no font)
-   LAYOUT laptop: the workbook tray, then the optional earlier version, the slip below; phone: trays stack, slip follows */
-:root{color-scheme:light dark;--bg:light-dark(#ffffff,#1a1a19);--ink:light-dark(#111111,#f1f1ee);--muted:light-dark(#5b5b57,#b3b3ad);--tray:light-dark(#d8d8d4,#2c2c2a);--line:light-dark(#c4c4bf,#3c3c39);--paper:light-dark(#ffffff,#222220);--fail:light-dark(#c4241a,#ff6b5e);--pass:light-dark(#0b6b38,#4fd08a);--warn:#ffe600;--warnink:#1a1a19;--orange:#ff7a1a;--lime:#c6ef36}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+:root{--bg:#f6f6ef;--paper:#fff;--ink:#121410;--muted:#54574e;--line:#cecec6;--tray:#eef0e7;--fail:#ae310d;--lime:#e5fa39}
 *{box-sizing:border-box;min-width:0}
-html,body{margin:0}
-body{background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
-.band{padding-block:clamp(24px,4vw,56px);padding-inline:max(5vw,16px)}
-.wrap{max-width:1240px;margin:0 auto}
-h1{font-size:clamp(32px,4.4vw,48px);line-height:1.05;letter-spacing:-.02em;margin:0 0 10px;font-weight:700;text-wrap:balance}
-h2{font-size:22px;line-height:1.2;margin:0 0 12px;font-weight:700}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Arial,Helvetica,sans-serif}
+.band{padding:44px max(5vw,16px)}
+.wrap{max-width:1160px;margin:auto}
+a{color:inherit;text-underline-offset:4px;font-weight:600}
 p{margin:0 0 10px}
-.lede{max-width:62ch;color:var(--muted)}
-.trays{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) auto;gap:16px;align-items:stretch;margin-top:24px}
-.tray{position:relative;background:var(--tray);border-radius:6px;padding:18px;min-height:148px;display:flex;flex-direction:column;gap:6px;cursor:pointer;outline:2px solid transparent;transition:outline-color .15s}
-.tray:hover,.tray.over{outline-color:var(--ink)}
-.tray:focus-within{outline-color:var(--ink)}
-.tray input{position:absolute;inset:0;opacity:0;cursor:pointer}
-.tray .k{font-weight:700;font-size:17px}
-.tray .v{color:var(--muted);overflow-wrap:anywhere}
-.tray.secondary{background:transparent;border:1.5px dashed var(--line)}
-.tray.secondary .k{font-size:15px;font-weight:600}
-.tray.filled .v{color:var(--ink);font-weight:600}
-.tray button{position:relative;z-index:1;align-self:flex-start;margin-top:auto}
-.actions{display:flex;flex-direction:column;gap:10px;justify-content:center;min-width:180px}
-button{font:inherit;font-weight:600;min-height:44px;padding:0 18px;border-radius:6px;border:1.5px solid var(--ink);background:transparent;color:var(--ink);cursor:pointer}
-button.primary{background:var(--ink);color:var(--bg)}
-button:disabled{opacity:.45;cursor:not-allowed}
-button:focus-visible{outline:3px solid var(--warn);outline-offset:2px}
-.link{border:0;min-height:auto;padding:0;text-decoration:underline;font-weight:500}
-.status{margin-top:14px;color:var(--muted);font-size:15px;min-height:1.5em}
-.slip{background:var(--paper);border:1px solid var(--line);border-radius:6px;padding:clamp(18px,3vw,36px);box-shadow:0 1px 0 var(--line)}
-.sliphead{display:grid;grid-template-columns:auto minmax(0,1fr);gap:24px;align-items:center;border-bottom:2px solid var(--ink);padding-bottom:20px;margin-bottom:20px}
-.stamp{font-size:clamp(34px,6vw,64px);font-weight:700;letter-spacing:-.02em;line-height:1;padding:14px 20px;border:4px solid currentColor;border-radius:6px;transform:rotate(-3deg);white-space:nowrap}
-.stamp.FAIL{color:var(--fail)}.stamp.PASS{color:var(--pass)}
-.stamp.INCOMPLETE{color:var(--warnink);background:var(--warn);border-color:var(--warnink)}
-.headline{font-size:clamp(20px,2.4vw,26px);font-weight:600;line-height:1.25;margin:0}
-.edits{margin:6px 0 0;color:var(--muted)}
-.example{display:inline-block;font-size:14px;background:var(--tray);padding:2px 10px;border-radius:4px;margin-bottom:8px}
-.cols{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:32px}
-.finding{border-left:4px solid var(--line);padding:4px 0 4px 14px;margin:0 0 18px}
-.finding.blocking{border-color:var(--fail)}
-.finding.review{border-color:var(--ink)}
-.finding .t{font-weight:700;font-size:17px}
-.finding .w,.w{color:var(--muted);font-size:14px}
-.d{display:block}
-.finding .n{font-size:15px;margin-top:4px}
-.finding .n b{font-weight:600}
-.finding .code{font:600 12px/1 ui-monospace,Consolas,monospace;color:var(--muted);margin-left:6px;vertical-align:middle}
-details{margin:6px 0 18px}
-summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}
-ul.checks{list-style:none;margin:0 0 20px;padding:0}
-ul.checks li{display:grid;grid-template-columns:7.5em minmax(0,1fr);gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}
-.st{font-weight:700;font-size:14px;white-space:nowrap}
-.st.passed{color:var(--pass)}.st.failed{color:var(--fail)}.st.incomplete{color:var(--ink);background:var(--warn);color:var(--warnink);padding:0 6px;border-radius:3px;justify-self:start}
-.st.not_applicable{color:var(--muted)}
-ul.plain{margin:0 0 20px;padding-left:1.1em}
+h1,h2{margin:0;line-height:1;letter-spacing:-.055em}
+h1{font-size:clamp(48px,5.8vw,76px);font-weight:850;line-height:.97}
+h2{font-size:clamp(30px,3vw,40px)}
+.mast,.hero{background:var(--lime)}
+.mast{padding-block:0}
+.mast .wrap,.brand,.bar,.demofoot{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.mast .wrap{padding-block:20px;border-bottom:1px solid #1115}
+.brand{font:bold italic 32px/1 system-ui;letter-spacing:-2px}
+.gridmark{width:10px;height:5px;background:currentColor;box-shadow:12px 0,0 7px,12px 7px,0 14px,12px 14px,24px 14px;margin:-14px 26px 0 0}
+.gridmark:after{content:"";display:block;width:100%;height:100%;background:#ff4100;transform:translate(25px,4px) rotate(-16deg)}
+.mast a{text-decoration:none;margin-left:0}
+.mast a:hover{text-decoration:underline}
+.hero{padding-block:clamp(40px,5vw,78px);border-bottom:1px solid}
+.hero .wrap{display:grid;grid-template-columns:1fr 1.08fr;gap:6%;align-items:center}
+.eyebrow,.bar,.flag{font:bold 12px/1.4 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.075em}
+.eyebrow{margin-bottom:20px}
+.lede{max-width:41ch;margin:22px 0 28px;font-size:clamp(17px,1.45vw,20px);line-height:1.45}
+button{display:inline-flex;align-items:center;justify-content:center;cursor:pointer;line-height:1.25;font-family:inherit;font-size:15px;font-weight:650;color:inherit;border:1px solid;border-radius:8px;min-height:44px;background:transparent;padding:10px 17px;text-decoration:none}
+.tray[hidden],button[hidden]{display:none}
+button.primary{background:var(--ink);color:#fff;border-color:var(--ink)}
+
+button:hover:enabled{background:#34372d;color:white}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible,.tray:focus-within{outline:3px solid #3342ab;outline-offset:3px}
+.demo{background:white;border:2px solid;border-radius:14px;box-shadow:7px 7px 0 #111;overflow:hidden}
+.bar{padding:13px 18px;background:#191b16;color:white}
+.bar span:last-child{color:var(--lime)}
 .meta{font-size:14px;color:var(--muted);border-top:1px solid var(--line);padding-top:14px;margin-top:8px}
 .meta code{font-size:13px;overflow-wrap:anywhere}
 .slipactions{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
@@ -91,78 +64,102 @@ footer{color:var(--muted);font-size:14px}
 .offset{margin:0 0 20px;padding:14px 16px;border:1px solid var(--line);border-radius:6px}
 .offset code{display:block;font:600 16px/1.5 ui-monospace,Consolas,monospace;overflow-wrap:anywhere;margin-bottom:8px}
 .offset mark,.offset .r1,.offset .r2{border-radius:3px;padding:0 3px}
-.offset .r1{background:light-dark(#d6e6ff,#1d3b66);color:light-dark(#0b3d91,#cfe1ff)}
-.offset .r2{background:light-dark(#ffe0c2,#5c3410);color:light-dark(#7a3300,#ffdcbc)}
+.offset .r2,.formula .r2{background:#e5edff;color:#203f88}
+.offset .r1,.formula .r1{background:#ffebda;color:#8d3400}
+.fixed .formula .r1{background:#ddf7e9;color:#145c39}
 .offset figcaption{font-size:15px}
-.masthead{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:24px}
-.brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:var(--ink);font-size:20px;font-weight:800}
-.brandtile{width:44px;height:44px;border-radius:7px;background:var(--orange);display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr);padding:8px;box-shadow:0 2px 0 var(--ink)}
-.brandtile i{border-right:2px solid var(--ink);border-bottom:2px solid var(--ink)}
-.brandtile i:nth-child(3n){border-right:0}.brandtile i:nth-child(n+7){border-bottom:0}
-.github{color:var(--ink);font-weight:700;text-underline-offset:3px}
-.onboarding{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(320px,.75fr);gap:24px;align-items:start;margin-top:24px}
-.picker{min-width:0}.picker-title{margin-bottom:10px}
-.tray.primary{background:var(--lime);border:2px solid var(--ink);color:#111;min-height:126px}
-.tray.primary .v{color:#333;font-weight:600}
-.privacy{display:block;margin-top:8px;color:var(--muted);font-size:14px}
-.compare{margin-top:10px}.compare[hidden]{display:none}
-.picker-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
-.picker-actions button.primary{background:var(--lime);color:#111;border-color:var(--ink)}
-.puzzle{border:1px solid var(--line);border-radius:7px;background:var(--paper);padding:16px}
-.puzzle h2{font-size:18px;margin-bottom:4px}
-.puzzle-sub{color:var(--muted);font-size:14px;margin-bottom:12px}
-.sheet{border:1px solid var(--line);border-radius:4px;overflow:hidden;font-size:14px}
-.sheetgrid{display:grid;grid-template-columns:36px repeat(2,minmax(58px,1fr));min-width:0}
-.sheetgrid>*{border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:6px 7px;min-height:36px}
-.sheetgrid>*:nth-child(3n){border-right:0}.sheetgrid>*:nth-last-child(-n+3){border-bottom:0}
-.sheetgrid .corner,.sheetgrid .rownum{background:var(--tray);color:var(--muted);text-align:center}
-.sheetgrid .amount-range{border-left:4px dashed var(--orange);background:light-dark(#fff7ef,#402e20)}
-.sheetgrid .region-range{border-left:4px solid light-dark(#1e5aa8,#87afff)}
-.sheetgrid .range-a-top{border-top:3px solid light-dark(#1e5aa8,#87afff)}
-.sheetgrid .range-a-bottom{border-bottom:3px solid light-dark(#1e5aa8,#87afff)}
-.sheetgrid .range-b-top{border-top:3px dashed var(--orange)}
-.sheetgrid .range-b-bottom{border-bottom:3px dashed var(--orange)}
-.sheetgrid .problem{outline:3px solid var(--orange);outline-offset:-3px;background:light-dark(#fff1ed,#40231f)}
-.sheetgrid .formula{font-family:ui-monospace,Consolas,monospace;font-size:12px;word-break:break-word}
-.range-legend{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 0;font-size:12px}
-.range-legend span{border-radius:3px;padding:3px 6px}
-.range-legend .amount{border:2px dashed var(--orange);color:light-dark(#7a3300,#ffdcbc)}
-.range-legend .region{border-left:3px solid light-dark(#1e5aa8,#87afff);background:var(--tray)}
-.sheetgrid.fixed .amount-range{border-left-style:solid;border-left-color:var(--pass);background:light-dark(#edf8ed,#203920)}
-.sheetgrid.fixed .range-b-top{border-top:3px solid var(--pass);border-top-style:solid}
-.sheetgrid.fixed .range-b-bottom{border-bottom:3px solid var(--pass);border-bottom-style:solid}
-.puzzle.fixed .puzzle-sub{color:var(--pass)}
-.puzzle-result-block{display:grid;gap:8px;margin-top:12px}
-.puzzle-result-block code{display:block;border:1px solid var(--line);border-radius:4px;padding:8px;font-size:14px;overflow-wrap:anywhere}
-.puzzle-result-block strong{display:block;font-size:14px}
-.puzzle.fixed .puzzle-result-block strong{color:var(--pass)}
-.puzzleactions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
-.puzzleactions button.primary{background:var(--lime);color:#111;border-color:var(--ink)}
-.finding-lead{display:grid;grid-template-columns:auto 1fr;gap:14px;align-items:center;border:1px solid var(--line);border-left:5px solid var(--fail);border-radius:6px;padding:12px 16px;margin:0 0 16px}
-.finding-lead strong{font-size:clamp(24px,4vw,38px);line-height:1}
-.finding-lead span{font-size:15px}
-@media(max-width:1100px){.onboarding{grid-template-columns:minmax(0,1fr)}.onboarding .puzzle{width:100%}.trays{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.actions{grid-column:1/-1;flex-direction:row;flex-wrap:wrap}.cols{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:600px){.masthead{align-items:flex-start}.github{font-size:14px}.onboarding{gap:16px}.trays{grid-template-columns:minmax(0,1fr)}.tray{min-height:104px}.sliphead{grid-template-columns:minmax(0,1fr)}.stamp{justify-self:start}.finding-lead{grid-template-columns:minmax(0,1fr)}.sheetgrid{grid-template-columns:36px repeat(3,minmax(58px,1fr));font-size:12px}.sheetgrid>*{padding:5px 4px}}
-@media(prefers-reduced-motion:reduce){.stamp{transform:none}.tray{transition:none}}
+
+.brand{text-decoration:none}
+.picker{max-width:470px}
+.tray{position:relative;display:flex;flex-direction:column;justify-content:center;padding:18px 54px 18px 20px;border:2px solid;border-radius:12px;background:white;cursor:pointer;overflow-wrap:anywhere}
+.tray:after{content:"↗";position:absolute;right:20px;font-size:26px;pointer-events:none}
+.tray:hover,.tray.over{box-shadow:4px 4px 0}
+.tray input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.k{font-weight:bold;font-size:18px}
+.v,.privacy{font-size:14px}
+.v{color:var(--muted)}
+.privacy{display:block;margin-top:12px}
+.link{border:0;text-decoration:underline;text-underline-offset:4px;padding:0}
+.link:hover:enabled{color:inherit;background:transparent;text-decoration-thickness:2px}
+.secondary{margin:0 0 12px;border-style:dashed}
+#check:disabled{display:none}
+.picker-actions{display:flex;gap:16px}
+.sheetgrid{display:grid;grid-template-columns:38px 1fr 1fr;font:14px/1.4 ui-monospace,monospace}
+.sheetgrid>*{border-bottom:1px solid #ddd;border-right:1px solid #ddd;padding:4px 14px}
+.sheetgrid>*:nth-child(3n){text-align:right;border-right:0}
+.sheetgrid .rownum,.sheetgrid [role=columnheader]{background:#f4f4ee;color:var(--muted)}
+.sheetgrid .rownum{text-align:center;padding-inline:0}
+.region-range{background:#e5edff;border-left:3px solid #315abe}
+.range-a-top{border-top:2px solid #315abe}
+.range-a-bottom{border-bottom:2px solid #315abe}
+.amount-range{background:#ffebda;border-left:3px dashed #dd5400}
+.range-b-top{border-top:2px dashed #dd5400}
+.range-b-bottom{border-bottom:2px dashed #dd5400}
+.fixed .amount-range{background:#ddf7e9;border-left:3px solid #157549}
+.fixed .range-b-top{border-top:2px solid #157549}
+.fixed .range-b-bottom{border-bottom:2px solid #157549}
+.formula{padding:12px 16px;font:600 clamp(12px,1.15vw,16px)/1.5 monospace;border-bottom:1px solid var(--line)}
+.formula:before{content:"ƒx";margin-right:14px;color:var(--muted)}
+.result{padding:14px 18px;display:flex;align-items:center;justify-content:space-between;gap:10px}
+.result strong{font-size:32px;letter-spacing:-.05em}
+.fixed .result strong{color:#157549}
+.demofoot{padding:12px 18px;border-top:1px solid var(--line)}
+.demofoot button.primary{background:var(--lime);color:var(--ink)}
+.demofoot button.primary:hover{background:#d4e824}
+.status,.error{margin-top:16px;overflow-wrap:anywhere}
+.status:empty,.slip:empty{display:none}
+.slip{background:white;color:#151612;border-radius:16px;padding:clamp(16px,3vw,36px);overflow-wrap:anywhere;border:1px solid var(--line);scroll-margin-top:20px}
+.example{display:inline-block;padding:4px 12px;background:var(--lime);border-radius:6px;margin-bottom:16px;font-weight:700}
+.finding-lead{padding:16px;background:#fff1df;margin-bottom:16px}
+.finding-lead strong{display:block;font-size:24px}
+summary{cursor:pointer}
+footer p{max-width:80ch}
+@media(prefers-color-scheme:dark){
+  body{background:#191b16}
+  footer{color:#e4e5da}
+}
+@media(max-width:940px){
+  .hero .wrap{grid-template-columns:1fr;max-width:620px;gap:28px}
+  h1{font-size:clamp(40px,10vw,72px)}
+  .picker{max-width:none}
+  .lede{max-width:52ch;margin:16px 0 22px}
+}
+@media(max-width:560px){
+  .mast a{margin:0}
+  .brand{font-size:26px}
+  .hero{padding-block:28px}
+  .demo{box-shadow:4px 4px 0}
+  .sheetgrid{font-size:12px}
+  .sheetgrid>*{padding:5px 6px}
+  .demofoot,.bar,.result{padding:10px 12px}
+  .demofoot button{font-size:13px;padding:8px}
+  .formula{padding:10px;font-size:clamp(11px,3.4vw,15px)}
+  .formula:before{margin-right:6px}
+  .result{font-size:13px}
+  .result strong{font-size:26px}
+}
 </style>
 </head>
 <body>
-<header class="band">
+<nav class="band mast">
   <div class="wrap">
-    <div class="masthead">
-      <a class="brand" href="./" aria-label="Attestory home"><span class="brandtile" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span>Attestory</span></a>
-      <a class="github" href="https://github.com/attestory-hq/attestory">View on GitHub</a>
-    </div>
-    <h1>Find the formulas that are quietly wrong</h1>
-    <p class="lede">Check for formula mistakes that show no error. Your workbooks stay on this device.</p>
-    <div class="onboarding">
+    <a class="brand" href="./" aria-label="Attestory home"><span class="gridmark" aria-hidden="true"></span>attestory</a>
+    <a href="https://github.com/attestory-hq/attestory">GitHub ↗</a>
+  </div>
+</nav>
+<header class="band hero">
+  <div class="wrap">
+    <div>
+      <div class="eyebrow">Open-source Excel checker</div>
+      <h1>One row off.<br>3,200 short.</h1>
+      <p class="lede">Excel accepts this formula, but it counts the wrong sales. Attestory flags the shifted range and shows you which cells to check.</p>
       <div class="picker">
         <label class="tray primary" id="tray-edited">
           <span class="k">Choose an Excel workbook</span>
-          <span class="v" id="name-edited">Select or drop an .xlsx file</span>
+          <span class="v" id="name-edited">Or drop an .xlsx or .xlsm file here</span>
           <input type="file" id="file-edited" accept=".xlsx,.xlsm" aria-label="Choose an Excel workbook">
         </label>
-        <span class="privacy" id="privacy">Your workbook stays on this device</span>
+        <span class="privacy" id="privacy">Your workbook stays on this device.</span>
         <button class="link compare" id="compare-toggle" type="button" aria-expanded="false" aria-controls="tray-original">Compare two versions</button>
         <label class="tray secondary compare" id="tray-original" hidden>
           <span class="k">Earlier workbook</span>
@@ -174,10 +171,13 @@ footer{color:var(--muted);font-size:14px}
           <button class="link" id="clear" hidden>Start over</button>
         </div>
       </div>
-      <aside class="puzzle" id="puzzle" aria-label="Bundled Sales.xlsx SUMIFS puzzle">
-        <h2>Can you spot the quiet mistake?</h2>
-        <p class="puzzle-sub">Sales.xlsx · a North total</p>
-        <div class="sheet" role="table" aria-label="A small spreadsheet: Region, Amount, and North total">
+      <div class="status" id="status" role="status" aria-live="polite"></div>
+      <div class="error" id="error" role="alert"></div>
+    </div>
+    <aside class="demo" id="puzzle" aria-label="Bundled Sales.xlsx SUMIFS puzzle">
+      <div class="bar"><span>Sales.xlsx</span><span>Live example</span></div>
+      <div class="formula"><code id="puzzle-formula">=SUMIFS(B3:B10,A2:A9,"North")</code></div>
+      <div role="table" aria-label="Sales by region">
           <div class="sheetgrid" id="puzzle-grid" role="row">
             <span class="corner" role="columnheader"></span><span role="columnheader">A · Region</span><span role="columnheader">B · Amount</span>
             <span class="rownum" role="rowheader">2</span><span class="region-range range-a-top" id="a2" role="cell">North</span><span id="b2" role="cell">1,200</span>
@@ -188,25 +188,21 @@ footer{color:var(--muted);font-size:14px}
             <span class="rownum" role="rowheader">7</span><span class="region-range" id="a7" role="cell">North</span><span class="amount-range" id="b7" role="cell">1,300</span>
             <span class="rownum" role="rowheader">8</span><span class="region-range" id="a8" role="cell">East</span><span class="amount-range" id="b8" role="cell">800</span>
             <span class="rownum" role="rowheader">9</span><span class="region-range range-a-bottom" id="a9" role="cell">North</span><span class="amount-range" id="b9" role="cell">1,600</span>
-            <span class="rownum" role="rowheader">10</span><span role="cell" aria-label="Blank row omitted by range">blank</span><span class="amount-range range-b-bottom" id="b10" role="cell" aria-label="B10 empty">B10 empty</span>
+            <span class="rownum" role="rowheader">10</span><span role="cell" aria-label="Blank row omitted by range"></span><span class="amount-range range-b-bottom" id="b10" role="cell" aria-label="B10 empty">—</span>
           </div>
         </div>
-        <div class="puzzle-result-block" id="puzzle-result-block" aria-live="polite">
-          <code id="puzzle-formula">=SUMIFS(B3:B10,A2:A9,"North")</code>
-          <strong id="puzzle-result">North total · Sales!E2 = <span id="puzzle-total">2,400</span></strong>
-        </div>
-        <div class="puzzleactions">
-          <button class="primary" id="puzzle-reveal" type="button">Reveal the finding</button>
-          <button id="puzzle-fix" type="button">See the fix</button>
-        </div>
-      </aside>
-    </div>
-    <div class="status" id="status" role="status" aria-live="polite">Ready. Your files stay on this device.</div>
-    <div class="error" id="error" role="alert"></div>
+      <div class="result" id="puzzle-result" aria-live="polite">
+        <span>North total · E2</span><strong id="puzzle-total">2,400</strong>
+      </div>
+      <div class="demofoot">
+        <button class="primary" id="puzzle-fix" type="button">See the fix</button>
+        <button class="link" id="puzzle-reveal" type="button">View report ↓</button>
+      </div>
+    </aside>
   </div>
 </header>
 
-<main class="band" style="padding-top:0">
+<main class="band">
   <div class="wrap">
     <article class="slip" id="slip" aria-live="polite"></article>
   </div>
@@ -214,7 +210,7 @@ footer{color:var(--muted);font-size:14px}
 
 <footer class="band" style="padding-top:0">
   <div class="wrap">
-    <p>Attestory __ATTESTORY_VERSION__. The checker runs entirely in this page: nothing is downloaded and your workbooks aren't uploaded. A check covers only the items listed on the report; it doesn't tell you whether the numbers are right. The report isn't signed. <a href="https://github.com/attestory-hq/attestory">Source and licences</a>.</p>
+    <p>Attestory __ATTESTORY_VERSION__. Checks run locally in your browser. A pass covers only the checks listed in the report. Reports are unsigned. <a href="https://github.com/attestory-hq/attestory">Source and licences</a>.</p>
   </div>
 </footer>
 
@@ -324,6 +320,7 @@ function render(report, meta) {
         `After: ${esc(meta.edited)} · SHA-256 <code>${esc(report.candidate_sha256)}</code>`) +
       (meta.when ? `<br>Checked ${esc(meta.when)}` : "") + `</div>` +
     `<div class="slipactions">${actions.join("")}</div>`;
+  $("slip").querySelector(".pill").textContent = report.outcome;
   $("save").addEventListener("click", saveReport);
   $("copy").addEventListener("click", copySummary);
   if ($("fixed")) $("fixed").addEventListener("click", trySampleFixed);
@@ -403,7 +400,7 @@ function setFile(role, file) {
   $(`tray-${role}`).classList.toggle("filled", !!file);
   $(`name-${role}`).textContent = file ? `${file.name} · ${(file.size / 1024).toFixed(0)} KB` :
     (role === "original" ? "Optional: drop the earlier .xlsx here to see what changed" : "Drop an .xlsx here, or tap to choose");
-  $("check").disabled = !files.edited;
+  $("check").disabled = !files.edited || (!$("tray-original").hidden && !files.original);
   $("check").textContent = files.original && files.edited ? "Check the edit" : "Check this workbook";
   $("clear").hidden = !files.original && !files.edited;
 }
@@ -413,6 +410,7 @@ async function pick(role) {
     const [handle] = await window.showOpenFilePicker(PICKER);
     handles[role] = handle;
     setFile(role, await handle.getFile());
+    if (!$("check").disabled) await checkOwnFiles();
   } catch (error) {
     if (error && error.name !== "AbortError") showError("The file couldn't be opened.", String(error));
   }
@@ -425,7 +423,7 @@ for (const role of ["original", "edited"]) {
   input.addEventListener("change", (e) => {
     handles[role] = null;
     setFile(role, e.target.files[0] || null);
-    if (role === "edited" && files.edited) checkOwnFiles();
+    if (!$("check").disabled) checkOwnFiles();
   });
   tray.addEventListener("dragover", (e) => { e.preventDefault(); tray.classList.add("over"); });
   tray.addEventListener("dragleave", () => tray.classList.remove("over"));
@@ -439,7 +437,7 @@ for (const role of ["original", "edited"]) {
     const handle = pending ? await pending : null;
     handles[role] = handle && handle.kind === "file" ? handle : null;
     setFile(role, file);
-    if (role === "edited" && files.edited) checkOwnFiles();
+    if (!$("check").disabled) checkOwnFiles();
   });
 }
 
@@ -451,6 +449,7 @@ async function check(originalBytes, editedBytes, meta) {
     const alone = !originalBytes.byteLength;
     const report = alone ? await lintFile(editedBytes) : await auditFiles(originalBytes, editedBytes, null, {artifact: meta.edited});
     render(report, {...meta, alone});
+    if (meta.own) $("slip").scrollIntoView();
     status(meta.done || (alone ? "Done. Checked on its own; add the version from before the edit to see what changed." : "Done."));
   } catch (error) {
     status("");
@@ -490,26 +489,30 @@ async function checkAgain() {
 
 const sampleBytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 
+function showExample(fixed) {
+  $("puzzle").classList.toggle("fixed", fixed);
+  for (let row = 2; row <= 10; row++) {
+    const cell = $("b" + row);
+    const start = fixed ? 2 : 3;
+    cell.classList.toggle("amount-range", row >= start && row <= start + 7);
+    cell.classList.toggle("range-b-top", row === start);
+    cell.classList.toggle("range-b-bottom", row === start + 7);
+  }
+  const formula = fixed ? '=SUMIFS(B2:B9,A2:A9,"North")' : '=SUMIFS(B3:B10,A2:A9,"North")';
+  $("puzzle-formula").innerHTML = markRanges(formula, fixed ? "B2:B9" : "B3:B10", "A2:A9");
+  $("puzzle-total").textContent = fixed ? "5,600" : "2,400";
+  $("puzzle-fix").textContent = fixed ? "Show mistake" : "See the fix";
+}
+
 function trySample() {
+  showExample(false);
   return check(new Uint8Array(), sampleBytes(sample.lint.file),
     {edited: sample.lint.name, when: new Date().toLocaleString(), example: true, sample: "lint",
      done: "Sample checked: its total adds the wrong rows. See it fixed below."});
 }
 
 function trySampleFixed() {
-  $("puzzle").classList.add("fixed");
-  $("puzzle-grid").classList.add("fixed");
-  for (const id of ["b3", "b4", "b5", "b6", "b7", "b8", "b9", "b10"]) {
-    $(id).classList.remove("amount-range", "range-b-top", "range-b-bottom");
-  }
-  for (const id of ["b2", "b3", "b4", "b5", "b6", "b7", "b8", "b9"]) {
-    $(id).classList.add("amount-range");
-  }
-  $("b2").classList.add("range-b-top");
-  $("b9").classList.add("range-b-bottom");
-  $("puzzle-formula").textContent = '=SUMIFS(B2:B9,A2:A9,"North")';
-  $("puzzle-total").textContent = "5,600";
-  $("puzzle-result").setAttribute("aria-label", "North total, Sales exclamation mark E2, 5,600");
+  showExample(true);
   return check(new Uint8Array(), sampleBytes(sample.lint.fixed),
     {edited: sample.lint.fixed_name, when: new Date().toLocaleString(), example: true, sample: "lint-fixed",
      done: "The fixed sample passes: the ranges start on the same row."});
@@ -521,21 +524,31 @@ $("compare-toggle").addEventListener("click", () => {
   const original = $("tray-original");
   const open = original.hidden;
   original.hidden = !open;
+  if (open) $("check").disabled = true;
+  if (!open) { $("file-original").value = ""; setFile("original", null); }
+  $("compare-toggle").textContent = open ? "Cancel comparison" : "Compare two versions";
   $("compare-toggle").setAttribute("aria-expanded", String(open));
 });
 
 $("puzzle-reveal").addEventListener("click", () => {
-  trySample().then(() => {
-    $("slip").scrollIntoView({block:"start", behavior:"smooth"});
+  ($("puzzle").classList.contains("fixed") ? trySampleFixed() : trySample()).then(() => {
+    $("slip").scrollIntoView({block:"start", behavior:"auto"});
   });
 });
-$("puzzle-fix").addEventListener("click", trySampleFixed);
+$("puzzle-fix").addEventListener("click", () => {
+  const fixed = !$("puzzle").classList.contains("fixed");
+  if (current?.meta.own) showExample(fixed);
+  else if (fixed) trySampleFixed();
+  else trySample();
+});
+
+showExample(false);
 
 // First visit: the sample, already checked. Public challenge links restore only
 // the public example and never carry personal workbook data.
 const challengeId = new URLSearchParams(location.search).get("challenge");
 if (challengeId === PUBLIC_CHALLENGE_ID) {
-  status("Challenge ready. Inspect Sales.xlsx, then reveal the finding or see the fix.");
+  status("Challenge ready. Inspect Sales.xlsx, then view the report or see the fix.");
 } else {
   lintFile(sampleBytes(sample.lint.file))
     .then((report) => { if (!current) render(report, {edited: sample.lint.name, alone: true, example: true, sample: "lint"}); })

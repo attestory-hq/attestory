@@ -208,11 +208,22 @@ def test_page_script_is_valid_javascript(page: str, tmp_path: Path):
 def test_engine_runs_in_a_real_browser(page: str, tmp_path: Path):
     """The sample shown on load is checked by the JavaScript engine in the page."""
     path = tmp_path / "index.html"
-    path.write_text(page, encoding="utf-8")
+    # Measure layout in Chromium so breakpoints cannot scramble the sales rows.
+    probe = """<script>
+    const grid = document.getElementById("puzzle-grid");
+    const cells = [...grid.children];
+    document.body.dataset.aligned = cells.every((cell, i) =>
+      cell.offsetTop === cells[i - i % 3].offsetTop &&
+      cell.offsetLeft === cells[i % 3].offsetLeft);
+    document.body.dataset.collapsed = !document.getElementById("tray-original").offsetWidth;
+    </script>"""
+    before, _, after = page.rpartition("</body>")
+    path.write_text(before + probe + "</body>" + after, encoding="utf-8")
     result = subprocess.run(
         [
             CHROME,
             "--headless=new",
+            "--window-size=390,844",
             "--no-sandbox",
             "--disable-gpu",
             "--virtual-time-budget=5000",
@@ -226,6 +237,8 @@ def test_engine_runs_in_a_real_browser(page: str, tmp_path: Path):
     )
     dom = result.stdout
     assert 'class="pill FAIL"' in dom, dom[-2000:]
+    assert 'data-aligned="true"' in dom
+    assert 'data-collapsed="true"' in dom
     assert "SUMIFS ranges don" in dom
     assert '<mark class="r1">B3:B10</mark>' in dom
     assert "Each value is matched with the Region one row above it." in dom
