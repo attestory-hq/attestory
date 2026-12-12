@@ -177,10 +177,13 @@ def test_desktop_ci_splits_core_desktop_and_packaging():
     )
     assert "actions/cache@" in package_text
     assert "Cargo.lock" in package_text
-    assert {entry["os"] for entry in jobs["package"]["strategy"]["matrix"]["include"]} == {
+    package_matrix = jobs["package"]["strategy"]["matrix"]["include"]
+    assert {entry["os"] for entry in package_matrix} == {
         "windows-latest",
         "macos-15-intel",
     }
+    assert all("," not in entry["cache_target"] for entry in package_matrix)
+    assert "matrix.cache_target" in package_text
 
 
 def test_desktop_release_docs_record_manual_launch_verification():
