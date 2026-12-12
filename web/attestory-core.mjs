@@ -5800,10 +5800,14 @@ function rangeLabel(snapshot, area, across) {
 }
 
 function matchInside(argument, parsed) {
-  let text = argument.trim().toUpperCase();
-  if (text.startsWith("_XLFN.")) text = text.slice(6);
-  if (!(text.startsWith("MATCH(") && text.endsWith(")"))) return null;
-  const calls = parsed.calls(`=${argument.trim()}`);
+  let text = plainSpelling(argument.trim());
+  if (text.slice(0, 6).toUpperCase() === "_XLFN.") text = text.slice(6);
+  if (text.slice(0, 6).toUpperCase() !== "MATCH(") return null;
+  const end = closingParen(text.slice(5));
+  if (end < 0) return null;
+  const tail = text.slice(end + 6);
+  if (tail && (!"+-".includes(tail[0]) || unwrapped(tail.slice(1)) !== "0")) return null;
+  const calls = parsed.calls(`=${text.slice(0, end + 6)}`);
   // Calls are listed as they close, so the outermost comes last.
   return calls.length && calls.at(-1)[0] === "MATCH" ? calls.at(-1)[1] : null;
 }
@@ -5824,8 +5828,10 @@ function misalignedRanges(snapshot, parsed) {
         }
       }
       for (const [fn, texts] of groups) {
-        const areas = texts.map((t) => [t, lintArea(unwrapped(t), sheet, snapshot)]);
-        if (areas.some(([, area]) => area === null)) continue;
+        const pairs = texts.map((t) => [t, lintArea(unwrapped(t), sheet, snapshot)]);
+        if (pairs[0][1] === null) continue;
+        const areas = pairs.filter(([, area]) => area !== null);
+        if (areas.length < 2) continue;
         if (fn === "SUMIF" || fn === "AVERAGEIF") areas[1] = [areas[1][0], sumRangeAsRead(areas[0][1], areas[1][1])];
         if (fn === "INDEX/MATCH" && orientation(areas[0][1][1]) === "block") continue;
         for (const [first, other, how, count, direction, otherArea] of misalignments(areas)) {

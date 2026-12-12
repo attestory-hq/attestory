@@ -251,6 +251,37 @@ def test_advisory_rules_report_info():
 # ------------------------------------------------------------------ ERR001
 
 
+def test_index_match_identity_wrappers_and_position_adjustments():
+    def build(book, s):
+        _column(s, "A", ["North", "South", "East", "West"])
+        _column(s, "B", [100, 250, 300, 400])
+        s["B1"] = "Amount"
+        match = 'MATCH("North",A2:A4,0)'
+        for i, position in enumerate((f"({match})", f"(({match}))", f"+{match}", f"(+({match}))"), 2):
+            s[f"E{i}"] = f"=INDEX(B3:B5,{position})"
+        s["E6"] = f"=INDEX(B3:B5,{match}+(0))"
+        s["E7"] = f"=INDEX(B1:B4,{match}+1)"
+        s["E8"] = f"=INDEX(B2:B4,({match}))"
+        s["E9"] = f"=INDEX(B1:B4,({match}+(1)))"
+        s["E10"] = f"=INDEX(B1:B4,{match}+(1))"
+
+    assert _found(build, "ERR001") == [("ERR001", "ranges_misaligned", f"Model!E{i}") for i in range(2, 7)]
+
+
+def test_known_pairs_survive_dynamic_criteria():
+    def build(book, s):
+        _column(s, "A", ["North", "South", "East", "West"])
+        _column(s, "B", [100, 250, 300, 400])
+        _column(s, "C", [1, 1, 1])
+        s["E2"] = '=SUMIFS(B3:B5,A2:A4,"North",OFFSET(C2,0,0,3,1),1)'
+        s["E3"] = '=SUMIFS(B3:B5,OFFSET(C2,0,0,3,1),1,A2:A4,"North")'
+        s["E4"] = '=SUMIFS(B2:B4,A2:A4,"North",OFFSET(C2,0,0,3,1),1)'
+        s["E5"] = '=SUMIF(A2:A4,"North",OFFSET(B3,0,0,3,1))'
+        s["E6"] = '=SUMIFS(OFFSET(B3,0,0,3,1),A2:A4,"North",C2:C4,1)'
+
+    assert _found(build, "ERR001") == [("ERR001", "ranges_misaligned", f"Model!E{i}") for i in (2, 3)]
+
+
 def test_err001_copies_of_one_misaligned_formula_are_one_finding():
     def build(book, s):
         _column(s, "A", ["a", "b", "c", "d"])

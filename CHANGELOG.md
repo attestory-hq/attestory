@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- ERR001 checks grouped and unary-plus MATCH calls, skips adjusted positions
+  and keeps checking known pairs alongside dynamic criteria (#252, #253, #254).
+
 - Excel addresses with lowercase letters now work in the range, subtotal
   and circular reference checks (#246).
 - ERR002 catches split additions that duplicate a subtotal’s details and
