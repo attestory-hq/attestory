@@ -55,6 +55,7 @@ from attestory.core.audit import (
     Check,
     Evidence,
     Finding,
+    _closing,
     _plain_spelling,
     as_written,
     cell_state,
@@ -398,11 +399,20 @@ def _range_label(snapshot: WorkbookSnapshot, area, across: bool) -> str | None:
 
 
 def _match_inside(argument: str, parsed: _Parsed) -> list[str] | None:
-    """MATCH's arguments when an argument is exactly a MATCH call."""
-    text = argument.strip().upper().removeprefix("_XLFN.")
-    if not (text.startswith("MATCH(") and text.endswith(")")):
+    """Read MATCH only when its position passes through unchanged."""
+    text = _plain_spelling(argument.strip())
+    if text[:6].upper() == "_XLFN.":
+        text = text[6:]
+    if text[:6].upper() != "MATCH(":
         return None
-    calls = parsed.calls("=" + argument.strip())
+    end = _closing(text[5:])
+    if end < 0:
+        return None
+    # MATCH(...)+(1) adjusts the position, while MATCH(...)+(0) does not.
+    tail = text[end + 6:]
+    if tail and (tail[0] not in "+-" or _unwrapped(tail[1:]) != "0"):
+        return None
+    calls = parsed.calls("=" + text[:end + 6])
     # Calls are listed as they close, so the outermost comes last.
     return calls[-1][1] if calls and calls[-1][0] == "MATCH" else None
 
@@ -431,8 +441,12 @@ def _misaligned_ranges(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Find
                         groups.append(("INDEX/MATCH", [arguments[0], match[1]]))
             for function, texts in groups:
                 areas = [(t, _area(_unwrapped(t), sheet, snapshot)) for t in texts]
-                if any(area is None for _, area in areas):
-                    continue  # names, expressions, other workbooks: can't tell
+                # Keep the anchor fixed. An opaque criterion cannot hide another known pair.
+                if areas[0][1] is None:
+                    continue
+                areas = [pair for pair in areas if pair[1] is not None]
+                if len(areas) < 2:
+                    continue
                 if function in {"SUMIF", "AVERAGEIF"}:
                     areas[1] = (areas[1][0], _sum_range_as_read(areas[0][1], areas[1][1]))
                 if function == "INDEX/MATCH" and _orientation(areas[0][1][1]) == "block":
