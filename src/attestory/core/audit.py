@@ -2441,18 +2441,18 @@ def _headline(outcome: str, checks: list[Check], findings: list[Finding]) -> str
     items = len({f.group or id(f) for f in reviews})
     if any(f.kind in _REQUEST_KINDS for f in reviews):
         return (
-            f"Checks passed, but {_count(items, 'item needs', 'items need')} a look "
-            "before you share this workbook."
+            f"No finding reached the failure threshold; {_count(items, 'item needs', 'items need')} a look "
+            "before you share this workbook; warnings or advisories may still appear."
         )
     if items:
         cells = f" in {len(reviews)} cells" if len(reviews) != items else ""
         if items == 1:
             return (
-                f"Checks passed, but 1 formula change{cells} needs a look before you "
-                "share this workbook."
+                f"No finding reached the failure threshold; 1 formula change{cells} needs a look "
+                "before you share this workbook; warnings or advisories may still appear."
             )
         return (
-            f"Checks passed, but {items} formula changes{cells} need a look before you "
-            "share this workbook."
+            f"No finding reached the failure threshold; {items} formula changes{cells} need a look "
+            "before you share this workbook; warnings or advisories may still appear."
         )
-    return "No problems found in the checks that ran."
+    return "No finding reached the failure threshold; warnings or advisories may still appear."

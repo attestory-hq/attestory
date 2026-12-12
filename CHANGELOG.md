@@ -4,6 +4,15 @@
 
 - ERR002 and ERR005 recognize ranges in redundant parentheses. ERR002 also
   recognizes a subtotal enclosed in parentheses.
+- PASS reports now say that no finding reached the failure threshold; warnings
+  or advisories may still appear.
+- Pull requests now split shared-engine parity, desktop Rust tests and release
+  packaging, with superseded-run cancellation and lock-aware Cargo caches.
+- Desktop preview releases now publish one Windows x64 portable executable and
+  one universal Mac DMG. MSI/NSIS and Linux packages remain retired from new
+  default releases; older public assets are preserved.
+- The public workbook challenge has a 1200 × 630 social card, published with
+  absolute Open Graph and Twitter metadata.
 - When reading a double-count finding, use `location` for the total and
   `subtotal_locations` for its contributing subtotals (formerly in `locations`).
 - Compare no longer reports a changed numeric literal as a newly added constant.

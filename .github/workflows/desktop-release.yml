@@ -43,6 +43,8 @@ jobs:
   build:
     needs: prepare
     uses: ./.github/workflows/desktop.yml
+    with:
+      full_build: true
 
   publish:
     needs: [prepare, build]
@@ -56,10 +58,10 @@ jobs:
       TAG: ${{ github.ref_name }}
       VERSION: ${{ needs.prepare.outputs.version }}
     steps:
-      - name: Collect and verify the four builds
+      - name: Collect and verify the two builds
         run: |
           mkdir release
-          for os in windows-latest macos-15-intel ubuntu-24.04 ubuntu-24.04-arm; do
+          for os in windows-latest macos-15-intel; do
             gh run download "$GITHUB_RUN_ID" -n "attestory-desktop-$os" -D "$os"
             (cd "$os" && sha256sum --check ./*.sha256)
             for file in "$os"/*; do
@@ -69,17 +71,10 @@ jobs:
             done
           done
           cd release
-          for file in attestory-windows-x64.exe attestory-windows-x64.msi \
-            attestory-windows-x64-setup.exe Attestory-macos-universal.dmg \
-            attestory-linux-x64.AppImage attestory-linux-arm64.AppImage \
-            attestory-linux-x64.deb \
-            attestory-linux-arm64.deb; do
+          for file in attestory-windows-x64.exe Attestory-macos-universal.dmg; do
             test -f "$file"
           done
-          sha256sum attestory-windows-x64.exe attestory-windows-x64.msi \
-            attestory-windows-x64-setup.exe Attestory-macos-universal.dmg \
-            attestory-linux-x64.AppImage attestory-linux-arm64.AppImage \
-            attestory-linux-x64.deb attestory-linux-arm64.deb | sort > SHA256SUMS.txt
+          sha256sum attestory-windows-x64.exe Attestory-macos-universal.dmg | sort > SHA256SUMS.txt
       - name: Publish the preview
         run: |
           cat > notes.md <<'EOF'
@@ -90,11 +85,11 @@ jobs:
           **Which file do I download?**
 
           - **Windows:** `attestory-windows-x64.exe` runs without installing or
-            admin rights; or install with the file ending in `-setup.exe` (or the `.msi`).
+            admin rights.
           - **macOS:** `Attestory-macos-universal.dmg` (Apple silicon and Intel Macs);
             drag the app anywhere, such as `~/Applications`.
-          - **Linux:** `attestory-linux-x64.AppImage` or `attestory-linux-arm64.AppImage`
-            (`chmod +x`, then run it); or the `.deb` on Debian and Ubuntu.
+          - **Linux:** use the browser checker or Python CLI. Linux desktop folder
+            watching is not in this preview.
 
           **These preview builds aren't signed yet**, so your computer will warn
           you the first time you open the app:

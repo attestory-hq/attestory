@@ -57,8 +57,8 @@ def test_full_roll_forward_is_one_group_and_passes():
     assert group.title == "The same change in 40 cells"
     assert "=SUM(Actuals!C2:L2) to =SUM(Actuals!C2:M2)" in group.explanation
     assert report.headline == (
-        "Checks passed, but 1 formula change in 40 cells needs a look before you "
-        "share this workbook."
+        "No finding reached the failure threshold; 1 formula change in 40 cells needs "
+        "a look before you share this workbook; warnings or advisories may still appear."
     )
     # Every finding stays in the JSON, carrying its group id.
     data = report.to_dict()

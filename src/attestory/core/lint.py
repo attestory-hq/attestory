@@ -1461,10 +1461,10 @@ def _headline(findings: list[Finding], rules: int, stopped: int = 0, fail_on: st
         return f"{blocking} problem{'s' if blocking != 1 else ''} found. Review {'them' if blocking != 1 else 'it'} before sharing this workbook.{unfinished}"
     if stopped:
         worth = f"; {review} thing{'s' if review != 1 else ''} worth a look" if review else ""
-        return f"No problems found by the rules that finished{worth}.{unfinished}"
+        return f"No finding reached the failure threshold by the rules that finished{worth}; warnings or advisories may still appear.{unfinished}"
     if review:
-        return f"No problems found; {review} thing{'s' if review != 1 else ''} worth a look."
-    return f"No problems found by the {rules} rules that ran."
+        return f"No finding reached the failure threshold; {review} thing{'s' if review != 1 else ''} worth a look; warnings or advisories may still appear."
+    return f"No finding reached the failure threshold across the {rules} rules that ran; warnings or advisories may still appear."
 
 
 # --fail-on: the lowest level that fails a check, and the severities it covers.

@@ -47,8 +47,9 @@ In JSON these are the `severity` values `blocking`, `review` and `info`.
 
 A report also says what it covered: how many sheets, formulas and rules, and
 how many formulas have no saved result (rules that read what a formula shows
-can't check those). `PASS` means the rules that ran found no error in what
-they covered. It doesn't mean the workbook is right.
+can't check those). `PASS` means no finding reached the configured failure
+threshold in what the rules covered; warnings or advisories may still appear.
+It doesn't mean the workbook is right.
 
 ## Failing on warnings
 

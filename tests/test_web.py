@@ -59,6 +59,8 @@ def test_page_is_complete_and_makes_no_network_request(page: str):
     assert "https://github.com/attestory-hq/attestory" in addresses
     assert all(address in (
         "https://github.com/attestory-hq/attestory",
+        "https://attestory-hq.github.io/attestory/?challenge=sumifs-misaligned",
+        "https://attestory-hq.github.io/attestory/social-preview.png",
         "http://www.w3.org/2000/svg",
         "http://www.w3.org/2000/svg%27",
     ) for address in addresses)
@@ -97,7 +99,8 @@ def test_lint_sample_has_one_err001_and_its_fixed_version_passes(page: str):
 
 def test_first_visit_controls(page: str):
     script = _module_script(page)
-    assert '<button id="try">Try a sample</button>' in page
+    assert 'id="check" disabled' in page
+    assert "Choose an Excel workbook" in page
     assert "See it fixed" in script and "Check again" in script
     # Re-reading a file needs a handle: from the file picker or the drop, in
     # Chrome and Edge. Elsewhere the page asks for the file again.
@@ -117,7 +120,32 @@ def test_issue_228_browser_onboarding(page: str):
     assert 'searchParams.set("challenge", PUBLIC_CHALLENGE_ID)' in _module_script(page)
     assert '<meta name="description"' in page
     assert 'property="og:image"' in page
-    assert "social-preview.svg" in page
+    assert "social-preview.png" in page
+    assert 'og:url" content="https://attestory-hq.github.io/attestory/?challenge=sumifs-misaligned"' in page
+    assert 'og:image" content="https://attestory-hq.github.io/attestory/social-preview.png"' in page
+
+
+def test_social_preview_is_published_as_a_1200_by_630_png():
+    root = Path(__file__).resolve().parents[1]
+    asset = root / "web" / "social-preview.png"
+    data = asset.read_bytes()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    width = int.from_bytes(data[16:20], "big")
+    height = int.from_bytes(data[20:24], "big")
+    assert (width, height) == (1200, 630)
+
+
+def test_issue_234_sales_puzzle_matches_the_workbook(page: str):
+    assert "B3:B10" in page
+    assert "B2:B9" in page
+    assert "A2:A9" in page
+    assert "B10 empty" in page
+    assert ">9</span><span class=\"region-range\"" in page
+    assert "2,400" in page
+    assert "5,600" in page
+    script = _module_script(page)
+    assert 'if (challengeId === PUBLIC_CHALLENGE_ID)' in script
+    assert 'trySample();\n } else {' not in script
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")

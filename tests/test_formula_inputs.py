@@ -4,7 +4,7 @@ Three misses from manual testing of 0.4.0:
 - openpyxl's insert_rows moves cells but leaves formula text unchanged, so
   every formula below the new row points at the wrong row; this passed.
 - A SUM narrowed to drop a month, and a total with +5000 added, passed with
-  "No problems found".
+  "no finding reached the failure threshold".
 - Renaming a sheet listed every cell on it as changed (and its formulas as
   deleted) instead of one rename.
 """
@@ -130,7 +130,7 @@ def test_other_range_edits_stay_reviews(formula, total):
 
     assert report.outcome == "PASS"
     assert "range_narrowed" not in _kinds(report)
-    assert report.headline.startswith("Checks passed, but 1 formula change needs a look")
+    assert report.headline.startswith("No finding reached the failure threshold; 1 formula change")
 
 
 def test_a_total_moved_onto_empty_cells_fails():

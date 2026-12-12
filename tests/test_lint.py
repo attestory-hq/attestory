@@ -113,7 +113,10 @@ def test_a_sound_workbook_passes_every_rule():
     report = lint(_snapshot(build), select=["ALL"], ignore=["PERF001", "CALC001"])
     assert report.findings == []
     assert report.outcome == "PASS"
-    assert report.headline == "No problems found by the 15 rules that ran."
+    assert report.headline == (
+        "No finding reached the failure threshold across the 15 rules that ran; "
+        "warnings or advisories may still appear."
+    )
     assert report.baseline_sha256 is None
 
 
@@ -1063,7 +1066,11 @@ def test_str001_typed_exception_is_to_review_on_its_own(c4, typed):
     assert finding.next_step == "Change it to =B4*$F$1, or confirm it should differ from its neighbours."
     check = next(c for c in report.checks if c.id == "STR001")
     assert (check.status, check.required, check.detail) == ("passed", False, "1 finding")
-    assert (report.outcome, report.headline) == ("PASS", "No problems found; 1 thing worth a look.")
+    assert (report.outcome, report.headline) == (
+        "PASS",
+        "No finding reached the failure threshold; 1 thing worth a look; "
+        "warnings or advisories may still appear.",
+    )
 
 
 def test_str001_exception_beside_a_real_error_fails_on_the_error():
@@ -1082,7 +1089,7 @@ def test_cli_passes_a_typed_exception_and_fails_a_real_error(tmp_path):
     assert result.exit_code == 0
     (only,) = json.loads(result.output)["results"]
     assert (only["outcome"], only["passed"]) == ("PASS", True)
-    assert only["headline"].startswith("No problems found;")
+    assert only["headline"].startswith("No finding reached the failure threshold")
     str001 = [f for f in only["findings"] if f["code"] == "STR001"]
     assert [(f["location"], f["severity"]) for f in str001] == [("Model!C4", "review")]
     assert next(c for c in only["checks"] if c["id"] == "STR001")["status"] == "passed"
@@ -1503,7 +1510,7 @@ def test_rules_past_the_time_limit_stop_and_say_so():
     # CALC001 reads stored results only: B5 was saved without one.
     assert [f.code for f in report.findings] == ["CALC001"]
     assert report.outcome == "INCOMPLETE"
-    assert report.headline.startswith("No problems found by the rules that finished.")  # CALC001: coverage
+    assert report.headline.startswith("No finding reached the failure threshold by the rules that finished")  # CALC001: coverage
     assert "stopped at the time limit." in report.headline
     stopped = next(c for c in report.checks if c.id == "ERR001")
     assert stopped.detail == "Stopped after 0 s: the workbook is too large to finish this rule in time."
