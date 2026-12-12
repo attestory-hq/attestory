@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- The checker’s desktop and browser first screens now share the approved
+  worksheet composition. The README capture and social card use the same
+  two-column Sales example, with visual comparison evidence for launch review.
+
 ## 0.5.0 - 2026-12-12
 
 - ERR002 and ERR005 recognize ranges in redundant parentheses. ERR002 also
