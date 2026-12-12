@@ -1618,7 +1618,7 @@ def test_cli_reads_settings_from_the_nearest_file(tmp_path, monkeypatch):
 
     (tmp_path / "project" / ".attestory.toml").write_text("[lint]\nselect = 3\n", encoding="utf-8")
     result = runner.invoke(app, ["lint", str(bad)])
-    assert result.exit_code == 2 and "must be a list of rule codes" in result.output
+    assert result.exit_code == 2 and "must be a list of rule codes" in " ".join(result.output.split())
 
 
 def test_cli_html_receipt_stands_alone(tmp_path, monkeypatch):
