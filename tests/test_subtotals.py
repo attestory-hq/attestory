@@ -211,3 +211,16 @@ def test_a_subtotal_taken_back_out(total, counted_twice):
     assert doubled(report) == ([("subtotal_counted_twice", "Costs!D2", ["Costs!B5"])] if counted_twice else [])
     linted = lint(read_workbook(edited), select=["ERR002"]).findings
     assert [f.location for f in linted] == (["Costs!D2"] if counted_twice else [])
+
+
+def test_split_subtotal_across_a_row_in_compare():
+    cells = {"B2": 100, "C2": 250, "D2": 300, "E2": 400, "F2": "=SUM(D2:E2,B2:C2)"}
+    before = workbook(cells)
+    report = audit_files(before, workbook({**cells, "G2": "=SUM(B2:F2)"}))
+    assert doubled(report) == [("subtotal_counted_twice", "Costs!G2", ["Costs!F2"])]
+    assert not doubled(audit_files(before, workbook({**cells, "G2": "=SUM(B2:F2)*0.5"})))
+
+
+def test_split_subtotal_uses_range_boundaries_for_large_spans():
+    formulas = {"Sales!B1000001": "=SUM(B1:B500000,B500001:B1000000)", "Sales!E2": "=SUM(B1:B1000001)"}
+    assert list(double_counted(formulas)) == ["Sales!E2"]

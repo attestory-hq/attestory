@@ -538,6 +538,31 @@ def test_err001_a_second_offset_is_reported_with_its_own_count():
 # ------------------------------------------------------------------ ERR002
 
 
+def test_contiguous_sum_arguments_and_zero_adjustments():
+    def build(book, s):
+        for column, formula in zip("BCDEFGHI", (
+            "SUM(B2:B3,B4:B5)", "SUM(C2:C5)+0", "SUM(D4:D5,D2:D3)", "0+SUM(E2:E5)",
+            "SUM(F2:F3,F5)", "SUM(G2:G4,G4:G5)", "SUM(H2:H5)+1", "SUM(I2:I5,I6)",
+        ), strict=True):
+            _column(s, column, [100, 250, 300, 400])
+            s[f"{column}6"] = "=" + formula
+            s[f"{column}7"] = f"=SUM({column}2:{column}6)"
+
+    assert _found(build, "ERR002") == [("ERR002", "subtotal_counted_twice", f"Model!{c}7") for c in "BCDE"]
+
+
+def test_half_weight_requires_exactly_two_copies():
+    def build(book, s):
+        _column(s, "B", [100, 250, 300, 400, "=SUM(B2:B5)"])
+        _column(s, "C", [100, 250, 300, 400, "=ROUND(SUM(C2:C5),0)"])
+        _column(s, "E", [
+            "=SUM(B2:B6)*0.5", "=0.5*SUM(B2:B6)", "=SUM(B2:B6)/2",
+            "=SUM(B3:B6)*0.5", "=SUM(B2:B6)*0.51", "=SUM(C2:C6)*0.5", "=SUM(B2:B6)/0.5",
+        ])
+
+    assert _found(build, "ERR002") == [("ERR002", "subtotal_counted_twice", f"Model!E{i}") for i in range(5, 9)]
+
+
 def test_err002_total_that_adds_a_subtotal_twice():
     def build(book, s):
         _column(s, "B", [10, 20, "=SUM(B2:B3)", 30, 40, "=SUM(B5:B6)"])
