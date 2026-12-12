@@ -4431,40 +4431,50 @@ function subtotalOf(formula, ownSheet, tokens = addsUp(formula) ? sumTokens(form
 
 // Port of subtotals.additive_subtotal: cells and SUM(range) joined by "+"
 // alone, an unbroken run along one column or row of the formula's own sheet.
-const ADDITIVE_TEXT = /^=\+?[A-Za-z0-9$:()_. ]*\+[A-Za-z0-9$:()+_. ]*$/;
+function termBoxes(term, ownSheet) {
+  const areas = [];
+  const summed = term[0].type === T.FUNC && functionName(term[0]) === "SUM(" && closing(term, 0) === term.length - 1;
+  const args = summed ? splitRuns(term.slice(1, -1), ARGUMENTS) : [[null, term]];
+  if (!args) return null;
+  for (const [, arg] of args) {
+    if (arg.length !== 1 || arg[0].type !== T.OPERAND || arg[0].subtype !== T.RANGE) return null;
+    const area = summedArea(arg[0].value, ownSheet);
+    if (!area || area[0] !== ownSheet.toUpperCase()) return null;
+    const box = area[1];
+    if (!summed && (box[0] !== box[2] || box[1] !== box[3])) return null;
+    areas.push(box);
+  }
+  return areas;
+}
+
+const ADDITIVE_TEXT = /^=[A-Za-z0-9$:()_. ]*[+,][A-Za-z0-9$:()+,_. ]*$/;
 
 function additiveSubtotal(formula, ownSheet, point) {
   if (!ADDITIVE_TEXT.test(formula) || point === null) return null;
-  let tokens = plainTokens(formula);
+  let tokens = sumTokens(formula);
   if (!tokens || !tokens.length) return null;
-  tokens = [...tokens];
   if (tokens[0].type === T.OP_PRE && tokens[0].value === "+") tokens = tokens.slice(1);
   const terms = splitRuns(tokens, (t) => t.type === T.OP_IN && t.value === "+");
   if (!terms) return null;
-  const cells = [];
+  const boxes = [];
   const sheet = ownSheet.toUpperCase();
   for (const [, term] of terms) {
-    let operand;
-    if (term.length === 1 && term[0].type === T.OPERAND && term[0].subtype === T.RANGE) operand = term[0];
-    else if (term.length === 3 && term[0].type === T.FUNC && functionName(term[0]) === "SUM("
-      && term[1].type === T.OPERAND && term[1].subtype === T.RANGE && term[2].type === T.FUNC) operand = term[1];
-    else return null;
-    const area = summedArea(operand.value, ownSheet);
-    if (area === null || area[0] !== sheet) return null;
-    const [c1, r1, c2, r2] = area[1];
-    if ((c2 - c1 + 1) * (r2 - r1 + 1) > 10000) return null;
-    for (let col = c1; col <= c2; col++) for (let row = r1; row <= r2; row++) cells.push([col, row]);
+    if (typedNumber(term) === 0) continue;
+    const spans = termBoxes(term, ownSheet);
+    if (!spans) return null;
+    boxes.push(...spans);
   }
-  const keys = new Set(cells.map(([c, r]) => `${c},${r}`));
-  if (cells.length < 2 || keys.size !== cells.length || keys.has(`${point[0]},${point[1]}`)) return null;
-  const cols = new Set(cells.map(([c]) => c));
-  const rows = new Set(cells.map(([, r]) => r));
-  let line;
-  if (cols.size === 1) line = [...rows];
-  else if (rows.size === 1) line = [...cols];
-  else return null;
-  if (Math.max(...line) - Math.min(...line) + 1 !== cells.length) return null;
-  return ["sum", sheet, [Math.min(...cols), Math.min(...rows), Math.max(...cols), Math.max(...rows)], false];
+  for (const axis of [0, 1]) {
+    const fixed = 1 - axis;
+    if (!boxes.length || boxes.some(b => b[fixed] !== boxes[0][fixed] || b[fixed + 2] !== boxes[0][fixed])) continue;
+    const spans = boxes.map(b => [b[axis], b[axis + 2]]).sort((a, b) => a[0] - b[0]);
+    if (spans.some(([start], i) => i && spans[i - 1][1] + 1 !== start)) return null;
+    const start = spans[0][0], end = spans.at(-1)[1];
+    if (start === end || (point[fixed] === boxes[0][fixed] && start <= point[axis] && point[axis] <= end)) return null;
+    const [x, y] = boxes[0];
+    return ["sum", sheet, axis === 0 ? [start, y, end, y] : [x, start, x, end], false];
+  }
+  return null;
 }
 
 function summedRanges(formula, ownSheet, tokens = addsUp(formula) ? sumTokens(formula) : null) {
@@ -4679,25 +4689,24 @@ function blockWeights(tokens, ownSheet) {
   let terms = splitRuns(tokens, ADDITIVE);
   if (!terms) return null;
   let divisor = 1;
-  if (terms.length === 1 && tokens.length >= 3 && tokens.at(-2).value === "/") {
-    if (typedNumber(tokens.slice(-1)) !== 2) return null;
-    terms = [[null, tokens.slice(0, -2)]];
-    divisor = 2;
+  if (terms.length === 1) {
+    const factors = splitRuns(tokens, SCALING);
+    if (factors && factors.length === 2) {
+      let [[, left], [operator, right]] = factors;
+      if (operator.value === "*" && typedNumber(left) === 0.5) [left, right] = [right, left];
+      if (typedNumber(right) !== (operator.value === "/" ? 2 : 0.5)) return null;
+      terms = [[null, left]];
+      divisor = 2;
+    }
   }
   const weights = new Map(), areas = [];
   for (const [operator, run] of terms) {
     const term = ungroupSum(run);
     if (!term.length) return null;
     const sign = operator?.value === "-" ? -1 : 1;
-    const summed = term[0].type === T.FUNC && functionName(term[0]) === "SUM(" && closing(term, 0) === term.length - 1;
-    const args = summed ? splitRuns(term.slice(1, -1), ARGUMENTS) : [[null, term]];
-    if (!args) return null;
-    for (const [, arg] of args) {
-      if (arg.length !== 1 || arg[0].type !== T.OPERAND || arg[0].subtype !== T.RANGE) return null;
-      const area = summedArea(arg[0].value, ownSheet);
-      if (!area || area[0] !== ownSheet.toUpperCase()) return null;
-      const box = area[1];
-      if (!summed && (box[0] !== box[2] || box[1] !== box[3])) return null;
+    const boxes = termBoxes(term, ownSheet);
+    if (!boxes) return null;
+    for (const box of boxes) {
       areas.push(box);
       addBox(weights, box, sign);
     }

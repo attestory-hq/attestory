@@ -8,6 +8,8 @@
   recognises when subtraction or division by two leaves one copy (#247, #248).
 - Comparing a SUM with its replacement by a numeric formula such as `=30`
   now fails with `reference_replaced` (#249).
+- ERR002 recognises subtotals split across adjacent SUM arguments or with
+  zero added. It accepts an exact double sum multiplied by 0.5 (#255, #256).
 
 - The checker’s desktop and browser first screens now share the approved
   worksheet composition. The README capture and social card use the same
