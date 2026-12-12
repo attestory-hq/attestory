@@ -1,7 +1,7 @@
 //! Attestory desktop app.
 //!
-//! Checks workbooks open in Excel, pins and agent requests. Linux uses
-//! folder activity instead. The checks run in the window, in
+//! Checks workbooks open in Excel or Calc, pins and agent requests.
+//! The checks run in the window, in
 //! `web/attestory-core.mjs`, the same file the browser checker runs. This
 //! side does what a web page can't: watch the locations for file events,
 //! tell which workbooks are in use (`desktop/watcher`, re-exported here as
@@ -18,7 +18,10 @@ mod excel;
 #[path = "excel_macos.rs"]
 mod excel;
 
-const EXCEL_DISCOVERY: bool = cfg!(any(windows, target_os = "macos"));
+#[cfg(target_os = "linux")]
+#[path = "calc_linux.rs"]
+mod excel;
+
 pub mod store;
 pub use attestory_watcher as watch;
 
@@ -31,10 +34,12 @@ use tauri::image::Image;
 use tauri::ipc::Response;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Manager, WindowEvent};
+#[cfg(not(target_os = "linux"))]
+use tauri::{WebviewUrl, WebviewWindowBuilder};
 
 use checker::{Checker, Msg, TrayItems};
-use watch::sources::{default_locations, distinct_locations};
+use watch::sources::distinct_locations;
 
 /// Workbooks larger than this aren't read.
 pub const MAX_WORKBOOK_BYTES: u64 = 200 * 1024 * 1024;
@@ -224,24 +229,6 @@ fn strings_of(paths: Vec<PathBuf>) -> Vec<String> {
     paths.into_iter().map(|p| p.to_string_lossy().into_owned()).collect()
 }
 
-/// The default locations on this computer.
-pub(crate) fn defaults(app: &AppHandle) -> Vec<PathBuf> {
-    if EXCEL_DISCOVERY { return Vec::new(); }
-    let paths = app.path();
-    let home = paths.home_dir().ok();
-    // As the system names them (a folder redirected into OneDrive is found
-    // there), or else by their usual names in the home folder.
-    let known: Vec<PathBuf> = [
-        (paths.desktop_dir(), "Desktop"),
-        (paths.document_dir(), "Documents"),
-        (paths.download_dir(), "Downloads"),
-    ]
-    .into_iter()
-    .filter_map(|(dir, name)| dir.ok().or_else(|| home.as_ref().map(|h| h.join(name))))
-    .collect();
-    default_locations(&known, home.as_deref(), |name| std::env::var(name).ok())
-}
-
 pub(crate) fn update(app: &AppHandle, change: impl FnOnce(Settings) -> Settings) -> Result<Settings, String> {
     let path = settings_path(app)?;
     let settings = change(load_settings(&path));
@@ -266,14 +253,9 @@ pub fn read_workbook_file(path: &Path) -> Result<Vec<u8>, String> {
 
 // ------------------------------------------------------------------ commands
 
-/// What the window and the first-run window show about settings.
+/// Settings for the main window.
 #[derive(Serialize)]
 pub struct SettingsView {
-    locations: Vec<String>,
-    /// The user hasn't changed the list.
-    defaults: bool,
-    /// Locations that aren't there now.
-    missing: Vec<String>,
     paused: bool,
     quiet_seconds: u64,
     pinned_only_alerts: bool,
@@ -281,13 +263,8 @@ pub struct SettingsView {
     platform: &'static str,
 }
 
-fn settings_view(app: &AppHandle, settings: &Settings) -> SettingsView {
-    let locations = if EXCEL_DISCOVERY { Vec::new() } else { strings_of(locations_of(settings, &defaults(app))) };
-    let missing = locations.iter().filter(|p| !Path::new(p).is_dir()).cloned().collect();
+fn settings_view(settings: &Settings) -> SettingsView {
     SettingsView {
-        locations,
-        defaults: settings.locations.is_none(),
-        missing,
         paused: settings.paused_all,
         quiet_seconds: settings.quiet().as_secs(),
         pinned_only_alerts: settings.pinned_only_alerts,
@@ -298,32 +275,12 @@ fn settings_view(app: &AppHandle, settings: &Settings) -> SettingsView {
 fn changed(app: &AppHandle, change: impl FnOnce(Settings) -> Settings) -> Result<SettingsView, String> {
     let settings = update(app, change)?;
     app.state::<Checker>().send(Msg::Settings);
-    Ok(settings_view(app, &settings))
+    Ok(settings_view(&settings))
 }
 
 #[tauri::command]
 fn get_settings(app: AppHandle) -> Result<SettingsView, String> {
-    Ok(settings_view(&app, &load_settings(&settings_path(&app)?)))
-}
-
-#[tauri::command]
-fn add_location(app: AppHandle, path: String) -> Result<SettingsView, String> {
-    if !Path::new(&path).is_dir() {
-        return Err("That isn't a folder.".into());
-    }
-    let defaults = defaults(&app);
-    changed(&app, |s| with_location(s, &defaults, &path))
-}
-
-#[tauri::command]
-fn remove_location(app: AppHandle, path: String) -> Result<SettingsView, String> {
-    let defaults = defaults(&app);
-    changed(&app, |s| without_location(s, &defaults, &path))
-}
-
-#[tauri::command]
-fn reset_locations(app: AppHandle) -> Result<SettingsView, String> {
-    changed(&app, |s| Settings { locations: None, ..s })
+    Ok(settings_view(&load_settings(&settings_path(&app)?)))
 }
 
 #[tauri::command]
@@ -373,26 +330,6 @@ fn read_workbook(path: String) -> Result<Response, String> {
     read_workbook_file(Path::new(&path)).map(Response::new)
 }
 
-/// The first-run window's notification button: a first notification, which
-/// is what makes macOS ask whether Attestory may show them.
-#[tauri::command]
-fn try_notification(app: AppHandle) -> Result<(), String> {
-    use tauri_plugin_notification::NotificationExt;
-    app.notification()
-        .builder()
-        .title("Attestory")
-        .body("Notifications are on. Attestory tells you here when a save brings a new problem.")
-        .show()
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn close_welcome(app: AppHandle) {
-    if let Some(window) = app.get_webview_window("welcome") {
-        let _ = window.close();
-    }
-}
-
 pub(crate) fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
@@ -408,7 +345,7 @@ struct HasTray(bool);
 
 /// Start-up housekeeping, before anything is watched: the preview's files
 /// migrated, leftover session copies deleted, old settings brought over.
-fn prepare(app: &AppHandle) -> Result<Settings, String> {
+fn prepare(app: &AppHandle) -> Result<(), String> {
     let store = store::Store::open(&data_dir(app)?);
     let migrated = store.migrate();
     if migrated.reports > 0 || migrated.removed_old_folder {
@@ -419,11 +356,11 @@ fn prepare(app: &AppHandle) -> Result<Settings, String> {
         eprintln!("Attestory: deleted {leftovers} session copies left from the last run");
     }
     let path = settings_path(app)?;
-    let (settings, migrated) = migrate_settings(load_settings(&path), &defaults(app));
+    let (settings, migrated) = migrate_settings(load_settings(&path), &[]);
     if migrated {
         save_settings(&path, &settings)?;
     }
-    Ok(settings)
+    Ok(())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -444,15 +381,10 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             get_settings,
-            add_location,
-            remove_location,
-            reset_locations,
             set_paused,
             set_quiet_seconds,
             set_pinned_only_alerts,
             read_workbook,
-            try_notification,
-            close_welcome,
             checker::pending_checks,
             checker::check_bytes,
             checker::finish_check,
@@ -466,11 +398,12 @@ pub fn run() {
             checker::take_check_request
         ])
         .setup(|app| {
-            let settings = prepare(app.handle()).unwrap_or_else(|e| {
+            if let Err(e) = prepare(app.handle()) {
                 eprintln!("Attestory: start-up housekeeping failed: {e}");
-                Settings::default()
-            });
+            }
             app.manage(Checker::new(app.handle())?);
+            // Linux shows workbook rows in the native tray menu.
+            #[cfg(not(target_os = "linux"))]
             WebviewWindowBuilder::new(app, "popover", WebviewUrl::App("popover.html".into()))
                 .title("Attestory")
                 .inner_size(380.0, 380.0)
@@ -494,6 +427,11 @@ pub fn run() {
                 .on_menu_event(|app, event| {
                     let result = match event.id.as_ref() {
                         "open" => {
+                            show_main_window(app);
+                            Ok(())
+                        }
+                        #[cfg(target_os = "linux")]
+                        id if id.starts_with("calc-row-") => {
                             show_main_window(app);
                             Ok(())
                         }
@@ -535,24 +473,21 @@ pub fn run() {
                 show_main_window(app.handle());
             }
             app.manage(HasTray(tray.is_ok()));
-            app.manage(TrayItems { report, pause });
+            app.manage(TrayItems {
+                report,
+                pause,
+                #[cfg(target_os = "linux")]
+                menu,
+                #[cfg(target_os = "linux")]
+                rows: Default::default(),
+            });
             let args: Vec<String> = std::env::args().skip(1).collect();
             let cwd = std::env::current_dir().unwrap_or_default();
-            if EXCEL_DISCOVERY {
-                if parse_launch_args(&args, &cwd).is_empty() {
-                    show_main_window(app.handle());
-                }
-            } else if !settings.welcomed {
-                WebviewWindowBuilder::new(app, "welcome", WebviewUrl::App("welcome.html".into()))
-                    .title("Welcome to Attestory")
-                    .inner_size(520.0, 600.0)
-                    .resizable(true)
-                    .center()
-                    .build()?;
-                // Shown once, however it's closed.
-                update(app.handle(), |s| Settings { welcomed: true, ..s })?;
+            let regular_launch = parse_launch_args(&args, &cwd).is_empty();
+            if regular_launch && !cfg!(target_os = "linux") {
+                show_main_window(app.handle());
             }
-            checker::start(app.handle());
+            checker::start(app.handle(), regular_launch && cfg!(target_os = "linux"));
             // Launched with --pin or --check.
             launched(app.handle(), &args, &cwd);
             Ok(())

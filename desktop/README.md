@@ -2,7 +2,7 @@
 
 **Catch Excel mistakes before they become expensive.**
 
-A small app for Windows and macOS (Linux builds too) that checks the Excel
+A small app for Windows, macOS and Linux that checks the Excel
 workbooks you're working on each time they're saved, with exactly the checks
 the browser checker runs: the window loads
 [`web/attestory-core.mjs`](../web/attestory-core.mjs), copied in unchanged
@@ -27,8 +27,9 @@ predates automatic discovery.
 
 ## What it checks
 
-**Windows and macOS.** Open Excel and Attestory in either order. Open in Excel
-shows the active workbook first, including read-only workbooks. A new
+Open Attestory and your spreadsheet app in either order. Use Excel on
+Windows or macOS and LibreOffice Calc on Linux. The workbook list shows
+the active workbook first and includes read-only workbooks. A new
 workbook says “Waiting for first save” until you save it. Attestory checks
 the first readable saved version of each .xlsx or .xlsm immediately and
 compares later saves with that version. Existing findings appear in the
@@ -44,22 +45,13 @@ there is no matching copy, the workbook remains listed with an explanation.
 “Couldn’t connect to Excel” means the list may be stale while Attestory
 retries. Pins and agent requests are listed separately from open workbooks.
 
-**Linux** uses the following two sources in configured locations.
-
-- **Open in Excel.** Excel keeps a hidden lock file, `~$Model.xlsx`, next to
-  a workbook while it's open. When one appears (or is already there when the
-  app starts), the app copies the workbook as it is into its private
-  `session/` folder. Each save is then checked once the saves stop: the
-  saved workbook is compared with that copy, and every lint rule runs on it,
-  in one result. Problems the workbook already had when it was opened show
-  as notes. When the lock file goes, a save still settling is checked, then
-  the copy is deleted and the workbook forgotten.
-- **Saved by a program.** A `.xlsx` or `.xlsm` created or changed with no
-  lock file (an AI agent, a script, a sync client) is linted once the write
-  has settled. There is no earlier version to compare with, so the result
-  says "Saved by a program, not open in Excel: checked on its own." It stays
-  listed until 5 minutes after its last write, then it's forgotten. If Excel
-  opens it meanwhile, it's treated as open in Excel from then on.
+On Linux, Attestory reads LibreOffice Calc spreadsheet document URLs
+through the desktop accessibility service (AT-SPI). This requires a Calc
+build with accessibility support and a session bus reachable from both
+apps. The GTK 3 backend exposes document URLs. A sandbox that blocks
+desktop accessibility or file access can limit discovery or checking.
+Native .ods files appear with a format explanation. Save as .xlsx or .xlsm
+to use Attestory's existing checks.
 
 **All platforms** also support explicit checks.
 
@@ -78,11 +70,6 @@ retries. Pins and agent requests are listed separately from open workbooks.
   [Agents and scripts](#agents-and-scripts).
 - **Pinned.** The few workbooks you care about most, wherever they are. See
   [Pinned workbooks](#pinned-workbooks).
-
-**Locations on Linux.** The app looks for lock files at startup
-and watches for changes. It defaults to Desktop, Documents, Downloads and
-local OneDrive folders. Add or remove locations in the window. “Use the
-usual locations” restores the defaults.
 
 **When.** A workbook is checked once its saves have stopped for the quiet
 period (30 seconds by default, set in the window), so AutoSave on OneDrive
@@ -104,11 +91,10 @@ checks workbooks in use whose file changed.
 
 Hovering shows the status, workbook and time, for example
 `Attestory — PASS • Q4_Forecast.xlsx • 4 Dec 2026, 14:02`. Clicking the icon
-opens the list of workbooks in use, active first on Windows and macOS, pinned
-first elsewhere. Each checked workbook has its latest
+opens the list of workbooks in use, active first. Each checked workbook has its latest
 result, a link to its report, and Pin or Unpin. Right-clicking opens
 the menu: *Open Attestory*, *Open Latest Report*, *Pause Checking*, *Quit*.
-Linux tray icons only have the menu.
+On Linux the native tray menu lists the Calc workbooks. Select a row to open the full list.
 
 A notification appears only when a save brings a new problem or a change
 worth a look, one the check before didn't find. It names the file and the
@@ -175,8 +161,7 @@ adding the items needs work that can't be done or tested here:
 **Reports** are standalone HTML pages that load nothing, opened in your
 browser. They aren't signed.
 
-**First run.** On Windows and macOS the window opens with the Excel
-workbook list at the top. On Linux a welcome window shows folder settings.
+**First run.** The window opens with the workbook list at the top.
 
 **In the background.** The checks run in the app's hidden window. On
 macOS 14 and later the window's `backgroundThrottling` is `disabled`, so a
@@ -192,32 +177,10 @@ Attestory again shows the running app instead of starting a second one.
 
 ## Limits
 
-Automatic discovery requires desktop Excel in the same interactive session.
-Browser tabs and other computers are outside this list.
-
-The following limitations apply to folder watching on Linux.
-
-- **Excel for the web**, and Excel on another computer, write no file on
-  this one: nothing is checked until the synced file changes here, and then
-  it's checked as saved by a program, on its own.
-- **Workbooks outside the locations** aren't seen. Add their folder as a
-  location. SharePoint libraries that OneDrive for Windows syncs into a
-  folder named after your organization (not `OneDrive - …`) are one case.
-- **Files opened from Teams or a browser** are usually downloaded to a
-  temporary folder, or opened from the cloud with no local file: not in a
-  location, so not checked.
-- **Read-only opens.** Excel makes no lock file for a workbook opened
-  read-only, so it isn't listed as open. It can't be saved in place either.
-- **Two workbooks matching one shortened lock file.** Excel replaces the
-  first two characters of a long name by `~$`. When that fits two workbooks
-  in the same folder, neither is taken as open, and the log says so.
-- **Sync clients are programs too.** When OneDrive downloads workbooks
-  changed elsewhere, each one is checked as saved by a program, on its own,
-  and listed for 5 minutes. Many at once (a first sync) means many checks.
-- **Network folders** may report no file events on some systems; they
-  aren't polled.
-- **Linux** watches each folder of a location separately, and large trees
-  can exceed the system's limit on watches.
+Automatic discovery requires desktop Excel or Calc in the same interactive
+session. Browser tabs and other computers are outside this list. A save
+that preserves both the file size and the modification time can escape
+detection. Checks require a readable, complete .xlsx or .xlsm file.
 
 ## Agents and scripts
 
@@ -257,7 +220,7 @@ All in the app's private data folder (or `ATTESTORY_APP_DIR` when set):
 Tauri's `app_data_dir` for the app's identifier,
 `io.github.attestory-hq.attestory`.
 
-- `settings.json`: the locations (if you changed them), pause, the quiet
+- `settings.json`: pause, the quiet
   period, the pinned workbooks, "Only alert me about pinned workbooks", and
   whether the first-run window was shown.
 - `session/`: a copy of each workbook open in Excel, as it was opened, and
@@ -272,14 +235,14 @@ Tauri's `app_data_dir` for the app's identifier,
   deleted when you unpin it.
 
 Nothing else: results live in memory while a workbook is in use, and there
-is no history or list of workbooks. **Nothing inside the locations**: the
+is no history or list of workbooks. **No workbook writes**: the
 app reads workbooks; it never writes to them or next to them. **No
 network**: the window's content security policy allows only the app's own
 files and its connection to the app process, the app includes no network
 or file-system plugin (a test checks this), and reports forbid loading
 anything.
 
-Upgrading from the preview: its tracked folders are added to the locations,
+Upgrading from the preview: old folder settings are ignored,
 its receipts move to `reports/`, and its baselines (copies of every
 workbook in the tracked folders) are deleted.
 
@@ -332,11 +295,10 @@ app's own tests.
 - `ui/`: the windows (plain HTML, CSS and JavaScript, no build step). The
   checks and the report come from the core; `ui/report.js` combines the
   comparison and the lint into one result. `app.js` runs checks (also while
-  hidden) and shows the workbooks in use, `popover.*` is the tray's list,
-  `welcome.*` the first-run window.
+  hidden) and shows the workbooks in use. `popover.*` is the tray's list.
 - `src-tauri/src/lib.rs`: settings, the windows and the tray.
 - `src-tauri/src/checker.rs`: the background thread. It watches the
-  locations for events, feeds the sources and the save pipeline, asks the
+  inbox and pins for events, feeds the sources and the save pipeline, asks the
   window to check, and runs the tray, popover and notifications.
 - `src-tauri/src/active.rs`: the workbooks in use, in memory: the copy each
   is compared with, the save being checked, the latest result, retries.
@@ -349,9 +311,9 @@ app's own tests.
     or half-written files). Its `attestory-watch-probe` runs it on one
     folder for `tests/test_desktop_excel_saves.py`, which replays the save
     sequences of Excel for Windows and Mac.
-  - `src/sources.rs` decides which workbooks are in use: the
-    `WorkbookSource` trait, `ExcelLockFiles`, `RecentWrites`, and the
-    default locations. `src/requests.rs` is `AgentRequests`: reading,
+  - `src/excel.rs` reconciles snapshots from the Windows, macOS and Linux
+    adapters in `src-tauri/src/`. It implements the `WorkbookSource` trait
+    in `src/sources.rs`. `src/requests.rs` is `AgentRequests`: reading,
     checking and rejecting inbox requests, and the heartbeat. `src/pins.rs`
     is `PinnedFiles`: pinned workbooks, their renames and disappearances.
 - `src-tauri/icons/tray/`: the four tray icons, drawn by
@@ -414,7 +376,7 @@ save is compared with; a new kind of baseline is handled there.
 
 Set the quiet period to 5 seconds in the window first.
 
-### Windows and macOS with Excel
+### Excel on Windows and macOS, LibreOffice Calc on Linux
 
 1. Open an .xlsx in an arbitrary folder. Launch Attestory. Verify it appears
    within five seconds and gets a report before saving. Reverse the order.
@@ -426,7 +388,6 @@ Set the quiet period to 5 seconds in the window first.
    Check a read-only file, synced OneDrive AutoSave and a cloud-only URL.
 5. Close all workbooks. Save a file from another program. Verify the list
    stays empty. Check that a blocked Excel connection shows a warning.
-
 6. On macOS, deny Automation permission and check the warning. Enable
    access in System Settings → Privacy & Security → Automation and retry.
 

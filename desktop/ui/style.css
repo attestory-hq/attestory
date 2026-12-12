@@ -61,8 +61,6 @@ ul.rows li .grow { flex: 1; overflow-wrap: anywhere; }
 #quiet { width: 5em; font: inherit; }
 .actions { flex-wrap: wrap; margin-bottom: 8px; }
 .tag { white-space: nowrap; }
-.welcome main { max-width: 560px; }
-.welcome .note { padding: 10px 12px; background: var(--warnbg); border-radius: 6px; margin: 0 0 12px; }
 button.small { padding: 1px 8px; font-size: 13px; }
 ul.rows li button + button { margin-left: -4px; }
 body.dropping main { outline: 3px dashed var(--ink); outline-offset: -6px; background: #f3f6e6; }

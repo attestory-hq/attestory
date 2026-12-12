@@ -212,6 +212,7 @@ name = "attestory-desktop"
 version = "0.1.0"
 dependencies = [
  "attestory-watcher",
+ "gio",
  "notify",
  "percent-encoding",
  "serde",

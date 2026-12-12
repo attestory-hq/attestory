@@ -67,7 +67,11 @@ pub struct Excel {
     held: BTreeSet<PathBuf>,
 }
 
-pub const OPENED: &str = "first seen in Excel";
+pub const OPENED: &str = if cfg!(target_os = "linux") {
+    "first seen in Calc"
+} else {
+    "first seen in Excel"
+};
 
 impl WorkbookSource for Excel {
     fn name(&self) -> &'static str {
@@ -92,7 +96,12 @@ impl WorkbookSource for Excel {
         for path in paths.difference(&self.held) {
             changes.push(Signal::Claim(Claim {
                 path: path.clone(),
-                label: "Open in Excel".into(),
+                label: if cfg!(target_os = "linux") {
+                    "Open in Calc"
+                } else {
+                    "Open in Excel"
+                }
+                .into(),
                 baseline: Baseline::CopyNow { when: OPENED },
                 // Lint the very bytes captured for the session baseline.
                 check_now: false,

@@ -108,14 +108,11 @@ async function renderActive() {
   const status = await invoke("active_status");
   $("paused").checked = status.paused;
   $("pinned-only").checked = status.pinned_only_alerts;
-  // Discovery already puts the active workbook first.
-  const discovery = status.excel_message != null;
-  const list = discovery ? status.workbooks : [...status.workbooks.filter((w) => w.pinned), ...status.workbooks.filter((w) => !w.pinned)];
+  const list = status.workbooks;
   const message = status.excel_message ? `<li class="muted">${esc(status.excel_message)}</li>` : "";
-  const other = discovery ? list.findIndex((w) => !w.excel) : -1;
+  const other = list.findIndex((w) => !w.excel);
   $("active").innerHTML = message + list.map((w, i) =>
-    (i === other ? '<li class="muted">Pins and agent requests</li>' : "") + row(w, i)).join("") || `<li class="muted">${status.paused ? "Paused." :
-    "No workbook in use. Open one in Excel, or let a program save one, in a location below. Drop a workbook here to pin it."}</li>`;
+    (i === other ? '<li class="muted">Pins and agent requests</li>' : "") + row(w, i)).join("");
   const on = (attribute, action) => {
     for (const button of $("active").querySelectorAll(`[data-${attribute}]`)) {
       const w = list[Number(button.dataset[attribute.replace(/-(.)/g, (_, c) => c.toUpperCase())])];
@@ -186,30 +183,7 @@ async function renderSettings(view) {
   view = view ?? await invoke("get_settings");
   $("paused").checked = view.paused;
   if (document.activeElement !== $("quiet")) $("quiet").value = view.quiet_seconds;
-  if (["windows", "macos"].includes(view.platform)) {
-    const section = $("workbooks-section");
-    section.querySelector("h2").textContent = "Open in Excel";
-    section.querySelector("p").textContent = "Attestory checks the saved file when it appears here. Later saves are compared with that first copy.";
-    $("check-section").before(section);
-    return;
-  }
-  $("location-settings").hidden = false;
-  $("locations").innerHTML = view.locations.length
-    ? view.locations.map((path, i) =>
-      `<li><span class="grow">${esc(path)}</span>` +
-      (view.missing.includes(path) ? `<span class="tag">Not found</span>` : "") +
-      `<button type="button" data-remove="${i}">Remove</button></li>`).join("")
-    : `<li class="muted">No locations: nothing is checked automatically.</li>`;
-  for (const button of $("locations").querySelectorAll("[data-remove]")) {
-    const path = view.locations[Number(button.dataset.remove)];
-    button.addEventListener("click", async () => renderSettings(await invoke("remove_location", {path})).catch(showError));
-  }
-  $("reset-locations").hidden = view.defaults;
-}
-
-async function addLocation() {
-  const path = await open({directory: true, multiple: false});
-  if (path) renderSettings(await invoke("add_location", {path})).catch(showError);
+  $("workbooks-section").querySelector("h2").textContent = view.platform === "linux" ? "Open in LibreOffice Calc" : "Open in Excel";
 }
 
 $("pick-original").addEventListener("click", () => pick("original"));
@@ -221,8 +195,6 @@ $("compare-toggle").addEventListener("click", () => {
   $("compare-toggle").setAttribute("aria-expanded", String(opening));
 });
 $("check").addEventListener("click", check);
-$("add-location").addEventListener("click", () => addLocation().catch(showError));
-$("reset-locations").addEventListener("click", async () => renderSettings(await invoke("reset_locations")).catch(showError));
 $("paused").addEventListener("change", (e) => invoke("set_paused", {paused: e.target.checked}).catch(showError));
 $("pinned-only").addEventListener("change", (e) => invoke("set_pinned_only_alerts", {on: e.target.checked}).catch(showError));
 $("quiet").addEventListener("change", (e) => {

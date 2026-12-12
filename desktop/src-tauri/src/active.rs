@@ -382,7 +382,7 @@ impl Active {
             request.compared_with = None;
             request.primary_is_pin = false;
             request.pinned_compare = false;
-            request.note = Some("Existing findings when first seen in Excel.".into());
+            request.note = Some("Existing findings at the start of this session.".into());
         }
         if let Some(book) = self.books.get_mut(path) {
             book.seen = seen;
