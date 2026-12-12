@@ -16,7 +16,7 @@ on desktop or iPad. Select or drop an `.xlsx` workbook to check it immediately,
 or reveal the earlier-file picker to [compare two versions](https://github.com/attestory-hq/attestory/blob/main/docs/EXCEL_AUDIT.md).
 The public `Sales.xlsx` sample is ready to explore on the first screen.
 
-![Sales.xlsx browser example: B3:B10 and A2:A9 are highlighted one row apart, and the North total formula shows that each sale is matched with the region one row above it](https://github.com/attestory-hq/attestory/raw/main/docs/assets/sales-example.svg)
+[![Sales.xlsx browser example: B3:B10 and A2:A9 are highlighted one row apart, and the North total formula shows that each sale is matched with the region one row above it](https://github.com/attestory-hq/attestory/raw/main/docs/assets/sales-checker.png)](https://attestory-hq.github.io/attestory/?challenge=sumifs-misaligned)
 
 **Misaligned sales total.** `=SUMIFS(B3:B10,A2:A9,"North")` starts the
 amount range in row 3 and the region range in row 2. Each sale is matched
@@ -46,7 +46,10 @@ with **Open Anyway**. Select a folder in the first-run window, then save a
 workbook in an Excel location to see its result.
 
 The browser checker remains available for managed devices and anyone who
-cannot run an unsigned desktop build.
+cannot run an unsigned desktop build. Linux users can use the
+[browser checker](https://attestory-hq.github.io/attestory/) or CLI. Desktop
+folder watching on Linux is not offered in this preview;
+[request folder watching](https://github.com/attestory-hq/attestory/issues/new?title=Desktop+folder+watching).
 
 ### Automate checks with the CLI or Python
 
@@ -70,8 +73,9 @@ answer, it does not upload the workbook, and the rules are inspectable in
 [`src/attestory/core`](https://github.com/attestory-hq/attestory/blob/main/src/attestory/core/audit.py).
 The report separates blocking findings, review items and the checks that ran.
 
-**PASS** means the listed checks found no reported issue. It does not mean
-the model is financially correct, every possible Excel mistake was covered,
+**PASS** means no finding reached the configured failure threshold. Warnings
+and advisories may still appear. PASS does not mean the model is financially
+correct, every possible Excel mistake was covered,
 or every formula value was recalculated. **FAIL** means a reported check found
 a specific issue; **INCOMPLETE** means a required check could not finish.
 

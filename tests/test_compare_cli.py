@@ -47,7 +47,7 @@ def test_pass(files):
     code, output = _run(files["before"], files["edited"])
     assert code == 0
     assert output.startswith(f"PASS {files['edited']} (compared with {files['before']})")
-    assert "No problems found" in output
+    assert "No finding reached the failure threshold" in output
 
 
 def test_fail(files):

@@ -78,6 +78,30 @@ attestory lint attestory-demo/Sales.xlsx --select ALL
 python scripts/build_web.py --out site/index.html   # then open site/index.html
 ```
 
+## Regenerate the README checker capture
+
+When the public Sales.xlsx sample or the browser checker changes, regenerate
+the 1200-pixel capture from the maintained sample layout:
+
+```sh
+python -m pip install pillow
+python scripts/capture_readme.py
+```
+
+Review [docs/assets/sales-checker.png](docs/assets/sales-checker.png) at GitHub
+mobile width and in the PyPI README preview. It should keep the misaligned
+ranges, plain-language finding and official Attestory wordmark readable.
+
+For a launch or challenge update, regenerate the 1200 × 630 shared-card PNG:
+
+```sh
+python scripts/capture_social.py
+python scripts/build_web.py --out site/index.html
+```
+
+The build publishes [web/social-preview.png](web/social-preview.png) beside
+the page and supplies it through absolute Open Graph and Twitter metadata.
+
 ## What makes a good pull request here
 
 - **One change.** A rule, a false alarm fixed, a doc: separate pull requests

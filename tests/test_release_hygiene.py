@@ -2,6 +2,7 @@
 releases match the package version and its dependencies."""
 
 import ast
+import json
 import re
 import sys
 import tomllib
@@ -73,28 +74,97 @@ def test_readme_leads_with_the_browser_demo():
     assert "[**Try it on a sample workbook**](https://attestory-hq.github.io/attestory/)" in readme
     assert "No account. No upload." in readme
     assert "Sales.xlsx browser example" in readme
+    assert "sales-checker.png" in readme
+    assert "?challenge=sumifs-misaligned" in readme
     assert "desktop app is in **preview**" in readme
     assert "**Desktop preview** builds are unsigned" in readme
     assert "Download for Windows" in readme
     assert "Download for Mac" in readme
     assert "All downloads" in readme
     assert "Formula replaced by a displayed value" in readme
+    assert "no finding reached the configured failure threshold" in readme.lower()
+    assert "Linux users" in readme
+    assert "not offered in this preview" in readme
+
+
+def test_readme_capture_is_linked_and_regeneration_is_documented():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "docs/assets/sales-checker.png" in readme
+    assert "?challenge=sumifs-misaligned" in readme
+    capture = ROOT / "docs" / "assets" / "sales-checker.png"
+    assert capture.is_file()
+    assert capture.stat().st_size > 10_000
+    contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+    assert "python scripts/capture_readme.py" in contributing
 
 
 def test_desktop_release_publishes_predictable_assets():
     workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
     release = (ROOT / ".github/workflows/desktop-release.yml").read_text(encoding="utf-8")
-    for name in (
-        "attestory-windows-x64.exe",
+    for name in ("attestory-windows-x64.exe", "Attestory-macos-universal.dmg"):
+        assert name in workflow + release
+    for retired in (
         "attestory-windows-x64.msi",
         "attestory-windows-x64-setup.exe",
-        "Attestory-macos-universal.dmg",
         "attestory-linux-x64.AppImage",
         "attestory-linux-arm64.AppImage",
+        "attestory-linux-x64.deb",
+        "attestory-linux-arm64.deb",
     ):
-        assert name in workflow + release
+        assert retired not in workflow + release
     assert "SHA256SUMS.txt" in release
     assert "sha256sum --check" in release
+
+
+def test_desktop_ci_splits_core_desktop_and_packaging():
+    workflow = yaml.safe_load(
+        (ROOT / ".github" / "workflows" / "desktop.yml").read_text(encoding="utf-8")
+    )
+    trigger = workflow.get("on", workflow.get(True))
+    assert "pull_request" in trigger
+    assert workflow["concurrency"]["cancel-in-progress"]
+
+    jobs = workflow["jobs"]
+    assert set(("changes", "core", "rust", "package", "summary")) <= set(jobs)
+    assert "tauri build" not in "\n".join(
+        step.get("run", "") for step in jobs["core"]["steps"]
+    )
+    assert "pytest -q tests/test_js_lint_parity.py tests/test_js_parity.py tests/test_web.py" in "\n".join(
+        step.get("run", "") for step in jobs["core"]["steps"]
+    )
+    assert "cmp web/attestory-core.mjs desktop/ui/vendor/attestory-core.mjs" in "\n".join(
+        step.get("run", "") for step in jobs["core"]["steps"]
+    )
+    assert {"windows-latest", "macos-15-intel"} <= {
+        entry["os"] for entry in jobs["rust"]["strategy"]["matrix"]["include"]
+    }
+    package_text = "\n".join(
+        json.dumps(step) for step in jobs["package"]["steps"]
+    )
+    assert "actions/cache@" in package_text
+    assert "Cargo.lock" in package_text
+    assert {entry["os"] for entry in jobs["package"]["strategy"]["matrix"]["include"]} == {
+        "windows-latest",
+        "macos-15-intel",
+    }
+
+
+def test_desktop_release_docs_record_manual_launch_verification():
+    guide = (ROOT / "docs" / "DESKTOP_RELEASES.md").read_text(encoding="utf-8")
+    assert "## Launch verification" in guide
+    assert "Windows x64" in guide
+    assert "macOS Apple silicon / Intel" in guide
+    assert "Clean launch" in guide
+    assert "Excel save / finding" in guide
+    assert "unsigned-preview" in guide
+
+
+def test_regular_ci_cancels_superseded_pr_runs():
+    workflow = yaml.safe_load(
+        (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    )
+    assert workflow["concurrency"]["group"] == "ci-${{ github.event.pull_request.number || github.ref }}"
+    assert "github.event_name == 'pull_request'" in workflow["concurrency"]["cancel-in-progress"]
 
 
 def test_every_import_is_a_declared_dependency():
