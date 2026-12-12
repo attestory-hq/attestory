@@ -91,6 +91,65 @@ class Documented(Property):
 # ------------------------------------------------------------------ transformations
 
 
+class RangeIdentities(Property):
+    name = "invariant_range_pairing"
+    group = "lint"
+    statement = "Changing MATCH spelling or using an equivalent OFFSET criterion preserves each range finding."
+
+    def case(self, seed):
+        rng = _rng(self.name, seed)
+        # Each seed exercises all three scenarios, including aligned controls.
+        places = rng.sample(Layout().free(), 5)
+        labels = ["sumifs_misaligned", "sumifs_aligned", "sumifs_aligned", "sumifs_misaligned", "sumifs_aligned"]
+        layout = Layout([Placed(*spot, name) for spot, name in zip(places, labels, strict=True)])
+        return Case(layout, {"seed": seed, "slots": places})
+
+    def jobs(self, case):
+        seed = case.choice["seed"]
+        before = case.layout.model()
+        after = before.copy()
+        for item in case.layout.placed:
+            col, row = S.slot_origin(item.slot)
+            index = case.choice["slots"].index((item.sheet, item.slot))
+            target = S._ref(col + 3, row)
+            original, changed = before.sheets[item.sheet], after.sheets[item.sheet]
+            if index < 3:
+                # Lookup keys occupy three rows below the header. A fourth amount
+                # keeps the shifted lookup in bounds for every possible position.
+                for cells in (original, changed):
+                    S.column_values(cells, col, row, ["Region", "East", "West", "North"])
+                    S.column_values(cells, col + 1, row, ["Amount", 12, 23, 34, 45])
+                start = (row + 2, row + 1, row)[index]
+                values = f"{S._ref(col + 1, start)}:{S._ref(col + 1, row + 4 if index == 0 else row + 3)}"
+                keys = f"{S._ref(col, row + 1)}:{S._ref(col, row + 3)}"
+                key = ("East", "West", "North")[seed % 3]
+                match = f'MATCH("{key}",{keys},0)'
+                variants = (f"({match})", f"+{match}", f"(({match}))", f"{match}+(0)", f"(+({match}))")
+                position = match + "+1" if index == 2 else match
+                equivalent = match + "+(1)" if index == 2 else variants[seed % len(variants)]
+                original[target] = f"=INDEX({values},{position})"
+                changed[target] = f"=INDEX({values},{equivalent})"
+            else:
+                for cells in (original, changed):
+                    S.column_values(cells, col + 2, row, [1, 0, 1, 0])
+                first = S._ref(col + 2, row)
+                fixed = f"{first}:{S._ref(col + 2, row + 3)}"
+                dynamic = f"OFFSET({first},0,0,4,1)"
+                prefix, criteria = original[target][:-1].split(",", 1)
+                for cells, mask in ((original, fixed), (changed, dynamic)):
+                    args = f"{criteria},{mask},1" if seed % 2 else f"{mask},1,{criteria}"
+                    cells[target] = f"{prefix},{args})"
+        return {"before": Job(before), "after": Job(after)}
+
+    def check(self, case, results):
+        expected = case.layout.expected()
+        return [
+            f"{side}: {diff}"
+            for side, result in results.items()
+            for diff in _diff(expected, result.cells)
+        ]
+
+
 class Invariant(Property):
     group = "invariance"
 
@@ -275,6 +334,7 @@ def _fails(name):
 
 PROPERTIES: list[Property] = [
     Documented(),
+    RangeIdentities(),
     *[Invariant(name) for name in (
         "function_case", "whitespace", "wrap_whole", "wrap_call", "wrap_range_argument", "swap_terms",
         "add_sheet", "rename_sheet", "reorder_sheets", "formatting", "metadata", "insert_rows",

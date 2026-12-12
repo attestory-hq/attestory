@@ -162,10 +162,13 @@ month compared with the one before.
 Ranges of different sizes that start together still pair the right cells, so
 they aren't reported. `SUMIF` and `AVERAGEIF` read their sum range from its
 first cell, as many cells as the criteria range, so a single cell there is
-checked as that range. Parentheses around a range are read through. Names,
-whole expressions and other workbooks are skipped, since their cells can't be
-told from the formula. Copies of one misaligned formula on a sheet (as Excel
-copies it, across or down) are one finding that lists every copy.
+checked as that range. Parentheses around a range or MATCH and unary plus
+on MATCH leave the pairing intact, as does adding or subtracting literal zero.
+A position adjustment such as `MATCH(...)+(1)` is skipped.
+When the first range is known, each other
+plain range is still checked even if another criterion uses a name,
+an expression such as OFFSET or an external workbook. Copies of one
+misaligned formula on a sheet (as Excel copies it, across or down) are one finding that lists every copy.
 
 Every range in a call is compared with the first, and each different offset
 is its own finding: in `=SUMIFS(C2:C9, A3:A10, "North", B5:B12, ">0")` the

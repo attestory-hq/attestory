@@ -40,8 +40,12 @@ def _ref(col: int, row: int) -> str:
 
 
 def _column(block: Block, col: int, row: int, values) -> None:
+    column_values(block.cells, col, row, values)
+
+
+def column_values(cells, col, row, values):
     for offset, value in enumerate(values):
-        block.cells[_ref(col, row + offset)] = value
+        cells[_ref(col, row + offset)] = value
 
 
 ERR5 = ("ERR005", "lookup_on_unsorted_data")
