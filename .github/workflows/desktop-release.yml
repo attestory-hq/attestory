@@ -1,0 +1,99 @@
+# Builds the desktop app's installers when a tag like desktop-v0.1.0 is pushed
+# and publishes them, with a SHA-256 checksum for each, as a GitHub pre-release
+# named "Attestory desktop 0.1.0 (preview)". The installers aren't signed yet
+# (#123). Only publish after all four builds and their checksums pass.
+name: Desktop release
+
+on:
+  push:
+    tags:
+      - "desktop-v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Check the tag against the desktop version
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Compare the tag with the app's version
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          app_version=$(jq -r .version desktop/src-tauri/tauri.conf.json)
+          tag_version="${TAG#desktop-v}"
+          if [ "$tag_version" != "$app_version" ]; then
+            echo "::error::Tag '$TAG' doesn't match the app version '$app_version' in desktop/src-tauri/tauri.conf.json."
+            exit 1
+          fi
+          echo "version=$app_version" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: prepare
+    uses: ./.github/workflows/desktop.yml
+
+  publish:
+    needs: [prepare, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - name: Collect and verify the four builds
+        run: |
+          mkdir release
+          for os in windows-latest macos-15-intel ubuntu-24.04 ubuntu-24.04-arm; do
+            gh run download "$GITHUB_RUN_ID" -n "attestory-desktop-$os" -D "$os"
+            (cd "$os" && sha256sum --check ./*.sha256)
+            for file in "$os"/*; do
+              test ! -e "release/${file##*/}"
+              cp "$file" release/
+            done
+          done
+      - name: Publish the preview
+        run: |
+          cat > notes.md <<'EOF'
+          A preview of the Attestory desktop app. It checks every saved workbook
+          in the folders you track, shows the result in the menu bar or system
+          tray, and keeps a receipt for each check.
+
+          **Which file do I download?**
+
+          - **Windows:** `attestory-windows-x64.exe` runs without installing or
+            admin rights; or install with the file ending in `-setup.exe` (or the `.msi`).
+          - **macOS:** `Attestory-macos-universal.dmg` (Apple silicon and Intel Macs);
+            drag the app anywhere, such as `~/Applications`.
+          - **Linux:** `attestory-linux-x64.AppImage` or `attestory-linux-arm64.AppImage`
+            (`chmod +x`, then run it); or the `.deb` on Debian and Ubuntu.
+
+          **These preview builds aren't signed yet**, so your computer will warn
+          you the first time you open the app:
+
+          - **Windows:** on "Windows protected your PC", click **More info**, then
+            **Run anyway**.
+          - **macOS:** open the app once and close the warning, then go to
+            **System Settings → Privacy & Security**, scroll down and click
+            **Open Anyway**.
+
+          Each file has a `.sha256` file with its SHA-256 checksum, if you
+          want to check the download.
+          EOF
+          gh release create "$TAG" release/* --verify-tag --prerelease --latest=false \
+            --title "Attestory desktop $VERSION (preview)" --notes-file notes.md

@@ -255,6 +255,10 @@ workbook in the tracked folders) are deleted.
 
 ## Run it without installing
 
+Look for a [desktop preview on the releases page](https://github.com/attestory-hq/attestory/releases?q=desktop&expanded=true).
+If no preview is available yet, [build it locally](#build-it). Each preview includes a
+matching `.sha256` checksum for each download.
+
 Every build also makes a file that runs from any folder you can write to
 (Downloads, `%LOCALAPPDATA%`, `~/Applications`, `~/.local/bin`), with no
 installer and no admin rights:

@@ -55,7 +55,7 @@ def receipts(tmp_path_factory):
         run = subprocess.run(["node", str(DRIVER), str(tmp / "manifest.json"), str(tmp / "js.json")],
                              capture_output=True, text=True, check=False)
         assert run.returncode == 0, run.stderr
-        javascript = {k: v["receipt"] for k, v in json.loads((tmp / "js.json").read_text()).items()}
+        javascript = {k: v["receipt"] for k, v in json.loads((tmp / "js.json").read_text(encoding="utf-8")).items()}
     return python, javascript
 
 
