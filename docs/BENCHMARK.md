@@ -1,4 +1,43 @@
-# Version-pair benchmark
+# Attestory benchmarks
+
+## Standalone lint benchmark
+
+[Baseline scorecard](benchmark/LINT.md) · [Labelled formulas](../benchmarks/lint_cases.json)
+
+Run from the checkout with the Python development dependencies and Node 22.
+
+```sh
+python scripts/benchmark_lint.py --out /tmp/attestory-lint
+```
+
+The Ubuntu Python 3.12 CI job posts the scorecard in its job summary. The
+command writes `SCORECARD.md` and `results.json` with the revision, formulas,
+cached values, findings and verdicts. Errors and incomplete checks return a
+nonzero status. Add `--strict` to fail on any incorrect case as well.
+
+Both engines use default lint rules. Each generated workbook has one target
+in Sales!E2. For ERR001 the task is to find North's sale (100). For ERR002
+it is to count four sales exactly once (100 + 250 + 300 + 400 = 1,050).
+The labels compare those targets with formula results calculated independently
+using HyperFormula 3.5.0. The generator writes the results into the workbook,
+including 1,050 for each equivalent B6 subtotal. No recalculation software
+is needed to replay the cases. Recalculate changed formulas independently
+before recording new values.
+
+The cases cover grouped MATCH, header adjustments, OFFSET criteria, split
+subtotals and exact half weights (#252–256), alongside aligned and incorrect
+controls. These examples were used during development. They measure regression
+coverage on this set and cannot estimate accuracy on unseen workbooks.
+
+- A hit requires FAIL and the expected blocking rule and finding kind at E2.
+  Failing for a different reason counts as off-target.
+- Correct counts hits and controls that pass, divided by all cases.
+- Recall divides hits by broken cases. Precision divides hits by all FAILs.
+- False alarm rate divides failing controls by all controls.
+- Undecided counts incomplete checks and errors over all cases. They receive
+  no credit. A dash means the denominator is zero.
+
+## Version-pair benchmark
 
 How reliably `compare` fails a workbook edit that breaks something, and
 passes one that doesn't. The baseline results are in

@@ -14,6 +14,9 @@
 - ERR002 recognises subtotals split across adjacent SUM arguments or with
   zero added. It accepts an exact double sum multiplied by 0.5 (#255, #256).
 
+- The [challenge page](https://attestory-hq.github.io/attestory/challenges/) lets contributors play the Sales cases, see open reports and track results across releases.
+- CI reports a standalone lint scorecard for 38 labelled lookup, conditional
+  sum and subtotal cases in Python and JavaScript.
 - The checker’s desktop and browser first screens now share the approved
   worksheet composition. The README capture and social card use the same
   two-column Sales example, with visual comparison evidence for launch review.

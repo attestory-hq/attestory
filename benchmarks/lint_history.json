@@ -1,0 +1,76 @@
+{
+  "cases": [
+    "lookup-aligned",
+    "lookup-shift",
+    "lookup-grouped",
+    "lookup-unary",
+    "lookup-nested",
+    "lookup-offset",
+    "lookup-corrected",
+    "lookup-padded",
+    "lookup-other",
+    "sales-aligned",
+    "sales-shift",
+    "sales-absolute",
+    "sales-extra",
+    "sales-offset",
+    "sales-grouped",
+    "sales-reverse",
+    "sales-sumif",
+    "sales-space",
+    "total-clean",
+    "total-double",
+    "total-split",
+    "total-two",
+    "total-grouped",
+    "total-subtract",
+    "total-nested",
+    "total-factor",
+    "total-difference",
+    "total-round",
+    "total-zero",
+    "total-twice",
+    "total-part",
+    "total-subtotal",
+    "subtotal-grouped",
+    "subtotal-unary",
+    "subtotal-wrapped",
+    "subtotal-round",
+    "subtotal-split",
+    "subtotal-currency"
+  ],
+  "runs": [
+    {
+      "name": "v0.5.0",
+      "revision": "2b797b3",
+      "incorrect": [
+        "lookup-grouped",
+        "lookup-nested",
+        "lookup-offset",
+        "lookup-unary",
+        "sales-offset",
+        "subtotal-currency",
+        "subtotal-split",
+        "total-difference",
+        "total-factor",
+        "total-split",
+        "total-two"
+      ]
+    },
+    {
+      "name": "Original benchmark",
+      "revision": "c0a27bd",
+      "incorrect": [
+        "lookup-grouped",
+        "lookup-nested",
+        "lookup-offset",
+        "lookup-unary",
+        "sales-offset",
+        "subtotal-currency",
+        "subtotal-split",
+        "total-factor"
+      ]
+    }
+  ],
+  "inputs_sha256": "5f2c95674796a6cb33deb5c140143b2573af11e7402748fdfcd0a1ab9c558c77"
+}
