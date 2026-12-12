@@ -9,6 +9,8 @@
 - Comparing a SUM with its replacement by a numeric formula such as `=30`
   now fails with `reference_replaced` (#249).
 
+- CI reports a standalone lint scorecard for 38 labelled lookup, conditional
+  sum and subtotal cases in Python and JavaScript.
 - The checker’s desktop and browser first screens now share the approved
   worksheet composition. The README capture and social card use the same
   two-column Sales example, with visual comparison evidence for launch review.
