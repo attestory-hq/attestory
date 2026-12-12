@@ -16,7 +16,7 @@ on desktop or iPad. Select or drop an `.xlsx` workbook to check it immediately,
 or reveal the earlier-file picker to [compare two versions](https://github.com/attestory-hq/attestory/blob/main/docs/EXCEL_AUDIT.md).
 The public `Sales.xlsx` sample is ready to explore on the first screen.
 
-[![Sales.xlsx browser example: B3:B10 and A2:A9 are highlighted one row apart, and the North total formula shows that each sale is matched with the region one row above it](https://github.com/attestory-hq/attestory/raw/main/docs/assets/sales-checker.png)](https://attestory-hq.github.io/attestory/?challenge=sumifs-misaligned)
+[![Sales.xlsx browser example with A2:A9 in a blue region outline and B3:B10 in a dashed orange amount outline, starting one row apart; B10 is empty and each North sale is matched one row above](https://github.com/attestory-hq/attestory/raw/main/docs/assets/sales-checker.png)](https://attestory-hq.github.io/attestory/?challenge=sumifs-misaligned)
 
 **Misaligned sales total.** `=SUMIFS(B3:B10,A2:A9,"North")` starts the
 amount range in row 3 and the region range in row 2. Each sale is matched

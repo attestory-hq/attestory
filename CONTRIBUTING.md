@@ -101,6 +101,8 @@ python scripts/build_web.py --out site/index.html
 
 The build publishes [web/social-preview.png](web/social-preview.png) beside
 the page and supplies it through absolute Open Graph and Twitter metadata.
+Before launch, compare the [checker visual evidence](docs/design/checker-visual-validation.html)
+with the approved reference and record maintainer sign-off.
 
 ## What makes a good pull request here
 

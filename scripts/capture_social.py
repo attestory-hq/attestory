@@ -11,7 +11,6 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "web" / "social-preview.png"
 
@@ -55,8 +54,8 @@ def main() -> None:
         y += 58
 
     sheet_left, sheet_top = 56, 220
-    widths = [54, 220, 220, 430]
-    headers = ["", "A Region", "B Amount", "Sales"]
+    widths = [54, 280, 280]
+    headers = ["", "A · Region", "B · Amount"]
     x = sheet_left
     for width, header in zip(widths, headers, strict=True):
         draw.rectangle((x, sheet_top, x + width, sheet_top + 48),
@@ -75,13 +74,13 @@ def main() -> None:
         ("7", "North", "1,300"),
         ("8", "East", "800"),
         ("9", "North", "1,600"),
-        ("10", "", ""),
+        ("10", "blank", "B10 empty"),
     ]
     y = sheet_top + 48
     for row_number, region, amount in rows:
         x = sheet_left
         for index, (width, value) in enumerate(zip(
-            widths, [row_number, region, amount, ""], strict=True
+            widths, [row_number, region, amount], strict=True
         )):
             fill = "#ffffff"
             if index == 1:
@@ -105,14 +104,13 @@ def main() -> None:
                     amount_x + widths[2] - 2, sheet_top + 48 + 31 * 8),
                    outline="#ff7a1a", width=5)
 
-    formula_x = region_x + widths[1] + widths[2] + 18
-    formula_x = 982
+    formula_x = 900
     draw.rounded_rectangle((formula_x - 4, sheet_top + 48, 1144, 446),
                            radius=8, fill="#fff1ed", outline="#c4241a", width=3)
     draw.text((formula_x + 18, 286), "=SUMIFS(B3:B10,", font=font(15), fill="#111111")
     draw.text((formula_x + 18, 312), 'A2:A9,"North")', font=font(15), fill="#111111")
-    draw.text((formula_x + 18, 354), "ERR001", font=font(18, bold=True), fill="#c4241a")
-    draw.text((formula_x + 18, 384), "Sales!E2", font=font(16, bold=True), fill="#111111")
+    draw.text((formula_x + 18, 354), "Inspect ranges", font=font(18, bold=True), fill="#c4241a")
+    draw.text((formula_x + 18, 384), "North total · E2", font=font(16, bold=True), fill="#111111")
 
     draw.text((56, 584), "Open the public challenge. Inspect first. Reveal the answer second.",
               font=font(18, bold=True), fill="#5b5b57")

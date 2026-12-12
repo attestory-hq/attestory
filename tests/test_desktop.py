@@ -42,6 +42,39 @@ def test_the_window_imports_only_the_synced_core():
     assert "./report.js" in app
 
 
+def test_desktop_first_screen_matches_the_checker_composition():
+    ui = DESKTOP / "ui"
+    page = (ui / "index.html").read_text(encoding="utf-8")
+    css = (ui / "style.css").read_text(encoding="utf-8")
+    app = (ui / "app.js").read_text(encoding="utf-8")
+
+    assert "Find the formulas that are quietly wrong." in page
+    assert 'id="pick-edited"' in page
+    assert "Choose a workbook" in page
+    assert 'id="compare-toggle"' in page
+    assert "Compare two versions" in page
+    assert "Your file stays on this device." in page
+    assert 'id="check"' in page
+    assert "Check this workbook" in page
+    assert 'class="worksheet"' in page
+    assert "section.onboarding" in css
+    assert "grid-template-columns: minmax(280px, 0.72fr) minmax(440px, 1.28fr)" in css
+    assert "grid-template-columns: minmax(0, 1fr)" in css
+    assert "@media (max-width: 1100px)" in css
+    assert "$(\"check\").hidden = !chosen.edited;" in app
+    assert "$(\"compare-toggle\").addEventListener" in app
+
+
+def test_desktop_sales_illustration_matches_the_bundled_fixture():
+    page = (DESKTOP / "ui" / "index.html").read_text(encoding="utf-8")
+    assert "A2:A9" not in page or "D/E" not in page
+    assert "B3:B10" in page
+    assert "1,600" in page
+    assert "B10 empty" in page
+    assert "North total · Sales!E2" in page
+    assert "2,400" in page
+
+
 def test_the_app_has_no_network_access():
     config = json.loads(
         (DESKTOP / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8")

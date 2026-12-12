@@ -159,11 +159,13 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            bundles: none
+            bundles: msi,nsis
+            cache_target: x86_64
             target_dir: target/release
             portable: attestory-desktop.exe=attestory-windows-x64.exe
           - os: macos-15-intel
             bundles: app,dmg
+            cache_target: universal-apple-darwin
             args: --target universal-apple-darwin
             rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
             target_dir: target/universal-apple-darwin/release
@@ -189,9 +191,9 @@ jobs:
             ~/.cargo/git
             desktop/src-tauri/target
             desktop/watcher/target
-          key: cargo-${{ runner.os }}-${{ matrix.rust_targets || 'x86_64' }}-stable-${{ hashFiles('desktop/src-tauri/Cargo.lock', 'desktop/watcher/Cargo.lock', 'desktop/src-tauri/Cargo.toml', 'desktop/watcher/Cargo.toml') }}
+          key: cargo-${{ runner.os }}-${{ matrix.cache_target || 'x86_64' }}-stable-${{ hashFiles('desktop/src-tauri/Cargo.lock', 'desktop/watcher/Cargo.lock', 'desktop/src-tauri/Cargo.toml', 'desktop/watcher/Cargo.toml') }}
           restore-keys: |
-            cargo-${{ runner.os }}-${{ matrix.rust_targets || 'x86_64' }}-stable-
+            cargo-${{ runner.os }}-${{ matrix.cache_target || 'x86_64' }}-stable-
             cargo-${{ runner.os }}-
       - name: Install Linux libraries
         if: runner.os == 'Linux'
