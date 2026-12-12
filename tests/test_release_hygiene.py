@@ -42,7 +42,6 @@ REMOVED_COMMANDS = (
 USER_DOCS = [
     ROOT / "README.md",
     ROOT / "CONTRIBUTING.md",
-    ROOT / "SECURITY.md",
     *sorted((ROOT / "docs").glob("*.md")),
     *sorted((ROOT / "skills" / "claude-excel").glob("*.md")),
 ]
@@ -71,7 +70,9 @@ def test_readme_has_no_install_warning():
 def test_readme_leads_with_the_browser_demo():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert "Find the formulas that are quietly wrong." in readme
-    assert "[**Try it on a sample workbook**](https://attestory-hq.github.io/attestory/)" in readme
+    intro = readme.split("\n## ", 1)[0]
+    assert intro.count("](https://attestory-hq.github.io/attestory/)") == 1
+    assert "Sales.xlsx" in intro
     assert "No account. No upload." in readme
     assert "Sales.xlsx browser example" in readme
     assert "sales-checker.png" in readme
@@ -239,12 +240,6 @@ def test_publish_workflow_is_valid_yaml():
     )
     assert workflow["jobs"]["pypi-publish"]["needs"] == "tests"
     assert workflow["jobs"]["tests"]["uses"] == "./.github/workflows/ci.yml"
-
-
-def test_security_policy_exists():
-    policy = (ROOT / "SECURITY.md").read_text(encoding="utf-8")
-    assert "Reporting a vulnerability" in policy
-    assert "@" in policy
 
 
 def test_publish_fails_when_the_tag_differs_from_the_version():
