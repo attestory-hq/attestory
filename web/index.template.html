@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Find formula mistakes that Excel accepts. Check a workbook privately, explore a SUMIFS puzzle, and challenge a colleague.">
-<meta property="og:title" content="Attestory — Catch Excel formula mistakes">
+<meta name="description" content="Catch Excel mistakes before they become expensive. Check formulas or compare two workbooks privately in your browser.">
+<meta property="og:title" content="Attestory — Catch Excel mistakes before they become expensive.">
 <meta property="og:description" content="This SUMIFS formula looks right, but its ranges start one row apart. Spot the mistake and fix it.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://attestory-hq.github.io/attestory/?challenge=sumifs-misaligned">
@@ -13,14 +13,14 @@
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Attestory Sales.xlsx puzzle asking whether the North sales total is wrong">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Attestory — Catch Excel formula mistakes">
+<meta name="twitter:title" content="Attestory — Catch Excel mistakes before they become expensive.">
 <meta name="twitter:description" content="A hands-on Excel SUMIFS challenge from Attestory.">
 <meta name="twitter:image" content="https://attestory-hq.github.io/attestory/social-preview.png">
 <meta name="twitter:image:alt" content="Attestory Sales.xlsx puzzle with misaligned SUMIFS ranges">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='8' fill='%23ff7a1a'/%3E%3Cg fill='none' stroke='%23111111' stroke-width='4'%3E%3Cpath d='M16 16h32v32H16zM16 27h32M27 16v32M16 38h32'/%3E%3C/g%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2048%2048%22%20fill%3D%22%23121410%22%3E%3Crect%20width%3D%2248%22%20height%3D%2248%22%20rx%3D%2210%22%20fill%3D%22%23e5fa39%22%2F%3E%3Cg%20transform%3D%22translate(6%2014.5)%22%3E%3Cpath%20d%3D%22M0%200h10v5H0zM12%200h10v5H12zM0%207h10v5H0zM12%207h10v5H12zM0%2014h10v5H0zM12%2014h10v5H12zM24%2014h10v5H24z%22%2F%3E%3Crect%20x%3D%2225%22%20y%3D%224%22%20width%3D%2210%22%20height%3D%225%22%20fill%3D%22%23ff4100%22%20transform%3D%22rotate(-16%2030%206.5)%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E">
 <!-- Everything is in this page: the browser refuses any request to load or send anything. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
-<title>Attestory: Find the formulas quietly wrong</title>
+<title>Attestory — Find the formulas that are quietly wrong.</title>
 <style>
 :root{--bg:#f6f6ef;--paper:#fff;--ink:#121410;--muted:#54574e;--line:#cecec6;--tray:#eef0e7;--fail:#ae310d;--lime:#e5fa39}
 *{box-sizing:border-box;min-width:0}
@@ -30,22 +30,20 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Arial,Helvetic
 a{color:inherit;text-underline-offset:4px;font-weight:600}
 p{margin:0 0 10px}
 h1,h2{margin:0;line-height:1;letter-spacing:-.055em}
-h1{font-size:clamp(48px,5.8vw,76px);font-weight:850;line-height:.97}
+h1{text-wrap:balance;font-size:clamp(36px,4.4vw,56px);font-weight:850;line-height:.97}
 h2{font-size:clamp(30px,3vw,40px)}
 .mast,.hero{background:var(--lime)}
 .mast{padding-block:0}
 .mast .wrap,.brand,.bar,.demofoot{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .mast .wrap{padding-block:20px;border-bottom:1px solid #1115}
-.brand{font:bold italic 32px/1 system-ui;letter-spacing:-2px}
-.gridmark{width:10px;height:5px;background:currentColor;box-shadow:12px 0,0 7px,12px 7px,0 14px,12px 14px,24px 14px;margin:-14px 26px 0 0}
-.gridmark:after{content:"";display:block;width:100%;height:100%;background:#ff4100;transform:translate(25px,4px) rotate(-16deg)}
+.wordmark{display:block;width:204px;height:auto}
 .mast a{text-decoration:none;margin-left:0}
 .mast a:hover{text-decoration:underline}
 .hero{padding-block:clamp(40px,5vw,78px);border-bottom:1px solid}
 .hero .wrap{display:grid;grid-template-columns:1fr 1.08fr;gap:6%;align-items:center}
 .eyebrow,.bar,.flag{font:bold 12px/1.4 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.075em}
 .eyebrow{margin-bottom:20px}
-.lede{max-width:41ch;margin:22px 0 28px;font-size:clamp(17px,1.45vw,20px);line-height:1.45}
+.lede{text-wrap:balance;max-width:41ch;margin:22px 0 28px;font-size:clamp(17px,1.45vw,20px);line-height:1.45}
 button{display:inline-flex;align-items:center;justify-content:center;cursor:pointer;line-height:1.25;font-family:inherit;font-size:15px;font-weight:650;color:inherit;border:1px solid;border-radius:8px;min-height:44px;background:transparent;padding:10px 17px;text-decoration:none}
 .tray[hidden],button[hidden]{display:none}
 button.primary{background:var(--ink);color:#fff;border-color:var(--ink)}
@@ -120,13 +118,13 @@ footer p{max-width:80ch}
 }
 @media(max-width:940px){
   .hero .wrap{grid-template-columns:1fr;max-width:620px;gap:28px}
-  h1{font-size:clamp(40px,10vw,72px)}
+  h1{font-size:clamp(32px,8.8vw,60px)}
   .picker{max-width:none}
   .lede{max-width:52ch;margin:16px 0 22px}
 }
 @media(max-width:560px){
   .mast a{margin:0}
-  .brand{font-size:26px}
+  .wordmark{width:166px}
   .hero{padding-block:28px}
   .demo{box-shadow:4px 4px 0}
   .sheetgrid{font-size:12px}
@@ -143,7 +141,7 @@ footer p{max-width:80ch}
 <body>
 <nav class="band mast">
   <div class="wrap">
-    <a class="brand" href="./" aria-label="Attestory home"><span class="gridmark" aria-hidden="true"></span>attestory</a>
+    <a class="brand" href="./" aria-label="Attestory home"><svg class="wordmark" role="img" viewBox="0 0 204 36" fill="#121410"><title>Attestory</title><g id="mark" transform="translate(0 8)"><path d="M0 0h10v5H0zM12 0h10v5H12zM0 7h10v5H0zM12 7h10v5H12zM0 14h10v5H0zM12 14h10v5H12zM24 14h10v5H24z"/><rect x="25" y="4" width="10" height="5" fill="#ff4100" transform="rotate(-16 30 6.5)"/></g><path transform="translate(6 0) skewX(-14)" d="M61.4 19.1L58.5 19.1Q56.8 19.1 55.9 19.7Q55.0 20.3 55.0 21.5L55.0 21.5Q55.0 22.5 55.7 23.1Q56.4 23.7 57.7 23.7L57.7 23.7Q59.3 23.7 60.4 22.6Q61.4 21.5 61.4 19.8L61.4 19.8L61.4 19.1ZM67.1 17.0L67.1 17.0L67.1 27L61.4 27L61.4 24.4Q60.3 26 58.9 26.7Q57.5 27.5 55.5 27.5L55.5 27.5Q52.8 27.5 51.1 25.9Q49.4 24.3 49.4 21.8L49.4 21.8Q49.4 18.7 51.5 17.2Q53.6 15.8 58.1 15.8L58.1 15.8L61.4 15.8L61.4 15.4Q61.4 14.0 60.4 13.4Q59.3 12.8 57.1 12.8L57.1 12.8Q55.3 12.8 53.8 13.2Q52.2 13.5 50.9 14.2L50.9 14.2L50.9 10.0Q52.7 9.5 54.5 9.3Q56.3 9.1 58.1 9.1L58.1 9.1Q62.9 9.1 65.0 10.9Q67.1 12.8 67.1 17.0ZM70.8 4.5L76.4 4.5L76.4 9.5L82.2 9.5L82.2 13.5L76.4 13.5L76.4 20.9Q76.4 22.1 76.9 22.6Q77.4 23 78.8 23L78.8 23L81.7 23L81.7 27L76.9 27Q73.6 27 72.2 25.6Q70.8 24.2 70.8 20.9L70.8 20.9L70.8 13.5L68.0 13.5L68.0 9.5L70.8 9.5L70.8 4.5ZM84.1 4.5L89.7 4.5L89.7 9.5L95.5 9.5L95.5 13.5L89.7 13.5L89.7 20.9Q89.7 22.1 90.2 22.6Q90.7 23 92.1 23L92.1 23L95.0 23L95.0 27L90.2 27Q86.9 27 85.5 25.6Q84.1 24.2 84.1 20.9L84.1 20.9L84.1 13.5L81.3 13.5L81.3 9.5L84.1 9.5L84.1 4.5ZM114.3 18.2L114.3 18.2L114.3 19.8L101.3 19.8Q101.5 21.8 102.7 22.8Q103.9 23.7 106.1 23.7L106.1 23.7Q107.9 23.7 109.7 23.2Q111.6 22.7 113.5 21.6L113.5 21.6L113.5 25.9Q111.5 26.7 109.5 27.1Q107.6 27.5 105.6 27.5L105.6 27.5Q100.8 27.5 98.2 25.0Q95.6 22.6 95.6 18.3L95.6 18.3Q95.6 14.0 98.1 11.5Q100.7 9.1 105.3 9.1L105.3 9.1Q109.4 9.1 111.9 11.6Q114.3 14.0 114.3 18.2ZM101.3 16.3L108.6 16.3Q108.6 14.8 107.7 13.8Q106.7 12.8 105.2 12.8L105.2 12.8Q103.6 12.8 102.6 13.7Q101.6 14.6 101.3 16.3L101.3 16.3ZM130.3 10.0L130.3 10.0L130.3 14.3Q128.5 13.5 126.8 13.2Q125.1 12.8 123.6 12.8L123.6 12.8Q122.0 12.8 121.3 13.2Q120.5 13.6 120.5 14.4L120.5 14.4Q120.5 15.1 121.1 15.5Q121.7 15.8 123.2 16.0L123.2 16.0L124.2 16.1Q128.5 16.7 129.9 17.9Q131.4 19.2 131.4 21.8L131.4 21.8Q131.4 24.6 129.4 26.0Q127.3 27.5 123.2 27.5L123.2 27.5Q121.5 27.5 119.6 27.2Q117.8 26.9 115.8 26.4L115.8 26.4L115.8 22.1Q117.5 22.9 119.2 23.3Q121 23.7 122.8 23.7L122.8 23.7Q124.5 23.7 125.3 23.3Q126.1 22.8 126.1 21.9L126.1 21.9Q126.1 21.2 125.5 20.8Q125.0 20.5 123.3 20.3L123.3 20.3L122.3 20.1Q118.5 19.7 117.0 18.4Q115.5 17.1 115.5 14.5L115.5 14.5Q115.5 11.8 117.5 10.4Q119.4 9.1 123.3 9.1L123.3 9.1Q124.8 9.1 126.5 9.3Q128.3 9.5 130.3 10.0ZM134.1 4.5L139.7 4.5L139.7 9.5L145.5 9.5L145.5 13.5L139.7 13.5L139.7 20.9Q139.7 22.1 140.2 22.6Q140.7 23 142.1 23L142.1 23L145.0 23L145.0 27L140.2 27Q136.9 27 135.5 25.6Q134.1 24.2 134.1 20.9L134.1 20.9L134.1 13.5L131.4 13.5L131.4 9.5L134.1 9.5L134.1 4.5ZM155.3 13.1L155.3 13.1Q153.4 13.1 152.4 14.4Q151.4 15.8 151.4 18.3L151.4 18.3Q151.4 20.8 152.4 22.1Q153.4 23.5 155.3 23.5L155.3 23.5Q157.1 23.5 158.0 22.1Q159.0 20.8 159.0 18.3L159.0 18.3Q159.0 15.8 158.0 14.4Q157.1 13.1 155.3 13.1ZM155.3 9.1L155.3 9.1Q159.8 9.1 162.3 11.5Q164.8 14.0 164.8 18.3L164.8 18.3Q164.8 22.6 162.3 25.0Q159.8 27.5 155.3 27.5L155.3 27.5Q150.7 27.5 148.2 25.0Q145.6 22.6 145.6 18.3L145.6 18.3Q145.6 14.0 148.2 11.5Q150.7 9.1 155.3 9.1ZM179.9 9.2L179.9 14.3Q179.2 13.9 178.4 13.8Q177.7 13.6 177.0 13.6L177.0 13.6Q174.8 13.6 173.7 15.0Q172.5 16.4 172.5 18.9L172.5 18.9L172.5 27L166.9 27L166.9 9.5L172.5 9.5L172.5 12.4Q173.6 10.7 175.0 9.9Q176.4 9.1 178.3 9.1L178.3 9.1Q178.6 9.1 178.9 9.1Q179.3 9.1 179.9 9.2L179.9 9.2ZM186.2 27.7L178.4 9.5L184.0 9.5L188.7 21.4L192.7 9.5L198.3 9.5L190.9 28.7Q189.8 31.6 188.3 32.7Q186.9 33.9 184.4 33.9L184.4 33.9L181.2 33.9L181.2 30.2L183.0 30.2Q184.4 30.2 185.0 29.8Q185.7 29.3 186.0 28.2L186.0 28.2L186.2 27.7Z"/></svg></a>
     <a href="https://github.com/attestory-hq/attestory">GitHub ↗</a>
   </div>
 </nav>
@@ -151,8 +149,8 @@ footer p{max-width:80ch}
   <div class="wrap">
     <div>
       <div class="eyebrow">Open-source Excel checker</div>
-      <h1>One row off.<br>3,200 short.</h1>
-      <p class="lede">Excel accepts this formula, but it counts the wrong sales. Attestory flags the shifted range and shows you which cells to check.</p>
+      <h1>Find the formulas that are quietly wrong.</h1>
+      <p class="lede">Catch Excel mistakes before they become expensive.</p>
       <div class="picker">
         <label class="tray primary" id="tray-edited">
           <span class="k">Choose an Excel workbook</span>

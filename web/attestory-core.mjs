@@ -7026,7 +7026,7 @@ const RECEIPT_LABEL = {passed: "Passed", failed: "Failed", incomplete: "Not chec
 const RECEIPT_LIMIT = 100;
 
 export const RECEIPT_CSS = `
-.receipt{--ink:#111318;--muted:#5f6570;--line:#e3e5e8;--pass:#12804a;--fail:#c33b17;--warn:#8a5a00;--card:#fff;color:var(--ink)}
+.receipt{--ink:#121410;--muted:#54574e;--line:#cecec6;--pass:#12804a;--fail:#ae310d;--warn:#8a5a00;--card:#fff;color:var(--ink)}
 .receipt .lead{font-size:17px;font-weight:600;margin:0 0 6px}
 .receipt .pill{display:inline-block;font-size:14px;font-weight:700;padding:4px 12px;border-radius:999px;color:#fff;white-space:nowrap}
 .receipt .pill.PASS{background:var(--pass)}.receipt .pill.FAIL{background:var(--fail)}.receipt .pill.INCOMPLETE{background:#b07800}
@@ -7066,23 +7066,22 @@ export const RECEIPT_CSS = `
 `;
 
 const RECEIPT_PAGE_CSS = `
-body{margin:0;font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;color:#111318;background:#fbfaee}
-.top{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;padding:14px 28px;background:#fff;border-bottom:1px solid #e3e5e8}
-.brand{display:flex;gap:8px;align-items:center;font-size:20px;font-weight:800;padding-right:18px;border-right:1px solid #e3e5e8}
-.top h1{margin:0;font-size:20px}
+body{margin:0;font:15px/1.5 Arial,Helvetica,sans-serif;color:#121410;background:#f6f6ef}
+.top{background:#e5fa39;padding:0 24px}
+.top>div{max-width:940px;margin:auto;display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;padding:16px 0}
+.top .mast{justify-content:space-between;padding:20px 0;border-bottom:1px solid #1115}
+.wordmark{display:block;width:204px;height:auto}
+.top h1{margin:0;font-size:22px;line-height:1.1;letter-spacing:-.04em}
 .top .file{font-weight:600;overflow-wrap:anywhere}
-.top .hash{font:12px ui-monospace,Consolas,monospace;color:#fff;background:#3a3f47;padding:4px 10px;border-radius:999px}
-.top .local{margin-left:auto;color:#5f6570;font-size:14px}
+.top .hash{font:12px ui-monospace,Consolas,monospace;color:#fff;background:#121410;padding:4px 10px;border-radius:999px}
+.top .local{margin-left:auto;color:#54574e;font-size:14px}
+@media(max-width:600px){.wordmark{width:166px}.top .local{margin-left:0}}
 main .lead .pill{display:none}
 main{max-width:940px;margin:0 auto;padding:18px 24px 40px}
-.meta{color:#5f6570;font-size:13px;margin:0 0 12px;overflow-wrap:anywhere}
-footer{padding:16px;text-align:center;font-size:13px;color:#5f6570;border-top:1px solid #e3e5e8;background:#fff}
+.meta{color:#54574e;font-size:13px;margin:0 0 12px;overflow-wrap:anywhere}
+footer{padding:16px;text-align:center;font-size:13px;color:#54574e;border-top:1px solid #cecec6;background:#fff}
 @media print{.receipt details{display:block}}
 `;
-
-const RECEIPT_LOGO = '<svg width="26" height="26" viewBox="0 0 64 64" aria-hidden="true" fill="none" stroke="#e04a24" stroke-width="5">'
-  + '<rect x="6" y="6" width="51" height="51" rx="3"/><path d="M28 6v51M43 6v51M6 27h51M6 42h51"/>'
-  + '<path d="M11 22.5 17 10l6 12.5M13.4 18h7.2" stroke-width="4"/></svg>';
 
 const receiptEsc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) =>
   ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
@@ -7303,11 +7302,11 @@ export function receiptPage(report, meta = {}) {
     + `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">`
     + '<meta name="viewport" content="width=device-width, initial-scale=1">'
     + `<title>${receiptEsc(report.outcome)}: ${receiptEsc(meta.name)} (Attestory report)</title><style>${RECEIPT_PAGE_CSS}${RECEIPT_CSS}</style></head><body>`
-    + `<header class="top"><span class="brand">${RECEIPT_LOGO}Attestory</span><h1>Workbook check report</h1>`
+    + `<header class="top"><div class="mast"><span class="brand"><svg class="wordmark" role="img" viewBox="0 0 204 36" fill="#121410"><title>Attestory</title><g id="mark" transform="translate(0 8)"><path d="M0 0h10v5H0zM12 0h10v5H12zM0 7h10v5H0zM12 7h10v5H12zM0 14h10v5H0zM12 14h10v5H12zM24 14h10v5H24z"/><rect x="25" y="4" width="10" height="5" fill="#ff4100" transform="rotate(-16 30 6.5)"/></g><path transform="translate(6 0) skewX(-14)" d="M61.4 19.1L58.5 19.1Q56.8 19.1 55.9 19.7Q55.0 20.3 55.0 21.5L55.0 21.5Q55.0 22.5 55.7 23.1Q56.4 23.7 57.7 23.7L57.7 23.7Q59.3 23.7 60.4 22.6Q61.4 21.5 61.4 19.8L61.4 19.8L61.4 19.1ZM67.1 17.0L67.1 17.0L67.1 27L61.4 27L61.4 24.4Q60.3 26 58.9 26.7Q57.5 27.5 55.5 27.5L55.5 27.5Q52.8 27.5 51.1 25.9Q49.4 24.3 49.4 21.8L49.4 21.8Q49.4 18.7 51.5 17.2Q53.6 15.8 58.1 15.8L58.1 15.8L61.4 15.8L61.4 15.4Q61.4 14.0 60.4 13.4Q59.3 12.8 57.1 12.8L57.1 12.8Q55.3 12.8 53.8 13.2Q52.2 13.5 50.9 14.2L50.9 14.2L50.9 10.0Q52.7 9.5 54.5 9.3Q56.3 9.1 58.1 9.1L58.1 9.1Q62.9 9.1 65.0 10.9Q67.1 12.8 67.1 17.0ZM70.8 4.5L76.4 4.5L76.4 9.5L82.2 9.5L82.2 13.5L76.4 13.5L76.4 20.9Q76.4 22.1 76.9 22.6Q77.4 23 78.8 23L78.8 23L81.7 23L81.7 27L76.9 27Q73.6 27 72.2 25.6Q70.8 24.2 70.8 20.9L70.8 20.9L70.8 13.5L68.0 13.5L68.0 9.5L70.8 9.5L70.8 4.5ZM84.1 4.5L89.7 4.5L89.7 9.5L95.5 9.5L95.5 13.5L89.7 13.5L89.7 20.9Q89.7 22.1 90.2 22.6Q90.7 23 92.1 23L92.1 23L95.0 23L95.0 27L90.2 27Q86.9 27 85.5 25.6Q84.1 24.2 84.1 20.9L84.1 20.9L84.1 13.5L81.3 13.5L81.3 9.5L84.1 9.5L84.1 4.5ZM114.3 18.2L114.3 18.2L114.3 19.8L101.3 19.8Q101.5 21.8 102.7 22.8Q103.9 23.7 106.1 23.7L106.1 23.7Q107.9 23.7 109.7 23.2Q111.6 22.7 113.5 21.6L113.5 21.6L113.5 25.9Q111.5 26.7 109.5 27.1Q107.6 27.5 105.6 27.5L105.6 27.5Q100.8 27.5 98.2 25.0Q95.6 22.6 95.6 18.3L95.6 18.3Q95.6 14.0 98.1 11.5Q100.7 9.1 105.3 9.1L105.3 9.1Q109.4 9.1 111.9 11.6Q114.3 14.0 114.3 18.2ZM101.3 16.3L108.6 16.3Q108.6 14.8 107.7 13.8Q106.7 12.8 105.2 12.8L105.2 12.8Q103.6 12.8 102.6 13.7Q101.6 14.6 101.3 16.3L101.3 16.3ZM130.3 10.0L130.3 10.0L130.3 14.3Q128.5 13.5 126.8 13.2Q125.1 12.8 123.6 12.8L123.6 12.8Q122.0 12.8 121.3 13.2Q120.5 13.6 120.5 14.4L120.5 14.4Q120.5 15.1 121.1 15.5Q121.7 15.8 123.2 16.0L123.2 16.0L124.2 16.1Q128.5 16.7 129.9 17.9Q131.4 19.2 131.4 21.8L131.4 21.8Q131.4 24.6 129.4 26.0Q127.3 27.5 123.2 27.5L123.2 27.5Q121.5 27.5 119.6 27.2Q117.8 26.9 115.8 26.4L115.8 26.4L115.8 22.1Q117.5 22.9 119.2 23.3Q121 23.7 122.8 23.7L122.8 23.7Q124.5 23.7 125.3 23.3Q126.1 22.8 126.1 21.9L126.1 21.9Q126.1 21.2 125.5 20.8Q125.0 20.5 123.3 20.3L123.3 20.3L122.3 20.1Q118.5 19.7 117.0 18.4Q115.5 17.1 115.5 14.5L115.5 14.5Q115.5 11.8 117.5 10.4Q119.4 9.1 123.3 9.1L123.3 9.1Q124.8 9.1 126.5 9.3Q128.3 9.5 130.3 10.0ZM134.1 4.5L139.7 4.5L139.7 9.5L145.5 9.5L145.5 13.5L139.7 13.5L139.7 20.9Q139.7 22.1 140.2 22.6Q140.7 23 142.1 23L142.1 23L145.0 23L145.0 27L140.2 27Q136.9 27 135.5 25.6Q134.1 24.2 134.1 20.9L134.1 20.9L134.1 13.5L131.4 13.5L131.4 9.5L134.1 9.5L134.1 4.5ZM155.3 13.1L155.3 13.1Q153.4 13.1 152.4 14.4Q151.4 15.8 151.4 18.3L151.4 18.3Q151.4 20.8 152.4 22.1Q153.4 23.5 155.3 23.5L155.3 23.5Q157.1 23.5 158.0 22.1Q159.0 20.8 159.0 18.3L159.0 18.3Q159.0 15.8 158.0 14.4Q157.1 13.1 155.3 13.1ZM155.3 9.1L155.3 9.1Q159.8 9.1 162.3 11.5Q164.8 14.0 164.8 18.3L164.8 18.3Q164.8 22.6 162.3 25.0Q159.8 27.5 155.3 27.5L155.3 27.5Q150.7 27.5 148.2 25.0Q145.6 22.6 145.6 18.3L145.6 18.3Q145.6 14.0 148.2 11.5Q150.7 9.1 155.3 9.1ZM179.9 9.2L179.9 14.3Q179.2 13.9 178.4 13.8Q177.7 13.6 177.0 13.6L177.0 13.6Q174.8 13.6 173.7 15.0Q172.5 16.4 172.5 18.9L172.5 18.9L172.5 27L166.9 27L166.9 9.5L172.5 9.5L172.5 12.4Q173.6 10.7 175.0 9.9Q176.4 9.1 178.3 9.1L178.3 9.1Q178.6 9.1 178.9 9.1Q179.3 9.1 179.9 9.2L179.9 9.2ZM186.2 27.7L178.4 9.5L184.0 9.5L188.7 21.4L192.7 9.5L198.3 9.5L190.9 28.7Q189.8 31.6 188.3 32.7Q186.9 33.9 184.4 33.9L184.4 33.9L181.2 33.9L181.2 30.2L183.0 30.2Q184.4 30.2 185.0 29.8Q185.7 29.3 186.0 28.2L186.0 28.2L186.2 27.7Z"/></svg></span><h1>Workbook check report</h1></div><div>`
     + `<span class="receipt"><span class="pill ${receiptEsc(report.outcome)}">${receiptEsc(receiptPill(report))}</span></span>`
     + `<span class="file">${receiptEsc(meta.name)}</span>`
     + (sha ? `<span class="hash" title="SHA-256: ${receiptEsc(sha)}">sha256 ${receiptEsc(sha.slice(0, 4))}…${receiptEsc(sha.slice(-4))}</span>` : "")
-    + `<span class="local">Checked on this computer${meta.duration_ms ? ` in ${meta.duration_ms} ms` : ""}</span></header>`
+    + `<span class="local">Checked on this computer${meta.duration_ms ? ` in ${meta.duration_ms} ms` : ""}</span></div></header>`
     + `<main>${lines.length ? `<p class="meta">${lines.map(receiptEsc).join("<br>")}</p>` : ""}${receiptBody(report, meta)}</main>`
     + "<footer>Checked on this computer by Attestory • Nothing was uploaded • Keep this report with the exact file whose SHA-256 is shown above</footer>"
     + "</body></html>";
