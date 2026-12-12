@@ -2,12 +2,14 @@
 
 import base64
 import importlib.util
+import io
 import json
 import re
 import shutil
 import subprocess
 from pathlib import Path
 
+import openpyxl
 import pytest
 
 from attestory.core import audit_files, lint, read_workbook
@@ -139,13 +141,29 @@ def test_issue_234_sales_puzzle_matches_the_workbook(page: str):
     assert "B3:B10" in page
     assert "B2:B9" in page
     assert "A2:A9" in page
-    assert "B10 empty" in page
-    assert ">9</span><span class=\"region-range\"" in page
+    assert 'id="b10"' in page and "B10 empty" in page
+    assert '>9</span><span class="region-range range-a-bottom"' in page
+    assert "D/E" not in page
     assert "2,400" in page
     assert "5,600" in page
     script = _module_script(page)
     assert 'if (challengeId === PUBLIC_CHALLENGE_ID)' in script
     assert 'trySample();\n } else {' not in script
+
+
+def test_issue_241_puzzle_states_match_bundled_sales_fixture():
+    misaligned = openpyxl.load_workbook(io.BytesIO(sales_workbook()), data_only=False)
+    misaligned_values = openpyxl.load_workbook(io.BytesIO(sales_workbook()), data_only=True)
+    assert misaligned["Sales"]["E2"].value == '=SUMIFS(B3:B10,A2:A9,"North")'
+    assert misaligned_values["Sales"]["E2"].value == 2400
+    assert misaligned["Sales"]["A9"].value == "North"
+    assert misaligned["Sales"]["B9"].value == 1600
+    assert misaligned["Sales"]["B10"].value is None
+
+    fixed = openpyxl.load_workbook(io.BytesIO(sales_workbook(fixed=True)), data_only=False)
+    fixed_values = openpyxl.load_workbook(io.BytesIO(sales_workbook(fixed=True)), data_only=True)
+    assert fixed["Sales"]["E2"].value == '=SUMIFS(B2:B9,A2:A9,"North")'
+    assert fixed_values["Sales"]["E2"].value == 5600
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")

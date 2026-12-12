@@ -8,41 +8,67 @@
   <script type="module" src="app.js"></script>
 </head>
 <body>
-  <header>
-    <h1>Attestory</h1>
-    <p class="muted">Checks run on this computer. Workbooks are never sent anywhere.</p>
+  <header class="masthead">
+    <a class="brand" href="./" aria-label="Attestory home">
+      <span class="brandtile" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+      <span>attestory</span>
+    </a>
   </header>
 
   <main>
-    <section>
+    <section id="check-section" class="onboarding" aria-labelledby="checker-headline">
+      <div class="picker">
+        <h1 id="checker-headline">Find the formulas that are quietly wrong.</h1>
+        <p class="lede">Check an Excel workbook for formula mistakes, even when the numbers look right.</p>
+        <button id="pick-edited" type="button" class="choose">Choose a workbook</button>
+        <span id="name-edited" class="file chosen-name">No file chosen</span>
+        <button id="compare-toggle" type="button" class="compare-link" aria-expanded="false" aria-controls="compare-panel">Compare two versions</button>
+        <div id="compare-panel" class="compare-panel" hidden>
+          <button id="pick-original" type="button">Choose earlier workbook…</button>
+          <span id="name-original" class="file">No file chosen</span>
+        </div>
+        <p class="privacy">Your file stays on this device.</p>
+        <div class="check-actions">
+          <button id="check" type="button" class="primary" hidden>Check this workbook</button>
+          <span id="status" class="muted" role="status"></span>
+        </div>
+        <div id="report"></div>
+        <span id="active-status" class="muted" role="status"></span>
+      </div>
+
+      <aside class="worksheet" aria-label="Sample workbook">
+        <div class="worksheet-heading"><strong>Sales.xlsx</strong><span>Sample workbook</span></div>
+        <div class="sheet" role="table" aria-label="Sales workbook excerpt">
+          <div class="sheet-grid">
+            <span class="corner"></span><b>A</b><b>B</b>
+            <span class="row">2</span><span class="region-range range-a-top">North</span><span>1,200</span>
+            <span class="row">3</span><span class="region-range">South</span><span class="amount-range range-b-top">900</span>
+            <span class="row">4</span><span class="region-range">North</span><span class="amount-range">1,500</span>
+            <span class="row">5</span><span class="region-range">East</span><span class="amount-range">700</span>
+            <span class="row">6</span><span class="region-range">South</span><span class="amount-range">1,100</span>
+            <span class="row">7</span><span class="region-range">North</span><span class="amount-range">1,300</span>
+            <span class="row">8</span><span class="region-range">East</span><span class="amount-range">800</span>
+            <span class="row">9</span><span class="region-range range-a-bottom">North</span><span class="amount-range range-b-bottom">1,600</span>
+            <span class="row">10</span><span>blank</span><span class="amount-range">B10 empty</span>
+          </div>
+        </div>
+        <div class="formula">=SUMIFS(B3:B10,A2:A9,"North")</div>
+        <div class="north-result"><strong>North total · Sales!E2</strong><span>2,400</span></div>
+        <div class="finding">Each sale is matched with the region one row above it.</div>
+      </aside>
+    </section>
+
+    <section id="workbooks-section">
       <h2>Workbooks in use</h2>
       <p class="muted">Attestory checks workbooks open in Excel each time they're saved, compared with how they were when opened.
-        It also checks workbooks a program or an AI agent saved in the last 5 minutes, on their own.
-        It forgets each workbook when it's closed, or 5 minutes after a program last wrote it.
+        It also checks workbooks a program or an AI agent saved in the last 5 minutes, on its own.
         Pin the workbooks you care about most (or drop them here): they're checked whenever they change, even when they aren't open,
         against the last version that passed.</p>
       <div class="actions">
         <label><input id="paused" type="checkbox"> Pause checking</label>
         <label title="The tray colour and notifications follow pinned workbooks only"><input id="pinned-only" type="checkbox"> Only alert me about pinned workbooks</label>
-        <span id="active-status" class="muted" role="status"></span>
       </div>
       <ul id="active" class="rows"></ul>
-    </section>
-
-    <section id="check-section">
-      <h2>Check a saved workbook</h2>
-      <p class="muted">Choose the workbook as it was before the edit, and as it was saved after. Or choose only the edited one to check it on its own.</p>
-      <div class="pair">
-        <button id="pick-original" type="button">Original…</button>
-        <span id="name-original" class="file">No file chosen</span>
-        <button id="pick-edited" type="button">Edited…</button>
-        <span id="name-edited" class="file">No file chosen</span>
-      </div>
-      <div class="actions">
-        <button id="check" type="button" class="primary" disabled>Check</button>
-        <span id="status" class="muted" role="status"></span>
-      </div>
-      <div id="report"></div>
     </section>
 
     <section>

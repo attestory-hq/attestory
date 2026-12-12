@@ -1068,8 +1068,10 @@ def test_str001_typed_exception_is_to_review_on_its_own(c4, typed):
     assert (check.status, check.required, check.detail) == ("passed", False, "1 finding")
     assert (report.outcome, report.headline) == (
         "PASS",
-        "No finding reached the failure threshold; 1 thing worth a look; "
-        "warnings or advisories may still appear.",
+        (
+            "No finding reached the failure threshold; 1 thing worth a look; "
+            "warnings or advisories may still appear."
+        ),
     )
 
 

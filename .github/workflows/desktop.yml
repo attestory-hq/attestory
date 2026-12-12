@@ -159,7 +159,7 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            bundles: none
+            bundles: msi,nsis
             target_dir: target/release
             portable: attestory-desktop.exe=attestory-windows-x64.exe
           - os: macos-15-intel
