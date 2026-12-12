@@ -7,11 +7,16 @@
 <meta property="og:title" content="Find the formulas quietly wrong - Attestory">
 <meta property="og:description" content="This SUMIFS formula looks right, but its ranges start one row apart. Spot the mistake and fix it.">
 <meta property="og:type" content="website">
-<meta property="og:image" content="/attestory/social-preview.svg">
+<meta property="og:url" content="https://attestory-hq.github.io/attestory/?challenge=sumifs-misaligned">
+<meta property="og:image" content="https://attestory-hq.github.io/attestory/social-preview.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Attestory Sales.xlsx puzzle asking whether the North sales total is wrong">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Find the formulas quietly wrong - Attestory">
 <meta name="twitter:description" content="A hands-on Excel SUMIFS challenge from Attestory.">
-<meta name="twitter:image" content="/attestory/social-preview.svg">
+<meta name="twitter:image" content="https://attestory-hq.github.io/attestory/social-preview.png">
+<meta name="twitter:image:alt" content="Attestory Sales.xlsx puzzle with misaligned SUMIFS ranges">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='8' fill='%23ff7a1a'/%3E%3Cg fill='none' stroke='%23111111' stroke-width='4'%3E%3Cpath d='M16 16h32v32H16zM16 27h32M27 16v32M16 38h32'/%3E%3C/g%3E%3C/svg%3E">
 <!-- Everything is in this page: the browser refuses any request to load or send anything. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
@@ -107,12 +112,22 @@ footer{color:var(--muted);font-size:14px}
 .puzzle h2{font-size:18px;margin-bottom:4px}
 .puzzle-sub{color:var(--muted);font-size:14px;margin-bottom:12px}
 .sheet{border:1px solid var(--line);border-radius:4px;overflow:hidden;font-size:14px}
-.sheetgrid{display:grid;grid-template-columns:42px repeat(3,minmax(70px,1fr));min-width:0}
+.sheetgrid{display:grid;grid-template-columns:36px repeat(3,minmax(58px,1fr));min-width:0}
 .sheetgrid>*{border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:6px 7px;min-height:36px}
 .sheetgrid>*:nth-child(4n){border-right:0}.sheetgrid>*:nth-last-child(-n+4){border-bottom:0}
 .sheetgrid .corner,.sheetgrid .rownum{background:var(--tray);color:var(--muted);text-align:center}
-.sheetgrid .problem{outline:3px solid var(--fail);outline-offset:-3px;background:light-dark(#fff1ed,#40231f)}
+.sheetgrid .amount-range{border-left:4px dashed var(--orange);background:light-dark(#fff7ef,#402e20)}
+.sheetgrid .region-range{border-left:4px solid light-dark(#1e5aa8,#87afff)}
+.sheetgrid .problem{outline:3px solid var(--orange);outline-offset:-3px;background:light-dark(#fff1ed,#40231f)}
 .sheetgrid .formula{font-family:ui-monospace,Consolas,monospace;font-size:12px;word-break:break-word}
+.range-legend{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 0;font-size:12px}
+.range-legend span{border-radius:3px;padding:3px 6px}
+.range-legend .amount{border:2px dashed var(--orange);color:light-dark(#7a3300,#ffdcbc)}
+.range-legend .region{border-left:3px solid light-dark(#1e5aa8,#87afff);background:var(--tray)}
+.sheetgrid.fixed .amount-range{border-left-style:solid;border-left-color:var(--pass)}
+.puzzle.fixed .puzzle-sub{color:var(--pass)}
+.puzzle-result{display:none;margin-top:10px;font-size:14px;font-weight:700}
+.puzzle.fixed .puzzle-result{display:block;color:var(--pass)}
 .puzzleactions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .puzzleactions button.primary{background:var(--lime);color:#111;border-color:var(--ink)}
 .finding-lead{display:grid;grid-template-columns:auto 1fr;gap:14px;align-items:center;border:1px solid var(--line);border-left:5px solid var(--fail);border-radius:6px;padding:12px 16px;margin:0 0 16px}
@@ -148,23 +163,31 @@ footer{color:var(--muted);font-size:14px}
         </label>
         <div class="picker-actions">
           <button class="primary" id="check" disabled>Check this workbook</button>
-          <button id="try">Try a sample</button>
-          <button class="link" id="try-edit">See an edit compared</button>
           <button class="link" id="clear" hidden>Start over</button>
         </div>
       </div>
-      <aside class="puzzle" aria-label="Bundled Sales.xlsx SUMIFS puzzle">
+      <aside class="puzzle" id="puzzle" aria-label="Bundled Sales.xlsx SUMIFS puzzle">
         <h2>Can you spot the quiet mistake?</h2>
         <p class="puzzle-sub">Sales.xlsx · a North total</p>
         <div class="sheet" role="table" aria-label="A small spreadsheet: Region, Amount, and North total">
-          <div class="sheetgrid" role="row">
-            <span class="corner" role="columnheader"></span><span role="columnheader">A Region</span><span role="columnheader">B Amount</span><span role="columnheader">D/E Total</span>
-            <span class="rownum" role="rowheader">2</span><span role="cell">North</span><span role="cell">1,200</span><span role="cell">North total</span>
-            <span class="rownum" role="rowheader">3</span><span role="cell">South</span><span role="cell">900</span><span role="cell">formula ↓</span>
-            <span class="rownum" role="rowheader">4</span><span role="cell">North</span><span role="cell">1,500</span><span role="cell" class="formula problem">=SUMIFS(B3:B10,<br>A2:A9,"North")</span>
-            <span class="rownum" role="rowheader">10</span><span role="cell">North</span><span role="cell">1,600</span><span role="cell"></span>
+          <div class="sheetgrid" id="puzzle-grid" role="row">
+            <span class="corner" role="columnheader"></span><span role="columnheader">A Region</span><span role="columnheader">B Amount</span><span role="columnheader">D/E</span>
+            <span class="rownum" role="rowheader">2</span><span class="region-range" role="cell">North</span><span class="amount-range" role="cell">1,200</span><span role="cell">North total</span>
+            <span class="rownum" role="rowheader">3</span><span class="region-range" role="cell">South</span><span class="amount-range" role="cell">900</span><span role="cell"></span>
+            <span class="rownum" role="rowheader">4</span><span class="region-range" role="cell">North</span><span class="amount-range" role="cell">1,500</span><span role="cell"></span>
+            <span class="rownum" role="rowheader">5</span><span class="region-range" role="cell">East</span><span class="amount-range" role="cell">700</span><span role="cell"></span>
+            <span class="rownum" role="rowheader">6</span><span class="region-range" role="cell">South</span><span class="amount-range" role="cell">1,100</span><span role="cell"></span>
+            <span class="rownum" role="rowheader">7</span><span class="region-range" role="cell">North</span><span class="amount-range" role="cell">1,300</span><span role="cell"></span>
+            <span class="rownum" role="rowheader">8</span><span class="region-range" role="cell">East</span><span class="amount-range" role="cell">800</span><span role="cell"></span>
+            <span class="rownum" role="rowheader">9</span><span class="region-range" role="cell">North</span><span class="amount-range" role="cell">1,600</span><span role="cell"></span>
+            <span class="rownum" role="rowheader">10</span><span role="cell">blank row</span><span role="cell">B10 empty</span><span role="cell" class="formula problem" id="puzzle-formula">=SUMIFS(B3:B10,<br>A2:A9,"North")<br>Sales!E2 = <b id="puzzle-total">2,400</b></span>
           </div>
         </div>
+        <div class="range-legend" aria-label="Range explanation">
+          <span class="region">A2:A9 · fixed region range</span>
+          <span class="amount" id="amount-range">B3:B10 · offset amount range</span>
+        </div>
+        <p class="puzzle-result" id="puzzle-result">PASS · Sales!E2 = 5,600</p>
         <div class="puzzleactions">
           <button class="primary" id="puzzle-reveal" type="button">Reveal the finding</button>
           <button id="puzzle-fix" type="button">See the fix</button>
@@ -467,15 +490,14 @@ function trySample() {
 }
 
 function trySampleFixed() {
+  $("puzzle").classList.add("fixed");
+  $("puzzle-grid").classList.add("fixed");
+  $("puzzle-formula").innerHTML = '=SUMIFS(B2:B9,<br>A2:A9,"North")<br>Sales!E2 = <b id="puzzle-total">5,600</b>';
+  $("amount-range").textContent = "B2:B9 · aligned amount range";
   return check(new Uint8Array(), sampleBytes(sample.lint.fixed),
     {edited: sample.lint.fixed_name, when: new Date().toLocaleString(), example: true, sample: "lint-fixed",
      done: "The fixed sample passes: the ranges start on the same row."});
 }
-
-$("try").addEventListener("click", trySample);
-$("try-edit").addEventListener("click", () =>
-  check(sampleBytes(sample.files.original), sampleBytes(sample.files.edited),
-    {...sample.meta, when: new Date().toLocaleString(), example: true, sample: "edit"}));
 
 $("clear").addEventListener("click", () => { for (const r of ["original", "edited"]) { $(`file-${r}`).value = ""; setFile(r, null); } });
 
@@ -497,7 +519,7 @@ $("puzzle-fix").addEventListener("click", trySampleFixed);
 // the public example and never carry personal workbook data.
 const challengeId = new URLSearchParams(location.search).get("challenge");
 if (challengeId === PUBLIC_CHALLENGE_ID) {
-  trySample();
+  status("Challenge ready. Inspect Sales.xlsx, then reveal the finding or see the fix.");
 } else {
   lintFile(sampleBytes(sample.lint.file))
     .then((report) => { if (!current) render(report, {edited: sample.lint.name, alone: true, example: true, sample: "lint"}); })

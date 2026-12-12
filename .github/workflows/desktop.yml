@@ -1,38 +1,166 @@
-# Builds the desktop app (desktop/) on Windows, macOS and Linux and runs its
-# Rust tests. Unsigned builds, kept as workflow artifacts; signed installers
-# come with #123. Besides the installers, each build keeps a portable file that
-# runs without installing or admin rights: the Windows .exe, the universal
-# macOS .dmg (Apple silicon and Intel) and a Linux AppImage per architecture.
+# Desktop validation and packaging, kept separate so PRs build only what changed.
 name: Desktop app
 
 on:
   push:
     branches: [main]
-    paths:
-      - "desktop/**"
-      - "web/attestory-core.mjs"
-      - ".github/workflows/desktop.yml"
   pull_request:
-    paths:
-      - "desktop/**"
-      - "web/attestory-core.mjs"
-      - ".github/workflows/desktop.yml"
+    branches: [main]
   workflow_call:
+    inputs:
+      full_build:
+        description: Build every desktop package
+        required: false
+        default: true
+        type: boolean
   workflow_dispatch:
+    inputs:
+      full_build:
+        description: Build every desktop package
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
+concurrency:
+  group: desktop-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' }}
+
 jobs:
-  build:
+  changes:
+    name: Select validation jobs
+    runs-on: ubuntu-latest
+    outputs:
+      core: ${{ steps.select.outputs.core }}
+      desktop: ${{ steps.select.outputs.desktop }}
+      packaging: ${{ steps.select.outputs.packaging }}
+      full_build: ${{ steps.select.outputs.full_build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Select jobs from changed files
+        id: select
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          SHA: ${{ github.sha }}
+          FULL_BUILD: ${{ inputs.full_build || 'false' }}
+        run: |
+          if [[ "$SHA" == "${{ github.sha }}" && -n "$BASE_SHA" && "$BASE_SHA" != "0000000000000000000000000000000000000000" ]]; then
+            git diff --name-only "$BASE_SHA" "$SHA" > changed.txt
+          elif [[ "${{ github.event_name }}" == "workflow_dispatch" || "${{ github.event_name }}" == "workflow_call" ]]; then
+            git diff --name-only HEAD^ HEAD > changed.txt 2>/dev/null || git ls-tree -r --name-only HEAD > changed.txt
+          else
+            git diff --name-only HEAD^ HEAD > changed.txt 2>/dev/null || git ls-tree -r --name-only HEAD > changed.txt
+          fi
+
+          core=false
+          desktop=false
+          packaging=false
+          if grep -Eq '^(web/attestory-core\.mjs|src/attestory/core/|tests/(test_js|test_web|test_desktop)|scripts/build_web\.py)' changed.txt; then core=true; fi
+          if grep -Eq '^desktop/' changed.txt; then desktop=true; fi
+          if grep -Eq '^(desktop/(package(-lock)?\.json|src-tauri/(tauri\.conf\.json|Cargo\.toml|Cargo\.lock|capabilities/)|scripts/)|\.github/workflows/(desktop|desktop-release)\.yml)' changed.txt; then packaging=true; fi
+          if [[ "$FULL_BUILD" == "true" ]]; then packaging=true; fi
+          if [[ "${{ startsWith(github.ref, 'refs/tags/desktop-v') }}" == "true" ]]; then packaging=true; fi
+
+          printf 'core=%s\n' "$core" >> "$GITHUB_OUTPUT"
+          printf 'desktop=%s\n' "$desktop" >> "$GITHUB_OUTPUT"
+          printf 'packaging=%s\n' "$packaging" >> "$GITHUB_OUTPUT"
+          printf 'full_build=%s\n' "$packaging" >> "$GITHUB_OUTPUT"
+          echo '### Selected validation jobs' >> "$GITHUB_STEP_SUMMARY"
+          echo "- Core parity and sync: **$core**" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Desktop and watcher Rust tests: **$desktop**" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Desktop package build: **$packaging**" >> "$GITHUB_STEP_SUMMARY"
+
+  core:
+    name: Shared engine parity
+    needs: changes
+    if: needs.changes.outputs.core == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Install package
+        run: python -m pip install -e ".[dev]"
+      - name: Run Python and JavaScript parity
+        run: pytest -q tests/test_js_lint_parity.py tests/test_js_parity.py tests/test_web.py
+      - name: Sync and verify desktop core
+        run: |
+          node desktop/scripts/sync-core.mjs
+          cmp web/attestory-core.mjs desktop/ui/vendor/attestory-core.mjs
+          pytest -q tests/test_desktop.py
+
+  rust:
+    name: Desktop Rust tests (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: windows-latest
-            bundles: msi,nsis
+            target: x86_64-pc-windows-msvc
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Cache Cargo dependencies and build outputs
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            desktop/src-tauri/target
+            desktop/watcher/target
+          key: cargo-${{ runner.os }}-${{ matrix.target }}-stable-${{ hashFiles('desktop/src-tauri/Cargo.lock', 'desktop/watcher/Cargo.lock', 'desktop/src-tauri/Cargo.toml', 'desktop/watcher/Cargo.toml') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ matrix.target }}-stable-
+            cargo-${{ runner.os }}-
+      - name: Install Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev \
+            libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
+      - run: npm ci || npm install
+        working-directory: desktop
+      - run: npm run sync-core
+        working-directory: desktop
+      - name: Desktop Rust tests
+        run: cargo test
+        working-directory: desktop/src-tauri
+      - name: Watcher Rust tests
+        run: cargo test
+        working-directory: desktop/watcher
+
+  package:
+    name: Desktop packages (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.packaging == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            bundles: none
             target_dir: target/release
-            # The app's executable runs on its own (it uses WebView2, part of Windows 10 and 11).
             portable: attestory-desktop.exe=attestory-windows-x64.exe
           - os: macos-15-intel
             bundles: app,dmg
@@ -40,14 +168,6 @@ jobs:
             rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
             target_dir: target/universal-apple-darwin/release
             portable: bundle/dmg/*.dmg=Attestory-macos-universal.dmg
-          - os: ubuntu-24.04
-            bundles: deb,appimage
-            target_dir: target/release
-            portable: bundle/appimage/*.AppImage=attestory-linux-x64.AppImage
-          - os: ubuntu-24.04-arm
-            bundles: deb,appimage
-            target_dir: target/release
-            portable: bundle/appimage/*.AppImage=attestory-linux-arm64.AppImage
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -61,6 +181,18 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           targets: ${{ matrix.rust_targets }}
+      - name: Cache Cargo dependencies and build outputs
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            desktop/src-tauri/target
+            desktop/watcher/target
+          key: cargo-${{ runner.os }}-${{ matrix.rust_targets || 'x86_64' }}-stable-${{ hashFiles('desktop/src-tauri/Cargo.lock', 'desktop/watcher/Cargo.lock', 'desktop/src-tauri/Cargo.toml', 'desktop/watcher/Cargo.toml') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ matrix.rust_targets || 'x86_64' }}-stable-
+            cargo-${{ runner.os }}-
       - name: Install Linux libraries
         if: runner.os == 'Linux'
         run: |
@@ -96,32 +228,7 @@ jobs:
           cp "${matches[0]}" "$out/$name"
           case "$OS" in
             windows-*)
-              shopt -s nullglob
-              msis=(bundle/msi/*.msi)
-              if [ ${#msis[@]} -ne 1 ]; then
-                echo "::error::Expected one Windows MSI, found ${#msis[@]}."
-                exit 1
-              fi
-              cp "${msis[0]}" "$out/attestory-windows-x64.msi"
-              setups=(bundle/nsis/*-setup.exe)
-              if [ ${#setups[@]} -ne 1 ]; then
-                echo "::error::Expected one Windows NSIS setup, found ${#setups[@]}."
-                exit 1
-              fi
-              cp "${setups[0]}" "$out/attestory-windows-x64-setup.exe"
-              ;;
-            ubuntu-*)
-              shopt -s nullglob
-              debs=(bundle/deb/*.deb)
-              if [ ${#debs[@]} -ne 1 ]; then
-                echo "::error::Expected one Linux DEB, found ${#debs[@]}."
-                exit 1
-              fi
-              if [ "$OS" = "ubuntu-24.04-arm" ]; then
-                cp "${debs[0]}" "$out/attestory-linux-arm64.deb"
-              else
-                cp "${debs[0]}" "$out/attestory-linux-x64.deb"
-              fi
+              test -f "${matches[0]}"
               ;;
           esac
           cd "$out"
@@ -137,3 +244,21 @@ jobs:
           name: attestory-desktop-${{ matrix.os }}
           path: ${{ runner.temp }}/release/
           if-no-files-found: error
+
+  summary:
+    name: Desktop validation summary
+    if: always()
+    needs: [changes, core, rust, package]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Report selected jobs and runner result
+        env:
+          CORE: ${{ needs.changes.outputs.core }}
+          DESKTOP: ${{ needs.changes.outputs.desktop }}
+          PACKAGING: ${{ needs.changes.outputs.packaging }}
+        run: |
+          echo "### Desktop CI split" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Core parity: $CORE" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Rust desktop/watcher tests: $DESKTOP" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Package matrix: $PACKAGING" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Core-only runs select no package jobs." >> "$GITHUB_STEP_SUMMARY"

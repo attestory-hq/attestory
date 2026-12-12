@@ -91,6 +91,7 @@ def main(argv: list[str] | None = None) -> int:
     arguments.out.parent.mkdir(parents=True, exist_ok=True)
     arguments.out.write_text(build_page(), encoding="utf-8")
     shutil.copyfile(ROOT / "web" / "social-preview.svg", arguments.out.parent / "social-preview.svg")
+    shutil.copyfile(ROOT / "web" / "social-preview.png", arguments.out.parent / "social-preview.png")
     print(f"Wrote {arguments.out} ({arguments.out.stat().st_size / 1024:.0f} KB)")
     return 0
 

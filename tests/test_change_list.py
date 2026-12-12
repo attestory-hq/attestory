@@ -170,7 +170,7 @@ def test_passing_requests_need_a_look_only_for_review_items():
     )
     report = audit_files(original, edited)
     assert report.outcome == "PASS"
-    assert report.headline == "No problems found in the checks that ran."
+    assert report.headline == "No finding reached the failure threshold; warnings or advisories may still appear."
     assert report.change_list["summary"] == "1 of 1 request done."
 
 
@@ -208,7 +208,8 @@ def test_removed_change_list_is_reported():
     assert finding.severity == "review"
     assert "(1 request)" in finding.explanation
     assert report.headline == (
-        "Checks passed, but 1 item needs a look before you share this workbook."
+        "No finding reached the failure threshold; 1 item needs a look before you "
+        "share this workbook; warnings or advisories may still appear."
     )
 
 
@@ -478,7 +479,7 @@ def test_requested_formula_changes_are_information():
         "Request 1 in the change list asked for this change, and its check passes."
     )
     assert [g.severity for g in report.groups] == ["info"]
-    assert report.headline == "No problems found in the checks that ran."
+    assert report.headline == "No finding reached the failure threshold; warnings or advisories may still appear."
 
 
 def test_partly_requested_group_still_needs_a_look():

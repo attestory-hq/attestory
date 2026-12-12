@@ -5294,14 +5294,14 @@ function headline(outcome, checks, findings) {
   const reviews = findings.filter((f) => f.severity === REVIEW);
   const items = new Set(reviews.map((f, i) => f.group || `#${i}`)).size;
   if (reviews.some((f) => REQUEST_KINDS.has(f.kind))) {
-    return `Checks passed, but ${count(items, "item needs", "items need")} a look before you share this workbook.`;
+    return `No finding reached the failure threshold; ${count(items, "item needs", "items need")} a look before you share this workbook; warnings or advisories may still appear.`;
   }
   if (items) {
     const cells = reviews.length !== items ? ` in ${reviews.length} cells` : "";
-    if (items === 1) return `Checks passed, but 1 formula change${cells} needs a look before you share this workbook.`;
-    return `Checks passed, but ${items} formula changes${cells} need a look before you share this workbook.`;
+    if (items === 1) return `No finding reached the failure threshold; 1 formula change${cells} needs a look before you share this workbook; warnings or advisories may still appear.`;
+    return `No finding reached the failure threshold; ${items} formula changes${cells} need a look before you share this workbook; warnings or advisories may still appear.`;
   }
-  return "No problems found in the checks that ran.";
+  return "No finding reached the failure threshold; warnings or advisories may still appear.";
 }
 
 /** Port of attestory.core.audit: returns the same dict as AuditReport.to_dict(). */
@@ -6741,10 +6741,10 @@ function lintHeadline(findings, rules, stopped = 0, failOn = "error") {
   if (blocking) return `${blocking} problem${blocking !== 1 ? "s" : ""} found. Review ${blocking !== 1 ? "them" : "it"} before sharing this workbook.${unfinished}`;
   if (stopped) {
     const worth = review ? `; ${review} thing${review !== 1 ? "s" : ""} worth a look` : "";
-    return `No problems found by the rules that finished${worth}.${unfinished}`;
+    return `No finding reached the failure threshold by the rules that finished${worth}; warnings or advisories may still appear.${unfinished}`;
   }
-  if (review) return `No problems found; ${review} thing${review !== 1 ? "s" : ""} worth a look.`;
-  return `No problems found by the ${rules} rules that ran.`;
+  if (review) return `No finding reached the failure threshold; ${review} thing${review !== 1 ? "s" : ""} worth a look; warnings or advisories may still appear.`;
+  return `No finding reached the failure threshold across the ${rules} rules that ran; warnings or advisories may still appear.`;
 }
 
 /** Check one workbook with the selected rules; the same report shape as audit(). */

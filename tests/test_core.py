@@ -131,7 +131,7 @@ def test_cleared_or_deleted_formula_fails(candidate):
 def test_clean_edit_passes_and_reports_changes():
     report = audit_files(_forecast(), _forecast(b2=250000))
     assert report.outcome == "PASS"
-    assert report.headline == "No problems found in the checks that ran."
+    assert report.headline == "No finding reached the failure threshold; warnings or advisories may still appear."
     assert {(f.kind, f.location) for f in report.findings} >= {
         ("value_changed", "Revenue!B2")
     }
@@ -140,7 +140,7 @@ def test_clean_edit_passes_and_reports_changes():
 def test_formula_change_passes_but_is_flagged_for_review():
     report = audit_files(_forecast(), _forecast("=B2+B3"))
     assert report.outcome == "PASS"
-    assert report.headline.startswith("Checks passed, but 1 formula change needs a look")
+    assert report.headline.startswith("No finding reached the failure threshold; 1 formula change")
     assert report.findings[0].kind == "formula_changed"
 
 
