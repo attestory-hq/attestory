@@ -258,8 +258,12 @@ workbook in the tracked folders) are deleted.
 ## Run it without installing
 
 Look for a [desktop preview on the releases page](https://github.com/attestory-hq/attestory/releases?q=desktop&expanded=true).
-If no preview is available yet, [build it locally](#build-it). Each preview includes a
-matching `.sha256` checksum for each download.
+The current preview, [desktop-v0.1.0](https://github.com/attestory-hq/attestory/releases/tag/desktop-v0.1.0),
+includes direct downloads for [Windows](https://github.com/attestory-hq/attestory/releases/download/desktop-v0.1.0/attestory-windows-x64.exe),
+[Mac](https://github.com/attestory-hq/attestory/releases/download/desktop-v0.1.0/Attestory-macos-universal.dmg),
+and [all desktop assets](https://github.com/attestory-hq/attestory/releases/tag/desktop-v0.1.0).
+The [SHA-256 list](https://github.com/attestory-hq/attestory/releases/download/desktop-v0.1.0/SHA256SUMS.txt)
+covers the published assets. You can also [build it locally](#build-it).
 
 Every build also makes a file that runs from any folder you can write to
 (Downloads, `%LOCALAPPDATA%`, `~/Applications`, `~/.local/bin`), with no

@@ -33,11 +33,20 @@ the number is still visible, but it no longer responds to the inputs.
 ### Check workbooks as you save them on desktop
 
 Attestory's desktop app is in **preview**. It is designed to check workbooks
-while you save them, but signed public installers do not exist yet. Until
-downloads are published, [build and run the preview on Windows or macOS](https://github.com/attestory-hq/attestory/blob/main/desktop/README.md).
-Linux builds are also present in the project.
-Release maintainers publish and verify signed-out downloads in the
-[desktop preview release guide](https://github.com/attestory-hq/attestory/blob/main/docs/DESKTOP_RELEASES.md).
+while you save them. **Desktop preview** builds are unsigned.
+
+- [**Download for Windows**](https://github.com/attestory-hq/attestory/releases/download/desktop-v0.1.0/attestory-windows-x64.exe)
+- [**Download for Mac**](https://github.com/attestory-hq/attestory/releases/download/desktop-v0.1.0/Attestory-macos-universal.dmg)
+- [**All downloads**](https://github.com/attestory-hq/attestory/releases/tag/desktop-v0.1.0)
+
+On first launch, Windows may warn that the publisher could not be verified;
+choose **More info**, then **Run anyway**. On macOS, open the app once,
+close the warning, then allow it under **System Settings → Privacy & Security**
+with **Open Anyway**. Select a folder in the first-run window, then save a
+workbook in an Excel location to see its result.
+
+The browser checker remains available for managed devices and anyone who
+cannot run an unsigned desktop build.
 
 ### Automate checks with the CLI or Python
 
