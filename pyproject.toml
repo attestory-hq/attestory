@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "attestory"
 dynamic = ["version"]
-description = "Deterministic formula checks and lint for AI-edited Excel workbooks."
+description = "Catch Excel mistakes before they become expensive. Lint formulas and compare workbook versions."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "Apache-2.0" }

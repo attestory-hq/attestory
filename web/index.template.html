@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Find formula mistakes that Excel accepts. Check a workbook privately, explore a SUMIFS puzzle, and challenge a colleague.">
-<meta property="og:title" content="Attestory — Catch Excel formula mistakes">
+<meta name="description" content="Catch Excel mistakes before they become expensive. Check formulas or compare two workbooks privately in your browser.">
+<meta property="og:title" content="Attestory — Catch Excel mistakes before they become expensive.">
 <meta property="og:description" content="This SUMIFS formula looks right, but its ranges start one row apart. Spot the mistake and fix it.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://attestory-hq.github.io/attestory/?challenge=sumifs-misaligned">
@@ -13,14 +13,14 @@
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Attestory Sales.xlsx puzzle asking whether the North sales total is wrong">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Attestory — Catch Excel formula mistakes">
+<meta name="twitter:title" content="Attestory — Catch Excel mistakes before they become expensive.">
 <meta name="twitter:description" content="A hands-on Excel SUMIFS challenge from Attestory.">
 <meta name="twitter:image" content="https://attestory-hq.github.io/attestory/social-preview.png">
 <meta name="twitter:image:alt" content="Attestory Sales.xlsx puzzle with misaligned SUMIFS ranges">
 <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2048%2048%22%20fill%3D%22%23121410%22%3E%3Crect%20width%3D%2248%22%20height%3D%2248%22%20rx%3D%2210%22%20fill%3D%22%23e5fa39%22%2F%3E%3Cg%20transform%3D%22translate(6%2014.5)%22%3E%3Cpath%20d%3D%22M0%200h10v5H0zM12%200h10v5H12zM0%207h10v5H0zM12%207h10v5H12zM0%2014h10v5H0zM12%2014h10v5H12zM24%2014h10v5H24z%22%2F%3E%3Crect%20x%3D%2225%22%20y%3D%224%22%20width%3D%2210%22%20height%3D%225%22%20fill%3D%22%23ff4100%22%20transform%3D%22rotate(-16%2030%206.5)%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E">
 <!-- Everything is in this page: the browser refuses any request to load or send anything. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
-<title>Attestory: Find the formulas quietly wrong</title>
+<title>Attestory — Find the formulas that are quietly wrong.</title>
 <style>
 :root{--bg:#f6f6ef;--paper:#fff;--ink:#121410;--muted:#54574e;--line:#cecec6;--tray:#eef0e7;--fail:#ae310d;--lime:#e5fa39}
 *{box-sizing:border-box;min-width:0}
@@ -30,7 +30,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Arial,Helvetic
 a{color:inherit;text-underline-offset:4px;font-weight:600}
 p{margin:0 0 10px}
 h1,h2{margin:0;line-height:1;letter-spacing:-.055em}
-h1{font-size:clamp(48px,5.8vw,76px);font-weight:850;line-height:.97}
+h1{text-wrap:balance;font-size:clamp(36px,4.4vw,56px);font-weight:850;line-height:.97}
 h2{font-size:clamp(30px,3vw,40px)}
 .mast,.hero{background:var(--lime)}
 .mast{padding-block:0}
@@ -43,7 +43,7 @@ h2{font-size:clamp(30px,3vw,40px)}
 .hero .wrap{display:grid;grid-template-columns:1fr 1.08fr;gap:6%;align-items:center}
 .eyebrow,.bar,.flag{font:bold 12px/1.4 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.075em}
 .eyebrow{margin-bottom:20px}
-.lede{max-width:41ch;margin:22px 0 28px;font-size:clamp(17px,1.45vw,20px);line-height:1.45}
+.lede{text-wrap:balance;max-width:41ch;margin:22px 0 28px;font-size:clamp(17px,1.45vw,20px);line-height:1.45}
 button{display:inline-flex;align-items:center;justify-content:center;cursor:pointer;line-height:1.25;font-family:inherit;font-size:15px;font-weight:650;color:inherit;border:1px solid;border-radius:8px;min-height:44px;background:transparent;padding:10px 17px;text-decoration:none}
 .tray[hidden],button[hidden]{display:none}
 button.primary{background:var(--ink);color:#fff;border-color:var(--ink)}
@@ -118,7 +118,7 @@ footer p{max-width:80ch}
 }
 @media(max-width:940px){
   .hero .wrap{grid-template-columns:1fr;max-width:620px;gap:28px}
-  h1{font-size:clamp(40px,10vw,72px)}
+  h1{font-size:clamp(32px,8.8vw,60px)}
   .picker{max-width:none}
   .lede{max-width:52ch;margin:16px 0 22px}
 }
@@ -149,8 +149,8 @@ footer p{max-width:80ch}
   <div class="wrap">
     <div>
       <div class="eyebrow">Open-source Excel checker</div>
-      <h1>One row off.<br>3,200 short.</h1>
-      <p class="lede">Excel accepts this formula, but it counts the wrong sales. Attestory flags the shifted range and shows you which cells to check.</p>
+      <h1>Find the formulas that are quietly wrong.</h1>
+      <p class="lede">Catch Excel mistakes before they become expensive.</p>
       <div class="picker">
         <label class="tray primary" id="tray-edited">
           <span class="k">Choose an Excel workbook</span>

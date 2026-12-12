@@ -114,6 +114,16 @@ def test_launch_assets_use_the_two_column_sales_worksheet():
     assert "web/social-preview.png" in generator
 
 
+def test_tagline_matches_across_public_entry_points():
+    tagline = "Catch Excel mistakes before they become expensive."
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    assert project["description"].startswith(tagline)
+    for filename in (project["readme"], "desktop/README.md", "desktop/ui/index.html", "desktop/ui/welcome.html"):
+        assert tagline in (ROOT / filename).read_text(encoding="utf-8"), filename
+    page = (ROOT / "web/index.template.html").read_text(encoding="utf-8")
+    assert f'<p class="lede">{tagline}</p>' in page
+
+
 def test_brand_artwork_matches_the_desktop_svg():
     artwork = (ROOT / "desktop/ui/attestory.svg").read_text(encoding="utf-8")
     shapes = re.sub(r"\s*\n\s*", "", artwork.split("</title>")[1].split("</svg>")[0])

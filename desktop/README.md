@@ -1,5 +1,7 @@
 # Attestory desktop app
 
+**Catch Excel mistakes before they become expensive.**
+
 A small app for Windows and macOS (Linux builds too) that checks the Excel
 workbooks you're working on each time they're saved, with exactly the checks
 the browser checker runs: the window loads
