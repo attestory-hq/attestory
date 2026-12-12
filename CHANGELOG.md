@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 - 2026-12-12
 
 - ERR002 and ERR005 recognize ranges in redundant parentheses. ERR002 also
   recognizes a subtotal enclosed in parentheses.

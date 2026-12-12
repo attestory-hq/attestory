@@ -9,6 +9,8 @@ app uses no network. Attestory is free and open source.
 
 Status: preview. Signed installers
 ([#123](https://github.com/attestory-hq/attestory/issues/123)) come next.
+Maintainers publish and verify public desktop assets in
+[Desktop preview releases](../docs/DESKTOP_RELEASES.md).
 
 ## What it checks
 

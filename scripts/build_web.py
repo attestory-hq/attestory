@@ -14,6 +14,7 @@ import argparse
 import base64
 import json
 import re
+import shutil
 import sys
 from pathlib import Path
 
@@ -89,6 +90,7 @@ def main(argv: list[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
     arguments.out.parent.mkdir(parents=True, exist_ok=True)
     arguments.out.write_text(build_page(), encoding="utf-8")
+    shutil.copyfile(ROOT / "web" / "social-preview.svg", arguments.out.parent / "social-preview.svg")
     print(f"Wrote {arguments.out} ({arguments.out.stat().st_size / 1024:.0f} KB)")
     return 0
 

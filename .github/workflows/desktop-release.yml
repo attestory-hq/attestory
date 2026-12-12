@@ -63,10 +63,23 @@ jobs:
             gh run download "$GITHUB_RUN_ID" -n "attestory-desktop-$os" -D "$os"
             (cd "$os" && sha256sum --check ./*.sha256)
             for file in "$os"/*; do
-              test ! -e "release/${file##*/}"
+              name="${file##*/}"
+              test ! -e "release/$name"
               cp "$file" release/
             done
           done
+          cd release
+          for file in attestory-windows-x64.exe attestory-windows-x64.msi \
+            attestory-windows-x64-setup.exe Attestory-macos-universal.dmg \
+            attestory-linux-x64.AppImage attestory-linux-arm64.AppImage \
+            attestory-linux-x64.deb \
+            attestory-linux-arm64.deb; do
+            test -f "$file"
+          done
+          sha256sum attestory-windows-x64.exe attestory-windows-x64.msi \
+            attestory-windows-x64-setup.exe Attestory-macos-universal.dmg \
+            attestory-linux-x64.AppImage attestory-linux-arm64.AppImage \
+            attestory-linux-x64.deb attestory-linux-arm64.deb | sort > SHA256SUMS.txt
       - name: Publish the preview
         run: |
           cat > notes.md <<'EOF'
@@ -92,8 +105,8 @@ jobs:
             **System Settings → Privacy & Security**, scroll down and click
             **Open Anyway**.
 
-          Each file has a `.sha256` file with its SHA-256 checksum, if you
-          want to check the download.
+          Each file has a `.sha256` file with its SHA-256 checksum, and
+          `SHA256SUMS.txt` lists the published desktop assets together.
           EOF
           gh release create "$TAG" release/* --verify-tag --prerelease --latest=false \
             --title "Attestory desktop $VERSION (preview)" --notes-file notes.md
