@@ -240,6 +240,11 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
             f"subtotal{'s' if many else ''} in {listed} as well as {cells}, so those "
             "amounts are counted twice."
         )
+        if not data.get("range"):
+            explanation = (
+                f"{_upper_first(where)} counts {_first_few(overlaps)} twice across separate terms. "
+                f"These are the cells summed in {listed}."
+            )
         if data.get("detail") == "rounded":
             explanation += (
                 (" Some of these subtotals round their sums" if many else f" {listed} rounds its sum")

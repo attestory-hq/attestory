@@ -445,6 +445,8 @@ def _replacement_cases() -> list[tuple]:
 
     base = model("=D3*(1+Inputs!$B$3)")
     return [
+        ("frozen_sum", plan("=SUM(D2:D13)", 12000), plan("=12000", 12000), None),
+        ("frozen_existing_literal", plan("=MAX(D2,1000)", 1000), plan("=1000", 1000), None),
         ("limit_added_max", plan("=SUM(D2:D13)", 12000), plan("=MAX(SUM(D2:D13),20000)", 20000), None),
         ("limit_added_min", plan("=SUM(D2:D13)", 12000), plan("=MIN(-5%,SUM(D2:D13))", -0.05), None),
         ("limit_round_wrap", plan("=SUM(D2:D13)", 12000), plan("=ROUNDDOWN(SUM(D2:D13),-3)", 12000), None),
@@ -1036,6 +1038,8 @@ def _subtotal_cases() -> list[tuple]:
         *(
             (f"subtotal_taken_out_{index}", book(subtotals.BLOCK), book({**subtotals.BLOCK, "D2": total}), None)
             for index, total in enumerate([
+                "=SUM(B2:B4,B5)", "=B5+SUM(B2:B4)", "=SUM(B2:B5)-SUM(B2:B4)",
+                "=SUM(B2:B5)/2", "=SUM(B2:B5)-B5+SUM(B2:B4)",
                 "=SUM(B2:B5)-(B5)", "=SUM(B2:B5)-SUM(B5)", "=ROUND(SUM(B2:B5)-B5,2)",
                 "=(SUM(B2:B5)-B5)/1000", '=IF(A1="",SUM(B2:B5)-B5,0)', "=ROUND(SUM(B2:B5),2)",
                 "=SUM(B2:B5)-ABS(B5)", "=(SUM(B2:B5)-B5)/C1",

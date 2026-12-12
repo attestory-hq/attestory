@@ -176,12 +176,12 @@ does, and sends nothing.
 | `before` | [cell state](#cell-state) | when there was a cell or name before | The original's cell or name. |
 | `after` | [cell state](#cell-state) | when there is a cell or name after | The edited workbook's cell or name. |
 | `locations` | array of strings | when it covers several cells | Every cell it covers; `location` is the first. |
-| `subtotal_locations` | array of strings | subtotal counted twice | Subtotals contributing to the double count. The finding covers the total in `location`. |
+| `subtotal_locations` | array of strings | subtotal counted twice | Subtotals whose detail cells are counted twice. The finding covers the total in `location`. |
 | `moved_from` | string | when the cell moved | Where the cell was in the original, after rows or columns were inserted or deleted, or the sheet's old name. |
 | `constants` | array of strings | typed numbers added, lookup keys changed | The typed numbers added to the formula, as written; for `lookup_key_changed`, the key it looks up now. |
 | `references` | array of strings | references replaced or pointed elsewhere, signs flipped, ranges that don't line up, subtotals counted twice, lint | References the formula no longer uses, or that a rule is about. For `reads_empty_cells` and `reference_repointed`: the references the formula uses now; for `sign_flipped`: the terms whose sign flipped. For a subtotal counted twice: the cells counted twice through each subtotal in `subtotal_locations`, in the same order. For `lookup_on_unsorted_data`: the two cells of the data that are out of order (for `blocking` ones, two keys of `key_type`). |
 | `instead_of` | array of strings | `reads_empty_cells`, `reference_repointed` | The references those in `references` replaced, in the same order. |
-| `range` | string | ranges | The range concerned (for example the range a total doesn't extend, or the neighbours whose pattern a formula breaks). |
+| `range` | string | ranges | The range concerned (for example the range a total doesn't extend, or the neighbours whose pattern a formula breaks). For a double count across separate terms there is no single enclosing range. Use `references` for the repeated cells. |
 | `inserted` | string | totals that miss inserted lines | The inserted rows or columns (`4:4`, `C:C`). |
 | `narrowed_to` | string | narrowed ranges | The range the formula uses now. |
 | `expected` | string | formulas not updated, patterns broken | The formula as it would read if it had followed its cells or its neighbours. |
@@ -341,7 +341,7 @@ Fails the check (`blocking`) unless noted. Each one is explained in
 | `error_hidden`, `lookup_made_approximate` | Errors hidden or lookups made approximate. |
 | `new_error`, `existing_error` (info) | Excel errors. |
 | `missing_sheet`, `existing_missing_sheet` (info) | Formulas that refer to a sheet that doesn't exist. |
-| `subtotal_counted_twice`, `existing_subtotal_counted_twice` (info) | Totals that add a subtotal and its lines. |
+| `subtotal_counted_twice`, `existing_subtotal_counted_twice` (info) | Totals that count the same subtotal details twice, including across separate terms. |
 | `name_redirected`, `name_removed` (info when no formula uses the name), `name_added` (info) | Defined names. |
 | `inconsistent_with_neighbours` (in `compare`, review unless the edit put a typed number where its neighbours use a cell; always review in `lint`), `partially_applied` (review) | Formulas that break their neighbours' pattern; a change applied to only some of the cells. |
 | `result_out_of_date` | A saved result that doesn't match its inputs. |
