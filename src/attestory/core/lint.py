@@ -766,7 +766,7 @@ def _approximate_lookups(snapshot: WorkbookSnapshot, grid, parsed: _Parsed) -> l
             mode = argument_at(arguments, mode_at) if mode_at is not None else ""
             if mode not in ascending | descending or data >= len(arguments):
                 continue
-            area = _area(arguments[data], sheet, snapshot)
+            area = _area(_unwrapped(arguments[data]), sheet, snapshot)
             if area is None:
                 continue
             data_sheet, (c1, r1, c2, r2) = area

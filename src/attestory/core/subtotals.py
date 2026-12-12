@@ -86,6 +86,25 @@ def _closing(tokens, start: int) -> int | None:
     return None
 
 
+def _sum_tokens(formula):
+    """Drop grouping around a single range operand. Keep expression grouping."""
+    tokens = plain_tokens(formula)
+    if not tokens or not any(t.type == "PAREN" for t in tokens):
+        return tokens
+    result = []
+    for token in tokens:
+        if (
+            token.type == "PAREN" and token.subtype == "CLOSE" and len(result) >= 2
+            and result[-2].type == "PAREN" and result[-2].subtype == "OPEN"
+            and result[-1].type == "OPERAND" and result[-1].subtype == "RANGE"
+        ):
+            operand = result.pop()
+            result[-1] = operand
+        else:
+            result.append(token)
+    return result
+
+
 def _unrounded(tokens):
     """The call inside ROUND(call, digits) (or ROUNDUP, ROUNDDOWN), with digits
     a number, possibly negative; None for anything else."""
@@ -111,7 +130,9 @@ def subtotal_of(formula: str, own_sheet: str, tokens=None) -> tuple[str, str, _B
     """("sum" or "subtotal", sheet, box, rounded) when the formula is a simple
     subtotal, rounded when it's in ROUND, ROUNDUP or ROUNDDOWN."""
     if tokens is None:
-        tokens = plain_tokens(formula) if _sums(formula) else None
+        tokens = _sum_tokens(formula) if _sums(formula) else None
+    while tokens and tokens[0].type == "PAREN" and _closing(tokens, 0) == len(tokens) - 1:
+        tokens = tokens[1:-1]
     if not tokens or tokens[0].type != "FUNC" or tokens[-1].type != "FUNC":
         return None
     rounded = False
@@ -207,7 +228,7 @@ def summed_ranges(
     given directly as an argument of one of those functions.
     """
     if tokens is None:
-        tokens = plain_tokens(formula) if _sums(formula) else None
+        tokens = _sum_tokens(formula) if _sums(formula) else None
     if not tokens:
         return []
     found = []
@@ -454,7 +475,7 @@ def double_counted(formulas: dict[str, str]) -> dict[str, list[tuple[str, str, s
     columns: dict[str, set[int]] = defaultdict(set)
     # Only formulas that add something up, each read once.
     tokens = {
-        location: plain_tokens(formula) for location, formula in formulas.items() if _sums(formula)
+        location: _sum_tokens(formula) for location, formula in formulas.items() if _sums(formula)
     }
     for location, formula in formulas.items():
         tick()
@@ -525,13 +546,13 @@ def double_counted(formulas: dict[str, str]) -> dict[str, list[tuple[str, str, s
 
 def double_count_data(pairs) -> dict:
     """A finding's data for a total's pairs from double_counted: the
-    subtotals (locations), the cells counted twice through each, in the same
+    subtotals (subtotal_locations), the cells counted twice through each, in the same
     order (references), and detail "rounded" when a subtotal is rounded."""
     first = {}
     for _, subtotal, overlap, rounded in pairs:
         first.setdefault(subtotal, (overlap, rounded))
     data = {
-        "locations": list(first),
+        "subtotal_locations": list(first),
         "references": [overlap for overlap, _ in first.values()],
     }
     if any(rounded for _, rounded in first.values()):

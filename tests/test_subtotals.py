@@ -35,7 +35,7 @@ def workbook(cells: dict) -> bytes:
 
 def doubled(report) -> list[tuple[str, str, list[str]]]:
     return [
-        (f.kind, f.location, f.locations)
+        (f.kind, f.location, f.subtotal_locations)
         for f in report.findings
         if f.kind.endswith("subtotal_counted_twice")
     ]
@@ -174,7 +174,7 @@ def test_many_subtotals_are_summarised_in_the_explanation():
         cells.update({f"B{top}": 1, f"B{top + 1}": 2, f"B{top + 2}": f"=SUM(B{top}:B{top + 1})"})
     report = audit_files(workbook(cells), workbook({**cells, "D1": "=SUM(B2:B16)"}))
     finding = next(f for f in report.findings if f.kind == "subtotal_counted_twice")
-    assert len(finding.locations) == 5
+    assert len(finding.subtotal_locations) == 5
     assert "the subtotals in B4, B7, B10 and 2 more as well as" in finding.explanation
 
 
