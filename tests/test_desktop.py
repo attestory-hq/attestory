@@ -158,3 +158,52 @@ console.log(JSON.stringify({outcome: report.outcome, checks: report.checks.map((
     ]
     assert result["findings"] == ["ERR006"]
     assert result["outcome"] == "FAIL"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_mac_excel_queries_only_running_pids_and_reports_unsaved_and_busy_books():
+    """Exercise the actual JXA script against a read-only Excel double."""
+    script = DESKTOP / "src-tauri" / "src" / "excel_macos.js"
+    run = subprocess.run(
+        ["node", "-"],
+        input="""
+const ObjC = {import() {}};
+const apps = [];
+const $ = {
+  NSWorkspace: {sharedWorkspace: {frontmostApplication: {processIdentifier: 7}}},
+  NSRunningApplication: {runningApplicationsWithBundleIdentifier() {
+    return {count: apps.length, objectAtIndex: i => apps[i]};
+  }}
+};
+const queried = [];
+function Application(pid) {
+  queried.push(pid);
+  if (pid !== 7) throw Error("busy");
+  return {
+    activeWorkbook: {name: () => "Book1"},
+    workbooks: () => [
+      {name: () => "Book1", fullName: () => "Book1", readOnly: () => false},
+      {name: () => "Å.xlsx", fullName: () => "https://example.org/Å.xlsx",
+        path: () => "/Users/me/OneDrive", readOnly: () => true}
+    ]
+  };
+}
+"""
+        + script.read_text(encoding="utf-8")
+        + """
+const empty = JSON.parse(run());
+apps.push({processIdentifier: 7}, {processIdentifier: 8});
+console.log(JSON.stringify({empty, open: JSON.parse(run()), queried}));
+""",
+        encoding="utf-8",
+        capture_output=True,
+        check=True,
+    )
+    result = json.loads(run.stdout)
+    assert result["empty"] == []
+    assert result["queried"] == [7, 8]
+    first, busy = result["open"]
+    assert first["front"] and busy["books"] is None
+    unsaved, synced = first["books"]
+    assert unsaved["active"] and unsaved["location"] == ""
+    assert synced["read_only"] and synced["location"] == "/Users/me/OneDrive/Å.xlsx"

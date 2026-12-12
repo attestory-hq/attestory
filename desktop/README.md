@@ -22,12 +22,29 @@ and macOS may block the first launch. If you cannot verify the download
 or your device requires signed software, use the
 [browser checker](https://attestory-hq.github.io/attestory/).
 
-On first launch, select a folder where you keep workbooks. Open a workbook
-in that folder in Excel and save it to see the check result.
+The instructions below describe the source build. The downloadable preview
+predates automatic discovery.
 
 ## What it checks
 
-Only workbooks in use right now, in the app's locations:
+**Windows and macOS.** Open Excel and Attestory in either order. Open in Excel
+shows the active workbook first, including read-only workbooks. A new
+workbook says “Waiting for first save” until you save it. Attestory checks
+the first readable saved version of each .xlsx or .xlsm immediately and
+compares later saves with that version. Existing findings appear in the
+opening report without a new-problem notification. Checks exclude edits
+still in Excel's memory.
+
+Attestory reads running Excel instances through COM on Windows and Apple
+Events on macOS. Allow Automation access to Microsoft Excel on the Mac.
+Attestory polls file size and modification time for discovered paths.
+For OneDrive, it uses local paths reported by Excel and can also map cloud
+URLs through the sync provider's registered mounts on Windows. If
+there is no matching copy, the workbook remains listed with an explanation.
+“Couldn’t connect to Excel” means the list may be stale while Attestory
+retries. Pins and agent requests are listed separately from open workbooks.
+
+**Linux** uses the following two sources in configured locations.
 
 - **Open in Excel.** Excel keeps a hidden lock file, `~$Model.xlsx`, next to
   a workbook while it's open. When one appears (or is already there when the
@@ -43,6 +60,9 @@ Only workbooks in use right now, in the app's locations:
   says "Saved by a program, not open in Excel: checked on its own." It stays
   listed until 5 minutes after its last write, then it's forgotten. If Excel
   opens it meanwhile, it's treated as open in Excel from then on.
+
+**All platforms** also support explicit checks.
+
 - **Sent by an agent.** An AI agent or script that ran
   `attestory notify edited.xlsx --before original.xlsx --source claude`
   (or `attestory.notify_app`) left a request in the app's `inbox/` folder.
@@ -59,18 +79,10 @@ Only workbooks in use right now, in the app's locations:
 - **Pinned.** The few workbooks you care about most, wherever they are. See
   [Pinned workbooks](#pinned-workbooks).
 
-Nothing else is ever read or copied. The app watches its locations for file
-events only: it lists folder names once at start-up to find lock files that
-are already there, and never opens a workbook nothing touched.
-
-**Locations.** By default: your Desktop, Documents and Downloads folders,
-and every OneDrive or SharePoint folder synced to this computer (on Windows
-`%OneDrive%`, `%OneDriveCommercial%`, `%OneDriveConsumer%` and the
-`OneDrive…` folders in your user folder; on macOS
-`~/Library/CloudStorage/OneDrive-*` and `~/OneDrive*`). Only folders that
-exist are used, and a folder inside another location isn't added twice.
-Add or remove locations in the window; "Use the usual locations" goes back
-to the defaults, worked out again at each start.
+**Locations on Linux.** The app looks for lock files at startup
+and watches for changes. It defaults to Desktop, Documents, Downloads and
+local OneDrive folders. Add or remove locations in the window. “Use the
+usual locations” restores the defaults.
 
 **When.** A workbook is checked once its saves have stopped for the quiet
 period (30 seconds by default, set in the window), so AutoSave on OneDrive
@@ -92,8 +104,8 @@ checks workbooks in use whose file changed.
 
 Hovering shows the status, workbook and time, for example
 `Attestory — PASS • Q4_Forecast.xlsx • 4 Dec 2026, 14:02`. Clicking the icon
-opens a list of the workbooks in use: pinned ones first, then those open
-in Excel, sent by an agent or saved by a program, each with its latest
+opens the list of workbooks in use, active first on Windows and macOS, pinned
+first elsewhere. Each checked workbook has its latest
 result, a link to its report, and Pin or Unpin. Right-clicking opens
 the menu: *Open Attestory*, *Open Latest Report*, *Pause Checking*, *Quit*.
 Linux tray icons only have the menu.
@@ -163,10 +175,8 @@ adding the items needs work that can't be done or tested here:
 **Reports** are standalone HTML pages that load nothing, opened in your
 browser. They aren't signed.
 
-**First run.** A small window says what the app does, lists the locations
-(add or remove them), notes that macOS will ask permission for Desktop,
-Documents and Downloads, and has a button that shows a first notification
-(which is when macOS asks to allow them). It's shown once.
+**First run.** On Windows and macOS the window opens with the Excel
+workbook list at the top. On Linux a welcome window shows folder settings.
 
 **In the background.** The checks run in the app's hidden window. On
 macOS 14 and later the window's `backgroundThrottling` is `disabled`, so a
@@ -181,6 +191,11 @@ example) the window shows at start-up and closing it quits. Launching
 Attestory again shows the running app instead of starting a second one.
 
 ## Limits
+
+Automatic discovery requires desktop Excel in the same interactive session.
+Browser tabs and other computers are outside this list.
+
+The following limitations apply to folder watching on Linux.
 
 - **Excel for the web**, and Excel on another computer, write no file on
   this one: nothing is checked until the synced file changes here, and then
@@ -397,35 +412,27 @@ save is compared with; a new kind of baseline is handled there.
 
 ## Manual test checklist
 
-On a real Windows PC and Mac with Excel. Set the quiet period to 5 seconds
-in the window first.
+Set the quiet period to 5 seconds in the window first.
 
-1. **First run.** The welcome window lists Desktop, Documents, Downloads
-   and OneDrive; on a Mac, the folder permission prompts appear. "Turn on
-   notifications" shows one. It doesn't come back at the next start. The
-   tray icon is gray: "no workbook in use".
-2. **A local workbook** in Documents: opening it lists it as "Open in
-   Excel" with a copy in `session/`. Typing a number over a formula and
-   saving turns the icon red and notifies with the file and the cell; the
-   report says "Compared with the version as it was when Excel opened it".
-   Saving again unchanged: no notification. Undo and save: green, quiet.
-   Closing it removes it and its copy.
-3. **A OneDrive workbook with AutoSave**: one check after you stop typing,
-   not one per AutoSave. Note whether Excel makes a `~$` file there; if
-   not, it shows as "Saved by a program".
-4. **A long file name** (100+ characters): still "Open in Excel". Two
-   names that differ only in their first two characters: neither is listed,
-   and the log says why.
-5. **A read-only open**: not listed (Excel makes no lock file).
-6. **Two `Budget.xlsx` in different folders**: two rows, two copies; each
-   turns red, and leaves, on its own.
-7. **Open before the app starts**: listed at once, "Compared with the
-   version open in Excel when Attestory started". Leftover session copies
-   from a crash are gone after the next start.
-8. **A script writes a new `.xlsx`** on the Desktop: "Saved by a program",
-   linted, with the note "checked on its own" and a notification if it has
-   a problem. Five minutes after its last write it leaves the list.
-9. **An agent: copy, edit, notify.** With the app running, in a terminal:
+### Windows and macOS with Excel
+
+1. Open an .xlsx in an arbitrary folder. Launch Attestory. Verify it appears
+   within five seconds and gets a report before saving. Reverse the order.
+2. Open another workbook. Switch between them and back to Attestory. Check
+   the active row, save an edit, wait for one recheck, then close one.
+3. Repeat with separate Excel processes and identical names in different
+   folders. Verify independent results. Restart Excel and check recovery.
+4. Save a new Book1 under a different name. Verify one row throughout.
+   Check a read-only file, synced OneDrive AutoSave and a cloud-only URL.
+5. Close all workbooks. Save a file from another program. Verify the list
+   stays empty. Check that a blocked Excel connection shows a warning.
+
+6. On macOS, deny Automation permission and check the warning. Enable
+   access in System Settings → Privacy & Security → Automation and retry.
+
+### Explicit requests
+
+1. **An agent: copy, edit, notify.** With the app running, in a terminal:
    1. `cp Model.xlsx /tmp/Model-before.xlsx`
    2. Edit `Model.xlsx` with a script (type a number over a formula) and
       save it.
@@ -445,9 +452,8 @@ in the window first.
    again: "The Attestory app isn't running: nothing sent." Put a file
    `bad.json` containing `{}` in `inbox/`: within 2 seconds it's in
    `inbox/rejected/` with `bad.json.reason.txt`.
-10. **Pinned.** Drop a workbook from a folder that isn't a location (a USB
-    drive, say) onto the window: it's listed first as "Pinned", in the
-    popover's Pinned section too. Without opening it, have a script type a
+2. **Pinned.** Drop a workbook onto the window. Check its pinned entry
+    in the window and popover. Without opening it, have a script type a
     number over a formula: red, a notification, "Compared with the last
     version that passed". Fix it: green, and the baseline date moves.
     Open it in Excel, edit and save: compared with the version as opened.

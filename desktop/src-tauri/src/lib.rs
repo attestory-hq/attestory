@@ -1,7 +1,7 @@
 //! Attestory desktop app.
 //!
-//! It checks the Excel workbooks in use: open in Excel, or written by a
-//! program in the last 5 minutes. The checks run in the window, in
+//! Checks workbooks open in Excel, pins and agent requests. Linux uses
+//! folder activity instead. The checks run in the window, in
 //! `web/attestory-core.mjs`, the same file the browser checker runs. This
 //! side does what a web page can't: watch the locations for file events,
 //! tell which workbooks are in use (`desktop/watcher`, re-exported here as
@@ -11,6 +11,14 @@
 
 pub mod active;
 mod checker;
+#[cfg(windows)]
+#[path = "excel_windows.rs"]
+mod excel;
+#[cfg(target_os = "macos")]
+#[path = "excel_macos.rs"]
+mod excel;
+
+const EXCEL_DISCOVERY: bool = cfg!(any(windows, target_os = "macos"));
 pub mod store;
 pub use attestory_watcher as watch;
 
@@ -218,6 +226,7 @@ fn strings_of(paths: Vec<PathBuf>) -> Vec<String> {
 
 /// The default locations on this computer.
 pub(crate) fn defaults(app: &AppHandle) -> Vec<PathBuf> {
+    if EXCEL_DISCOVERY { return Vec::new(); }
     let paths = app.path();
     let home = paths.home_dir().ok();
     // As the system names them (a folder redirected into OneDrive is found
@@ -273,7 +282,7 @@ pub struct SettingsView {
 }
 
 fn settings_view(app: &AppHandle, settings: &Settings) -> SettingsView {
-    let locations = strings_of(locations_of(settings, &defaults(app)));
+    let locations = if EXCEL_DISCOVERY { Vec::new() } else { strings_of(locations_of(settings, &defaults(app))) };
     let missing = locations.iter().filter(|p| !Path::new(p).is_dir()).cloned().collect();
     SettingsView {
         locations,
@@ -527,7 +536,13 @@ pub fn run() {
             }
             app.manage(HasTray(tray.is_ok()));
             app.manage(TrayItems { report, pause });
-            if !settings.welcomed {
+            let args: Vec<String> = std::env::args().skip(1).collect();
+            let cwd = std::env::current_dir().unwrap_or_default();
+            if EXCEL_DISCOVERY {
+                if parse_launch_args(&args, &cwd).is_empty() {
+                    show_main_window(app.handle());
+                }
+            } else if !settings.welcomed {
                 WebviewWindowBuilder::new(app, "welcome", WebviewUrl::App("welcome.html".into()))
                     .title("Welcome to Attestory")
                     .inner_size(520.0, 600.0)
@@ -539,8 +554,6 @@ pub fn run() {
             }
             checker::start(app.handle());
             // Launched with --pin or --check.
-            let args: Vec<String> = std::env::args().skip(1).collect();
-            let cwd = std::env::current_dir().unwrap_or_default();
             launched(app.handle(), &args, &cwd);
             Ok(())
         })

@@ -134,6 +134,7 @@ struct Pending {
     /// The id it was first sent under: a retry answers for both.
     first_id: u64,
     retried: bool,
+    opening: bool,
     original: Original,
     /// The request as sent; its id is the pending check's.
     request: Request,
@@ -338,31 +339,51 @@ impl Active {
 
     /// The result of reading a workbook to copy it: its bytes, `None` if it
     /// was being written (read again next time), or why it can't be read.
-    pub fn copy_read(&mut self, store: &Store, path: &Path, read: Result<Option<Vec<u8>>, String>, seen: Option<(u64, u64)>) {
-        let Some(book) = self.books.get_mut(path) else { return };
-        let Copy::Wanted(attempts) = book.copy else { return };
-        book.copy = match read {
-            Ok(Some(bytes)) => match store.keep_copy(path, &bytes) {
+    /// Return the bytes for opening lint without allocating a second buffer.
+    pub fn copy_read(&mut self, store: &Store, path: &Path, read: Result<Option<Vec<u8>>, String>, seen: Option<(u64, u64)>) -> Option<Vec<u8>> {
+        let book = self.books.get_mut(path)?;
+        let Copy::Wanted(attempts) = book.copy else { return None };
+        book.copy = match &read {
+            Ok(Some(bytes)) => match store.keep_copy(path, bytes) {
                 Ok(name) => {
                     book.seen = seen;
-                    book.copy_hash = Some(content_hash(&bytes));
+                    book.copy_hash = Some(content_hash(bytes));
                     Copy::Kept(name)
                 }
                 Err(e) => Copy::Failed(e),
             },
             Ok(None) if attempts + 1 < COPY_ATTEMPTS => Copy::Wanted(attempts + 1),
             Ok(None) => Copy::Failed("It was still being written.".into()),
-            Err(e) => Copy::Failed(e),
+            Err(e) => Copy::Failed(e.clone()),
         };
         if let Copy::Failed(reason) = &book.copy {
             eprintln!("Attestory: no copy of {} as opened: {reason}", path.display());
         }
+        read.ok().flatten()
     }
 
     /// A save of an active workbook settled and was read: what to ask the
     /// window. `None` if the workbook isn't active.
     pub fn saved(&mut self, path: &Path, bytes: Vec<u8>, seen: Option<(u64, u64)>, now: Instant) -> Option<Request> {
-        let (original, request) = self.plan(path)?;
+        self.queue(path, bytes, seen, now, false)
+    }
+
+    /// Check the saved bytes used to seed the session. Comparing them
+    /// against themselves would hide all existing findings.
+    pub fn opened(&mut self, path: &Path, bytes: Vec<u8>, seen: Option<(u64, u64)>, now: Instant) -> Option<Request> {
+        self.queue(path, bytes, seen, now, true)
+    }
+
+    fn queue(&mut self, path: &Path, bytes: Vec<u8>, seen: Option<(u64, u64)>, now: Instant, opening: bool) -> Option<Request> {
+        let (mut original, mut request) = self.plan(path)?;
+        if opening {
+            original = Original::None;
+            request.compare = false;
+            request.compared_with = None;
+            request.primary_is_pin = false;
+            request.pinned_compare = false;
+            request.note = Some("Existing findings when first seen in Excel.".into());
+        }
         if let Some(book) = self.books.get_mut(path) {
             book.seen = seen;
         }
@@ -373,7 +394,7 @@ impl Active {
         let request = Request { id, ..request };
         self.pending.insert(
             id,
-            Pending { path: path.to_path_buf(), bytes, sent: now, started: None, first_id: id, retried: false, original, request: request.clone() },
+            Pending { path: path.to_path_buf(), bytes, sent: now, started: None, first_id: id, retried: false, opening, original, request: request.clone() },
         );
         Some(request)
     }
@@ -497,7 +518,7 @@ impl Active {
         if let Some((_, pinned_problems)) = &pinned {
             found.extend(pinned_problems.iter().map(|p| Problem { key: format!("pinned|{}", p.key), ..p.clone() }));
         }
-        let new = new_problems(&book.known, &found);
+        let new = if pending.opening { Vec::new() } else { new_problems(&book.known, &found) };
         book.known = found.iter().map(|p| p.key.clone()).collect();
         let passed = (plan.primary_is_pin && check.outcome == "PASS")
             || pinned.as_ref().is_some_and(|(c, _)| c.outcome == "PASS");
@@ -642,6 +663,25 @@ mod tests {
 
     fn check(outcome: &str) -> Check {
         Check { outcome: outcome.into(), headline: "h".into(), ..Check::default() }
+    }
+
+    #[test]
+    fn opening_lints_without_alerting_then_compares_against_those_bytes() {
+        let (_, store) = temp_store("opening");
+        let mut active = Active::new();
+        let path = Path::new("/w/Book.xlsx");
+        let now = Instant::now();
+        active.update(excel("/w/Book.xlsx"), 0);
+        active.copy_read(&store, path, Ok(Some(vec![1])), None);
+        let first = active.opened(path, vec![1], None, now).unwrap();
+        assert!(!first.compare);
+        let existing = problem("existing", "blocking");
+        assert!(active.finish(first.id, check("FAIL"), &[existing.clone()], now).unwrap().new.is_empty());
+        let save = active.saved(path, vec![2], None, now).unwrap();
+        assert!(save.compare);
+        assert_eq!(active.bytes(&store, save.id, "original", now).unwrap(), vec![1]);
+        let added = problem("added", "blocking");
+        assert_eq!(active.finish(save.id, check("FAIL"), &[existing, added.clone()], now).unwrap().new, vec![added]);
     }
 
     #[test]
