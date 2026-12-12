@@ -34,7 +34,7 @@ jobs:
             target_dir: target/release
             # The app's executable runs on its own (it uses WebView2, part of Windows 10 and 11).
             portable: attestory-desktop.exe=attestory-windows-x64.exe
-          - os: macos-latest
+          - os: macos-15-intel
             bundles: app,dmg
             args: --target universal-apple-darwin
             rust_targets: aarch64-apple-darwin,x86_64-apple-darwin

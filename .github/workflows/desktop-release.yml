@@ -59,7 +59,7 @@ jobs:
       - name: Collect and verify the four builds
         run: |
           mkdir release
-          for os in windows-latest macos-latest ubuntu-24.04 ubuntu-24.04-arm; do
+          for os in windows-latest macos-15-intel ubuntu-24.04 ubuntu-24.04-arm; do
             gh run download "$GITHUB_RUN_ID" -n "attestory-desktop-$os" -D "$os"
             (cd "$os" && sha256sum --check ./*.sha256)
             for file in "$os"/*; do
