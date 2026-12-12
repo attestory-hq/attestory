@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Attestory checker visual validation</title>
+  <style>
+    :root { color-scheme: light; --ink: #08060a; --line: #dcdcd4; --citron: #c6ef36; }
+    body { margin: 0 auto; max-width: 1500px; padding: 24px; color: var(--ink); font: 16px/1.45 system-ui, sans-serif; }
+    h1 { line-height: 1.1; }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+    figure { margin: 0; border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+    figure img { width: 100%; height: auto; display: block; }
+    figcaption { margin-top: 10px; }
+    .ref { background: var(--citron); }
+    .status { margin: 24px 0; padding: 16px; border: 2px solid var(--ink); }
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <h1>Attestory checker visual validation</h1>
+  <p>Candidate renders are browser emulations, not device testing. Browser: Chromium 140. Desktop viewport: 1440 × 900. iPad portrait viewport: 1024 × 768.</p>
+
+  <section class="status">
+    <strong>Visual sign-off pending maintainer review.</strong>
+    Record approval or intentional deviations here before merging.
+  </section>
+
+  <div class="grid">
+    <figure class="ref">
+      <img src="checker-redesign-concept.png" alt="Approved checker design reference">
+      <figcaption><strong>Reference</strong> — approved composition from PR #233.</figcaption>
+    </figure>
+    <figure>
+      <img src="candidate-desktop-before-1440x900.png" alt="Candidate desktop checker before correction at 1440 by 900">
+      <figcaption><strong>Candidate desktop · initial state</strong> — Chromium 140 emulation, 1440 × 900.</figcaption>
+    </figure>
+    <figure>
+      <img src="candidate-desktop-fixed-1440x900.png" alt="Candidate desktop checker corrected state at 1440 by 900">
+      <figcaption><strong>Candidate desktop · corrected state</strong> — Chromium 140 emulation, 1440 × 900.</figcaption>
+    </figure>
+    <figure>
+      <img src="candidate-ipad-before-1024x768.png" alt="Candidate iPad portrait checker before correction at 1024 by 768">
+      <figcaption><strong>Candidate iPad portrait · initial state</strong> — Chromium 140 emulation, 1024 × 768. Not physical iPad testing.</figcaption>
+    </figure>
+    <figure>
+      <img src="candidate-ipad-fixed-1024x768.png" alt="Candidate iPad portrait checker corrected state at 1024 by 768">
+      <figcaption><strong>Candidate iPad portrait · corrected state</strong> — Chromium 140 emulation, 1024 × 768. Not physical iPad testing.</figcaption>
+    </figure>
+  </div>
+</body>
+</html>

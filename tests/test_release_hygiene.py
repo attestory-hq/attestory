@@ -98,6 +98,40 @@ def test_readme_capture_is_linked_and_regeneration_is_documented():
     assert "python scripts/capture_readme.py" in contributing
 
 
+def test_launch_assets_use_the_two_column_sales_worksheet():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "A2:A9" in readme
+    assert "B3:B10" in readme
+    assert "D/E" not in readme
+
+    capture_readme = (ROOT / "scripts" / "capture_readme.py").read_text(encoding="utf-8")
+    capture_social = (ROOT / "scripts" / "capture_social.py").read_text(encoding="utf-8")
+    assert "D/E" not in capture_readme
+    assert "D/E" not in capture_social
+    assert '"A  Region"' in capture_readme
+    assert '"B  Amount"' in capture_readme
+
+
+def test_launch_visual_evidence_and_social_asset():
+    evidence = ROOT / "docs" / "design" / "checker-visual-validation.html"
+    assert evidence.is_file()
+    html = evidence.read_text(encoding="utf-8")
+    assert "Candidate renders are browser emulations" in html
+    assert "1440 × 900" in html
+    assert "1024 × 768" in html
+    assert "initial state" in html
+    assert "corrected state" in html
+
+    for name in (
+        "checker-redesign-concept.png",
+        "candidate-desktop-before-1440x900.png",
+        "candidate-desktop-fixed-1440x900.png",
+        "candidate-ipad-before-1024x768.png",
+        "candidate-ipad-fixed-1024x768.png",
+    ):
+        assert (evidence.parent / name).is_file()
+
+
 def test_desktop_release_publishes_predictable_assets():
     workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
     release = (ROOT / ".github/workflows/desktop-release.yml").read_text(encoding="utf-8")
@@ -125,7 +159,7 @@ def test_desktop_ci_splits_core_desktop_and_packaging():
     assert workflow["concurrency"]["cancel-in-progress"]
 
     jobs = workflow["jobs"]
-    assert set(("changes", "core", "rust", "package", "summary")) <= set(jobs)
+    assert {"changes", "core", "rust", "package", "summary"} <= set(jobs)
     assert "tauri build" not in "\n".join(
         step.get("run", "") for step in jobs["core"]["steps"]
     )
@@ -143,10 +177,13 @@ def test_desktop_ci_splits_core_desktop_and_packaging():
     )
     assert "actions/cache@" in package_text
     assert "Cargo.lock" in package_text
-    assert {entry["os"] for entry in jobs["package"]["strategy"]["matrix"]["include"]} == {
+    package_matrix = jobs["package"]["strategy"]["matrix"]["include"]
+    assert {entry["os"] for entry in package_matrix} == {
         "windows-latest",
         "macos-15-intel",
     }
+    assert all("," not in entry["cache_target"] for entry in package_matrix)
+    assert "matrix.cache_target" in package_text
 
 
 def test_desktop_release_docs_record_manual_launch_verification():

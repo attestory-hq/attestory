@@ -130,6 +130,7 @@ window.__TAURI__.webview.getCurrentWebview().onDragDropEvent(async ({payload}) =
   if (payload.type !== "drop") return;
   const books = (payload.paths || []).filter(isWorkbook);
   if (!books.length) { showError("Only Excel workbooks (.xlsx or .xlsm) can be pinned."); return; }
+  choose("edited", books[0]);
   for (const path of books) await invoke("pin", {path}).catch(showError);
   $("active-status").textContent = books.length === 1 ? `Pinned ${fileName(books[0])}.` : `Pinned ${books.length} workbooks.`;
 }).catch(() => {});
@@ -146,6 +147,7 @@ function choose(role, path) {
   chosen[role] = path;
   $(`name-${role}`).textContent = path ? path : "No file chosen";
   $("check").disabled = !chosen.edited;
+  $("check").hidden = !chosen.edited;
 }
 
 async function pick(role) {
@@ -198,6 +200,12 @@ async function addLocation() {
 
 $("pick-original").addEventListener("click", () => pick("original"));
 $("pick-edited").addEventListener("click", () => pick("edited"));
+$("compare-toggle").addEventListener("click", () => {
+  const panel = $("compare-panel");
+  const opening = panel.hidden;
+  panel.hidden = !opening;
+  $("compare-toggle").setAttribute("aria-expanded", String(opening));
+});
 $("check").addEventListener("click", check);
 $("add-location").addEventListener("click", () => addLocation().catch(showError));
 $("reset-locations").addEventListener("click", async () => renderSettings(await invoke("reset_locations")).catch(showError));
