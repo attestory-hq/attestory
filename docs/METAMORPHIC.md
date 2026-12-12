@@ -49,6 +49,7 @@ every formula.
 | Property | Group | Holds when | Applies when |
 |---|---|---|---|
 | `documented_findings` | specification | every cell is flagged with exactly its snippet's documented findings, whatever else is in the workbook | always |
+| `invariant_range_pairing` | lint | Both spellings match the expected ERR001 locations for grouped MATCH, unary plus, zero, header corrections and equivalent OFFSET criteria (#252–254) | every seed includes errors and controls |
 | `invariant_function_case` | formula | after `MATCH(` → `match(`/`Match(` | the workbook has a function call |
 | `invariant_whitespace` | formula | after spaces after argument commas and around `+ - * / &` | never next to a space already there (an intersection), never in quotes |
 | `invariant_wrap_whole` | formula | after `=X` → `=(X)` | always |
