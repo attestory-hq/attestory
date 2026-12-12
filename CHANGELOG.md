@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- ERR002 and ERR005 recognize ranges in redundant parentheses. ERR002 also
+  recognizes a subtotal enclosed in parentheses.
+- When reading a double-count finding, use `location` for the total and
+  `subtotal_locations` for its contributing subtotals (formerly in `locations`).
+- Compare no longer reports a changed numeric literal as a newly added constant.
+
 ### The first five minutes
 
 - **ERR001 says what it knows and leaves intent open.** Instead of "each value

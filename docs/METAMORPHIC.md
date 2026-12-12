@@ -110,7 +110,7 @@ the problem lines it produces, and a minimal fixture. A generated failure is
 accepted only when every problem it reports matches a known defect of the
 same property, so a new defect can't hide behind an old one. Each fixture
 must still fail: once a defect is fixed its test fails until the entry is
-removed. Properties are never weakened to make a run pass.
+removed. Keep the fixture as a passing regression test in both engines. Properties are never weakened to make a run pass.
 
 ## Adding to it
 

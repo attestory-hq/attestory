@@ -80,7 +80,7 @@ def test_report_and_compare_output_show_the_constant(tmp_path: Path):
         ("=SUM(B2:B10)", "=SUM(B2:B10) - 1", ["1"]),
         ("=B4", "=B4*1.1", ["1.1"]),
         ("=B4", "=B4*(1+10%)", ["1", "10%"]),
-        ("=B4+1", "=B4+2", ["2"]),
+        ("=B4+1", "=B4+2", []),
         ("=B4*2", "=B4*2*2", ["2"]),
         ("=revenue!b4", "=Revenue!B4+1", ["1"]),
         # Function arguments and comparisons aren't adjustments.
