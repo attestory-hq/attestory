@@ -307,6 +307,12 @@ def test_err001_index_match_over_ranges_that_dont_line_up():
 # None, or the finding's (detail, direction), where the second range lies
 # from the first.
 ERR001_EXAMPLES = {
+    "lowercase_anchor": ("=SUMIF(A2:A4,1,b3)", ("start 1 row apart", "below")),
+    "lowercase": ("=SUMIFS(b3:b5,a2:a4,1)", ("start 1 row apart", "above")),
+    "mixed_case": ("=SUMIFS(B3:b5,A2:A4,1)", ("start 1 row apart", "above")),
+    "lowercase_absolute": ("=SUMIFS($b$3:$b$5,$a$2:$a$4,1)", ("start 1 row apart", "above")),
+    "lowercase_sheet": ("=SUMIFS(Model!b3:b5,Model!a2:a4,1)", ("start 1 row apart", "above")),
+    "lowercase_aligned": ("=SUMIFS(b2:b4,A2:A4,1)", None),
     # SUMIF and AVERAGEIF read their sum range from its top-left cell, as many
     # cells as the criteria range: B2 means B2:B4 (selects 10), B3 means B3:B5
     # (selects 20).
@@ -551,6 +557,23 @@ def test_err002_total_that_adds_a_subtotal_twice():
 # total in F2. Expected: None, or (cells counted twice, detail) for a finding
 # at F2 about the subtotal B5.
 ERR002_EXAMPLES = {
+    "lowercase_sum": (None, "=SUM(b2:b5)", (["B2:B4"], None)),
+    "lowercase_taken_out": (None, "=SUM(B2:B5)-b5", None),
+    "grouped_terms": (None, "=((SUM(B2:B4))+B5)", (["B2:B4"], None)),
+    "grouped_subtraction": (None, "=(SUM(B2:B5)-(SUM(B2:B4)))", None),
+    "horizontal_block": ("=SUM(C5:E5)", "=SUM(C5:E5,B5)", (["C5:E5"], None)),
+    "split_arguments": (None, "=SUM(B2:B4,B5)", (["B2:B4"], None)),
+    "separate_terms": (None, "=SUM(B2:B4)+B5", (["B2:B4"], None)),
+    "added_back_details": (None, "=SUM(B2:B5)-B5+SUM(B2:B4)", (["B2:B4"], None)),
+    "subtract_details": (None, "=SUM(B2:B5)-SUM(B2:B4)", None),
+    "subtract_separately": (None, "=SUM(B2:B5)-B2-B3-B4", None),
+    "halved": (None, "=SUM(B2:B5)/2", None),
+    "halved_partial": (None, "=SUM(B3:B5)/2", (["B3:B4"], None)),
+    "wrong_divisor": (None, "=SUM(B2:B5)/3", (["B2:B4"], None)),
+    "unrelated_subtraction": (None, "=SUM(B2:B5)-SUM(C2:C4)", (["B2:B4"], None)),
+    "disjoint_terms": (None, "=SUM(C2:C4)+B5", None),
+    "alternate_branches": (None, "=IF(A1,SUM(B2:B4),B5)", None),
+    "net_once": (None, "=SUM(B2:B4,B5)-B5", None),
     "grouped_subtotal_and_range": ("=((SUM((B2:B4))))", "=SUM(((B2:B5)))", (["B2:B4"], None)),
     "grouped_range_cancelled": (None, "=SUM((B2:B5))-(B5)", None),
     "grouped_range_in_product": (None, "=SUM((B2:B5)*2)", None),
@@ -2339,3 +2362,12 @@ def test_cells_that_break_their_pattern_the_same_way_are_one_finding():
         "3 cells on the Model sheet (C3, C6, C9) break the pattern of their neighbours the same way: "
         "C3 has the formula =$A3/30, but its neighbours B3, D3 follow a pattern that would read =$A3/31 there."
     )
+
+
+def test_lowercase_self_reference():
+    def build(book, sheet):
+        sheet["D2"] = "=d2+1"
+        sheet["D3"] = "=ROW(d3)"
+        sheet["D4"] = '="d4"'
+
+    assert [f.location for f in lint(_snapshot(build), select=["ERR007"]).findings] == ["Model!D2"]

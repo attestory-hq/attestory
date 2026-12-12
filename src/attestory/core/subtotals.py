@@ -126,13 +126,18 @@ def _unrounded(tokens):
     return None
 
 
+def _ungroup(tokens):
+    while tokens and tokens[0].type == "PAREN" and _closing(tokens, 0) == len(tokens) - 1:
+        tokens = tokens[1:-1]
+    return tokens
+
+
 def subtotal_of(formula: str, own_sheet: str, tokens=None) -> tuple[str, str, _Box, bool] | None:
     """("sum" or "subtotal", sheet, box, rounded) when the formula is a simple
     subtotal, rounded when it's in ROUND, ROUNDUP or ROUNDDOWN."""
     if tokens is None:
         tokens = _sum_tokens(formula) if _sums(formula) else None
-    while tokens and tokens[0].type == "PAREN" and _closing(tokens, 0) == len(tokens) - 1:
-        tokens = tokens[1:-1]
+    tokens = _ungroup(tokens)
     if not tokens or tokens[0].type != "FUNC" or tokens[-1].type != "FUNC":
         return None
     rounded = False
@@ -457,11 +462,110 @@ def _overlap_text(text: str, box: _Box) -> str:
     return prefix + (start if start == end else f"{start}:{end}")
 
 
-def double_counted(formulas: dict[str, str]) -> dict[str, list[tuple[str, str, str, bool]]]:
+def _block_weights(tokens, own_sheet):
+    """Signed contributions of flat sums across rectangular ranges.
+
+    Store changes at interval boundaries, never one entry per worksheet cell.
+    A plain cell outside SUM is a scalar. A bare range could be an array.
+    """
+    tokens = _ungroup(tokens)
+    terms = _split(tokens, _ADDITIVE)
+    if not terms:
+        return None
+    divisor = 1
+    if len(terms) == 1 and len(tokens) >= 3 and tokens[-2].value == "/":
+        if _number(tokens[-1:]) != 2:
+            return None
+        terms, divisor = [(None, tokens[:-2])], 2
+    areas = []
+    weights = {}
+    for operator, term in terms:
+        sign = -1 if operator and operator.value == "-" else 1
+        term = _ungroup(term)
+        if not term:
+            return None
+        summed = (
+            term[0].type == "FUNC" and _function(term[0]) == "SUM("
+            and _closing(term, 0) == len(term) - 1
+        )
+        arguments = _split(term[1:-1], _ARGUMENTS) if summed else [(None, term)]
+        if not arguments:
+            return None
+        for _, arg in arguments:
+            if len(arg) != 1 or arg[0].type != "OPERAND" or arg[0].subtype != "RANGE":
+                return None
+            area = _area(arg[0].value, own_sheet)
+            if not area or area[0] != own_sheet.upper():
+                return None
+            box = area[1]
+            if not summed and box[:2] != box[2:]:
+                return None
+            areas.append(box)
+            _add_box(weights, box, sign)
+    if len(areas) == 1 and divisor == 1:
+        return None
+    return weights, divisor, areas
+
+
+def _add_box(weights, box, sign):
+    # Corner differences uniquely encode coverage. Shared edges cancel.
+    left, top, right, bottom = box
+    for x, dx in ((left, 1), (right + 1, -1)):
+        for y, dy in ((top, 1), (bottom + 1, -1)):
+            value = weights.get((x, y), 0) + sign * dx * dy
+            if value:
+                weights[x, y] = value
+            else:
+                weights.pop((x, y), None)
+
+
+def _block_total(tokens, sheet, subtotals):
+    """Prove an exact one- or two-copy total of a single unrounded SUM.
+
+    Return None for unknown shapes, [] for a proven cancellation, or the
+    duplicated details. Keep the usual overlap check for partial coverage.
+    """
+    if len(tokens) <= 3:
+        return None
+    proof = _block_weights(tokens, sheet)
+    if not proof:
+        return None
+    weights, divisor, areas = proof
+    # A combined subtotal cell and detail range have at most eight corners.
+    if len(weights) > 8:
+        return None
+    for area in areas:
+        for x, y in (area[:2], area[2:]):
+            candidate = subtotals.get((sheet.upper(), x, y))
+            if not candidate:
+                continue
+            location, details = candidate
+            cell = (x, y, x, y)
+            expected = {}
+            _add_box(expected, cell, 1)
+            if weights == expected:
+                return []
+            _add_box(expected, details, 1)
+            if weights == expected and divisor == 2:
+                return []
+            if divisor != 1 or area != cell:
+                continue
+            if weights != expected:
+                # The subtotal itself cancels but its details remain twice.
+                _add_box(expected, cell, -1)
+                _add_box(expected, details, 1)
+                if weights != expected:
+                    continue
+            text = _overlap_text("", details)
+            return [(None, location, text, False)]
+    return None
+
+
+def double_counted(formulas: dict[str, str]) -> dict[str, list[tuple[str | None, str, str, bool]]]:
     """Totals that count a subtotal and some of the cells it adds up.
 
     ``formulas`` maps "Sheet!A1" locations to formula text (with "=").
-    Returns {total location: [(range as written, subtotal location, cells
+    Returns {total location: [(range as written or None for separate terms, subtotal location, cells
     counted twice, whether the subtotal is rounded), ...]}, in the order of
     ``formulas``. A total that takes the subtotal back out (_cancelled) isn't
     listed.
@@ -472,6 +576,7 @@ def double_counted(formulas: dict[str, str]) -> dict[str, list[tuple[str, str, s
     by_column: dict[tuple[str, int], dict[tuple[str, int, int], list]] = defaultdict(
         lambda: defaultdict(list)
     )
+    simple = {}
     columns: dict[str, set[int]] = defaultdict(set)
     # Only formulas that add something up, each read once.
     tokens = {
@@ -489,6 +594,8 @@ def double_counted(formulas: dict[str, str]) -> dict[str, list[tuple[str, str, s
         if found is None:
             continue
         kind, target_sheet, box, rounded = found
+        if kind == "sum" and not rounded and target_sheet == sheet.upper():
+            simple[(target_sheet, *point)] = (location, box)
         group = (target_sheet, box[0], box[2])
         by_column[(sheet.upper(), point[0])][group].append((point[1], location, kind, box, rounded))
         columns[sheet.upper()].add(point[0])
@@ -500,12 +607,15 @@ def double_counted(formulas: dict[str, str]) -> dict[str, list[tuple[str, str, s
             entries.sort()
             rows[(key, group)] = [entry[0] for entry in entries]
 
-    result: dict[str, list[tuple[str, str, str, bool]]] = {}
+    result: dict[str, list[tuple[str | None, str, str, bool]]] = {}
     for location, formula_tokens in tokens.items():
         tick()
         if not formula_tokens:
             continue
         sheet, _, _ref = location.rpartition("!")
+        block = _block_total(formula_tokens, sheet, simple) if simple else None
+        if block == []:
+            continue
         pairs = []
         for kind, range_sheet, (c1, r1, c2, r2), text in summed_ranges("", sheet, formula_tokens):
             if c2 - c1 < _COLUMN_SCAN:
@@ -539,8 +649,8 @@ def double_counted(formulas: dict[str, str]) -> dict[str, list[tuple[str, str, s
                         found.append((row, col, subtotal, _overlap_text(text, overlap), rounded))
             # Row by row, as the cells are stored.
             pairs.extend((text, subtotal, overlap, rounded) for _, _, subtotal, overlap, rounded in sorted(found))
-        if pairs:
-            result[location] = pairs
+        if pairs or block:
+            result[location] = pairs or block
     return result
 
 

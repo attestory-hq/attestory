@@ -97,3 +97,13 @@ def test_report_and_compare_output_show_the_constant(tmp_path: Path):
 )
 def test_added_constants(old, new, expected):
     assert added_constants(old, new) == expected
+
+
+def test_frozen_sum_fails_even_when_the_number_is_unchanged(tmp_path):
+    frozen = _audit(tmp_path, "=SUM(B2:B3)", "=412000")
+    assert frozen["outcome"] == "FAIL"
+    [finding] = findings(frozen, "reference_replaced")
+    assert finding["references"] == ["B2:B3"]
+    assert finding["constants"] == ["412000"]
+    rewrite = _audit(tmp_path, "=SUM(B2:B3)", "=B2+B3")
+    assert not findings(rewrite, "reference_replaced")

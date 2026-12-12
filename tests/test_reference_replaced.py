@@ -159,6 +159,10 @@ def test_legitimate_changes_do_not_count_as_replaced_references(before, after, k
         ("=B2*1.1", "=B3*1.1", ([], [])),
         ("=SUM(B2:B3)", "=ROUND(SUM(B2:B3),2)", ([], [])),
         ("=100", "=200", ([], [])),
+        ("=SUM(B2:B3)", "=30", (["B2:B3"], ["30"])),
+        ("=MAX(B2,30)", "=30", (["B2"], ["30"])),
+        ("=AVERAGE(B2:B3)", "=-5%", (["B2:B3"], ["-5%"])),
+        ("=SUM(B2:B3)", "=B2+B3", ([], [])),
     ],
 )
 def test_replaced_references(before, after, expected):

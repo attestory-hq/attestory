@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Excel addresses with lowercase letters now work in the range, subtotal
+  and circular reference checks (#246).
+- ERR002 catches split additions that duplicate a subtotal’s details and
+  recognises when subtraction or division by two leaves one copy (#247, #248).
+- Comparing a SUM with its replacement by a numeric formula such as `=30`
+  now fails with `reference_replaced` (#249).
+
 - The checker’s desktop and browser first screens now share the approved
   worksheet composition. The README capture and social card use the same
   two-column Sales example, with visual comparison evidence for launch review.

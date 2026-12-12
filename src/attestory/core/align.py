@@ -142,7 +142,10 @@ def split_operand(value: str) -> tuple[str | None, str] | None:
 @lru_cache(maxsize=1 << 16)
 def parse_reference(reference: str) -> tuple[tuple[str, re.Match], ...] | None:
     """A reference's parts, worked out once per text (shared: a tuple)."""
-    parts = reference.split(":")
+    # Excel addresses are case-insensitive. Never fold quoted text or Unicode names.
+    if not reference.isascii():
+        return None
+    parts = reference.upper().split(":")
     if len(parts) not in (1, 2):
         return None
     if all(_CELL_PART.match(part) for part in parts):
