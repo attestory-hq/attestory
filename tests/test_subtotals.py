@@ -48,9 +48,8 @@ def doubled(report) -> list[tuple[str, str, list[str]]]:
         ("=SUM(B2:B8)", ["Costs!B5", "Costs!B8"]),
         # A whole column, written outside it.
         ("=SUM(B:B)", ["Costs!B5", "Costs!B8"]),
-        # A subtotal and its lines as separate arguments are not matched
-        # (each range on its own must hold the subtotal and its lines).
-        ("=B5+SUM(B2:B4)", None),
+        # Separate terms still include the subtotal and all of its lines.
+        ("=B5+SUM(B2:B4)", ["Costs!B5"]),
         # Lines and one subtotal.
         ("=SUM(B2:B5)+B8", ["Costs!B5"]),
         # Financing lines and their subtotal, with an empty row.
@@ -71,7 +70,10 @@ def test_a_new_total_over_subtotals_fails(total, subtotals):
     assert finding.title == "Subtotal counted twice"
     listed = " and ".join(ref.split("!")[1] for ref in subtotals)
     plural = "s" if len(subtotals) > 1 else ""
-    assert f"includes the subtotal{plural} in {listed} as well as" in finding.explanation
+    if total == "=B5+SUM(B2:B4)":
+        assert "counts B2:B4 twice across separate terms" in finding.explanation
+    else:
+        assert f"includes the subtotal{plural} in {listed} as well as" in finding.explanation
     assert next(c for c in report.checks if c.id == "totals_count_once").status == "failed"
 
 

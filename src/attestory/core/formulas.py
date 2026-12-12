@@ -834,6 +834,13 @@ def replaced_references(
     new_references, _, new_numbers = new_terms
     dropped = list((old_references - new_references).elements())
     added = list((new_numbers - old_numbers).elements())
+    # A numeric formula freezes every reference, even when the old formula
+    # wrapped them in a function or already contained the same number.
+    if dropped and not new_references and new_numbers:
+        tokens = tokenize("=" + new_formula.removeprefix("="))
+        literal = _lone_number([t for t in tokens or () if t.type != "WHITE-SPACE"])
+        if literal is not None:
+            return dropped, [literal]
     if not dropped or not added:
         return [], []
     # The number must stand where a dropped reference was, or the formula must

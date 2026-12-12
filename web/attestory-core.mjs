@@ -1266,6 +1266,9 @@ function describe(kind, location, data) {
         ? `${firstFew(overlaps)}, which ${many ? "they add" : "it adds"} up too`
         : `the cells ${many ? "they add" : "it adds"} up`;
       let explanation = `${upperFirst(where)} adds up ${pyStr(data.range)}, which includes the subtotal${many ? "s" : ""} in ${listed} as well as ${cells}, so those amounts are counted twice.`;
+      if (!data.range) {
+        explanation = `${upperFirst(where)} counts ${firstFew(overlaps)} twice across separate terms. These are the cells summed in ${listed}.`;
+      }
       if (data.detail === "rounded") {
         explanation += `${many ? " Some of these subtotals round their sums" : ` ${listed} rounds its sum`}, so the amount counted twice can differ slightly from what those cells add up to.`;
       }
@@ -1989,7 +1992,7 @@ function splitOperand(value) {
 }
 
 function parseReference(reference) {
-  const parts = reference.split(":");
+  const parts = reference.replace(/[a-z]+/g, s => s.toUpperCase()).split(":");
   if (parts.length !== 1 && parts.length !== 2) return null;
   if (parts.every((p) => CELL_PART.test(p))) return parts.map((p) => ["cell", CELL_PART.exec(p)]);
   if (parts.length === 2 && parts.every((p) => COL_PART.test(p))) return parts.map((p) => ["col", COL_PART.exec(p)]);
@@ -2853,6 +2856,10 @@ function replacedReferences(oldFormula, newFormula) {
   if (oldTerms === null || newTerms === null) return [[], []];
   const dropped = counterMinus(oldTerms[0], newTerms[0]);
   const added = counterMinus(newTerms[2], oldTerms[2]);
+  if (dropped.length && !newTerms[0].size && newTerms[2].size) {
+    const literal = loneNumber(plainTokens("=" + newFormula.replace(/^=/, "")) ?? []);
+    if (literal !== null) return [dropped, [literal]];
+  }
   if (!dropped.length || !added.length) return [[], []];
   // The number must stand where a dropped reference was, or the formula must
   // otherwise keep its shape and gain a number.
@@ -4398,8 +4405,13 @@ function sumTokens(formula) {
   return result;
 }
 
-function subtotalOf(formula, ownSheet, tokens = addsUp(formula) ? sumTokens(formula) : null) {
+function ungroupSum(tokens) {
   while (tokens?.[0]?.type === T.PAREN && closing(tokens, 0) === tokens.length - 1) tokens = tokens.slice(1, -1);
+  return tokens;
+}
+
+function subtotalOf(formula, ownSheet, tokens = addsUp(formula) ? sumTokens(formula) : null) {
+  tokens = ungroupSum(tokens);
   if (!tokens || !tokens.length || tokens[0].type !== T.FUNC || tokens[tokens.length - 1].type !== T.FUNC) return null;
   let rounded = false;
   const inner = unrounded(tokens);
@@ -4649,7 +4661,84 @@ function doubleCountData(pairs) {
   return data;
 }
 
+// Port of _add_box and _block_weights. Track changes at rectangle corners
+// instead of visiting every cell in the ranges.
+function addBox(weights, [left, top, right, bottom], sign) {
+  for (const [x, dx] of [[left, 1], [right + 1, -1]]) {
+    for (const [y, dy] of [[top, 1], [bottom + 1, -1]]) {
+      const key = x + "," + y;
+      const value = (weights.get(key) ?? 0) + sign * dx * dy;
+      if (value) weights.set(key, value);
+      else weights.delete(key);
+    }
+  }
+}
+
+function blockWeights(tokens, ownSheet) {
+  tokens = ungroupSum(tokens);
+  let terms = splitRuns(tokens, ADDITIVE);
+  if (!terms) return null;
+  let divisor = 1;
+  if (terms.length === 1 && tokens.length >= 3 && tokens.at(-2).value === "/") {
+    if (typedNumber(tokens.slice(-1)) !== 2) return null;
+    terms = [[null, tokens.slice(0, -2)]];
+    divisor = 2;
+  }
+  const weights = new Map(), areas = [];
+  for (const [operator, run] of terms) {
+    const term = ungroupSum(run);
+    if (!term.length) return null;
+    const sign = operator?.value === "-" ? -1 : 1;
+    const summed = term[0].type === T.FUNC && functionName(term[0]) === "SUM(" && closing(term, 0) === term.length - 1;
+    const args = summed ? splitRuns(term.slice(1, -1), ARGUMENTS) : [[null, term]];
+    if (!args) return null;
+    for (const [, arg] of args) {
+      if (arg.length !== 1 || arg[0].type !== T.OPERAND || arg[0].subtype !== T.RANGE) return null;
+      const area = summedArea(arg[0].value, ownSheet);
+      if (!area || area[0] !== ownSheet.toUpperCase()) return null;
+      const box = area[1];
+      if (!summed && (box[0] !== box[2] || box[1] !== box[3])) return null;
+      areas.push(box);
+      addBox(weights, box, sign);
+    }
+  }
+  return areas.length === 1 && divisor === 1 ? null : [weights, divisor, areas];
+}
+
+// Port of _block_total. Fall back to the overlap check for partial coverage.
+function blockTotal(tokens, sheet, subtotals) {
+  if (tokens.length <= 3) return null;
+  const proof = blockWeights(tokens, sheet);
+  if (!proof) return null;
+  const [weights, divisor, areas] = proof;
+  if (weights.size > 8) return null;
+  const matches = expected => weights.size === expected.size &&
+    [...expected].every(([key, value]) => weights.get(key) === value);
+  for (const area of areas) {
+    for (const [x, y] of [area.slice(0, 2), area.slice(2)]) {
+      const candidate = subtotals.get(sheet.toUpperCase() + "!" + x + "," + y);
+      if (!candidate) continue;
+      const [location, details] = candidate;
+      const cell = [x, y, x, y], expected = new Map();
+      addBox(expected, cell, 1);
+      if (matches(expected)) return [];
+      addBox(expected, details, 1);
+      if (matches(expected) && divisor === 2) return [];
+      if (divisor !== 1 || area[0] !== area[2] || area[1] !== area[3]) continue;
+      if (!matches(expected)) {
+        addBox(expected, cell, -1);
+        addBox(expected, details, 1);
+        if (!matches(expected)) continue;
+      }
+      const text = overlapText("", details);
+      return [[null, location, text, false]];
+    }
+  }
+  return null;
+}
+
 function doubleCounted(formulas) {
+  const simple = new Map();
   // Subtotals by sheet and column, then by the sheet and columns they add up.
   const byColumn = new Map();
   const columns = new Map();
@@ -4665,6 +4754,9 @@ function doubleCounted(formulas) {
     if (found === null) found = additiveSubtotal(formula, sheet, point);
     if (found === null) continue;
     const [kind, targetSheet, area, rounded] = found;
+    if (kind === "sum" && !rounded && targetSheet === sheet.toUpperCase()) {
+      simple.set(targetSheet + "!" + point.join(","), [location, area]);
+    }
     const key = `${sheet.toUpperCase()}!${point[0]}`;
     if (!byColumn.has(key)) byColumn.set(key, new Map());
     const groups = byColumn.get(key);
@@ -4692,6 +4784,8 @@ function doubleCounted(formulas) {
     tick();
     if (!formulaTokens) continue;
     const sheet = location.slice(0, location.lastIndexOf("!"));
+    const block = simple.size ? blockTotal(formulaTokens, sheet, simple) : null;
+    if (block && !block.length) continue;
     const pairs = [];
     for (const [kind, rangeSheet, [c1, r1, c2, r2], text] of summedRanges("", sheet, formulaTokens)) {
       const cols = c2 - c1 < COLUMN_SCAN
@@ -4719,7 +4813,7 @@ function doubleCounted(formulas) {
       found.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
       for (const [, , subtotal, overlap, rounded] of found) pairs.push([text, subtotal, overlap, rounded]);
     }
-    if (pairs.length) result.set(location, pairs);
+    if (pairs.length || block) result.set(location, pairs.length ? pairs : block);
   }
   return result;
 }

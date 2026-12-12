@@ -138,6 +138,9 @@ Each rule has four properties, independent of each other:
 | `CALC001` | Formulas have saved results | coverage | on | stable | info | no |
 | `COMP001` | Functions work in Excel 2019 and earlier | compatibility | off | stable | info | no |
 
+Excel cell addresses are case-insensitive. For example, `b3:B5` and
+`B3:B5` identify the same cells, including in files written by scripts.
+
 ### ERR001: ranges that don't line up
 
 `SUMIFS`, `COUNTIFS`, `AVERAGEIFS`, `MAXIFS`, `MINIFS`, `SUMIF` and
@@ -191,6 +194,20 @@ subtotal.
     =SUM(B2:B5)-B5         not flagged: the subtotal is taken back out
     =SUM(B2:B5)-B2         flagged: B3 and B4 are still counted twice
     =SUM(B5:B6)            not flagged: the subtotal alone
+
+For an unrounded sum on the same sheet, ERR002 also checks whether
+separate terms count the entire block twice. With `B5 = SUM(B2:B4)`:
+
+    =SUM(B2:B4,B5)           flagged: details plus their subtotal
+    =SUM(B2:B4)+B5           flagged: the same addition in two terms
+    =SUM(B2:B5)-B5+SUM(B2:B4) flagged: the details remain twice
+    =SUM(B2:B5)-SUM(B2:B4)   passes: only the subtotal remains
+    =SUM(B2:B5)-B2-B3-B4     passes: each detail is removed once
+    =SUM(B2:B5)/2            passes: two copies divided by two
+
+This extra check covers direct cell references and SUM arguments combined
+with addition or subtraction, or a single SUM divided by two. For partial
+overlaps and more complex expressions the usual range check still applies.
 
 A subtotal taken back out is recognised when the formula's own structure
 proves the total adds it up exactly as often as it takes it out, so its value
