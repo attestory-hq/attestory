@@ -185,9 +185,9 @@ B6:B9 with subtotals in B5 and B10. The finding names the cells counted twice.
 
 A subtotal is a cell that is only `=SUM(range)` or `=SUBTOTAL(9, range)`, or
 one of those in `ROUND`, `ROUNDUP` or `ROUNDDOWN` with a number of digits. A
-cell that adds an unbroken run of cells along one column or row with `+`
-alone, such as `=B2+B3+B4` or `=SUM(B2:B3)+B4`, is one too: Excel adds those
-cells just as `=SUM(B2:B4)` does. Anything more, such as `=SUM(B2:B4)*1.1`,
+cell that adds an unbroken run of cells along one column or row once on
+the same sheet is one too. Examples include `=B2+B3+B4`, `=SUM(B2:B3)+B4`,
+`=SUM(B2:B3,B4:B5)` and `=SUM(B2:B4)+0`. Anything more, such as `=SUM(B2:B4)*1.1`,
 `=B2-B3`, or cells with a gap between them (`=B2+B4`), isn't taken for a
 subtotal.
 
@@ -209,7 +209,7 @@ separate terms count the entire block twice. With `B5 = SUM(B2:B4)`:
     =SUM(B2:B5)/2            passes: two copies divided by two
 
 This extra check covers direct cell references and SUM arguments combined
-with addition or subtraction, or a single SUM divided by two. For partial
+with addition or subtraction, or a single SUM divided by two or multiplied by 0.5. For partial
 overlaps and more complex expressions the usual range check still applies.
 
 A subtotal taken back out is recognised when the formula's own structure

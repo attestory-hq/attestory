@@ -11,6 +11,8 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass, field
 
+from openpyxl.utils import get_column_letter
+
 from . import snippets as S
 from .cases import Layout, Placed, generate
 from .engine import Job, Result, covered
@@ -189,6 +191,55 @@ class Invariant(Property):
 # ------------------------------------------------------------------ independent findings
 
 
+class SubtotalIdentities(Property):
+    name = "invariant_subtotal_spelling"
+    group = "lint"
+    statement = "Partitioning a subtotal, adding zero or multiplying by one half preserves the expected findings."
+
+    def case(self, seed):
+        rng = _rng(self.name, seed)
+        # Keep each rewrite paired with a clean control, even in a one-seed run.
+        places = rng.sample(Layout().free(), 6)
+        layout = Layout([Placed(*spot, "total_once" if i % 2 else "total_twice") for i, spot in enumerate(places)])
+        return Case(layout, {"seed": seed, "slots": places})
+
+    def jobs(self, case):
+        seed = case.choice["seed"]
+        before = case.layout.model()
+        after = before.copy()
+        for item in case.layout.placed:
+            col, row = S.slot_origin(item.slot)
+            column = get_column_letter(col)
+            scenario = case.choice["slots"].index((item.sheet, item.slot)) // 2
+            subtotal, total = f"{column}{row + 4}", f"{column}{row + 5}"
+            original, changed = before.sheets[item.sheet], after.sheets[item.sheet]
+            if scenario == 0:
+                cut = row + seed % 3
+                spans = [f"{column}{row}:{column}{cut}", f"{column}{cut + 1}:{column}{row + 3}"]
+                if seed % 2:
+                    spans.reverse()
+                changed[subtotal] = f"=SUM({','.join(spans)})"
+            elif scenario == 1:
+                base = original[subtotal][1:]
+                changed[subtotal] = f"={base}+0" if seed % 2 else f"=0+{base}"
+            else:
+                # All details plus the subtotal give two copies. Omitting
+                # the first detail makes halving an invalid correction.
+                first = row + int(item.snippet == "total_twice")
+                base = f"SUM({column}{first}:{subtotal})"
+                original[total] = f"={base}/2"
+                changed[total] = f"={base}*0.5" if seed % 2 else f"=0.5*{base}"
+        return {"before": Job(before), "after": Job(after)}
+
+    def check(self, case, results):
+        expected = case.layout.expected()
+        return [
+            f"{side}: {diff}"
+            for side, result in results.items()
+            for diff in _diff(expected, result.cells)
+        ]
+
+
 class AddUnrelated(Property):
     group = "independence"
 
@@ -339,6 +390,7 @@ PROPERTIES: list[Property] = [
         "function_case", "whitespace", "wrap_whole", "wrap_call", "wrap_range_argument", "swap_terms",
         "add_sheet", "rename_sheet", "reorder_sheets", "formatting", "metadata", "insert_rows",
     )],
+    SubtotalIdentities(),
     AddUnrelated("error"),
     AddUnrelated("warning"),
     RemoveUnrelated(),
