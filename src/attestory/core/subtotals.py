@@ -25,6 +25,7 @@ import re
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from functools import lru_cache
+from itertools import pairwise
 
 from openpyxl.utils import get_column_letter
 
@@ -164,64 +165,68 @@ def subtotal_of(formula: str, own_sheet: str, tokens=None) -> tuple[str, str, _B
     return None if area is None else (kind, area[0], area[1], rounded)
 
 
-# A formula of cells and SUM(range) joined by "+" alone, on its own sheet:
-# what additive_subtotal reads (a quick filter on the text).
-_ADDITIVE_TEXT = re.compile(r"^=\+?[A-Za-z0-9$:()_. ]*\+[A-Za-z0-9$:()+_. ]*$")
+def _term_boxes(term, own_sheet):
+    """Same-sheet boxes of a flat SUM or a scalar reference. Bare ranges may spill."""
+    areas = []
+    summed = (
+        term[0].type == "FUNC" and _function(term[0]) == "SUM("
+        and _closing(term, 0) == len(term) - 1
+    )
+    arguments = _split(term[1:-1], _ARGUMENTS) if summed else [(None, term)]
+    if not arguments:
+        return None
+    for _, arg in arguments:
+        if len(arg) != 1 or arg[0].type != "OPERAND" or arg[0].subtype != "RANGE":
+            return None
+        area = _area(arg[0].value, own_sheet)
+        if not area or area[0] != own_sheet.upper():
+            return None
+        box = area[1]
+        if not summed and box[:2] != box[2:]:
+            return None
+        areas.append(box)
+    return areas
+
+
+# Only tokenize possible additions or multi-argument sums here.
+_ADDITIVE_TEXT = re.compile(r"^=[A-Za-z0-9$:()_. ]*[+,][A-Za-z0-9$:()+,_. ]*$")
 
 
 def additive_subtotal(formula: str, own_sheet: str, point) -> tuple[str, str, _Box, bool] | None:
-    """("sum", sheet, box, False) when the formula adds up, with "+" alone, an
-    unbroken run of cells along one column or row of its own sheet, each
-    once: =B5+B6+B7, =SUM(B5:B6)+B7. Excel adds those cells just as
-    =SUM(B5:B7) does, so a total over them and this cell counts them twice.
-    Not =B5-B6, =B5*2, =B2+SUM(B5:B7) (a gap), =B5+C5+B6 (two lines), nor a
-    run that holds the cell itself."""
+    """Prove that direct additions and SUM arguments cover one contiguous
+    row or column once. Compare intervals without expanding large ranges."""
     if not _ADDITIVE_TEXT.match(formula) or point is None:
         return None
-    tokens = plain_tokens(formula)
+    tokens = _sum_tokens(formula)
     if not tokens:
         return None
-    tokens = list(tokens)
     if tokens[0].type == "OPERATOR-PREFIX" and tokens[0].value == "+":
         tokens = tokens[1:]
     terms = _split(tokens, {("OPERATOR-INFIX", "+")})
     if not terms:
         return None
-    cells: list[tuple[int, int]] = []
+    boxes = []
     sheet = own_sheet.upper()
     for _, term in terms:
-        if len(term) == 1 and term[0].type == "OPERAND" and term[0].subtype == "RANGE":
-            operand = term[0]
-        elif (
-            len(term) == 3
-            and term[0].type == "FUNC"
-            and _function(term[0]) == "SUM("
-            and term[1].type == "OPERAND"
-            and term[1].subtype == "RANGE"
-            and term[2].type == "FUNC"
-        ):
-            operand = term[1]
-        else:
+        if _number(term) == 0:
+            continue
+        spans = _term_boxes(term, own_sheet)
+        if not spans:
             return None
-        area = _area(operand.value, own_sheet)
-        if area is None or area[0] != sheet:
+        boxes.extend(spans)
+    for axis in (0, 1):
+        fixed = 1 - axis
+        if not boxes or any(b[fixed] != boxes[0][fixed] or b[fixed + 2] != boxes[0][fixed] for b in boxes):
+            continue
+        spans = sorted((b[axis], b[axis + 2]) for b in boxes)
+        if any(left[1] + 1 != right[0] for left, right in pairwise(spans)):
             return None
-        c1, r1, c2, r2 = area[1]
-        if (c2 - c1 + 1) * (r2 - r1 + 1) > 10_000:
+        start, end = spans[0][0], spans[-1][1]
+        if start == end or (point[fixed] == boxes[0][fixed] and start <= point[axis] <= end):
             return None
-        cells += [(col, row) for col in range(c1, c2 + 1) for row in range(r1, r2 + 1)]
-    if len(cells) < 2 or len(set(cells)) != len(cells) or point in cells:
-        return None
-    cols, rows = {col for col, _ in cells}, {row for _, row in cells}
-    if len(cols) == 1:
-        line = rows
-    elif len(rows) == 1:
-        line = cols
-    else:
-        return None
-    if max(line) - min(line) + 1 != len(cells):
-        return None  # a gap: not one box
-    return ("sum", sheet, (min(cols), min(rows), max(cols), max(rows)), False)
+        x, y = boxes[0][:2]
+        return ("sum", sheet, (start, y, end, y) if axis == 0 else (x, start, x, end), False)
+    return None
 
 
 def summed_ranges(
@@ -473,10 +478,15 @@ def _block_weights(tokens, own_sheet):
     if not terms:
         return None
     divisor = 1
-    if len(terms) == 1 and len(tokens) >= 3 and tokens[-2].value == "/":
-        if _number(tokens[-1:]) != 2:
-            return None
-        terms, divisor = [(None, tokens[:-2])], 2
+    if len(terms) == 1:
+        factors = _split(tokens, _SCALING)
+        if factors and len(factors) == 2:
+            (_, left), (operator, right) = factors
+            if operator.value == "*" and _number(left) == 0.5:
+                left, right = right, left
+            if _number(right) != (2 if operator.value == "/" else 0.5):
+                return None
+            terms, divisor = [(None, left)], 2
     areas = []
     weights = {}
     for operator, term in terms:
@@ -484,22 +494,10 @@ def _block_weights(tokens, own_sheet):
         term = _ungroup(term)
         if not term:
             return None
-        summed = (
-            term[0].type == "FUNC" and _function(term[0]) == "SUM("
-            and _closing(term, 0) == len(term) - 1
-        )
-        arguments = _split(term[1:-1], _ARGUMENTS) if summed else [(None, term)]
-        if not arguments:
+        boxes = _term_boxes(term, own_sheet)
+        if not boxes:
             return None
-        for _, arg in arguments:
-            if len(arg) != 1 or arg[0].type != "OPERAND" or arg[0].subtype != "RANGE":
-                return None
-            area = _area(arg[0].value, own_sheet)
-            if not area or area[0] != own_sheet.upper():
-                return None
-            box = area[1]
-            if not summed and box[:2] != box[2:]:
-                return None
+        for box in boxes:
             areas.append(box)
             _add_box(weights, box, sign)
     if len(areas) == 1 and divisor == 1:
