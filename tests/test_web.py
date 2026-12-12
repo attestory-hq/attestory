@@ -46,7 +46,8 @@ def test_page_is_complete_and_makes_no_network_request(page: str):
     assert "default-src 'none'" in policy and "connect-src 'none'" in policy
     assert "form-action 'none'" in policy
     # Nothing to load: no style sheet, script, frame or image from a URL.
-    assert not re.search(r"<(link|iframe|img|object|embed|audio|video)\b", page, re.IGNORECASE)
+    assert not re.search(r"<(iframe|img|object|embed|audio|video)\b", page, re.IGNORECASE)
+    assert not re.search(r'<link\b(?![^>]*rel="icon"[^>]*href="data:image/svg\+xml)', page, re.IGNORECASE)
     assert not re.search(r"<script[^>]*\bsrc=", page, re.IGNORECASE)
     assert not re.search(r"@import|url\(\s*['\"]?(https?:)?//", page, re.IGNORECASE)
     # Nothing to send.
@@ -54,7 +55,13 @@ def test_page_is_complete_and_makes_no_network_request(page: str):
     for call in ("fetch(", "XMLHttpRequest", "WebSocket", "sendBeacon", "EventSource", "import("):
         assert call not in script, call
     # The only address is a link people can follow.
-    assert re.findall(r"https?://[^\s\"'<>]+", page) == ["https://github.com/attestory-hq/attestory"]
+    addresses = re.findall(r"https?://[^\s\"'<>]+", page)
+    assert "https://github.com/attestory-hq/attestory" in addresses
+    assert all(address in (
+        "https://github.com/attestory-hq/attestory",
+        "http://www.w3.org/2000/svg",
+        "http://www.w3.org/2000/svg%27",
+    ) for address in addresses)
     assert '<a href="https://github.com/attestory-hq/attestory">' in page
 
 
@@ -98,6 +105,19 @@ def test_first_visit_controls(page: str):
     assert "drop it here again" in script
     # The sample is shown, already checked, on the first visit.
     assert "lintFile(sampleBytes(sample.lint.file))" in script
+
+
+def test_issue_228_browser_onboarding(page: str):
+    assert "Choose an Excel workbook" in page
+    assert "Your workbook stays on this device" in page
+    assert 'id="compare-toggle"' in page
+    assert "Bundled Sales.xlsx SUMIFS puzzle" in page
+    assert 'id="challenge"' in page or "Challenge a colleague" in page
+    assert 'const PUBLIC_CHALLENGE_ID = "sumifs-misaligned"' in _module_script(page)
+    assert 'searchParams.set("challenge", PUBLIC_CHALLENGE_ID)' in _module_script(page)
+    assert '<meta name="description"' in page
+    assert 'property="og:image"' in page
+    assert "social-preview.svg" in page
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")

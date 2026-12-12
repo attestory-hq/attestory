@@ -3,9 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="See what an Excel formula catches. Check a workbook privately, explore a SUMIFS puzzle, and challenge a colleague.">
+<meta property="og:title" content="Find the formulas quietly wrong - Attestory">
+<meta property="og:description" content="This SUMIFS formula looks right, but its ranges start one row apart. Spot the mistake and fix it.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="/attestory/social-preview.svg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Find the formulas quietly wrong - Attestory">
+<meta name="twitter:description" content="A hands-on Excel SUMIFS challenge from Attestory.">
+<meta name="twitter:image" content="/attestory/social-preview.svg">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='8' fill='%23ff7a1a'/%3E%3Cg fill='none' stroke='%23111111' stroke-width='4'%3E%3Cpath d='M16 16h32v32H16zM16 27h32M27 16v32M16 38h32'/%3E%3C/g%3E%3C/svg%3E">
 <!-- Everything is in this page: the browser refuses any request to load or send anything. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
-<title>Attestory: check an Excel workbook</title>
+<title>Attestory: Find the formulas quietly wrong</title>
 <style>
 /* VOICE work: a reviewer's tool, calm and exact
    IDEA an audit slip stamped by the checker, laid on a desk beside the workbook
@@ -13,7 +23,7 @@
    COLOUR white desk, black ink, concrete #d8d8d4 trays, safety yellow for "not fully checked"
    TYPE the system's own sans-serif (the page loads no font)
    LAYOUT laptop: the workbook tray, then the optional earlier version, the slip below; phone: trays stack, slip follows */
-:root{color-scheme:light dark;--bg:light-dark(#ffffff,#1a1a19);--ink:light-dark(#111111,#f1f1ee);--muted:light-dark(#5b5b57,#b3b3ad);--tray:light-dark(#d8d8d4,#2c2c2a);--line:light-dark(#c4c4bf,#3c3c39);--paper:light-dark(#ffffff,#222220);--fail:light-dark(#c4241a,#ff6b5e);--pass:light-dark(#0b6b38,#4fd08a);--warn:#ffe600;--warnink:#1a1a19}
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#1a1a19);--ink:light-dark(#111111,#f1f1ee);--muted:light-dark(#5b5b57,#b3b3ad);--tray:light-dark(#d8d8d4,#2c2c2a);--line:light-dark(#c4c4bf,#3c3c39);--paper:light-dark(#ffffff,#222220);--fail:light-dark(#c4241a,#ff6b5e);--pass:light-dark(#0b6b38,#4fd08a);--warn:#ffe600;--warnink:#1a1a19;--orange:#ff7a1a;--lime:#c6ef36}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0}
@@ -79,33 +89,87 @@ footer{color:var(--muted);font-size:14px}
 .offset .r1{background:light-dark(#d6e6ff,#1d3b66);color:light-dark(#0b3d91,#cfe1ff)}
 .offset .r2{background:light-dark(#ffe0c2,#5c3410);color:light-dark(#7a3300,#ffdcbc)}
 .offset figcaption{font-size:15px}
-@media(max-width:860px){.trays{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.actions{grid-column:1/-1;flex-direction:row;flex-wrap:wrap}.cols{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:600px){.trays{grid-template-columns:minmax(0,1fr)}.tray{min-height:104px}.sliphead{grid-template-columns:minmax(0,1fr)}.stamp{justify-self:start}}
+.masthead{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:24px}
+.brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:var(--ink);font-size:20px;font-weight:800}
+.brandtile{width:44px;height:44px;border-radius:7px;background:var(--orange);display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr);padding:8px;box-shadow:0 2px 0 var(--ink)}
+.brandtile i{border-right:2px solid var(--ink);border-bottom:2px solid var(--ink)}
+.brandtile i:nth-child(3n){border-right:0}.brandtile i:nth-child(n+7){border-bottom:0}
+.github{color:var(--ink);font-weight:700;text-underline-offset:3px}
+.onboarding{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(320px,.75fr);gap:24px;align-items:start;margin-top:24px}
+.picker{min-width:0}.picker-title{margin-bottom:10px}
+.tray.primary{background:var(--lime);border:2px solid var(--ink);color:#111;min-height:126px}
+.tray.primary .v{color:#333;font-weight:600}
+.privacy{display:block;margin-top:8px;color:var(--muted);font-size:14px}
+.compare{margin-top:10px}.compare[hidden]{display:none}
+.picker-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.picker-actions button.primary{background:var(--lime);color:#111;border-color:var(--ink)}
+.puzzle{border:1px solid var(--line);border-radius:7px;background:var(--paper);padding:16px}
+.puzzle h2{font-size:18px;margin-bottom:4px}
+.puzzle-sub{color:var(--muted);font-size:14px;margin-bottom:12px}
+.sheet{border:1px solid var(--line);border-radius:4px;overflow:hidden;font-size:14px}
+.sheetgrid{display:grid;grid-template-columns:42px repeat(3,minmax(70px,1fr));min-width:0}
+.sheetgrid>*{border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:6px 7px;min-height:36px}
+.sheetgrid>*:nth-child(4n){border-right:0}.sheetgrid>*:nth-last-child(-n+4){border-bottom:0}
+.sheetgrid .corner,.sheetgrid .rownum{background:var(--tray);color:var(--muted);text-align:center}
+.sheetgrid .problem{outline:3px solid var(--fail);outline-offset:-3px;background:light-dark(#fff1ed,#40231f)}
+.sheetgrid .formula{font-family:ui-monospace,Consolas,monospace;font-size:12px;word-break:break-word}
+.puzzleactions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.puzzleactions button.primary{background:var(--lime);color:#111;border-color:var(--ink)}
+.finding-lead{display:grid;grid-template-columns:auto 1fr;gap:14px;align-items:center;border:1px solid var(--line);border-left:5px solid var(--fail);border-radius:6px;padding:12px 16px;margin:0 0 16px}
+.finding-lead strong{font-size:clamp(24px,4vw,38px);line-height:1}
+.finding-lead span{font-size:15px}
+@media(max-width:860px){.onboarding{grid-template-columns:minmax(0,1fr)}.trays{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.actions{grid-column:1/-1;flex-direction:row;flex-wrap:wrap}.cols{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.masthead{align-items:flex-start}.github{font-size:14px}.onboarding{gap:16px}.trays{grid-template-columns:minmax(0,1fr)}.tray{min-height:104px}.sliphead{grid-template-columns:minmax(0,1fr)}.stamp{justify-self:start}.finding-lead{grid-template-columns:minmax(0,1fr)}.sheetgrid{grid-template-columns:36px repeat(3,minmax(58px,1fr));font-size:12px}.sheetgrid>*{padding:5px 4px}}
 @media(prefers-reduced-motion:reduce){.stamp{transform:none}.tray{transition:none}}
 </style>
 </head>
 <body>
 <header class="band">
   <div class="wrap">
+    <div class="masthead">
+      <a class="brand" href="./" aria-label="Attestory home"><span class="brandtile" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span>Attestory</span></a>
+      <a class="github" href="https://github.com/attestory-hq/attestory">View on GitHub</a>
+    </div>
     <h1>Find the formulas that are quietly wrong</h1>
-    <p class="lede">Drop an Excel workbook to check it for formula mistakes that show no error: ranges that don't line up, subtotals counted twice, lookups on unsorted data and more. To see what an edit changed, add the version from before the edit too. Your files never leave this device: the check runs inside your browser.</p>
-    <div class="trays">
-      <label class="tray" id="tray-edited">
-        <span class="k">Workbook to check</span>
-        <span class="v" id="name-edited">Drop an .xlsx here, or tap to choose</span>
-        <input type="file" id="file-edited" accept=".xlsx,.xlsm" aria-label="Workbook to check">
-      </label>
-      <label class="tray secondary" id="tray-original">
-        <span class="k">Compare with the version before the edit</span>
-        <span class="v" id="name-original">Optional: drop the earlier .xlsx here to see what changed</span>
-        <input type="file" id="file-original" accept=".xlsx,.xlsm" aria-label="Version before the edit (optional)">
-      </label>
-      <div class="actions">
-        <button class="primary" id="check" disabled>Check this workbook</button>
-        <button id="try">Try a sample</button>
-        <button class="link" id="try-edit">Or see an edit compared</button>
-        <button class="link" id="clear" hidden>Start over</button>
+    <p class="lede">Check for formula mistakes that show no error. Your workbooks stay on this device.</p>
+    <div class="onboarding">
+      <div class="picker">
+        <label class="tray primary" id="tray-edited">
+          <span class="k">Choose an Excel workbook</span>
+          <span class="v" id="name-edited">Select or drop an .xlsx file</span>
+          <input type="file" id="file-edited" accept=".xlsx,.xlsm" aria-label="Choose an Excel workbook">
+        </label>
+        <span class="privacy" id="privacy">Your workbook stays on this device</span>
+        <button class="link compare" id="compare-toggle" type="button" aria-expanded="false" aria-controls="tray-original">Compare two versions</button>
+        <label class="tray secondary compare" id="tray-original" hidden>
+          <span class="k">Earlier workbook</span>
+          <span class="v" id="name-original">Drop or choose the version before the edit</span>
+          <input type="file" id="file-original" accept=".xlsx,.xlsm" aria-label="Earlier workbook for comparison">
+        </label>
+        <div class="picker-actions">
+          <button class="primary" id="check" disabled>Check this workbook</button>
+          <button id="try">Try a sample</button>
+          <button class="link" id="try-edit">See an edit compared</button>
+          <button class="link" id="clear" hidden>Start over</button>
+        </div>
       </div>
+      <aside class="puzzle" aria-label="Bundled Sales.xlsx SUMIFS puzzle">
+        <h2>Can you spot the quiet mistake?</h2>
+        <p class="puzzle-sub">Sales.xlsx · a North total</p>
+        <div class="sheet" role="table" aria-label="A small spreadsheet: Region, Amount, and North total">
+          <div class="sheetgrid" role="row">
+            <span class="corner" role="columnheader"></span><span role="columnheader">A Region</span><span role="columnheader">B Amount</span><span role="columnheader">D/E Total</span>
+            <span class="rownum" role="rowheader">2</span><span role="cell">North</span><span role="cell">1,200</span><span role="cell">North total</span>
+            <span class="rownum" role="rowheader">3</span><span role="cell">South</span><span role="cell">900</span><span role="cell">formula ↓</span>
+            <span class="rownum" role="rowheader">4</span><span role="cell">North</span><span role="cell">1,500</span><span role="cell" class="formula problem">=SUMIFS(B3:B10,<br>A2:A9,"North")</span>
+            <span class="rownum" role="rowheader">10</span><span role="cell">North</span><span role="cell">1,600</span><span role="cell"></span>
+          </div>
+        </div>
+        <div class="puzzleactions">
+          <button class="primary" id="puzzle-reveal" type="button">Reveal the finding</button>
+          <button id="puzzle-fix" type="button">See the fix</button>
+        </div>
+      </aside>
     </div>
     <div class="status" id="status" role="status" aria-live="polite">Ready. Your files stay on this device.</div>
     <div class="error" id="error" role="alert"></div>
@@ -214,8 +278,14 @@ function render(report, meta) {
   const actions = [`<button class="primary" id="save">Save report</button>`, `<button id="copy">Copy summary</button>`];
   if (meta.sample === "lint") actions.unshift(`<button class="primary" id="fixed">See it fixed</button>`);
   if (meta.own) actions.unshift(`<button class="primary" id="again">Check again</button>`);
+  if (meta.example) actions.push(`<button id="challenge">Challenge a colleague</button>`);
+  const findings = report.findings.filter((x) => x.severity !== "info");
+  const lead = meta.own && findings.length
+    ? `<div class="finding-lead"><strong>${findings.length} ${findings.length === 1 ? "finding" : "findings"}</strong><span><b>${esc(findings[0].location)}</b><br>${esc(findings[0].explanation)}</span></div>`
+    : "";
   $("slip").innerHTML =
     (meta.example ? `<span class="example">${meta.sample === "lint-fixed" ? "Sample workbook, fixed" : "Sample workbook"}</span>` : "") +
+    lead +
     offsets(report) +
     receiptBody(report, receiptMeta(meta)) +
     (meta.alone
@@ -228,6 +298,7 @@ function render(report, meta) {
   $("copy").addEventListener("click", copySummary);
   if ($("fixed")) $("fixed").addEventListener("click", trySampleFixed);
   if ($("again")) $("again").addEventListener("click", checkAgain);
+  if ($("challenge")) $("challenge").addEventListener("click", challengeColleague);
 }
 
 function summaryText() {
@@ -261,6 +332,26 @@ async function saveReport() {
 async function copySummary() {
   try { await navigator.clipboard.writeText(summaryText()); status("Summary copied."); }
   catch { status("Copying isn't allowed here; select the text on the report instead."); }
+}
+
+const PUBLIC_CHALLENGE_ID = "sumifs-misaligned";
+
+function challengeUrl() {
+  const url = new URL(location.href);
+  url.search = "";
+  url.hash = "";
+  url.searchParams.set("challenge", PUBLIC_CHALLENGE_ID);
+  return url.href;
+}
+
+async function challengeColleague() {
+  const url = challengeUrl();
+  try {
+    await navigator.clipboard.writeText(url);
+    status("Challenge link copied. It contains only the public example ID.");
+  } catch {
+    status(`Challenge link: ${url}`);
+  }
 }
 
 // Files picked or dropped in Chrome and Edge come with a handle, which can
@@ -301,7 +392,11 @@ for (const role of ["original", "edited"]) {
   const tray = $(`tray-${role}`);
   const input = $(`file-${role}`);
   input.addEventListener("click", (e) => { if (window.showOpenFilePicker) { e.preventDefault(); pick(role); } });
-  input.addEventListener("change", (e) => { handles[role] = null; setFile(role, e.target.files[0] || null); });
+  input.addEventListener("change", (e) => {
+    handles[role] = null;
+    setFile(role, e.target.files[0] || null);
+    if (role === "edited" && files.edited) checkOwnFiles();
+  });
   tray.addEventListener("dragover", (e) => { e.preventDefault(); tray.classList.add("over"); });
   tray.addEventListener("dragleave", () => tray.classList.remove("over"));
   tray.addEventListener("drop", async (e) => {
@@ -314,6 +409,7 @@ for (const role of ["original", "edited"]) {
     const handle = pending ? await pending : null;
     handles[role] = handle && handle.kind === "file" ? handle : null;
     setFile(role, file);
+    if (role === "edited" && files.edited) checkOwnFiles();
   });
 }
 
@@ -383,10 +479,30 @@ $("try-edit").addEventListener("click", () =>
 
 $("clear").addEventListener("click", () => { for (const r of ["original", "edited"]) { $(`file-${r}`).value = ""; setFile(r, null); } });
 
-// First visit: the sample, already checked.
-lintFile(sampleBytes(sample.lint.file))
-  .then((report) => { if (!current) render(report, {edited: sample.lint.name, alone: true, example: true, sample: "lint"}); })
-  .catch((error) => showError("The checker couldn't start in this browser.", `${navigator.userAgent}\n${error && (error.stack || error.message || error)}`));
+$("compare-toggle").addEventListener("click", () => {
+  const original = $("tray-original");
+  const open = original.hidden;
+  original.hidden = !open;
+  $("compare-toggle").setAttribute("aria-expanded", String(open));
+});
+
+$("puzzle-reveal").addEventListener("click", () => {
+  trySample().then(() => {
+    $("slip").scrollIntoView({block:"start", behavior:"smooth"});
+  });
+});
+$("puzzle-fix").addEventListener("click", trySampleFixed);
+
+// First visit: the sample, already checked. Public challenge links restore only
+// the public example and never carry personal workbook data.
+const challengeId = new URLSearchParams(location.search).get("challenge");
+if (challengeId === PUBLIC_CHALLENGE_ID) {
+  trySample();
+} else {
+  lintFile(sampleBytes(sample.lint.file))
+    .then((report) => { if (!current) render(report, {edited: sample.lint.name, alone: true, example: true, sample: "lint"}); })
+    .catch((error) => showError("The checker couldn't start in this browser.", `${navigator.userAgent}\n${error && (error.stack || error.message || error)}`));
+}
 }
 </script>
 </body>

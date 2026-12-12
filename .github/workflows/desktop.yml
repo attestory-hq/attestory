@@ -95,8 +95,34 @@ jobs:
           mkdir -p "$out"
           cp "${matches[0]}" "$out/$name"
           case "$OS" in
-            windows-*) cp bundle/msi/*.msi "$out/"; cp bundle/nsis/*-setup.exe "$out/" ;;
-            ubuntu-*) cp bundle/deb/*.deb "$out/" ;;
+            windows-*)
+              shopt -s nullglob
+              msis=(bundle/msi/*.msi)
+              if [ ${#msis[@]} -ne 1 ]; then
+                echo "::error::Expected one Windows MSI, found ${#msis[@]}."
+                exit 1
+              fi
+              cp "${msis[0]}" "$out/attestory-windows-x64.msi"
+              setups=(bundle/nsis/*-setup.exe)
+              if [ ${#setups[@]} -ne 1 ]; then
+                echo "::error::Expected one Windows NSIS setup, found ${#setups[@]}."
+                exit 1
+              fi
+              cp "${setups[0]}" "$out/attestory-windows-x64-setup.exe"
+              ;;
+            ubuntu-*)
+              shopt -s nullglob
+              debs=(bundle/deb/*.deb)
+              if [ ${#debs[@]} -ne 1 ]; then
+                echo "::error::Expected one Linux DEB, found ${#debs[@]}."
+                exit 1
+              fi
+              if [ "$OS" = "ubuntu-24.04-arm" ]; then
+                cp "${debs[0]}" "$out/attestory-linux-arm64.deb"
+              else
+                cp "${debs[0]}" "$out/attestory-linux-x64.deb"
+              fi
+              ;;
           esac
           cd "$out"
           for file in *; do

@@ -67,6 +67,33 @@ def test_readme_has_no_install_warning():
     assert "attestory==0.3.2" not in readme
 
 
+def test_readme_leads_with_the_browser_demo():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "Find the formulas that are quietly wrong." in readme
+    assert "[**Try it on a sample workbook**](https://attestory-hq.github.io/attestory/)" in readme
+    assert "No account. No upload." in readme
+    assert "Sales.xlsx browser example" in readme
+    assert "desktop app is in **preview**" in readme
+    assert "signed public installers do not exist yet" in readme
+    assert "Formula replaced by a displayed value" in readme
+
+
+def test_desktop_release_publishes_predictable_assets():
+    workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
+    release = (ROOT / ".github/workflows/desktop-release.yml").read_text(encoding="utf-8")
+    for name in (
+        "attestory-windows-x64.exe",
+        "attestory-windows-x64.msi",
+        "attestory-windows-x64-setup.exe",
+        "Attestory-macos-universal.dmg",
+        "attestory-linux-x64.AppImage",
+        "attestory-linux-arm64.AppImage",
+    ):
+        assert name in workflow + release
+    assert "SHA256SUMS.txt" in release
+    assert "sha256sum --check" in release
+
+
 def test_every_import_is_a_declared_dependency():
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     declared = {

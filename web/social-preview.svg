@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <rect width="1200" height="630" fill="#ffffff"/>
+  <rect x="56" y="56" width="88" height="88" rx="12" fill="#ff7a1a"/>
+  <g fill="none" stroke="#111111" stroke-width="8">
+    <path d="M72 72h56v56H72zM72 91h56M91 72v56M72 110h56"/>
+  </g>
+  <text x="166" y="116" fill="#111111" font-family="Arial,sans-serif" font-size="52" font-weight="700">Attestory</text>
+  <text x="56" y="220" fill="#111111" font-family="Arial,sans-serif" font-size="58" font-weight="700">The SUMIFS ranges start</text>
+  <text x="56" y="284" fill="#111111" font-family="Arial,sans-serif" font-size="58" font-weight="700">one row apart.</text>
+  <rect x="56" y="340" width="1088" height="220" rx="12" fill="#d8d8d4" stroke="#111111" stroke-width="4"/>
+  <text x="88" y="398" fill="#111111" font-family="Arial,sans-serif" font-size="34">B3:B10</text>
+  <text x="88" y="448" fill="#111111" font-family="Courier New,monospace" font-size="42" font-weight="700">=SUMIFS(B3:B10,A2:A9,"North")</text>
+  <rect x="500" y="490" width="610" height="8" fill="#c4241a"/>
+  <text x="500" y="530" fill="#111111" font-family="Arial,sans-serif" font-size="30" font-weight="700">One quiet mismatch to find</text>
+</svg>
