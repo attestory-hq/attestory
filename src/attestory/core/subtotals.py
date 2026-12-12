@@ -1,0 +1,560 @@
+"""Totals that count a subtotal and the cells it adds up.
+
+A total such as ``=SUM(B2:B10)`` over a column that holds a subtotal, say
+``B6: =SUM(B3:B5)``, adds B3:B5 twice: once directly and once through B6. AI
+edits often do this when they total a whole block, or a whole column, without
+noticing the subtotal rows in it.
+
+A subtotal here is a formula that is only ``=SUM(range)`` or
+``=SUBTOTAL(9, range)`` (or 109), or one of those rounded:
+``=ROUND(SUM(range), 0)`` (or ROUNDUP, ROUNDDOWN) with a number of digits. A
+total is any formula's SUM, or SUBTOTAL 9/109, with a range argument that
+holds the subtotal's cell and some of the cells it adds up. SUBTOTAL skips
+other SUBTOTAL results, so a SUBTOTAL over SUBTOTAL subtotals isn't reported.
+
+A total that takes the subtotal back out, ``=SUM(B2:B6)-B6``, isn't reported
+either, when the formula's structure proves it adds the subtotal up as often as
+it takes it out, so its value can't depend on it: in parentheses, as SUM(B6),
+or with the difference rounded, negated, scaled by a typed number or in an IF
+branch. See _cancelled.
+"""
+
+from __future__ import annotations
+
+import re
+from bisect import bisect_left, bisect_right
+from collections import defaultdict
+from functools import lru_cache
+
+from openpyxl.utils import get_column_letter
+
+from attestory.core.align import (
+    parse_reference,
+    range_box,
+    split_cell_id,
+    split_operand,
+)
+from attestory.core.deadline import tick
+from attestory.core.formulas import tokenize
+
+_Box = tuple[int, int, int, int]
+_SUBTOTAL_SUMS = {"9", "109"}
+_ROUNDING = {"ROUND(", "ROUNDUP(", "ROUNDDOWN("}
+# A range wider than this many columns is matched against every column of
+# subtotals on its sheet instead of column by column.
+_COLUMN_SCAN = 64
+
+
+def _area(operand: str, own_sheet: str) -> tuple[str, _Box] | None:
+    split = split_operand(operand)
+    if split is None:
+        return None
+    sheet, reference = split
+    parsed = parse_reference(reference)
+    if parsed is None:
+        return None
+    box = range_box(parsed if len(parsed) == 2 else parsed * 2)
+    return None if box is None else ((sheet or own_sheet).upper(), box)
+
+
+@lru_cache(maxsize=1 << 16)
+def plain_tokens(formula: str):
+    """Tokens without white space, worked out once per formula text (shared:
+    don't change them)."""
+    tokens = tokenize(formula)
+    return None if tokens is None else tuple(t for t in tokens if t.type != "WHITE-SPACE")
+
+
+def _function(token) -> str:
+    return token.value.upper().removeprefix("_XLFN.")
+
+
+def _sums(formula: str) -> bool:
+    text = formula.upper()
+    return "SUM(" in text or "SUBTOTAL(" in text
+
+
+def _closing(tokens, start: int) -> int | None:
+    """Index of the token that closes the function or parenthesis opened at ``start``."""
+    depth = 0
+    for index in range(start, len(tokens)):
+        token = tokens[index]
+        if token.type in {"FUNC", "PAREN"}:
+            depth += 1 if token.subtype == "OPEN" else -1
+            if depth == 0:
+                return index
+    return None
+
+
+def _sum_tokens(formula):
+    """Drop grouping around a single range operand. Keep expression grouping."""
+    tokens = plain_tokens(formula)
+    if not tokens or not any(t.type == "PAREN" for t in tokens):
+        return tokens
+    result = []
+    for token in tokens:
+        if (
+            token.type == "PAREN" and token.subtype == "CLOSE" and len(result) >= 2
+            and result[-2].type == "PAREN" and result[-2].subtype == "OPEN"
+            and result[-1].type == "OPERAND" and result[-1].subtype == "RANGE"
+        ):
+            operand = result.pop()
+            result[-1] = operand
+        else:
+            result.append(token)
+    return result
+
+
+def _unrounded(tokens):
+    """The call inside ROUND(call, digits) (or ROUNDUP, ROUNDDOWN), with digits
+    a number, possibly negative; None for anything else."""
+    if _function(tokens[0]) not in _ROUNDING or _closing(tokens, 0) != len(tokens) - 1:
+        return None
+    body = tokens[1:-1]
+    if not body or body[0].type != "FUNC" or body[0].subtype != "OPEN":
+        return None
+    end = _closing(body, 0)
+    if end is None:
+        return None
+    rest = body[end + 1 :]
+    if rest and rest[0].type == "SEP" and rest[0].subtype == "ARG":
+        digits = rest[1:]
+        if digits and digits[0].type == "OPERATOR-PREFIX" and digits[0].value == "-":
+            digits = digits[1:]
+        if len(digits) == 1 and digits[0].type == "OPERAND" and digits[0].subtype == "NUMBER":
+            return body[: end + 1]
+    return None
+
+
+def subtotal_of(formula: str, own_sheet: str, tokens=None) -> tuple[str, str, _Box, bool] | None:
+    """("sum" or "subtotal", sheet, box, rounded) when the formula is a simple
+    subtotal, rounded when it's in ROUND, ROUNDUP or ROUNDDOWN."""
+    if tokens is None:
+        tokens = _sum_tokens(formula) if _sums(formula) else None
+    while tokens and tokens[0].type == "PAREN" and _closing(tokens, 0) == len(tokens) - 1:
+        tokens = tokens[1:-1]
+    if not tokens or tokens[0].type != "FUNC" or tokens[-1].type != "FUNC":
+        return None
+    rounded = False
+    inner = _unrounded(tokens)
+    if inner is not None:
+        tokens, rounded = inner, True
+    name = _function(tokens[0])
+    body = tokens[1:-1]
+    if name == "SUM(" and len(body) == 1:
+        kind, operand = "sum", body[0]
+    elif (
+        name == "SUBTOTAL("
+        and len(body) == 3
+        and body[0].type == "OPERAND"
+        and body[0].value in _SUBTOTAL_SUMS
+        and body[1].type == "SEP"
+    ):
+        kind, operand = "subtotal", body[2]
+    else:
+        return None
+    if operand.type != "OPERAND" or operand.subtype != "RANGE":
+        return None
+    area = _area(operand.value, own_sheet)
+    return None if area is None else (kind, area[0], area[1], rounded)
+
+
+# A formula of cells and SUM(range) joined by "+" alone, on its own sheet:
+# what additive_subtotal reads (a quick filter on the text).
+_ADDITIVE_TEXT = re.compile(r"^=\+?[A-Za-z0-9$:()_. ]*\+[A-Za-z0-9$:()+_. ]*$")
+
+
+def additive_subtotal(formula: str, own_sheet: str, point) -> tuple[str, str, _Box, bool] | None:
+    """("sum", sheet, box, False) when the formula adds up, with "+" alone, an
+    unbroken run of cells along one column or row of its own sheet, each
+    once: =B5+B6+B7, =SUM(B5:B6)+B7. Excel adds those cells just as
+    =SUM(B5:B7) does, so a total over them and this cell counts them twice.
+    Not =B5-B6, =B5*2, =B2+SUM(B5:B7) (a gap), =B5+C5+B6 (two lines), nor a
+    run that holds the cell itself."""
+    if not _ADDITIVE_TEXT.match(formula) or point is None:
+        return None
+    tokens = plain_tokens(formula)
+    if not tokens:
+        return None
+    tokens = list(tokens)
+    if tokens[0].type == "OPERATOR-PREFIX" and tokens[0].value == "+":
+        tokens = tokens[1:]
+    terms = _split(tokens, {("OPERATOR-INFIX", "+")})
+    if not terms:
+        return None
+    cells: list[tuple[int, int]] = []
+    sheet = own_sheet.upper()
+    for _, term in terms:
+        if len(term) == 1 and term[0].type == "OPERAND" and term[0].subtype == "RANGE":
+            operand = term[0]
+        elif (
+            len(term) == 3
+            and term[0].type == "FUNC"
+            and _function(term[0]) == "SUM("
+            and term[1].type == "OPERAND"
+            and term[1].subtype == "RANGE"
+            and term[2].type == "FUNC"
+        ):
+            operand = term[1]
+        else:
+            return None
+        area = _area(operand.value, own_sheet)
+        if area is None or area[0] != sheet:
+            return None
+        c1, r1, c2, r2 = area[1]
+        if (c2 - c1 + 1) * (r2 - r1 + 1) > 10_000:
+            return None
+        cells += [(col, row) for col in range(c1, c2 + 1) for row in range(r1, r2 + 1)]
+    if len(cells) < 2 or len(set(cells)) != len(cells) or point in cells:
+        return None
+    cols, rows = {col for col, _ in cells}, {row for _, row in cells}
+    if len(cols) == 1:
+        line = rows
+    elif len(rows) == 1:
+        line = cols
+    else:
+        return None
+    if max(line) - min(line) + 1 != len(cells):
+        return None  # a gap: not one box
+    return ("sum", sheet, (min(cols), min(rows), max(cols), max(rows)), False)
+
+
+def summed_ranges(
+    formula: str, own_sheet: str, tokens=None
+) -> list[tuple[str, str, _Box, str]]:
+    """The ranges a formula adds up with SUM or SUBTOTAL 9/109.
+
+    Returns ("sum" or "subtotal", sheet, box, range as written) for each range
+    given directly as an argument of one of those functions.
+    """
+    if tokens is None:
+        tokens = _sum_tokens(formula) if _sums(formula) else None
+    if not tokens:
+        return []
+    found = []
+    # One frame per open function or parenthesis: its kind ("sum",
+    # "subtotal", "subtotal?" until the function number is read, or None)
+    # and its argument index.
+    stack: list[list] = []
+    for index, token in enumerate(tokens):
+        if token.type == "FUNC" and token.subtype == "OPEN":
+            name = _function(token)
+            kind = "sum" if name == "SUM(" else "subtotal?" if name == "SUBTOTAL(" else None
+            stack.append([kind, 0])
+            continue
+        if token.type == "PAREN" and token.subtype == "OPEN":
+            stack.append([None, 0])
+            continue
+        if token.type in {"FUNC", "PAREN"} and token.subtype == "CLOSE":
+            if stack:
+                stack.pop()
+            continue
+        if not stack:
+            continue
+        frame = stack[-1]
+        if token.type == "SEP" and token.subtype == "ARG":
+            frame[1] += 1
+            continue
+        if frame[0] == "subtotal?" and frame[1] == 0:
+            following = tokens[index + 1] if index + 1 < len(tokens) else None
+            whole = following is not None and following.type == "SEP"
+            frame[0] = (
+                "subtotal" if token.type == "OPERAND" and token.value in _SUBTOTAL_SUMS and whole
+                else None
+            )
+            continue
+        if frame[0] not in {"sum", "subtotal"} or token.type != "OPERAND" or token.subtype != "RANGE":
+            continue
+        # Only a range that is a whole argument on its own: SUM(B2:B9), not
+        # SUM(B2:B9*C2:C9).
+        previous = tokens[index - 1]
+        following = tokens[index + 1] if index + 1 < len(tokens) else None
+        alone = (previous.type == "FUNC" or previous.type == "SEP") and (
+            following is not None and following.type in {"FUNC", "SEP"}
+        )
+        if not alone:
+            continue
+        area = _area(token.value, own_sheet)
+        if area is not None:
+            found.append((frame[0], area[0], area[1], token.value))
+    return found
+
+
+def _holds(area, point) -> bool:
+    sheet, (c1, r1, c2, r2) = area
+    return sheet == point[0] and c1 <= point[1] <= c2 and r1 <= point[2] <= r2
+
+
+def _split(tokens, kinds) -> list | None:
+    """The token runs between the top-level tokens whose (type, value) is in
+    ``kinds`` (or whose (type, subtype) is, for argument separators), as
+    [(separating token or None, run)]; None if a run is empty."""
+    runs, current, depth, before = [], [], 0, None
+    for token in tokens:
+        if token.type in {"FUNC", "PAREN"}:
+            depth += 1 if token.subtype == "OPEN" else -1
+        elif depth == 0 and ((token.type, token.value) in kinds or (token.type, token.subtype) in kinds):
+            if not current:
+                return None
+            runs.append((before, current))
+            before, current = token, []
+            continue
+        current.append(token)
+    if not current:
+        return None
+    runs.append((before, current))
+    return runs
+
+
+_ADDITIVE = {("OPERATOR-INFIX", "+"), ("OPERATOR-INFIX", "-")}
+_SCALING = {("OPERATOR-INFIX", "*"), ("OPERATOR-INFIX", "/")}
+_ARGUMENTS = {("SEP", "ARG")}
+
+
+def _number(tokens) -> float | None:
+    """The value of a number typed in the formula, possibly signed or in
+    parentheses: 1000, -1, (12); None for anything else."""
+    sign = 1
+    while tokens and tokens[0].type == "OPERATOR-PREFIX":
+        sign = -sign if tokens[0].value == "-" else sign
+        tokens = tokens[1:]
+    while len(tokens) > 2 and tokens[0].type == "PAREN" and _closing(tokens, 0) == len(tokens) - 1:
+        tokens = tokens[1:-1]
+    if len(tokens) == 1 and tokens[0].type == "OPERAND" and tokens[0].subtype == "NUMBER":
+        try:
+            return sign * float(tokens[0].value)
+        except ValueError:
+            return None
+    return None
+
+
+def _times(tokens, own_sheet: str, point, sub_kind: str) -> int | None:
+    """How many times, net, the expression adds up the subtotal at ``point``,
+    when the formula's own structure proves it; None when it doesn't.
+
+    Only exact steps are followed: + and -, parentheses, a leading + or -,
+    SUM, SUBTOTAL 9/109, and three wrappers that can only keep a count of
+    nothing at nothing: * or / by a typed number, ROUND (ROUNDUP, ROUNDDOWN)
+    with digits that don't use the subtotal, IF whose condition doesn't use
+    it, and MAX or MIN, which return one of their arguments. Anything else that uses the subtotal (ABS(B5), B5*0.5,
+    IF(A1,B5,0), .../C1) is None.
+    """
+
+    def mentions(run) -> bool:
+        for token in run:
+            if token.type == "OPERAND" and token.subtype == "RANGE":
+                area = _area(token.value, own_sheet)
+                if area is not None and _holds(area, point):
+                    return True
+        return False
+
+    cell = (point[0], (point[1], point[2], point[1], point[2]))
+
+    def times(run) -> int | None:
+        if not mentions(run):
+            return 0
+        terms = _split(run, _ADDITIVE)
+        if terms is None:
+            return None
+        if len(terms) > 1:
+            total = 0
+            for before, term in terms:
+                count = times(term)
+                if count is None:
+                    return None
+                total += -count if before is not None and before.value == "-" else count
+            return total
+        factors = _split(run, _SCALING)
+        if factors is None:
+            return None
+        if len(factors) > 1:
+            # Nothing scaled by typed numbers stays nothing; B5*0.5 isn't proved.
+            for before, factor in factors:
+                if mentions(factor):
+                    if before is not None and before.value == "/" or times(factor) != 0:
+                        return None
+                else:
+                    value = _number(factor)
+                    if value is None or before is not None and before.value == "/" and value == 0:
+                        return None
+            return 0
+        first = run[0]
+        if first.type == "OPERATOR-PREFIX":
+            count = times(run[1:])
+            return None if count is None else -count if first.value == "-" else count
+        if first.type == "PAREN" and _closing(run, 0) == len(run) - 1:
+            return times(run[1:-1])
+        if len(run) == 1 and first.type == "OPERAND" and first.subtype == "RANGE":
+            return 1 if _area(first.value, own_sheet) == cell else None
+        if first.type != "FUNC" or _closing(run, 0) != len(run) - 1:
+            return None
+        name = _function(first)
+        arguments = _split(run[1:-1], _ARGUMENTS)
+        if arguments is None:
+            return None
+        arguments = [argument for _, argument in arguments]
+        if name in {"SUM(", "SUBTOTAL("}:
+            if name == "SUBTOTAL(":
+                number = arguments[0]
+                if len(number) != 1 or number[0].type != "OPERAND" or number[0].value not in _SUBTOTAL_SUMS:
+                    return None
+                arguments = arguments[1:]
+            total = 0
+            for argument in arguments:
+                if len(argument) == 1 and argument[0].type == "OPERAND" and argument[0].subtype == "RANGE":
+                    # A range adds the subtotal once; SUBTOTAL skips another SUBTOTAL.
+                    held = mentions(argument)
+                    total += held and not (name == "SUBTOTAL(" and sub_kind == "subtotal")
+                elif name == "SUBTOTAL(":
+                    if mentions(argument):
+                        return None
+                else:
+                    count = times(argument)
+                    if count is None:
+                        return None
+                    total += count
+            return total
+        if name in _ROUNDING:
+            if len(arguments) == 2 and not mentions(arguments[1]) and times(arguments[0]) == 0:
+                return 0
+            return None
+        if name == "IF(":
+            if (
+                len(arguments) in {2, 3}
+                and not mentions(arguments[0])
+                and all(times(branch) == 0 for branch in arguments[1:])
+            ):
+                return 0
+            return None
+        if name in {"MAX(", "MIN("}:
+            # The result is one of the arguments: nothing when each nets nothing.
+            return 0 if arguments and all(times(argument) == 0 for argument in arguments) else None
+        return None
+
+    return times(list(tokens))
+
+
+def _cancelled(tokens, own_sheet: str, point: tuple[str, int, int], sub_kind: str = "sum") -> bool:
+    """Whether the formula takes the subtotal at ``point`` (upper-case sheet,
+    column, row) back out exactly as often as it adds it up, so its value
+    can't depend on the subtotal (see _times for what counts as proof).
+
+    =SUM(B2:B6)-B6, =SUM(B2:B6)-(B6), =SUM(B2:B6)-SUM(B6),
+    =ROUND(SUM(B2:B6)-B6,2), =-(SUM(B2:B6)-B6), =(SUM(B2:B6)-B6)/1000 and
+    =IF(A1,SUM(B2:B6)-B6,0) are; =SUM(B2:B6)-B2, =SUM(B2:B6)+B6-B6,
+    =SUM(B2:B6)-B6*0.5, =SUM(B2:B6)-ABS(B6), =ROUND(SUM(B2:B6),2),
+    =(SUM(B2:B6)-B6)/C1 and =IF(A1,SUM(B2:B6)-B6,SUM(B2:B6)) aren't.
+    """
+    return _times(tokens, own_sheet, point, sub_kind) == 0
+
+
+def _overlap_text(text: str, box: _Box) -> str:
+    """The cells of ``box`` as a reference, on the sheet ``text`` names."""
+    prefix = text[: text.rindex("!") + 1] if "!" in text else ""
+    c1, r1, c2, r2 = box
+    start = f"{get_column_letter(c1)}{r1}"
+    end = f"{get_column_letter(c2)}{r2}"
+    return prefix + (start if start == end else f"{start}:{end}")
+
+
+def double_counted(formulas: dict[str, str]) -> dict[str, list[tuple[str, str, str, bool]]]:
+    """Totals that count a subtotal and some of the cells it adds up.
+
+    ``formulas`` maps "Sheet!A1" locations to formula text (with "=").
+    Returns {total location: [(range as written, subtotal location, cells
+    counted twice, whether the subtotal is rounded), ...]}, in the order of
+    ``formulas``. A total that takes the subtotal back out (_cancelled) isn't
+    listed.
+    """
+    # Subtotals by (upper-case sheet, column), then by the sheet and columns
+    # they add up, so a range only looks at subtotals whose lines could lie
+    # inside it. Each group holds (row, location, kind, box, rounded), sorted by row.
+    by_column: dict[tuple[str, int], dict[tuple[str, int, int], list]] = defaultdict(
+        lambda: defaultdict(list)
+    )
+    columns: dict[str, set[int]] = defaultdict(set)
+    # Only formulas that add something up, each read once.
+    tokens = {
+        location: _sum_tokens(formula) for location, formula in formulas.items() if _sums(formula)
+    }
+    for location, formula in formulas.items():
+        tick()
+        sheet, _, ref = location.rpartition("!")
+        point = split_cell_id(ref)
+        found = None
+        if location in tokens and point and tokens[location]:
+            found = subtotal_of("", sheet, tokens[location])
+        if found is None:
+            found = additive_subtotal(formula, sheet, point)
+        if found is None:
+            continue
+        kind, target_sheet, box, rounded = found
+        group = (target_sheet, box[0], box[2])
+        by_column[(sheet.upper(), point[0])][group].append((point[1], location, kind, box, rounded))
+        columns[sheet.upper()].add(point[0])
+    if not by_column:
+        return {}
+    rows = {}
+    for key, groups in by_column.items():
+        for group, entries in groups.items():
+            entries.sort()
+            rows[(key, group)] = [entry[0] for entry in entries]
+
+    result: dict[str, list[tuple[str, str, str, bool]]] = {}
+    for location, formula_tokens in tokens.items():
+        tick()
+        if not formula_tokens:
+            continue
+        sheet, _, _ref = location.rpartition("!")
+        pairs = []
+        for kind, range_sheet, (c1, r1, c2, r2), text in summed_ranges("", sheet, formula_tokens):
+            if c2 - c1 < _COLUMN_SCAN:
+                cols = range(c1, c2 + 1)
+            else:
+                cols = sorted(col for col in columns.get(range_sheet, ()) if c1 <= col <= c2)
+            found = []
+            for col in cols:
+                groups = by_column.get((range_sheet, col))
+                if not groups:
+                    continue
+                for group, entries in groups.items():
+                    # The subtotal adds up some of the range's columns...
+                    if group[0] != range_sheet or group[2] < c1 or group[1] > c2:
+                        continue
+                    keys = rows[((range_sheet, col), group)]
+                    for row, subtotal, sub_kind, sub_box, rounded in entries[
+                        bisect_left(keys, r1) : bisect_right(keys, r2)
+                    ]:
+                        if subtotal == location or (kind == "subtotal" and sub_kind == "subtotal"):
+                            continue
+                        # ...and some of its rows.
+                        if sub_box[3] < r1 or sub_box[1] > r2:
+                            continue
+                        if _cancelled(formula_tokens, sheet, (range_sheet, col, row), sub_kind):
+                            continue
+                        overlap = (
+                            max(c1, sub_box[0]), max(r1, sub_box[1]),
+                            min(c2, sub_box[2]), min(r2, sub_box[3]),
+                        )
+                        found.append((row, col, subtotal, _overlap_text(text, overlap), rounded))
+            # Row by row, as the cells are stored.
+            pairs.extend((text, subtotal, overlap, rounded) for _, _, subtotal, overlap, rounded in sorted(found))
+        if pairs:
+            result[location] = pairs
+    return result
+
+
+def double_count_data(pairs) -> dict:
+    """A finding's data for a total's pairs from double_counted: the
+    subtotals (subtotal_locations), the cells counted twice through each, in the same
+    order (references), and detail "rounded" when a subtotal is rounded."""
+    first = {}
+    for _, subtotal, overlap, rounded in pairs:
+        first.setdefault(subtotal, (overlap, rounded))
+    data = {
+        "subtotal_locations": list(first),
+        "references": [overlap for overlap, _ in first.values()],
+    }
+    if any(rounded for _, rounded in first.values()):
+        data["detail"] = "rounded"
+    return data

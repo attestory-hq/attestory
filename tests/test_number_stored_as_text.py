@@ -5,24 +5,21 @@ looked identical, and numeric assertions accepted any text that float() could
 parse, including "NaN" and "inf".
 """
 
-import hashlib
-import json
 from pathlib import Path
 
 import openpyxl
-import pyarrow.parquet as pq
 import pytest
-import yaml
+from edit_check import check_edit, findings, problems
 from typer.testing import CliRunner
 
-from attestory.cli import app, generate_report
+from attestory import compare_workbooks
+from attestory.cli import app
 from attestory.core.values import looks_numeric
-from attestory.engine import commit_file, init_workspace
 
 runner = CliRunner()
 
 
-def _save(path: Path, b2: object, a2: object = "North") -> None:
+def _save(path: Path, b2: object, a2: object = "North") -> Path:
     workbook = openpyxl.Workbook()
     sheet = workbook.active
     sheet.title = "Revenue"
@@ -30,36 +27,41 @@ def _save(path: Path, b2: object, a2: object = "North") -> None:
     sheet["B2"] = b2
     sheet["B3"] = 212000
     workbook.save(path)
+    return path
 
 
-def _audit(tmp_path: Path, before: dict, after: dict, rules: dict | None = None) -> dict:
-    init_workspace(tmp_path)
-    if rules is not None:
-        (tmp_path / ".attestory" / "rules.yaml").write_text(yaml.safe_dump(rules))
-    workbook = tmp_path / "Model.xlsx"
-    _save(workbook, **before)
-    commit_file(tmp_path, workbook)
-    _save(workbook, **after)
-    return commit_file(tmp_path, workbook)["record"]
+def _pair(tmp_path: Path, before: dict, after: dict) -> tuple[Path, Path]:
+    return _save(tmp_path / "before.xlsx", **before), _save(tmp_path / "Model.xlsx", **after)
+
+
+def _audit(tmp_path: Path, before: dict, after: dict) -> dict:
+    original, edited = _pair(tmp_path, before, after)
+    return check_edit(original.read_bytes(), edited.read_bytes())
+
+
+def _rule_failures(tmp_path: Path, before: dict, after: dict, rules: dict) -> list[dict]:
+    report = compare_workbooks(*_pair(tmp_path, before, after), rules=rules)
+    return [f for f in report["findings"] if f["kind"] == "rule_failed"]
 
 
 @pytest.mark.parametrize("text", ["200000", "$200,000", "(200,000)", " 2.5e5 ", "−200000"])
 def test_number_replaced_by_numeric_text_fails(tmp_path: Path, text: str):
-    record = _audit(tmp_path, {"b2": 200000}, {"b2": text})
+    report = _audit(tmp_path, {"b2": 200000}, {"b2": text})
 
-    assert record["audit_status"] == "FAIL"
-    [violation] = record["rule_violations"]
-    assert violation["rule"] == "number_stored_as_text"
-    assert violation["location"] == "Revenue!B2"
-    assert "SUM" in violation["description"]
-    [change] = [f for f in record["findings"] if f["kind"] == "value_change"]
-    assert (change["old_type"], change["new_type"]) == ("number", "text")
+    assert report["outcome"] == "FAIL"
+    assert problems(report) == {("number_stored_as_text", "Revenue!B2")}
+    [change] = findings(report, "number_stored_as_text")
+    assert "SUM" in change["explanation"]
+    assert (change["before"]["value_type"], change["after"]["value_type"]) == ("number", "text")
 
 
 def test_identical_digits_as_text_are_a_change(tmp_path: Path):
     # The case that used to produce no diff at all.
-    record = _audit(tmp_path, {"b2": 200000}, {"b2": "200000"})
-    assert record["diff_summary"]["total_changes"] == 1
+    report = _audit(tmp_path, {"b2": 200000}, {"b2": "200000"})
+    assert report["direct_edits"] == ["Revenue!B2"]
+    assert [f["location"] for f in report["findings"] if f["location"] != "workbook"] == [
+        "Revenue!B2"
+    ]
 
 
 @pytest.mark.parametrize(
@@ -72,68 +74,35 @@ def test_identical_digits_as_text_are_a_change(tmp_path: Path):
     ],
 )
 def test_other_value_edits_do_not_fail(tmp_path: Path, before: dict, after: dict):
-    record = _audit(tmp_path, before, after)
-    assert record["audit_status"] != "FAIL"
-    assert not record["rule_violations"]
+    report = _audit(tmp_path, before, after)
+    assert report["outcome"] != "FAIL"
+    assert not problems(report)
 
 
 @pytest.mark.parametrize("text", ["412000", "NaN", "inf", "1e9"])
 def test_numeric_assertions_require_a_number(tmp_path: Path, text: str):
     rules = {"assertions": [{"location": "Revenue!B2", "min_value": 0}]}
-    record = _audit(tmp_path, {"b2": "seed"}, {"b2": text}, rules)
-
-    violations = [v for v in record["rule_violations"] if v["rule"] == "numeric_assertion"]
-    assert violations
-    assert violations[0]["actual"] == f"not a number: {text!r}"
+    [failure] = _rule_failures(tmp_path, {"b2": "seed"}, {"b2": text}, rules)
+    assert failure["location"] == "Revenue!B2"
+    assert "holds text, not a number" in failure["explanation"]
 
 
 def test_numeric_assertion_still_accepts_numbers(tmp_path: Path):
     rules = {"assertions": [{"location": "Revenue!B2", "min_value": 0}]}
-    record = _audit(tmp_path, {"b2": 5}, {"b2": 7}, rules)
-    assert not record["rule_violations"]
+    assert _rule_failures(tmp_path, {"b2": 5}, {"b2": 7}, rules) == []
 
 
-def test_snapshots_record_value_types(tmp_path: Path):
-    init_workspace(tmp_path)
-    workbook = tmp_path / "Model.xlsx"
-    _save(workbook, b2=200000)
-    record = commit_file(tmp_path, workbook)["record"]
-    rows = pq.read_table(tmp_path / record["snapshot"]).to_pylist()
-    types = {row["cell_id"]: row["val_type"] for row in rows}
-    assert types == {"A2": "text", "B2": "number", "B3": "number"}
+def test_report_and_compare_output_show_the_retyped_cell(tmp_path: Path):
+    before, after = _pair(tmp_path, {"b2": 200000}, {"b2": "200000"})
+    receipt = tmp_path / "receipt.html"
 
+    result = runner.invoke(
+        app, ["compare", str(before), str(after), "--html-report", str(receipt)]
+    )
 
-def test_baseline_without_types_is_compared_as_before(tmp_path: Path):
-    init_workspace(tmp_path)
-    workbook = tmp_path / "Model.xlsx"
-    _save(workbook, b2=200000)
-    first = commit_file(tmp_path, workbook)["record"]
-    # Rewrite the baseline snapshot the way older versions stored it: no
-    # value types, and no core snapshot in its metadata.
-    snapshot = tmp_path / first["snapshot"]
-    table = pq.read_table(snapshot)
-    pq.write_table(table.drop(["val_type"]).replace_schema_metadata(None), snapshot)
-    history = tmp_path / ".attestory" / "history.json"
-    data = json.loads(history.read_text())
-    for commit in data["commits"]:
-        if commit["snapshot"] == first["snapshot"]:
-            commit["snapshot_sha256"] = hashlib.sha256(snapshot.read_bytes()).hexdigest()
-    history.write_text(json.dumps(data))
-
-    _save(workbook, b2="200000")
-    record = commit_file(tmp_path, workbook)["record"]
-    assert not record["rule_violations"]
-
-
-def test_receipt_and_cli_diff_show_the_retyped_cell(tmp_path: Path, monkeypatch):
-    _audit(tmp_path, {"b2": 200000}, {"b2": "200000"})
-    report = generate_report(tmp_path, "Model.xlsx")
-    html = (tmp_path / report["path"]).read_text(encoding="utf-8")
-    assert "Number stored as text" in html
-
-    monkeypatch.chdir(tmp_path)
-    result = runner.invoke(app, ["diff", "Model.xlsx"])
-    assert "NUMBER AS TEXT" in result.output
+    assert result.exit_code == 1
+    assert "Number replaced by text" in receipt.read_text(encoding="utf-8")
+    assert "Number replaced by text" in result.output
     assert "Revenue!B2" in result.output
 
 
@@ -164,8 +133,52 @@ def test_numeric_assertions_require_a_number_for_excel_style_references(
     tmp_path: Path, location: str
 ):
     rules = {"assertions": [{"location": location, "min_value": 0}]}
-    record = _audit(tmp_path, {"b2": 5}, {"b2": "412000"}, rules)
+    [failure] = _rule_failures(tmp_path, {"b2": 5}, {"b2": "412000"}, rules)
+    assert failure["location"] == "Revenue!B2"
+    assert "holds text, not a number" in failure["explanation"]
 
-    violations = [v for v in record["rule_violations"] if v["rule"] == "numeric_assertion"]
-    assert violations
-    assert violations[0]["actual"] == "not a number: '412000'"
+
+def _quarters(cells: dict) -> bytes:
+    import io
+
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    sheet.title = "P"
+    base = {"A1": "Q1", "B1": 100, "A2": "Q2", "B2": 200, "A3": "Q3", "B4": 400,
+            "A5": "Total", "B5": "=SUM(B1:B4)", "D1": "Notes"}
+    for ref, value in {**base, **cells}.items():
+        sheet[ref] = value
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
+def test_a_number_entered_as_text_in_an_empty_cell_fails():
+    """An agent writes "300" into the empty Q3 cell: the total leaves it out."""
+    from attestory.core import audit_files
+
+    report = audit_files(_quarters({}), _quarters({"B3": "300"}))
+
+    assert report.outcome == "FAIL"
+    [finding] = [f for f in report.findings if f.kind == "number_stored_as_text"]
+    assert (finding.location, finding.severity, finding.title) == (
+        "P!B3", "blocking", "Number entered as text"
+    )
+    assert finding.explanation.startswith("Cell B3 on the P sheet was empty.")
+
+
+@pytest.mark.parametrize(
+    "cells",
+    [
+        {"B3": 300},  # a number
+        {"B3": "00300"},  # an identifier
+        {"D2": "300"},  # no formula uses it, and the column has no numbers
+        {"C1": "2027"},  # a header starting a new column
+    ],
+)
+def test_other_new_values_in_empty_cells_pass(cells):
+    from attestory.core import audit_files
+
+    report = audit_files(_quarters({}), _quarters(cells))
+
+    assert report.outcome == "PASS", [(f.kind, f.location) for f in report.findings]

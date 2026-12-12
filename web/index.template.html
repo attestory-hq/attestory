@@ -3,35 +3,36 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Attestory Workbook Check</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<!-- Everything is in this page: the browser refuses any request to load or send anything. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>Attestory: check an Excel workbook</title>
 <style>
 /* VOICE work: a reviewer's tool, calm and exact
-   IDEA an audit slip stamped by the checker, laid on a desk beside the two files
-   PICTURE the receipt itself: a large outcome stamp, then each finding in plain words
+   IDEA an audit slip stamped by the checker, laid on a desk beside the workbook
+   PICTURE the report itself: a large outcome stamp, then each finding in plain words
    COLOUR white desk, black ink, concrete #d8d8d4 trays, safety yellow for "not fully checked"
-   TYPE Hanken Grotesk throughout
-   LAYOUT laptop: two file trays across the top, the slip below; phone: trays stack, slip follows */
+   TYPE the system's own sans-serif (the page loads no font)
+   LAYOUT laptop: the workbook tray, then the optional earlier version, the slip below; phone: trays stack, slip follows */
 :root{color-scheme:light dark;--bg:light-dark(#ffffff,#1a1a19);--ink:light-dark(#111111,#f1f1ee);--muted:light-dark(#5b5b57,#b3b3ad);--tray:light-dark(#d8d8d4,#2c2c2a);--line:light-dark(#c4c4bf,#3c3c39);--paper:light-dark(#ffffff,#222220);--fail:light-dark(#c4241a,#ff6b5e);--pass:light-dark(#0b6b38,#4fd08a);--warn:#ffe600;--warnink:#1a1a19}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0}
-body{background:var(--bg);color:var(--ink);font:16px/1.55 "Hanken Grotesk",system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
 .band{padding-block:clamp(24px,4vw,56px);padding-inline:max(5vw,16px)}
 .wrap{max-width:1240px;margin:0 auto}
 h1{font-size:clamp(32px,4.4vw,48px);line-height:1.05;letter-spacing:-.02em;margin:0 0 10px;font-weight:700;text-wrap:balance}
 h2{font-size:22px;line-height:1.2;margin:0 0 12px;font-weight:700}
 p{margin:0 0 10px}
 .lede{max-width:62ch;color:var(--muted)}
-.trays{display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) auto;gap:16px;align-items:stretch;margin-top:24px}
+.trays{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) auto;gap:16px;align-items:stretch;margin-top:24px}
 .tray{position:relative;background:var(--tray);border-radius:6px;padding:18px;min-height:148px;display:flex;flex-direction:column;gap:6px;cursor:pointer;outline:2px solid transparent;transition:outline-color .15s}
 .tray:hover,.tray.over{outline-color:var(--ink)}
 .tray:focus-within{outline-color:var(--ink)}
 .tray input{position:absolute;inset:0;opacity:0;cursor:pointer}
 .tray .k{font-weight:700;font-size:17px}
 .tray .v{color:var(--muted);overflow-wrap:anywhere}
+.tray.secondary{background:transparent;border:1.5px dashed var(--line)}
+.tray.secondary .k{font-size:15px;font-weight:600}
 .tray.filled .v{color:var(--ink);font-weight:600}
 .tray button{position:relative;z-index:1;align-self:flex-start;margin-top:auto}
 .actions{display:flex;flex-direction:column;gap:10px;justify-content:center;min-width:180px}
@@ -58,6 +59,7 @@ button:focus-visible{outline:3px solid var(--warn);outline-offset:2px}
 .d{display:block}
 .finding .n{font-size:15px;margin-top:4px}
 .finding .n b{font-weight:600}
+.finding .code{font:600 12px/1 ui-monospace,Consolas,monospace;color:var(--muted);margin-left:6px;vertical-align:middle}
 details{margin:6px 0 18px}
 summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}
 ul.checks{list-style:none;margin:0 0 20px;padding:0}
@@ -71,6 +73,12 @@ ul.plain{margin:0 0 20px;padding-left:1.1em}
 .slipactions{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
 .error{border:2px solid var(--fail);padding:14px 16px;border-radius:6px;margin-top:16px;display:none}
 footer{color:var(--muted);font-size:14px}
+.offset{margin:0 0 20px;padding:14px 16px;border:1px solid var(--line);border-radius:6px}
+.offset code{display:block;font:600 16px/1.5 ui-monospace,Consolas,monospace;overflow-wrap:anywhere;margin-bottom:8px}
+.offset mark,.offset .r1,.offset .r2{border-radius:3px;padding:0 3px}
+.offset .r1{background:light-dark(#d6e6ff,#1d3b66);color:light-dark(#0b3d91,#cfe1ff)}
+.offset .r2{background:light-dark(#ffe0c2,#5c3410);color:light-dark(#7a3300,#ffdcbc)}
+.offset figcaption{font-size:15px}
 @media(max-width:860px){.trays{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.actions{grid-column:1/-1;flex-direction:row;flex-wrap:wrap}.cols{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:600px){.trays{grid-template-columns:minmax(0,1fr)}.tray{min-height:104px}.sliphead{grid-template-columns:minmax(0,1fr)}.stamp{justify-self:start}}
 @media(prefers-reduced-motion:reduce){.stamp{transform:none}.tray{transition:none}}
@@ -79,22 +87,23 @@ footer{color:var(--muted);font-size:14px}
 <body>
 <header class="band">
   <div class="wrap">
-    <h1>Check an edited workbook</h1>
-    <p class="lede">Drop the workbook as it was before the edit and the edited copy. Attestory compares them and tells you, in plain words, whether formulas were replaced, deleted or broken. Your files never leave this device: the check runs inside your browser.</p>
+    <h1>Find the formulas that are quietly wrong</h1>
+    <p class="lede">Drop an Excel workbook to check it for formula mistakes that show no error: ranges that don't line up, subtotals counted twice, lookups on unsorted data and more. To see what an edit changed, add the version from before the edit too. Your files never leave this device: the check runs inside your browser.</p>
     <div class="trays">
-      <label class="tray" id="tray-original">
-        <span class="k">Before the edit</span>
-        <span class="v" id="name-original">Drop the original .xlsx here, or tap to choose</span>
-        <input type="file" id="file-original" accept=".xlsx,.xlsm" aria-label="Original workbook">
-      </label>
       <label class="tray" id="tray-edited">
-        <span class="k">After the edit</span>
-        <span class="v" id="name-edited">Drop the edited .xlsx here, or tap to choose</span>
-        <input type="file" id="file-edited" accept=".xlsx,.xlsm" aria-label="Edited workbook">
+        <span class="k">Workbook to check</span>
+        <span class="v" id="name-edited">Drop an .xlsx here, or tap to choose</span>
+        <input type="file" id="file-edited" accept=".xlsx,.xlsm" aria-label="Workbook to check">
+      </label>
+      <label class="tray secondary" id="tray-original">
+        <span class="k">Compare with the version before the edit</span>
+        <span class="v" id="name-original">Optional: drop the earlier .xlsx here to see what changed</span>
+        <input type="file" id="file-original" accept=".xlsx,.xlsm" aria-label="Version before the edit (optional)">
       </label>
       <div class="actions">
-        <button class="primary" id="check" disabled>Check the edit</button>
-        <button id="try">Try example files</button>
+        <button class="primary" id="check" disabled>Check this workbook</button>
+        <button id="try">Try a sample</button>
+        <button class="link" id="try-edit">Or see an edit compared</button>
         <button class="link" id="clear" hidden>Start over</button>
       </div>
     </div>
@@ -111,7 +120,7 @@ footer{color:var(--muted);font-size:14px}
 
 <footer class="band" style="padding-top:0">
   <div class="wrap">
-    <p>Attestory __ATTESTORY_VERSION__. The checker runs entirely in this page: nothing is downloaded and your workbooks aren't uploaded. A check covers only the items listed on the receipt; it doesn't tell you whether the numbers are right. The receipt isn't signed. <a href="https://github.com/attestory-hq/attestory">Source and licences</a>.</p>
+    <p>Attestory __ATTESTORY_VERSION__. The checker runs entirely in this page: nothing is downloaded and your workbooks aren't uploaded. A check covers only the items listed on the report; it doesn't tell you whether the numbers are right. The report isn't signed. <a href="https://github.com/attestory-hq/attestory">Source and licences</a>.</p>
   </div>
 </footer>
 
@@ -124,7 +133,6 @@ footer{color:var(--muted);font-size:14px}
 const $ = (id) => document.getElementById(id);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const files = {original: null, edited: null};
-const LABEL = {passed: "Passed", failed: "Failed", incomplete: "Not checked", not_applicable: "Not needed"};
 const STAMP = {PASS: "Pass", FAIL: "Fail", INCOMPLETE: "Not fully checked"};
 let current = null;
 
@@ -146,12 +154,6 @@ function showError(text, details) {
   }
   e.style.display = text ? "block" : "none";
 }
-function findingHtml(f) {
-  return `<div class="finding ${esc(f.severity)}"><div class="t">${esc(f.title)}</div>` +
-    `<div class="w">${esc(f.location)}</div><p>${esc(f.explanation)}</p>` +
-    (f.next_step ? `<div class="n"><b>What to do:</b> ${esc(f.next_step)}</div>` : "") + `</div>`;
-}
-
 // A group of identical changes is shown once; blocking findings never are grouped.
 function collapse(items, groups) {
   const byId = new Map((groups || []).map((g) => [g.id, g]));
@@ -165,101 +167,92 @@ function collapse(items, groups) {
   return out;
 }
 
-function group(title, items, open) {
-  if (!items.length) return "";
-  const shown = items.slice(0, 60).map(findingHtml).join("");
-  const more = items.length > 60 ? `<p class="w">And ${items.length - 60} more.</p>` : "";
-  if (open) return `<h2>${esc(title)}</h2>${shown}${more}`;
-  return `<details><summary>${esc(title)} (${items.length})</summary>${shown}${more}</details>`;
+// The report is the one every check makes (receiptBody / receiptPage in the
+// core): the same here, in the desktop app and from attestory compare and lint.
+const receiptStyle = document.createElement("style");
+receiptStyle.textContent = RECEIPT_CSS;
+document.head.append(receiptStyle);
+
+function receiptMeta(meta) {
+  return {name: meta.edited, checked_at: meta.when,
+    compared_with: meta.alone ? "nothing (checked on its own)" : meta.original || "nothing (no original given)"};
 }
 
-// The change list (docs/CHANGE_LIST.md): each new request with its result.
-const RESULT = {done: ["passed", "Done"], done_wrong: ["failed", "Done wrong"],
-  not_done: ["incomplete", "Not done"], unverified: ["not_applicable", "Unverified"]};
+// ERR001: the formula with its two ranges in two colours, and the offset in words.
+const SIDE = {above: "above", below: "below", left: "to the left of", right: "to the right of"};
 
-function requestsHtml(list) {
-  if (!list) return "";
-  if (list.status !== "found") return `<h2>Requested changes</h2><p>${esc(list.reason)}</p>`;
-  const current = (list.requests || []).filter((r) => r.current);
-  const earlier = (list.requests || []).length - current.length;
-  const items = current.map((r) => {
-    const [cls, label] = RESULT[r.result] || ["not_applicable", r.result];
-    const detail = r.checks.filter((c) => c.result !== "passed" && c.detail).map((c) => c.detail).join(" ");
-    const claimed = [r.status ? `The editor says: ${r.status}.` : "", r.note].filter(Boolean).join(" ");
-    return `<li><span class="st ${cls}">${esc(label)}</span><span>${esc(r.id)}. ${esc(r.request)}` +
-      `${detail ? `<span class="w d">${esc(detail)}</span>` : ""}${claimed ? `<span class="w d">${esc(claimed)}</span>` : ""}</span></li>`;
+function markRanges(formula, first, second) {
+  const marks = [[second, "r2"], [first, "r1"]]
+    .map(([text, kind]) => [text ? formula.indexOf(text) : -1, text, kind])
+    .filter(([at]) => at >= 0)
+    .sort((x, y) => x[0] - y[0]);
+  let out = "";
+  let at = 0;
+  for (const [start, text, kind] of marks) {
+    if (start < at) continue;
+    out += esc(formula.slice(at, start)) + `<mark class="${kind}">${esc(text)}</mark>`;
+    at = start + text.length;
+  }
+  return out + esc(formula.slice(at));
+}
+
+function offsets(report) {
+  return report.findings.filter((f) => f.kind === "ranges_misaligned" && f.after && f.after.formula).map((f) => {
+    const other = (f.references || [""])[0];
+    const n = Number(((f.detail || "").match(/\d+/) || ["1"])[0]);
+    const span = `${n === 1 ? "one" : n} ${/column/.test(f.detail || "") ? "column" : "row"}${n === 1 ? "" : "s"}`;
+    const header = f.header ? ` (${esc(f.header)})` : "";
+    return `<figure class="offset"><code>${markRanges(f.after.formula, f.range, other)}</code>` +
+      `<figcaption><span class="r2">${esc(other)}</span>${header} starts ${span} ${SIDE[f.direction] || "apart from"} ` +
+      `<span class="r1">${esc(f.range)}</span>, so each value is matched with a different row. ` +
+      `<span class="w">${esc(f.location)}</span></figcaption></figure>`;
   }).join("");
-  const unrequested = list.unrequested && list.unrequested.length
-    ? `<p><b>Edited without a request:</b> ${esc(list.unrequested.slice(0, 20).join(", "))}${list.unrequested.length > 20 ? ` and ${list.unrequested.length - 20} more` : ""}</p>` : "";
-  const older = earlier ? `<p class="w">${earlier} earlier ${earlier === 1 ? "request was" : "requests were"} checked before and ${earlier === 1 ? "isn't" : "aren't"} shown.</p>` : "";
-  return `<h2>Requested changes</h2><p>${esc(list.summary || list.reason)}</p>` +
-    (items ? `<ul class="checks">${items}</ul>` : "") + unrequested + older;
-}
-
-// Results the file didn't store, calculated by Attestory (simple formulas only).
-function calculatedHtml(locations) {
-  if (!locations || !locations.length) return "";
-  const n = locations.length;
-  return `<p class="w">${n} formula ${n === 1 ? "result wasn't" : "results weren't"} saved in the file, ` +
-    `so Attestory calculated ${n === 1 ? "it" : "them"} from the saved values.</p>`;
 }
 
 function render(report, meta) {
   current = {report, meta};
-  const f = report.findings;
-  // Values that changed only because cells they depend on were edited.
-  const knockOn = new Set(report.knock_on_changes || []);
-  const result = (x) => x.kind === "value_changed" && knockOn.has(x.location);
-  const info = f.filter((x) => x.severity === "info");
-  const stamp = `<div class="stamp ${esc(report.outcome)}">${esc(STAMP[report.outcome] || report.outcome)}</div>`;
-  const checks = report.checks.map((c) =>
-    `<li><span class="st ${esc(c.status)}">${esc(LABEL[c.status] || c.status)}</span><span>${esc(c.label)}${c.detail ? `<span class="w d">${esc(c.detail)}</span>` : ""}</span></li>`).join("");
+  const actions = [`<button class="primary" id="save">Save report</button>`, `<button id="copy">Copy summary</button>`];
+  if (meta.sample === "lint") actions.unshift(`<button class="primary" id="fixed">See it fixed</button>`);
+  if (meta.own) actions.unshift(`<button class="primary" id="again">Check again</button>`);
   $("slip").innerHTML =
-    (meta.example ? `<span class="example">Example result from the sample files</span>` : "") +
-    `<div class="sliphead">${stamp}<div><p class="headline">${esc(report.headline)}</p>` +
-      (report.edit_summary ? `<p class="edits">${esc(report.edit_summary)}</p>` : "") + `</div></div>` +
-    `<div class="cols"><section>` +
-      requestsHtml(report.change_list) +
-      group("Needs attention", f.filter((x) => x.severity === "blocking"), true) +
-      group("Worth a look", collapse(f.filter((x) => x.severity === "review"), report.groups), true) +
-      group("Other changes", collapse(info.filter((x) => !result(x)), report.groups), false) +
-      group("Values changed as a result", info.filter(result), false) +
-      (f.length ? "" : `<p>No changes were found between the two files.</p>`) +
-    `</section><aside><h2>What was checked</h2><ul class="checks">${checks}</ul>` +
-      calculatedHtml(report.calculated_results) +
-      `<h2>Not checked</h2><ul class="plain">${report.not_inspected.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></aside></div>` +
-    `<div class="meta">Before: ${esc(meta.original || "not provided")}${report.baseline_sha256 ? ` · SHA-256 <code>${esc(report.baseline_sha256)}</code>` : ""}<br>` +
-      `After: ${esc(meta.edited)} · SHA-256 <code>${esc(report.candidate_sha256)}</code>` +
+    (meta.example ? `<span class="example">${meta.sample === "lint-fixed" ? "Sample workbook, fixed" : "Sample workbook"}</span>` : "") +
+    offsets(report) +
+    receiptBody(report, receiptMeta(meta)) +
+    (meta.alone
+      ? `<div class="meta">Workbook: ${esc(meta.edited)} · SHA-256 <code>${esc(report.candidate_sha256)}</code>`
+      : `<div class="meta">Before: ${esc(meta.original || "not provided")}${report.baseline_sha256 ? ` · SHA-256 <code>${esc(report.baseline_sha256)}</code>` : ""}<br>` +
+        `After: ${esc(meta.edited)} · SHA-256 <code>${esc(report.candidate_sha256)}</code>`) +
       (meta.when ? `<br>Checked ${esc(meta.when)}` : "") + `</div>` +
-    `<div class="slipactions"><button class="primary" id="save">Save receipt</button><button id="copy">Copy summary</button></div>`;
-  $("save").addEventListener("click", saveReceipt);
+    `<div class="slipactions">${actions.join("")}</div>`;
+  $("save").addEventListener("click", saveReport);
   $("copy").addEventListener("click", copySummary);
+  if ($("fixed")) $("fixed").addEventListener("click", trySampleFixed);
+  if ($("again")) $("again").addEventListener("click", checkAgain);
 }
 
 function summaryText() {
   const {report, meta} = current;
-  const lines = [`Attestory check: ${STAMP[report.outcome]} — ${report.headline}`, `Before: ${meta.original || "not provided"}`, `After: ${meta.edited} (SHA-256 ${report.candidate_sha256})`];
+  const lines = meta.alone
+    ? [`Attestory check: ${STAMP[report.outcome]} — ${report.headline}`, `Workbook: ${meta.edited} (SHA-256 ${report.candidate_sha256})`]
+    : [`Attestory check: ${STAMP[report.outcome]} — ${report.headline}`, `Before: ${meta.original || "not provided"}`, `After: ${meta.edited} (SHA-256 ${report.candidate_sha256})`];
   if (report.edit_summary) lines.splice(1, 0, report.edit_summary);
   const list = report.change_list;
   if (list) lines.splice(report.edit_summary ? 2 : 1, 0, `Change list: ${list.summary || list.reason}`);
-  for (const x of collapse(report.findings.filter((y) => y.severity !== "info"), report.groups)) lines.push(`- ${x.title} (${x.location}): ${x.explanation}`);
+  for (const x of collapse(report.findings.filter((y) => y.severity !== "info"), report.groups)) lines.push(`- ${x.code ? `${x.code} ` : ""}${x.title} (${x.location}): ${x.explanation}`);
   return lines.join("\n");
 }
 
-function receiptHtml() {
-  const head = document.querySelector("style").outerHTML;
-  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Attestory receipt</title>${head}</head>` +
-    `<body><main class="band"><div class="wrap"><h1>Attestory receipt</h1><article class="slip">${$("slip").innerHTML.replace(/<div class="slipactions">[\s\S]*$/, "")}</article>` +
-    `<p class="meta">Created in the browser by Attestory __ATTESTORY_VERSION__. This receipt isn't signed: keep it with the exact edited file, whose SHA-256 is shown above.</p></div></main></body></html>`;
+function reportHtml() {
+  return receiptPage(current.report, receiptMeta(current.meta));
 }
 
-async function saveReceipt() {
-  const name = (current.meta.edited || "workbook").replace(/\.[^.]+$/, "") + " - Attestory receipt.html";
-  const data = new Blob([receiptHtml()], {type: "text/html"});
+async function saveReport() {
+  const name = (current.meta.edited || "workbook").replace(/\.[^.]+$/, "") + " - Attestory report.html";
+  const data = new Blob([reportHtml()], {type: "text/html"});
   try {
     const downloads = window.claude?.use ? await window.claude.use("downloads") : null;
-    if (downloads) { await downloads.save({filename: name, data}); status("Receipt saved."); return; }
-  } catch (e) { status("The receipt wasn't saved."); return; }
+    if (downloads) { await downloads.save({filename: name, data}); status("Report saved."); return; }
+  } catch (e) { status("The report wasn't saved."); return; }
   const a = document.createElement("a");
   a.href = URL.createObjectURL(data); a.download = name; document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
@@ -267,8 +260,16 @@ async function saveReceipt() {
 
 async function copySummary() {
   try { await navigator.clipboard.writeText(summaryText()); status("Summary copied."); }
-  catch { status("Copying isn't allowed here; select the text on the receipt instead."); }
+  catch { status("Copying isn't allowed here; select the text on the report instead."); }
 }
+
+// Files picked or dropped in Chrome and Edge come with a handle, which can
+// read the file again after it's saved in Excel ("Check again"). Elsewhere,
+// the file has to be dropped again.
+const handles = {original: null, edited: null};
+const PICKER = {types: [{description: "Excel workbook", accept: {
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"],
+  "application/vnd.ms-excel.sheet.macroEnabled.12": [".xlsm"]}}]};
 
 function setFile(role, file) {
   showError("");
@@ -277,28 +278,54 @@ function setFile(role, file) {
     file = null;
   }
   files[role] = file;
+  if (!file) handles[role] = null;
   $(`tray-${role}`).classList.toggle("filled", !!file);
   $(`name-${role}`).textContent = file ? `${file.name} · ${(file.size / 1024).toFixed(0)} KB` :
-    (role === "original" ? "Drop the original .xlsx here, or tap to choose" : "Drop the edited .xlsx here, or tap to choose");
+    (role === "original" ? "Optional: drop the earlier .xlsx here to see what changed" : "Drop an .xlsx here, or tap to choose");
   $("check").disabled = !files.edited;
+  $("check").textContent = files.original && files.edited ? "Check the edit" : "Check this workbook";
   $("clear").hidden = !files.original && !files.edited;
+}
+
+async function pick(role) {
+  try {
+    const [handle] = await window.showOpenFilePicker(PICKER);
+    handles[role] = handle;
+    setFile(role, await handle.getFile());
+  } catch (error) {
+    if (error && error.name !== "AbortError") showError("The file couldn't be opened.", String(error));
+  }
 }
 
 for (const role of ["original", "edited"]) {
   const tray = $(`tray-${role}`);
-  $(`file-${role}`).addEventListener("change", (e) => setFile(role, e.target.files[0] || null));
+  const input = $(`file-${role}`);
+  input.addEventListener("click", (e) => { if (window.showOpenFilePicker) { e.preventDefault(); pick(role); } });
+  input.addEventListener("change", (e) => { handles[role] = null; setFile(role, e.target.files[0] || null); });
   tray.addEventListener("dragover", (e) => { e.preventDefault(); tray.classList.add("over"); });
   tray.addEventListener("dragleave", () => tray.classList.remove("over"));
-  tray.addEventListener("drop", (e) => { e.preventDefault(); tray.classList.remove("over"); setFile(role, e.dataTransfer.files[0] || null); });
+  tray.addEventListener("drop", async (e) => {
+    e.preventDefault();
+    tray.classList.remove("over");
+    // Both must be read before the first await, while the drop is still current.
+    const item = e.dataTransfer.items && e.dataTransfer.items[0];
+    const pending = item && item.getAsFileSystemHandle ? item.getAsFileSystemHandle().catch(() => null) : null;
+    const file = e.dataTransfer.files[0] || null;
+    const handle = pending ? await pending : null;
+    handles[role] = handle && handle.kind === "file" ? handle : null;
+    setFile(role, file);
+  });
 }
 
 async function check(originalBytes, editedBytes, meta) {
   status("Checking…");
   showError("");
   try {
-    const report = await auditFiles(originalBytes, editedBytes, null, {artifact: meta.edited});
-    render(report, meta);
-    status(meta.original ? "Done." : "Done. Without the original, changes couldn't be compared.");
+    // One workbook: checked on its own (attestory lint). Two: the edit is compared.
+    const alone = !originalBytes.byteLength;
+    const report = alone ? await lintFile(editedBytes) : await auditFiles(originalBytes, editedBytes, null, {artifact: meta.edited});
+    render(report, {...meta, alone});
+    status(meta.done || (alone ? "Done. Checked on its own; add the version from before the edit to see what changed." : "Done."));
   } catch (error) {
     status("");
     if (error instanceof WorkbookReadError) {
@@ -309,21 +336,56 @@ async function check(originalBytes, editedBytes, meta) {
   }
 }
 
-$("check").addEventListener("click", async () => {
+async function checkOwnFiles(done) {
   const original = files.original ? new Uint8Array(await files.original.arrayBuffer()) : new Uint8Array();
   const edited = new Uint8Array(await files.edited.arrayBuffer());
-  await check(original, edited, {original: files.original?.name, edited: files.edited.name, when: new Date().toLocaleString()});
-});
+  await check(original, edited, {original: files.original?.name, edited: files.edited.name, when: new Date().toLocaleString(), own: true, done});
+}
 
-$("try").addEventListener("click", async () => {
-  await check(sampleBytes(sample.files.original), sampleBytes(sample.files.edited), {...sample.meta, when: new Date().toLocaleString()});
-});
+$("check").addEventListener("click", () => checkOwnFiles());
+
+// Read the same file again after it was fixed and saved in Excel.
+async function checkAgain() {
+  if (!handles.edited) {
+    status("");
+    showError(`This browser can't read ${files.edited ? files.edited.name : "the file"} again by itself. Save it in Excel, then drop it here again.`);
+    return;
+  }
+  try {
+    for (const role of ["edited", "original"]) {
+      if (handles[role]) setFile(role, await handles[role].getFile());
+    }
+  } catch (error) {
+    showError("The file couldn't be read again. Drop it here again.", String(error));
+    return;
+  }
+  await checkOwnFiles(`Checked again: ${files.edited.name} as saved now.`);
+}
+
+const sampleBytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+
+function trySample() {
+  return check(new Uint8Array(), sampleBytes(sample.lint.file),
+    {edited: sample.lint.name, when: new Date().toLocaleString(), example: true, sample: "lint",
+     done: "Sample checked: its total adds the wrong rows. See it fixed below."});
+}
+
+function trySampleFixed() {
+  return check(new Uint8Array(), sampleBytes(sample.lint.fixed),
+    {edited: sample.lint.fixed_name, when: new Date().toLocaleString(), example: true, sample: "lint-fixed",
+     done: "The fixed sample passes: the ranges start on the same row."});
+}
+
+$("try").addEventListener("click", trySample);
+$("try-edit").addEventListener("click", () =>
+  check(sampleBytes(sample.files.original), sampleBytes(sample.files.edited),
+    {...sample.meta, when: new Date().toLocaleString(), example: true, sample: "edit"}));
 
 $("clear").addEventListener("click", () => { for (const r of ["original", "edited"]) { $(`file-${r}`).value = ""; setFile(r, null); } });
 
-const sampleBytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-auditFiles(sampleBytes(sample.files.original), sampleBytes(sample.files.edited), null, {artifact: sample.meta.edited})
-  .then((report) => { if (!current) render(report, {...sample.meta, example: true}); })
+// First visit: the sample, already checked.
+lintFile(sampleBytes(sample.lint.file))
+  .then((report) => { if (!current) render(report, {edited: sample.lint.name, alone: true, example: true, sample: "lint"}); })
   .catch((error) => showError("The checker couldn't start in this browser.", `${navigator.userAgent}\n${error && (error.stack || error.message || error)}`));
 }
 </script>

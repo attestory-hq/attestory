@@ -8,60 +8,67 @@ from pathlib import Path
 
 import openpyxl
 import pytest
+from edit_check import check_edit, findings, problems
 from typer.testing import CliRunner
 
-from attestory.cli import app, generate_report
-from attestory.engine import commit_file, init_workspace
-from attestory.parsers.excel import added_constants
+from attestory.cli import app
+from attestory.core.formulas import added_constants
 
 runner = CliRunner()
 
 
+def _workbook(path: Path, formula: str) -> Path:
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = "Revenue"
+    sheet["B2"] = 200000
+    sheet["B3"] = 212000
+    sheet["B4"] = formula
+    book.save(path)
+    return path
+
+
 def _audit(tmp_path: Path, before: str, after: str) -> dict:
-    init_workspace(tmp_path)
-    workbook = tmp_path / "Model.xlsx"
-    for formula in (before, after):
-        book = openpyxl.Workbook()
-        sheet = book.active
-        sheet.title = "Revenue"
-        sheet["B2"] = 200000
-        sheet["B3"] = 212000
-        sheet["B4"] = formula
-        book.save(workbook)
-        record = commit_file(tmp_path, workbook)["record"]
-    return record
+    original = _workbook(tmp_path / "before.xlsx", before).read_bytes()
+    edited = _workbook(tmp_path / "Model.xlsx", after).read_bytes()
+    return check_edit(original, edited)
 
 
 def test_fudge_factor_fails(tmp_path: Path):
-    record = _audit(tmp_path, "=SUM(B2:B3)", "=SUM(B2:B3)+5000")
+    report = _audit(tmp_path, "=SUM(B2:B3)", "=SUM(B2:B3)+5000")
 
-    assert record["audit_status"] == "FAIL"
-    assert any(
-        v["rule"] == "formula_constant_added" and v["location"] == "Revenue!B4"
-        for v in record["rule_violations"]
-    )
-    [finding] = [f for f in record["findings"] if f["kind"] == "formula_constant_added"]
+    assert report["outcome"] == "FAIL"
+    assert ("constant_added", "Revenue!B4") in problems(report)
+    [finding] = findings(report, "constant_added")
     assert finding["location"] == "Revenue!B4"
     assert finding["constants"] == ["5000"]
-    assert "5000" in finding["reason"]
-    [change] = [f for f in record["findings"] if f["kind"] == "formula_change"]
-    assert change["added_constants"] == ["5000"]
+    assert "5000" in finding["explanation"]
+    assert finding["before"]["formula"] == "=SUM(B2:B3)"
+    assert finding["after"]["formula"] == "=SUM(B2:B3)+5000"
+    # One finding for the cell: the formula change is the constant.
+    assert [f["kind"] for f in report["findings"] if f["location"] == "Revenue!B4"] == [
+        "constant_added"
+    ]
 
 
 def test_ordinary_formula_edit_is_not_flagged(tmp_path: Path):
-    record = _audit(tmp_path, "=SUM(B2:B3)", "=AVERAGE(B2:B3)")
-    assert not [f for f in record["findings"] if f["kind"] == "formula_constant_added"]
+    report = _audit(tmp_path, "=SUM(B2:B3)", "=AVERAGE(B2:B3)")
+    assert not findings(report, "constant_added")
+    assert findings(report, "formula_changed")
 
 
-def test_receipt_and_cli_diff_show_the_constant(tmp_path: Path, monkeypatch):
-    _audit(tmp_path, "=SUM(B2:B3)", "=SUM(B2:B3)*1.1")
-    report = generate_report(tmp_path, "Model.xlsx")
-    html = (tmp_path / report["path"]).read_text(encoding="utf-8")
-    assert "Constant added to formula" in html
+def test_report_and_compare_output_show_the_constant(tmp_path: Path):
+    before = _workbook(tmp_path / "before.xlsx", "=SUM(B2:B3)")
+    after = _workbook(tmp_path / "Model.xlsx", "=SUM(B2:B3)*1.1")
+    receipt = tmp_path / "receipt.html"
 
-    monkeypatch.chdir(tmp_path)
-    result = runner.invoke(app, ["diff", "Model.xlsx"])
-    assert "CONSTANT" in result.output
+    result = runner.invoke(
+        app, ["compare", str(before), str(after), "--html-report", str(receipt)]
+    )
+
+    assert result.exit_code == 1
+    assert "Typed number added to a formula" in receipt.read_text(encoding="utf-8")
+    assert "Typed number added to a formula" in result.output
     assert "1.1" in result.output
 
 
@@ -73,7 +80,7 @@ def test_receipt_and_cli_diff_show_the_constant(tmp_path: Path, monkeypatch):
         ("=SUM(B2:B10)", "=SUM(B2:B10) - 1", ["1"]),
         ("=B4", "=B4*1.1", ["1.1"]),
         ("=B4", "=B4*(1+10%)", ["1", "10%"]),
-        ("=B4+1", "=B4+2", ["2"]),
+        ("=B4+1", "=B4+2", []),
         ("=B4*2", "=B4*2*2", ["2"]),
         ("=revenue!b4", "=Revenue!B4+1", ["1"]),
         # Function arguments and comparisons aren't adjustments.

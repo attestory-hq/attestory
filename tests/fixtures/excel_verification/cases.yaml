@@ -11,6 +11,7 @@ cases:
     expected_outcome: FAIL
     expected_findings:
       - references_not_updated
+      - rows_inserted
 
   - id: formula_deletion
     description: Replacing a required formula with a hardcoded value.
@@ -21,10 +22,14 @@ cases:
         - ForecastTotal
     expected_outcome: FAIL
     expected_findings:
-      - hardcode_override
+      - formula_replaced
+      - rule_failed
 
   - id: missing_formula_cache
-    description: A required numeric assertion depends on an unresolved formula cache.
+    description: >-
+      A required numeric assertion depends on an unresolved formula cache. The
+      formula is unchanged, so its missing result can't hide a new error; the
+      assertion needing it is what makes the audit incomplete.
     baseline: uncached
     candidate: uncached
     rules:
@@ -33,13 +38,13 @@ cases:
           equals: 412000
     expected_outcome: INCOMPLETE
     expected_findings:
-      - formula_cache
+      - rule_not_checked
 
   - id: unresolved_external_reference
     description: >-
       A formula contains an unresolved external workbook reference. The
-      reference is listed but doesn't make the audit incomplete; the formula
-      has no saved result, which does.
+      reference is listed but doesn't make the audit incomplete; the assertion
+      on the formula, which has no saved result, does.
     baseline: external
     candidate: external
     rules:
@@ -48,4 +53,4 @@ cases:
           equals: 412000
     expected_outcome: INCOMPLETE
     expected_findings:
-      - formula_cache
+      - rule_not_checked

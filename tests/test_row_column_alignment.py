@@ -9,9 +9,8 @@ from pathlib import Path
 
 import openpyxl
 
-from attestory.cli import generate_report
+from attestory import compare_workbooks
 from attestory.core.align import AxisMap, SheetAlignment, translate_formula
-from attestory.engine import commit_file, diff_snapshots, init_workspace
 
 BASE = {
     "Revenue": {
@@ -28,7 +27,7 @@ BASE = {
 }
 
 
-def _save(path: Path, sheets: dict) -> None:
+def _save(path: Path, sheets: dict) -> Path:
     workbook = openpyxl.Workbook()
     workbook.remove(workbook.active)
     for name, cells in sheets.items():
@@ -36,6 +35,7 @@ def _save(path: Path, sheets: dict) -> None:
         for cell, value in cells.items():
             sheet[cell] = value
     workbook.save(path)
+    return path
 
 
 def _with_east_row(total: object = "=SUM(B2:B4)", summary: str = "=Revenue!B5*2") -> dict:
@@ -45,39 +45,46 @@ def _with_east_row(total: object = "=SUM(B2:B4)", summary: str = "=Revenue!B5*2"
     return {"Revenue": revenue, "Summary": {"A1": "Revenue x2", "B1": summary}}
 
 
-def _audit(tmp_path: Path, before: dict, after: dict) -> dict:
-    init_workspace(tmp_path)
-    workbook = tmp_path / "Model.xlsx"
-    _save(workbook, before)
-    commit_file(tmp_path, workbook)
-    _save(workbook, after)
-    return commit_file(tmp_path, workbook)["record"]
+# Finding kinds by what they describe.
+FORMULA_CHANGES = {
+    "formula_changed", "formula_added", "constant_added", "range_narrowed",
+    "reference_replaced", "limit_added",
+}
+LAYOUT = {"rows_inserted", "rows_deleted", "columns_inserted", "columns_deleted", "sheet_renamed"}
+VALUE_CHANGES = {"value_changed", "number_stored_as_text", "formula_deleted"}
 
 
-def _findings(record: dict, kind: str) -> list[dict]:
-    return [finding for finding in record["findings"] if finding["kind"] == kind]
+def _audit(tmp_path: Path, before: dict, after: dict, **options) -> dict:
+    original = _save(tmp_path / "before.xlsx", before).read_bytes()
+    edited = _save(tmp_path / "Model.xlsx", after).read_bytes()
+    return compare_workbooks(original, edited, filename="Model.xlsx", **options)
+
+
+def _findings(report: dict, kinds: str | set[str]) -> list[dict]:
+    kinds = {kinds} if isinstance(kinds, str) else kinds
+    return [finding for finding in report["findings"] if finding["kind"] in kinds]
 
 
 def test_inserted_row_above_a_total_is_not_a_hardcode(tmp_path: Path):
-    record = _audit(tmp_path, BASE, _with_east_row())
+    report = _audit(tmp_path, BASE, _with_east_row())
 
-    assert record["audit_status"] != "FAIL"
-    assert not _findings(record, "hardcode_override")
-    [formula_change] = _findings(record, "formula_change")
+    assert report["outcome"] != "FAIL"
+    assert not _findings(report, "formula_replaced")
+    [formula_change] = _findings(report, FORMULA_CHANGES)
     assert formula_change["location"] == "Revenue!B5"
-    assert formula_change["old_location"] == "Revenue!B4"
-    assert formula_change["new_formula"] == "=SUM(B2:B4)"
+    assert formula_change["moved_from"] == "Revenue!B4"
+    assert formula_change["after"]["formula"] == "=SUM(B2:B4)"
     # Summary!B1 followed the total from B4 to B5, as Excel does: its formula
     # is unchanged, and only its calculated value moved with the new row.
     assert all(
         f["location"] != "Summary!B1"
-        for f in record["findings"]
-        if f["kind"] not in {"incomplete", "value_change"}
+        for f in report["findings"]
+        if f["kind"] not in VALUE_CHANGES | {"not_calculated"}
     )
-    [layout] = _findings(record, "structural_change")
+    [layout] = _findings(report, LAYOUT)
     assert layout["location"] == "Revenue!4:4"
-    assert layout["change"] == "rows_inserted"
-    assert {f["location"] for f in _findings(record, "value_change")} == {
+    assert layout["kind"] == "rows_inserted"
+    assert {f["location"] for f in _findings(report, VALUE_CHANGES)} == {
         "Revenue!A4",
         "Revenue!B4",
         "Summary!B1",  # calculated result, now that results are filled in (#75)
@@ -87,34 +94,35 @@ def test_inserted_row_above_a_total_is_not_a_hardcode(tmp_path: Path):
 def test_hardcoded_total_after_an_inserted_row_still_fails_at_the_right_cell(
     tmp_path: Path,
 ):
-    record = _audit(tmp_path, BASE, _with_east_row(total=462000))
+    report = _audit(tmp_path, BASE, _with_east_row(total=462000))
 
-    assert record["audit_status"] == "FAIL"
-    [hardcode] = _findings(record, "hardcode_override")
+    assert report["outcome"] == "FAIL"
+    [hardcode] = _findings(report, "formula_replaced")
     assert hardcode["location"] == "Revenue!B5"
-    assert hardcode["old_location"] == "Revenue!B4"
-    assert hardcode["old_formula"] == "=SUM(B2:B3)"
+    assert hardcode["moved_from"] == "Revenue!B4"
+    assert hardcode["before"]["formula"] == "=SUM(B2:B3)"
 
 
-def test_total_that_skips_the_inserted_row_is_flagged(tmp_path: Path):
+def test_total_that_skips_the_inserted_row_fails(tmp_path: Path):
     # The common scripted edit: openpyxl's insert_rows doesn't adjust formulas,
-    # so the total keeps summing B2:B3 and leaves East out.
-    record = _audit(tmp_path, BASE, _with_east_row(total="=SUM(B2:B3)"))
+    # so the total keeps summing B2:B3 and leaves East, inserted above it, out.
+    report = _audit(tmp_path, BASE, _with_east_row(total="=SUM(B2:B3)"))
 
-    [finding] = _findings(record, "range_not_extended")
-    assert finding["location"] == "Revenue!B5"
-    assert finding["range"] == "B2:B3"
-    assert finding["inserted"] == "4:4"
-    assert "doesn't include" in finding["reason"]
-    assert not _findings(record, "hardcode_override")
+    assert report["outcome"] == "FAIL"
+    [missed] = _findings(report, "total_misses_inserted")
+    assert (missed["location"], missed["severity"]) == ("Revenue!B5", "blocking")
+    assert missed["inserted"] == "4:4"
+    assert (missed["range"], missed["after"]["formula"]) == ("B2:B3", "=SUM(B2:B3)")
+    assert "doesn't include" in missed["explanation"]
+    assert not _findings(report, "formula_replaced")
 
 
 def test_stale_reference_to_a_moved_total_is_reported(tmp_path: Path):
-    record = _audit(tmp_path, BASE, _with_east_row(summary="=Revenue!B4*2"))
+    report = _audit(tmp_path, BASE, _with_east_row(summary="=Revenue!B4*2"))
 
-    assert record["audit_status"] == "FAIL"
-    [stale] = _findings(record, "references_not_updated")
-    assert (stale["location"], stale["expected_formula"]) == ("Summary!B1", "=Revenue!B5*2")
+    assert report["outcome"] == "FAIL"
+    [stale] = _findings(report, "references_not_updated")
+    assert (stale["location"], stale["expected"]) == ("Summary!B1", "=Revenue!B5*2")
 
 
 def test_deleted_row_shrinks_ranges_like_excel(tmp_path: Path):
@@ -129,13 +137,13 @@ def test_deleted_row_shrinks_ranges_like_excel(tmp_path: Path):
         },
         "Summary": {"A1": "Revenue x2", "B1": "=Revenue!B3*2"},
     }
-    record = _audit(tmp_path, BASE, after)
+    report = _audit(tmp_path, BASE, after)
 
-    assert record["audit_status"] != "FAIL"
-    assert not _findings(record, "formula_change")
-    [layout] = _findings(record, "structural_change")
-    assert (layout["location"], layout["change"]) == ("Revenue!3:3", "rows_deleted")
-    changed = {f["location"] for f in _findings(record, "value_change")}
+    assert report["outcome"] != "FAIL"
+    assert not _findings(report, FORMULA_CHANGES)
+    [layout] = _findings(report, LAYOUT)
+    assert (layout["location"], layout["kind"]) == ("Revenue!3:3", "rows_deleted")
+    changed = {f["location"] for f in _findings(report, VALUE_CHANGES)}
     # The deleted row, plus the calculated results that changed with it (#75).
     assert changed == {
         "Revenue!A3 (deleted)",
@@ -145,14 +153,18 @@ def test_deleted_row_shrinks_ranges_like_excel(tmp_path: Path):
     }
 
 
-def test_deleting_a_row_with_a_formula_still_fails(tmp_path: Path):
+def test_deleting_a_row_with_a_formula_is_listed_not_failed(tmp_path: Path):
+    # Deleting a row is a deliberate edit: its formula goes with it. Anything
+    # that used the formula would show #REF!, a new error that fails.
     before = {"S": {"A1": "a", "B1": 1, "C1": "=B1*2", "A2": "b", "B2": 2, "C2": "=B2*3"}}
-    record = _audit(tmp_path, before, {"S": {"A1": "b", "B1": 2, "C1": "=B1*3"}})
+    report = _audit(tmp_path, before, {"S": {"A1": "b", "B1": 2, "C1": "=B1*3"}})
 
-    assert record["audit_status"] == "FAIL"
-    assert {f["location"] for f in _findings(record, "missing_formula_cell")} == {
-        "S!C1 (deleted)"
-    }
+    assert report["outcome"] == "PASS"
+    assert not _findings(report, "formula_removed")
+    deleted = {f["location"]: f for f in _findings(report, VALUE_CHANGES)}
+    assert deleted["S!C1 (deleted)"]["kind"] == "formula_deleted"
+    assert deleted["S!C1 (deleted)"]["before"]["formula"] == "=B1*2"
+    assert {"S!A1 (deleted)", "S!B1 (deleted)"} <= set(deleted)
 
 
 def test_inserted_column_moves_formulas(tmp_path: Path):
@@ -165,12 +177,12 @@ def test_inserted_column_moves_formulas(tmp_path: Path):
             "A2": "y", "B2": "note", "C2": 3, "D2": 4, "E2": "=C2+D2",
         }
     }
-    record = _audit(tmp_path, before, after)
+    report = _audit(tmp_path, before, after)
 
-    assert record["audit_status"] != "FAIL"
-    assert not _findings(record, "formula_change")
-    [layout] = _findings(record, "structural_change")
-    assert (layout["location"], layout["change"]) == ("S!B:B", "columns_inserted")
+    assert report["outcome"] != "FAIL"
+    assert not _findings(report, FORMULA_CHANGES)
+    [layout] = _findings(report, LAYOUT)
+    assert (layout["location"], layout["kind"]) == ("S!B:B", "columns_inserted")
 
 
 def test_sorted_rows_are_compared_by_address(tmp_path: Path):
@@ -183,32 +195,29 @@ def test_sorted_rows_are_compared_by_address(tmp_path: Path):
         return {"T": cells}
 
     rows = [("a", 5, 2), ("b", 1, 9), ("c", 3, 4), ("d", 8, 1)]
-    record = _audit(tmp_path, table(rows), table([rows[1], rows[2], rows[0], rows[3]]))
+    report = _audit(tmp_path, table(rows), table([rows[1], rows[2], rows[0], rows[3]]))
 
-    assert record["audit_status"] != "FAIL"
-    assert not _findings(record, "structural_change")
-    assert not _findings(record, "missing_formula_cell")
+    assert report["outcome"] != "FAIL"
+    assert not _findings(report, LAYOUT)
+    assert not _findings(report, "formula_removed")
 
 
 def test_ordinary_edits_keep_the_address_comparison(tmp_path: Path):
     edited = {"Revenue": {**BASE["Revenue"], "B2": 210000}, "Summary": BASE["Summary"]}
-    record = _audit(tmp_path, BASE, edited)
+    report = _audit(tmp_path, BASE, edited)
 
-    assert not _findings(record, "structural_change")
-    changes = {f["location"]: f for f in _findings(record, "value_change")}
+    assert not _findings(report, LAYOUT)
+    changes = {f["location"]: f for f in _findings(report, VALUE_CHANGES)}
     # The edited input, and the calculated results that follow it (#75).
     assert set(changes) == {"Revenue!B2", "Revenue!B4", "Summary!B1"}
-    assert "old_location" not in changes["Revenue!B2"]
+    assert "moved_from" not in changes["Revenue!B2"]
 
 
-def test_diff_and_receipt_show_where_a_cell_moved_from(tmp_path: Path):
-    _audit(tmp_path, BASE, _with_east_row())
-    snapshots = sorted((tmp_path / ".attestory" / "snapshots").rglob("*.parquet"))
-    diff = diff_snapshots(snapshots[0], snapshots[-1])
-    assert diff["structural_changes"][0]["location"] == "Revenue!4:4"
+def test_report_shows_where_a_cell_moved_from(tmp_path: Path):
+    report = _audit(tmp_path, BASE, _with_east_row(), html_report=tmp_path / "report.html")
+    assert _findings(report, LAYOUT)[0]["location"] == "Revenue!4:4"
 
-    report = generate_report(tmp_path, "Model.xlsx")
-    html = (tmp_path / report["path"]).read_text(encoding="utf-8")
+    html = (tmp_path / "report.html").read_text(encoding="utf-8")
     assert "Revenue!B5 (was B4)" in html
     assert "1 row inserted" in html
 

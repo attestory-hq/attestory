@@ -6,13 +6,12 @@ an information finding, so the slip survived every later version.
 """
 
 import io
-from pathlib import Path
 
 import openpyxl
+from edit_check import blocking, check_edit, findings
 from test_core_layout import _set_cache
 
 from attestory.core import audit_files
-from attestory.engine import commit_file, init_workspace
 
 INPUTS = {
     "A2": "Base revenue", "B2": 1000,
@@ -166,18 +165,36 @@ def test_column_pattern_is_checked_too():
     assert (finding.location, finding.range, finding.severity) == ("Sheet!C7", "C5:C6", "blocking")
 
 
-def test_engine_fails_a_typed_number_in_a_new_column(tmp_path: Path):
-    init_workspace(tmp_path)
-    workbook = tmp_path / "DCF.xlsx"
-    workbook.write_bytes(BASE)
-    commit_file(tmp_path, workbook)
-    workbook.write_bytes(_dcf("CDEFGH", {"H3": "=G3*(1+0.08)"}))
+def test_compare_fails_a_typed_number_in_a_new_column():
+    report = check_edit(BASE, _dcf("CDEFGH", {"H3": "=G3*(1+0.08)"}), "DCF.xlsx")
 
-    result = commit_file(tmp_path, workbook)
+    assert report["outcome"] == "FAIL"
+    [item] = findings(report, "inconsistent_with_neighbours")
+    assert (item["location"], item["severity"], item["range"]) == ("Model!H3", "blocking", "F3:G3")
+    assert ("inconsistent_with_neighbours", "Model!H3") in blocking(report)
 
-    assert result["record"]["audit_status"] == "FAIL"
-    [item] = result["diff"]["formulas_inconsistent"]
-    assert (item["location"], item["blocking"], item["neighbours"]) == ("Model!H3", True, "F3:G3")
-    assert ("inconsistent_with_neighbours", "Model!H3") in {
-        (v["rule"], v["location"]) for v in result["record"]["rule_violations"]
-    }
+
+def _fees(c4=None) -> bytes:
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = "Model"
+    sheet["F1"] = 0.10
+    for row in range(2, 7):
+        sheet[f"B{row}"], sheet[f"C{row}"] = 100, f"=B{row}*$F$1"
+    sheet["A4"] = "Contractually waived fee"
+    if c4:
+        sheet["C4"] = c4
+    buffer = io.BytesIO()
+    book.save(buffer)
+    return buffer.getvalue()
+
+
+def test_compare_still_fails_an_edit_that_types_over_the_rate():
+    # Lint reports =B4*0 among =B*$F$1 as one to review (it may be a waived
+    # fee); compare sees the edit drop $F$1, which is a problem.
+    for c4 in ("=B4*0", "=B4*0.05"):
+        report = audit_files(_fees(), _fees(c4))
+        assert report.outcome == "FAIL"
+        assert [(f.kind, f.severity, f.location) for f in report.findings] == [
+            ("reference_replaced", "blocking", "Model!C4")
+        ]

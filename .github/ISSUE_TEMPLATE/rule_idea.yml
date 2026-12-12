@@ -1,0 +1,45 @@
+name: Rule idea
+description: A new lint rule for a mistake Excel doesn't show
+title: "Rule idea: "
+labels: ["rule idea"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check [Rule ideas](https://github.com/attestory-hq/attestory/blob/main/docs/RULE_IDEAS.md) and the [existing rules](https://github.com/attestory-hq/attestory/blob/main/docs/LINT.md) first. Want to build it yourself? See [Writing a lint rule](https://github.com/attestory-hq/attestory/blob/main/docs/WRITING_A_RULE.md).
+  - type: textarea
+    id: mistake
+    attributes:
+      label: The Excel mistake
+      description: What goes wrong, and why Excel shows no error.
+    validations:
+      required: true
+  - type: textarea
+    id: flagged
+    attributes:
+      label: Formulas it should flag
+      render: text
+      placeholder: '=IF(0<B2<10, "ok", "check")'
+    validations:
+      required: true
+  - type: textarea
+    id: not-flagged
+    attributes:
+      label: Look-alikes it must leave alone
+      description: Sound formulas that look similar. These decide whether the rule is quiet enough to be on by default.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: message
+    attributes:
+      label: Suggested message (optional)
+      description: The certain fact, what it leads to, and what to do. Leave the author's intent open.
+  - type: dropdown
+    id: build
+    attributes:
+      label: Would you like to build it?
+      options:
+        - "Yes"
+        - Maybe, with help
+        - "No"

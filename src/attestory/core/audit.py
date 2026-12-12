@@ -28,24 +28,28 @@ Rules (``must_be_formula`` and ``assertions``) add more checks.
 from __future__ import annotations
 
 import math
+from collections import defaultdict
 from dataclasses import asdict, dataclass, field, replace
+from functools import lru_cache
 
 from openpyxl.formula.translate import Translator, TranslatorError
 from openpyxl.utils import get_column_letter
 
 from attestory.core import changelist
 from attestory.core.align import (
-    _box,
-    _parse_reference,
-    _split_operand,
-    _tokens,
+    DELETED_SUFFIX,
     align_snapshots,
+    formula_tokens,
     narrowed_ranges,
+    parse_reference,
+    range_box,
+    range_operands,
     ranges_not_extended,
     relative_form,
     remap_old_rows,
     rename_sheets,
     split_cell_id,
+    split_operand,
     structural_changes,
     translate_formula,
 )
@@ -53,23 +57,57 @@ from attestory.core.evaluate import calculate_missing, stale_results
 from attestory.core.formulas import (
     added_constants,
     added_limits,
+    approximate_lookups,
+    hidden_errors,
     normalize_formula,
     replaced_references,
+    retyped_lookup_keys,
     sheet_references,
+    swapped_terms,
 )
-from attestory.core.locations import resolve
+from attestory.core.locations import (
+    Box,
+    area_text,
+    canonical_boxes,
+    describe_boxes,
+    name_boxes,
+    resolve,
+)
 from attestory.core.messages import describe, place
+from attestory.core.reach import reached
+from attestory.core.subtotals import double_count_data, double_counted
 from attestory.core.values import looks_numeric
 from attestory.core.workbook import Cell, WorkbookSnapshot
 
 BLOCKING = "blocking"
 REVIEW = "review"
 INFO = "info"
+# What each severity is called wherever findings are shown. The JSON keeps the
+# severity values; only the display names are these.
+SEVERITY_NAMES = {BLOCKING: "error", REVIEW: "warning", INFO: "advisory"}
 _NO_CELL = Cell(None, None, None, None, "empty")
 
 
 def _count(number: int, singular: str, plural: str) -> str:
     return f"{number} {singular if number == 1 else plural}"
+
+
+@dataclass(frozen=True)
+class Evidence:
+    """What a lint finding shows, to tell whether the original had the same.
+
+    ``signature`` must match exactly (ERR001: the function, how many rows or
+    columns apart and which way); ``parts`` are the separate things wrong
+    (ERR005: each pair of neighbouring keys out of order), and a finding with
+    only parts the original had is no new mistake. Kept on a finding as the
+    attribute ``evidence``, never in its JSON.
+    """
+
+    signature: tuple
+    parts: frozenset = frozenset()
+
+    def within(self, earlier: Evidence | None) -> bool:
+        return earlier is not None and self.signature == earlier.signature and self.parts <= earlier.parts
 
 
 @dataclass
@@ -90,7 +128,11 @@ class Finding:
     # to the formula.
     constants: list[str] | None = None
     # reference_replaced: the references the formula no longer uses.
+    # reads_empty_cells, reference_repointed: the references it uses now;
+    # sign_flipped: the terms whose sign flipped.
     references: list[str] | None = None
+    # reads_empty_cells, reference_repointed: the references those replaced.
+    instead_of: list[str] | None = None
     # range_not_extended: the range, and the inserted rows or columns it skips.
     # inconsistent_with_neighbours: the neighbours whose pattern it breaks.
     # range_narrowed: the range the formula used, and what it uses now.
@@ -108,6 +150,26 @@ class Finding:
     group: str | None = None
     # request_done_wrong, request_not_done: the request's ID in the change list.
     request: str | None = None
+    # Findings from attestory.core.lint: the rule's code (ERR001, ...), the
+    # function concerned (SUMIFS, VLOOKUP, ...) and a short detail
+    # ("start 1 row apart", "ascending").
+    code: str | None = None
+    function: str | None = None
+    detail: str | None = None
+    # ranges_misaligned: the text label at the head of the range paired with
+    # the first one (its column header), and where each paired cell lies
+    # from the value it's matched with: above, below, left or right.
+    header: str | None = None
+    direction: str | None = None
+    # circular_reference: whether the loop runs only through the results of IF
+    # functions, and whether iterative calculation is on. Independent.
+    through_if: bool | None = None
+    iterative: bool | None = None
+    # lookup_on_unsorted_data: the type of keys whose order was checked, the
+    # lookup value's (number, text or boolean); None when it can't be told.
+    key_type: str | None = None
+    # Subtotals whose inputs are also included in the total at location.
+    subtotal_locations: list[str] | None = None
 
 
 @dataclass
@@ -161,6 +223,9 @@ class AuditReport:
     # The change list's requests and their results (docs/CHANGE_LIST.md);
     # None when neither workbook has one and none was given.
     change_list: dict | None = None
+    # What a lint report covered, measured (sheets, formulas, formulas without a
+    # saved result, rules that ran or stopped); None for compare.
+    coverage: dict | None = None
 
     @property
     def passed(self) -> bool:
@@ -185,17 +250,18 @@ class AuditReport:
             "edit_summary": self.edit_summary,
             "change_list": self.change_list,
             "calculated_results": self.calculated_results,
+            **({"coverage": self.coverage} if self.coverage is not None else {}),
         }
 
 
-def _state(cell: Cell) -> dict:
+def cell_state(cell: Cell) -> dict:
     state = {"value": cell.value, "value_type": cell.value_type}
     if cell.formula:
         state["formula"] = cell.formula
     return state
 
 
-def _finding(kind: str, location: str, severity: str, **data) -> Finding:
+def make_finding(kind: str, location: str, severity: str, **data) -> Finding:
     title, explanation, next_step = describe(kind, location, data)
     return Finding(
         kind=kind,
@@ -207,9 +273,11 @@ def _finding(kind: str, location: str, severity: str, **data) -> Finding:
         before=data.get("before"),
         after=data.get("after"),
         locations=data.get("locations"),
+        subtotal_locations=data.get("subtotal_locations"),
         moved_from=data.get("moved_from"),
         constants=data.get("constants"),
         references=data.get("references"),
+        instead_of=data.get("instead_of"),
         range=data.get("range"),
         inserted=data.get("inserted"),
         narrowed_to=data.get("narrowed_to"),
@@ -217,6 +285,13 @@ def _finding(kind: str, location: str, severity: str, **data) -> Finding:
         calculated=data.get("calculated"),
         sheet=data.get("sheet"),
         request=data.get("request"),
+        function=data.get("function"),
+        detail=data.get("detail"),
+        header=data.get("header"),
+        direction=data.get("direction"),
+        through_if=data.get("through_if") if kind == "circular_reference" else None,
+        iterative=data.get("iterative") if kind == "circular_reference" else None,
+        key_type=data.get("key_type") if kind == "lookup_on_unsorted_data" else None,
     )
 
 
@@ -337,7 +412,7 @@ def _layout(baseline: WorkbookSnapshot, candidate: WorkbookSnapshot) -> _Layout:
     names = dict(baseline.defined_names)
     renames = _renamed_sheets(baseline, candidate)
     findings = [
-        _finding("sheet_renamed", new, INFO, moved_from=old) for old, new in renames.items()
+        make_finding("sheet_renamed", new, INFO, moved_from=old) for old, new in renames.items()
     ]
     if renames:
         baseline = _rename(baseline, renames)
@@ -377,7 +452,7 @@ def _layout(baseline: WorkbookSnapshot, candidate: WorkbookSnapshot) -> _Layout:
 
     sheet_names = {name.upper(): name for name in candidate.sheets}
     findings.extend(
-        _finding(
+        make_finding(
             change["change"],
             change["location"],
             INFO,
@@ -391,11 +466,12 @@ def _layout(baseline: WorkbookSnapshot, candidate: WorkbookSnapshot) -> _Layout:
         if position and row["val_str"]:
             values[(row["sheet_name"].upper(), *position)] = row["val_str"]
     for item in ranges_not_extended(new_rows, alignments, values):
+        between = item["between"]
         findings.append(
-            _finding(
-                "range_not_extended",
+            make_finding(
+                "total_misses_inserted" if between else "range_not_extended",
                 item["location"],
-                REVIEW,
+                BLOCKING if between else REVIEW,
                 range=item["range"],
                 inserted=item["inserted"],
                 after={"formula": item["formula"]},
@@ -463,20 +539,27 @@ def _compare(layout: _Layout, candidate: WorkbookSnapshot) -> list[Finding]:
     for location in locations:
         old = layout.cells.get(location, _NO_CELL)
         new = candidate.cells.get(location, _NO_CELL)
-        before, after = _state(old), _state(new)
+        before, after = cell_state(old), cell_state(new)
         where = {"before": before, "after": after, "moved_from": layout.moved.get(location)}
         if old.is_formula:
+            if location.endswith(DELETED_SUFFIX):
+                # Deleted with its row or column; formulas that used it show
+                # #REF! and are reported as new errors.
+                findings.append(make_finding("formula_deleted", location, INFO, **where))
+                continue
             if not new.is_formula:
                 kind = "formula_removed" if new.value_type == "empty" else "formula_replaced"
-                findings.append(_finding(kind, location, BLOCKING, **where))
+                findings.append(make_finding(kind, location, BLOCKING, **where))
                 continue
             expected = old.normalized_formula or old.formula
             actual = new.normalized_formula or new.formula
             if expected != actual:
-                findings.append(_formula_change(layout, location, expected, actual, where))
+                findings.append(
+                    _formula_change(layout, location, expected, actual, where, candidate)
+                )
                 continue
         elif new.is_formula:
-            findings.append(_finding("formula_added", location, INFO, **where))
+            findings.append(make_finding("formula_added", location, INFO, **where))
             continue
         if (
             not old.is_formula
@@ -485,10 +568,12 @@ def _compare(layout: _Layout, candidate: WorkbookSnapshot) -> list[Finding]:
             and new.value_type == "text"
             and looks_numeric(new.value)
         ):
-            findings.append(_finding("number_stored_as_text", location, BLOCKING, **where))
+            findings.append(make_finding("number_stored_as_text", location, BLOCKING, **where))
             continue
         if not _same_value(old, new) and not new.uncalculated:
-            findings.append(_finding("value_changed", location, INFO, **where))
+            findings.append(make_finding("value_changed", location, INFO, **where))
+    findings = _rescaled_inputs(layout, candidate, findings)
+    findings = _new_text_numbers(layout, candidate, findings)
     findings.extend(_neighbour_findings(layout, candidate, findings))
     findings.extend(_name_changes(layout, candidate))
     _assign_groups(findings)
@@ -496,7 +581,148 @@ def _compare(layout: _Layout, candidate: WorkbookSnapshot) -> list[Finding]:
     return findings
 
 
-_GROUPED_KINDS = {"formula_changed", "formula_added"}
+# A typed number changed by one of these factors, within half a percent, was
+# most likely typed in other units: thousands for units, 25 for 25%.
+_SCALES = (("x1000", 1000.0), ("/1000", 0.001), ("x100", 100.0), ("/100", 0.01))
+_SCALE_TOLERANCE = 0.005
+_MAX_RESCALED = 50  # more than this are looked at as one conversion, for review
+
+
+def _scale(old: Cell, new: Cell) -> str | None:
+    """How a typed number was rescaled: "x1000", "/1000", "x100" (a fraction
+    of 1 or less made whole, as 0.25 to 25) or "/100"; None otherwise."""
+    if old.is_formula or new.is_formula or old.value_type != "number" or new.value_type != "number":
+        return None
+    before, after = float(old.value), float(new.value)
+    if before == 0 or after == 0:
+        return None
+    ratio = after / before
+    for text, factor in _SCALES:
+        if abs(ratio / factor - 1) > _SCALE_TOLERANCE:
+            continue
+        if factor == 100.0 and abs(before) > 1:
+            continue
+        if factor == 0.01 and abs(after) > 1:
+            continue
+        return text
+    return None
+
+
+def _rescaled_inputs(
+    layout: _Layout, candidate: WorkbookSnapshot, findings: list[Finding]
+) -> list[Finding]:
+    """Typed numbers that formulas use, changed by x1000, /1000 (or x100,
+    /100 for a rate): blocking, unless the numbers next to them changed by
+    the same factor, as when a block is converted on purpose (for a look)."""
+    scaled: dict[str, str] = {}
+    for finding in findings:
+        if finding.kind == "value_changed":
+            old = layout.cells.get(finding.location, _NO_CELL)
+            new = candidate.cells.get(finding.location, _NO_CELL)
+            factor = _scale(old, new)
+            if factor is not None:
+                scaled[finding.location] = factor
+    if not scaled:
+        return findings
+    many = len(scaled) > _MAX_RESCALED
+    out = []
+    for finding in findings:
+        factor = scaled.get(finding.location) if finding.kind == "value_changed" else None
+        if factor is None:
+            out.append(finding)
+            continue
+        sheet, position = _position(finding.location)
+        block = many or position is None or any(
+            scaled.get(f"{sheet}!{get_column_letter(position[0] + dc)}{position[1] + dr}")
+            == factor
+            for dc, dr in ((1, 0), (-1, 0), (0, 1), (0, -1))
+            if position[0] + dc >= 1 and position[1] + dr >= 1
+        )
+        if not block and not reached(candidate, candidate, [finding.location]):
+            out.append(finding)  # no formula uses it: not an input
+            continue
+        out.append(
+            make_finding(
+                "input_rescaled",
+                finding.location,
+                REVIEW if block else BLOCKING,
+                detail=factor,
+                block=block,
+                before=finding.before,
+                after=finding.after,
+                moved_from=finding.moved_from,
+            )
+        )
+    return out
+
+
+def _identifier(text: str) -> bool:
+    """Digits with a leading zero ("00123"): an identifier, not a number."""
+    text = text.strip()
+    return text.startswith("0") and len(text) > 1 and text[1:2].isdigit()
+
+
+def _new_text_numbers(
+    layout: _Layout, candidate: WorkbookSnapshot, findings: list[Finding]
+) -> list[Finding]:
+    """Text that reads as a number, typed into an empty cell that formulas
+    use, in a column of numbers: SUM and most formulas skip it without an
+    error. Blocking, as a number turned into text is (number_stored_as_text)."""
+    typed = [
+        f.location
+        for f in findings
+        if f.kind == "value_changed"
+        and layout.cells.get(f.location, _NO_CELL).value_type == "empty"
+        and not candidate.cells[f.location].is_formula
+        and candidate.cells[f.location].value_type == "text"
+        and looks_numeric(candidate.cells[f.location].value)
+        and not _identifier(str(candidate.cells[f.location].value))
+    ]
+    if not typed:
+        return findings
+    # Numbers and numeric texts in each column, as lint's STR002 counts them.
+    numbers: dict[tuple[str, int], int] = defaultdict(int)
+    texts: dict[tuple[str, int], int] = defaultdict(int)
+    for location, cell in candidate.cells.items():
+        sheet, position = _position(location)
+        if position is None:
+            continue
+        if cell.value_type == "number":
+            numbers[(sheet, position[0])] += 1
+        elif (
+            not cell.is_formula
+            and cell.value_type == "text"
+            and looks_numeric(cell.value)
+            and not _identifier(str(cell.value))
+        ):
+            texts[(sheet, position[0])] += 1
+    flagged = set()
+    for location in typed:
+        sheet, position = _position(location)
+        column = (sheet, position[0]) if position else None
+        if (
+            column is not None
+            and numbers[column] >= 3
+            and numbers[column] >= 2 * texts[column]
+            and reached(candidate, candidate, [location])
+        ):
+            flagged.add(location)
+    return [
+        make_finding(
+            "number_stored_as_text",
+            f.location,
+            BLOCKING,
+            before=f.before,
+            after=f.after,
+            moved_from=f.moved_from,
+        )
+        if f.kind == "value_changed" and f.location in flagged
+        else f
+        for f in findings
+    ]
+
+
+_GROUPED_KINDS = {"formula_changed", "formula_added", "reference_repointed", "sign_flipped"}
 
 
 def _position(location: str) -> tuple[str, tuple[int, int] | None]:
@@ -606,8 +832,8 @@ def _range_change(old: str | None, new: str | None) -> str | None:
     """'range extended L to M' when a formula's only change moves a range's end."""
     if not old or not new:
         return None
-    old_tokens, _ = _tokens(old)
-    new_tokens, _ = _tokens(new)
+    old_tokens, _ = formula_tokens(old)
+    new_tokens, _ = formula_tokens(new)
     if old_tokens is None or new_tokens is None or len(old_tokens) != len(new_tokens):
         return None
     changed = [
@@ -617,10 +843,10 @@ def _range_change(old: str | None, new: str | None) -> str | None:
     ]
     if len(changed) != 1 or changed[0][0].subtype != "RANGE" or changed[0][1].subtype != "RANGE":
         return None
-    a, b = (_split_operand(token.value) for token in changed[0])
+    a, b = (split_operand(token.value) for token in changed[0])
     if a is None or b is None or a[0] != b[0]:
         return None
-    first, second = _box(_parse_reference(a[1])), _box(_parse_reference(b[1]))
+    first, second = range_box(parse_reference(a[1])), range_box(parse_reference(b[1]))
     if first is None or second is None or first[:2] != second[:2]:
         return None
     if first[3] == second[3] and second[2] > first[2]:
@@ -697,8 +923,8 @@ def _partially_applied(
     it. The block is the original's cells next to the changed ones that had
     the same formula pattern; those still on it didn't get the change.
     """
-    original = _formula_grid(layout.cells)
-    current = _formula_grid(candidate.cells)
+    original = formula_grid(layout.cells)
+    current = formula_grid(candidate.cells)
     added = []
     for group in _group_members(findings, {"formula_changed"}).values():
         first = group[0]
@@ -721,7 +947,7 @@ def _partially_applied(
         if not unchanged:
             continue
         added.append(
-            _finding(
+            make_finding(
                 "partially_applied",
                 f"{sheet}!{_ranges_text(unchanged)}",
                 REVIEW,
@@ -741,7 +967,7 @@ def _partially_applied(
 _AXES = (((-1, 0), (1, 0)), ((0, -1), (0, 1)))
 
 
-def _formula_grid(cells: dict[str, Cell]) -> dict[str, dict[tuple[int, int], Cell]]:
+def formula_grid(cells: dict[str, Cell]) -> dict[str, dict[tuple[int, int], Cell]]:
     """Formula cells by sheet and (column, row)."""
     grid: dict[str, dict[tuple[int, int], Cell]] = {}
     for location, cell in cells.items():
@@ -752,22 +978,41 @@ def _formula_grid(cells: dict[str, Cell]) -> dict[str, dict[tuple[int, int], Cel
     return grid
 
 
+@lru_cache(maxsize=1 << 14)
+def _boxes(formula: str) -> tuple:
+    """(sheet or None, range box, box with a lone cell as a one-cell range)
+    for each reference in the formula, worked out once per formula text."""
+    out = []
+    for operand in range_operands(formula):
+        split = split_operand(operand)
+        if split is None:
+            continue
+        parsed = parse_reference(split[1])
+        out.append((split[0], range_box(parsed), range_box(parsed * 2 if parsed and len(parsed) == 1 else parsed)))
+    return tuple(out)
+
+
+def _inside(box, position: tuple[int, int]) -> bool:
+    return bool(box) and box[0] <= position[0] <= box[2] and box[1] <= position[1] <= box[3]
+
+
 def _covers(formula: str, sheet: str, position: tuple[int, int]) -> bool:
     """Whether a range in the formula includes the cell at ``position``."""
-    tokens, _ = _tokens(formula)
-    for token in tokens or []:
-        if token.type != "OPERAND" or token.subtype != "RANGE":
-            continue
-        split = _split_operand(token.value)
-        if split is None or split[0] not in (None, sheet.upper()):
-            continue
-        box = _box(_parse_reference(split[1]))
-        if box and box[0] <= position[0] <= box[2] and box[1] <= position[1] <= box[3]:
-            return True
-    return False
+    return any(
+        on in (None, sheet.upper()) and _inside(box, position) for on, box, _ in _boxes(formula)
+    )
 
 
-def _neighbour_patterns(grid, sheet: str, position: tuple[int, int], formula: str) -> list:
+def _reads(formula: str, sheet: str, position: tuple[int, int]) -> bool:
+    """Whether the formula reads the cell at ``position``, alone or in a range."""
+    return any(
+        on in (None, sheet.upper()) and _inside(box, position) for on, _, box in _boxes(formula)
+    )
+
+
+def _neighbour_patterns(
+    grid, sheet: str, position: tuple[int, int], formula: str, forms: dict | None = None
+) -> list:
     """(pattern, neighbour positions) for each axis whose neighbours agree.
 
     Along each axis the neighbours are up to two formula cells on each side,
@@ -776,8 +1021,9 @@ def _neighbour_patterns(grid, sheet: str, position: tuple[int, int], formula: st
     nearest before and after share a position-independent form, and no other
     pairing gives a different one. An axis is skipped where the cell starts
     the block (the first cell of a series uses the base input, not the cell
-    before it) or where its own range includes the cell before it (a total
-    or subtotal).
+    before it), where its own range includes the cell before it (a total or
+    subtotal), or where it reads every neighbour that sets the pattern (a
+    variance or total of them, as =C5-B5 beside two totals).
     """
     col, row = position
     found = []
@@ -788,7 +1034,7 @@ def _neighbour_patterns(grid, sheet: str, position: tuple[int, int], formula: st
                 at = (col + step[0] * distance, row + step[1] * distance)
                 if at not in grid:
                     break
-                cells.append((at, relative_form(grid[at].normalized_formula, *at, absolute=True)))
+                cells.append((at, form_at(grid, at, forms)))
             return cells
 
         before, after = line(back), line(ahead)
@@ -800,20 +1046,76 @@ def _neighbour_patterns(grid, sheet: str, position: tuple[int, int], formula: st
                 patterns.setdefault(pair[0][1], []).extend(at for at, _ in pair)
         if len(patterns) == 1:
             ((pattern, positions),) = patterns.items()
-            found.append((pattern, sorted(set(positions), key=lambda at: (at[1], at[0]))))
+            positions = sorted(set(positions), key=lambda at: (at[1], at[0]))
+            if len(positions) > 1 and all(_reads(formula, sheet, at) for at in positions):
+                continue
+            found.append((pattern, positions))
     return found
 
 
-def _inconsistency(grid, sheet: str, position: tuple[int, int], cell: Cell):
-    """The first axis pattern the cell doesn't follow, if it follows none."""
-    found = _neighbour_patterns(grid, sheet, position, cell.normalized_formula)
-    own = relative_form(cell.normalized_formula, *position, absolute=True)
-    if not found or any(pattern == own for pattern, _ in found):
+def form_at(grid, at: tuple[int, int], forms: dict | None) -> str:
+    """The position-independent form of the formula at ``at``, cached in ``forms``."""
+    if forms is not None and at in forms:
+        return forms[at]
+    form = relative_form(grid[at].normalized_formula, *at, absolute=True)
+    if forms is not None:
+        forms[at] = form
+    return form
+
+
+def _plain_spelling(norm_formula: str) -> str:
+    """``+(A1*2)`` -> ``A1*2``: drop leading + signs and parentheses that
+    wrap the whole formula, outside text and quoted sheet names."""
+    text = norm_formula or ""
+    while True:
+        if text.startswith("+"):
+            text = text[1:]
+            continue
+        if text.startswith("(") and _closing(text) == len(text) - 1:
+            text = text[1:-1]
+            continue
+        return text
+
+
+def _closing(text: str) -> int:
+    """Where the parenthesis that opens ``text`` closes, or -1."""
+    depth, quote = 0, None
+    for index, char in enumerate(text):
+        if quote:
+            if char == quote:
+                quote = None
+        elif char in "\"'":
+            quote = char
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return index
+    return -1
+
+
+def inconsistency(
+    grid, sheet: str, position: tuple[int, int], cell: Cell, forms: dict | None = None
+):
+    """The first axis pattern the cell doesn't follow, if it follows none.
+
+    ``forms`` caches each position's form across calls on the same grid.
+    """
+    found = _neighbour_patterns(grid, sheet, position, cell.normalized_formula, forms)
+    own = (
+        form_at(grid, position, forms)
+        if grid.get(position) is cell
+        else relative_form(cell.normalized_formula, *position, absolute=True)
+    )
+    # Patterns come from the neighbours as written; the cell follows one even
+    # when spelled differently (=+A1 or =(A1) where the neighbours have =A1).
+    if not found or any(_plain_spelling(pattern) == _plain_spelling(own) for pattern, _ in found):
         return None
     return found[0]
 
 
-def _cells_text(positions: list[tuple[int, int]]) -> str:
+def cells_text(positions: list[tuple[int, int]]) -> str:
     """'F3:G3' for a contiguous line of cells, else 'G3, I3'."""
     ids = [f"{get_column_letter(col)}{row}" for col, row in positions]
     cols = {col for col, _ in positions}
@@ -837,8 +1139,8 @@ def _neighbour_findings(
     checked, and a cell that already broke its neighbours' pattern in the
     original isn't reported again.
     """
-    grid = _formula_grid(candidate.cells)
-    original = _formula_grid(layout.cells)
+    grid = formula_grid(candidate.cells)
+    original = formula_grid(layout.cells)
     added = []
     for finding in findings:
         if finding.kind not in {"formula_added", "formula_changed"}:
@@ -848,11 +1150,11 @@ def _neighbour_findings(
         cell = candidate.cells[finding.location]
         if position is None or not cell.normalized_formula:
             continue
-        mismatch = _inconsistency(grid.get(sheet, {}), sheet, position, cell)
+        mismatch = inconsistency(grid.get(sheet, {}), sheet, position, cell)
         if mismatch is None:
             continue
         old = layout.cells.get(finding.location)
-        if old is not None and old.normalized_formula and _inconsistency(
+        if old is not None and old.normalized_formula and inconsistency(
             original.get(sheet, {}), sheet, position, old
         ):
             continue  # Already out of line in the original.
@@ -871,7 +1173,7 @@ def _neighbour_findings(
             normalize_formula(expected), cell.normalized_formula
         )
         added.append(
-            _finding(
+            make_finding(
                 "inconsistent_with_neighbours",
                 finding.location,
                 BLOCKING if dropped else REVIEW,
@@ -879,53 +1181,67 @@ def _neighbour_findings(
                 after=finding.after,
                 moved_from=finding.moved_from,
                 expected=expected,
-                range=_cells_text(neighbours),
-                references=_as_written(dropped, expected) if dropped else None,
+                range=cells_text(neighbours),
+                references=as_written(dropped, expected) if dropped else None,
                 constants=numbers or None,
             )
         )
     return added
 
 
-def _name_target(info: dict) -> tuple:
-    if info.get("status") == "single":
-        return ("cells", (info["location"],))
-    if info.get("status") == "range":
-        return ("cells", tuple(sorted(info["locations"])))
-    return (info.get("status"), info.get("refers_to"))
+def _name_target(info: dict, key: str = "") -> tuple:
+    boxes = name_boxes(info)
+    if boxes is not None:
+        # Sheet names are the same in any case, as Excel treats them; the
+        # boxes are canonical, so the same cells give the same boxes.
+        folded = canonical_boxes([(sheet.upper(), *rest) for sheet, *rest in boxes])
+        return ("cells", tuple(area_text(box) for box in folded))
+    return (info.get("status"), _definition(info.get("refers_to"), key))
 
 
-def _moved_location(location: str, layout: _Layout) -> str | None:
-    """Where a cell of the original is in the edited workbook; None if deleted."""
-    sheet, _, ref = location.rpartition("!")
+def _definition(text: str | None, key: str) -> str | None:
+    """A name's definition as written, compared without case and, for a name
+    that belongs to a sheet, without that sheet's own prefix: other spreadsheet
+    apps rewrite ``$AJ$1`` as ``$aj$1`` and ``RollLiquids`` as
+    ``RHO_DRIFT!RollLiquids`` when they save."""
+    if not text:
+        return text
+    normalized = normalize_formula("=" + text) or text.upper()
+    sheet, bang, _ = key.rpartition("!")
+    if bang:
+        quoted = sheet.replace("'", "''")
+        for prefix in (f"{sheet}!", f"'{quoted}'!"):
+            normalized = normalized.removeprefix(prefix.upper())
+    return normalized
+
+
+def _moved_box(box: Box, layout: _Layout) -> Box | None:
+    """Where an area of the original is in the edited workbook, moved, grown
+    or shrunk as Excel moves a name's range when lines are inserted or
+    deleted; None if all its cells were deleted."""
+    sheet, c1, r1, c2, r2 = box
     sheet = layout.renames.get(sheet, sheet)
     alignment = layout.alignments.get(sheet.upper())
-    position = split_cell_id(ref)
-    if alignment is None or position is None:
-        return f"{sheet}!{ref}"
-    mapped = alignment.map_cell(*position)
-    if mapped is None:
+    if alignment is None:
+        return sheet, c1, r1, c2, r2
+    cols = alignment.cols.map_span(c1, c2)
+    rows = alignment.rows.map_span(r1, r2)
+    if cols is None or rows is None:
         return None
-    column, row = mapped
-    return f"{sheet}!{get_column_letter(column)}{row}"
+    return sheet, cols[0], rows[0], cols[1], rows[1]
 
 
 def _name_text(info: dict) -> str:
     if info.get("status") == "single":
         return place(info["location"])
     if info.get("status") == "range":
-        positions = [
-            (location.rpartition("!")[0], split_cell_id(location.rpartition("!")[2]))
-            for location in info["locations"]
-        ]
-        sheets = {sheet for sheet, _ in positions}
-        if len(sheets) == 1 and all(position for _, position in positions):
-            cols = [position[0] for _, position in positions]
-            rows = [position[1] for _, position in positions]
-            first = f"{get_column_letter(min(cols))}{min(rows)}"
-            last = f"{get_column_letter(max(cols))}{max(rows)}"
+        boxes = name_boxes(info) or []
+        sheets = {box[0] for box in boxes}
+        if len(sheets) == 1:
+            first = f"{get_column_letter(min(b[1] for b in boxes))}{min(b[2] for b in boxes)}"
+            last = f"{get_column_letter(max(b[3] for b in boxes))}{max(b[4] for b in boxes)}"
             return f"cells {first}:{last} on the {sheets.pop()} sheet"
-        return ", ".join(sorted(info["locations"]))
+        return ", ".join(sorted(info["areas"]))
     return str(info.get("refers_to", ""))
 
 
@@ -936,10 +1252,10 @@ def _name_uses(name: str, candidate: WorkbookSnapshot) -> int:
     for cell in candidate.cells.values():
         if not cell.normalized_formula:
             continue
-        tokens, _ = _tokens(cell.normalized_formula)
+        tokens, _ = formula_tokens(cell.normalized_formula)
         for token in tokens or []:
             if token.type == "OPERAND" and token.subtype == "RANGE":
-                split = _split_operand(token.value)
+                split = split_operand(token.value)
                 if split is not None and split[1].upper() == target:
                     uses += 1
                     break
@@ -964,7 +1280,7 @@ def _name_changes(layout: _Layout, candidate: WorkbookSnapshot) -> list[Finding]
         if new_key is None:
             uses = _name_uses(renamed, candidate)
             findings.append(
-                _finding(
+                make_finding(
                     "name_removed",
                     renamed,
                     BLOCKING if uses else INFO,
@@ -976,20 +1292,16 @@ def _name_changes(layout: _Layout, candidate: WorkbookSnapshot) -> list[Finding]
         matched.add(new_key)
         new = candidate.defined_names[new_key]
         expected = old
-        if old.get("status") in {"single", "range"}:
-            targets = old["locations"] if old["status"] == "range" else [old["location"]]
-            moved = [_moved_location(target, layout) for target in targets]
+        boxes = name_boxes(old)
+        if boxes is not None:
+            moved = [_moved_box(box, layout) for box in boxes]
             if None in moved:
                 continue  # Deleted cells: formulas using it show #REF!.
-            expected = (
-                {"status": "single", "location": moved[0]}
-                if old["status"] == "single"
-                else {"status": "range", "locations": sorted(set(moved))}
-            )
-        if _name_target(expected) == _name_target(new):
+            expected = describe_boxes(moved)  # type: ignore[arg-type]
+        if _name_target(expected, new_key) == _name_target(new, new_key):
             continue
         findings.append(
-            _finding(
+            make_finding(
                 "name_redirected",
                 new_key,
                 BLOCKING,
@@ -1001,14 +1313,14 @@ def _name_changes(layout: _Layout, candidate: WorkbookSnapshot) -> list[Finding]
     for key, new in candidate.defined_names.items():
         if key not in matched:
             findings.append(
-                _finding("name_added", key, INFO, after={"refers_to": _name_text(new)})
+                make_finding("name_added", key, INFO, after={"refers_to": _name_text(new)})
             )
     return findings
 
 
-def _as_written(references: list[str], formula: str | None) -> list[str]:
+def as_written(references: list[str], formula: str | None) -> list[str]:
     """Upper-case references as the original formula writes them, where it does."""
-    tokens, _ = _tokens(formula.removeprefix("=")) if formula else (None, False)
+    tokens, _ = formula_tokens(formula.removeprefix("=")) if formula else (None, False)
     written = {
         token.value.upper(): token.value
         for token in tokens or []
@@ -1018,25 +1330,43 @@ def _as_written(references: list[str], formula: str | None) -> list[str]:
 
 
 def _formula_change(
-    layout: _Layout, location: str, expected: str, actual: str, where: dict
+    layout: _Layout,
+    location: str,
+    expected: str,
+    actual: str,
+    where: dict,
+    candidate: WorkbookSnapshot,
 ) -> Finding:
     if actual == layout.original.get(location):
         # The formula text is exactly what it was, but the cells it referred
         # to moved: whatever edited the file moved cells without adjusting
         # formulas, so it now calculates from different cells.
-        return _finding(
+        return make_finding(
             "references_not_updated",
             location,
             BLOCKING,
             expected=layout.adjusted[location],
             **where,
         )
+    hidden = hidden_errors(expected, actual)
+    if hidden:
+        return make_finding(
+            "error_hidden",
+            location,
+            BLOCKING,
+            constants=[fallback for _, fallback in hidden],
+            hidden=hidden,
+            **where,
+        )
+    lookups = approximate_lookups(expected, actual)
+    if lookups:
+        return make_finding("lookup_made_approximate", location, BLOCKING, lookups=lookups, **where)
     constants = added_constants(expected, actual)
     if constants:
-        return _finding("constant_added", location, BLOCKING, constants=constants, **where)
+        return make_finding("constant_added", location, BLOCKING, constants=constants, **where)
     limits = added_limits(expected, actual)
     if limits:
-        return _finding(
+        return make_finding(
             "limit_added",
             location,
             BLOCKING,
@@ -1046,18 +1376,18 @@ def _formula_change(
         )
     dropped, numbers = replaced_references(expected, actual)
     if dropped:
-        return _finding(
+        return make_finding(
             "reference_replaced",
             location,
             BLOCKING,
-            references=_as_written(dropped, where["before"].get("formula")),
+            references=as_written(dropped, where["before"].get("formula")),
             constants=numbers,
             **where,
         )
     narrowed = narrowed_ranges(expected, actual)
     if narrowed:
         (old_range, new_range), *_ = narrowed
-        return _finding(
+        return make_finding(
             "range_narrowed",
             location,
             BLOCKING,
@@ -1065,7 +1395,147 @@ def _formula_change(
             narrowed_to=new_range,
             **where,
         )
-    return _finding("formula_changed", location, REVIEW, **where)
+    keys = retyped_lookup_keys(expected, actual)
+    label = _row_label(candidate.cells, location) if keys else None
+    if label is not None:
+        # The row is labelled with what it looked up; now it looks up something else.
+        for function, old_key, new_key in keys:
+            if old_key.casefold() == label.casefold() != new_key.casefold():
+                return make_finding(
+                    "lookup_key_changed",
+                    location,
+                    BLOCKING,
+                    function=function,
+                    constants=[new_key],
+                    header=label,
+                    **where,
+                )
+    swapped = _swapped_terms_finding(layout, candidate, location, expected, actual, where)
+    if swapped is not None:
+        return swapped
+    return make_finding("formula_changed", location, REVIEW, **where)
+
+
+_MAX_SWAP_CELLS = 10_000  # larger ranges aren't looked into
+_LABEL_LENGTH = 40
+
+
+def _operand_cells(operand: str, own_sheet: str, sheets: dict[str, str]) -> list[str] | None:
+    """The cells a reference covers, as "Sheet!A1"; None for names, whole
+    rows or columns, other workbooks and ranges too large to look into."""
+    split = split_operand(operand)
+    if split is None:
+        return None
+    sheet = sheets.get(split[0]) if split[0] is not None else own_sheet
+    parsed = parse_reference(split[1])
+    if sheet is None or parsed is None or parsed[0][0] != "cell":
+        return None
+    box = range_box(parsed) if len(parsed) == 2 else range_box(parsed * 2)
+    if box is None or (box[2] - box[0] + 1) * (box[3] - box[1] + 1) > _MAX_SWAP_CELLS:
+        return None
+    return [
+        f"{sheet}!{get_column_letter(col)}{row}"
+        for row in range(box[1], box[3] + 1)
+        for col in range(box[0], box[2] + 1)
+    ]
+
+
+def _filled(cell: Cell | None) -> bool:
+    return cell is not None and cell.value_type != "empty"
+
+
+def _row_label(cells: dict[str, Cell], location: str) -> str | None:
+    """The text a cell is labelled with: the first filled cell to its left,
+    when that is short text (``Tax rate`` for the rate in B3)."""
+    sheet, position = _position(location)
+    if position is None:
+        return None
+    col, row = position
+    for left in range(col - 1, 0, -1):
+        cell = cells.get(f"{sheet}!{get_column_letter(left)}{row}")
+        if not _filled(cell):
+            continue
+        text = str(cell.value).strip() if cell.value_type == "text" else ""
+        return text if text and len(text) <= _LABEL_LENGTH else None
+    return None
+
+
+def _swapped_terms_finding(
+    layout: _Layout,
+    candidate: WorkbookSnapshot,
+    location: str,
+    expected: str,
+    actual: str,
+    where: dict,
+) -> Finding | None:
+    """A formula edited only by pointing references at other cells or by
+    flipping signs. A reference that now reads only empty cells, where it read
+    a value, fails; pointing it at other filled cells or flipping a sign is
+    for a look, as fixing a wrong reference or sign looks the same."""
+    terms = swapped_terms(expected, actual)
+    if terms is None:
+        return None
+    swaps, flips = terms
+    sheets = {sheet.upper(): sheet for sheet in candidate.sheets}
+    own_sheet = location.rpartition("!")[0]
+    empty: list[tuple[str, str, list[str]]] = []
+    repointed: list[tuple[str, str, list[str], list[str]]] = []
+    for old_ref, new_ref in dict.fromkeys(swaps):
+        old_cells = _operand_cells(old_ref, own_sheet, sheets)
+        new_cells = _operand_cells(new_ref, own_sheet, sheets)
+        if old_cells is None or new_cells is None:
+            return None
+        if not set(old_cells).isdisjoint(new_cells):
+            continue  # only its $ signs changed, or a range grew, shrank or shifted
+        if any(_filled(layout.cells.get(c)) for c in old_cells) and not any(
+            _filled(candidate.cells.get(c)) for c in new_cells
+        ):
+            empty.append((old_ref, new_ref, old_cells))
+        else:
+            repointed.append((old_ref, new_ref, old_cells, new_cells))
+    before_formula = where["before"].get("formula")
+    after_formula = where["after"].get("formula")
+    if empty:
+        values = []
+        for _, _, old_cells in empty:
+            filled = [layout.cells[c] for c in old_cells if _filled(layout.cells.get(c))]
+            values.append(cell_state(filled[0]) if len(old_cells) == 1 else None)
+        return make_finding(
+            "reads_empty_cells",
+            location,
+            BLOCKING,
+            references=as_written([new for _, new, _ in empty], after_formula),
+            instead_of=as_written([old for old, _, _ in empty], before_formula),
+            previous_values=values,
+            **where,
+        )
+    if repointed:
+        return make_finding(
+            "reference_repointed",
+            location,
+            REVIEW,
+            references=as_written([new for _, new, _, _ in repointed], after_formula),
+            instead_of=as_written([old for old, _, _, _ in repointed], before_formula),
+            labels=[
+                _row_label(candidate.cells, new_cells[0]) if len(new_cells) == 1 else None
+                for _, _, _, new_cells in repointed
+            ],
+            previous_labels=[
+                _row_label(layout.cells, old_cells[0]) if len(old_cells) == 1 else None
+                for _, _, old_cells, _ in repointed
+            ],
+            **where,
+        )
+    if flips:
+        return make_finding(
+            "sign_flipped",
+            location,
+            REVIEW,
+            references=as_written([term for term, _ in flips], after_formula),
+            detail=flips[0][1],
+            **where,
+        )
+    return None
 
 
 _FORMULA_INPUT_KINDS = {
@@ -1074,6 +1544,8 @@ _FORMULA_INPUT_KINDS = {
     "limit_added",
     "reference_replaced",
     "range_narrowed",
+    "reads_empty_cells",
+    "lookup_key_changed",
 }
 
 
@@ -1102,16 +1574,16 @@ def _errors(layout: _Layout | None, candidate: WorkbookSnapshot) -> list[Finding
         if cell.value_type != "error":
             continue
         old = layout.cells.get(location) if layout else None
-        existing = (
-            old is not None and old.value_type == "error" and old.value == cell.value
-        )
+        # A cell that already showed an error isn't a new one, even if the
+        # error changed (as #VALUE! to #NAME? in an app without an add-in).
+        existing = old is not None and old.value_type == "error"
         findings.append(
-            _finding(
+            make_finding(
                 "existing_error" if existing else "new_error",
                 location,
                 INFO if existing else BLOCKING,
-                before=_state(old) if old else None,
-                after=_state(cell),
+                before=cell_state(old) if old else None,
+                after=cell_state(cell),
             )
         )
     return findings
@@ -1146,17 +1618,144 @@ def _missing_sheets(
             key = name.lower()
             existing = key in old_sheets and key not in original
             findings.append(
-                _finding(
+                make_finding(
                     "existing_missing_sheet" if existing else "missing_sheet",
                     location,
                     INFO if existing else BLOCKING,
-                    after=_state(cell),
+                    after=cell_state(cell),
                     sheet=name,
                     renamed_to=renamed.get(key),
                     deleted=key in original and key not in renamed,
                 )
             )
     return findings
+
+
+def _double_counts(layout: _Layout | None, candidate: WorkbookSnapshot) -> list[Finding]:
+    """Totals that add up a subtotal and the cells it already adds up.
+
+    ``subtotal_counted_twice`` (blocking) for each total and subtotal the
+    edit brought together; ``existing_subtotal_counted_twice`` when the
+    original's formula at that place already counted the same subtotal twice.
+    """
+    current = double_counted(
+        {location: cell.formula for location, cell in candidate.cells.items() if cell.formula}
+    )
+    if not current:
+        return []
+    earlier = (
+        double_counted(
+            {
+                location: f"={cell.normalized_formula}"
+                for location, cell in layout.cells.items()
+                if cell.is_formula and cell.normalized_formula
+            }
+        )
+        if layout
+        else {}
+    )
+    findings = []
+    for location, pairs in current.items():
+        before = {pair[1] for pair in earlier.get(location, [])}
+        new = [pair for pair in pairs if pair[1] not in before]
+        old = [pair for pair in pairs if pair[1] in before]
+        for kind, severity, items in (
+            ("subtotal_counted_twice", BLOCKING, new),
+            ("existing_subtotal_counted_twice", INFO, old),
+        ):
+            if not items:
+                continue
+            findings.append(
+                make_finding(
+                    kind,
+                    location,
+                    severity,
+                    after=cell_state(candidate.cells[location]),
+                    range=items[0][0],
+                    **double_count_data(items),
+                )
+            )
+    return findings
+
+
+# attestory.core.lint rules the audit runs too: those its own checks don't
+# already cover (errors, subtotals and neighbour patterns are checked above).
+# Not STR002, off by default: an edit that turns a number into text is the
+# audit's own number_stored_as_text check.
+AUDIT_LINT_RULES = ("ERR001", "ERR005")
+_ALREADY_THERE = " The original workbook already had this."
+
+
+def _lint_findings(
+    layout: _Layout | None, candidate: WorkbookSnapshot, reported: list[Finding]
+) -> list[Finding]:
+    """Lint findings on the edited workbook, as part of the audit.
+
+    A finding the original (as aligned with the edit) didn't have keeps its
+    severity; one it had, no worse, becomes information, so mistakes made
+    before the edit never fail it (see _already_there). Without an original, every finding is new, as for
+    subtotals counted twice. Cells the audit already reported as numbers
+    replaced by text aren't listed again.
+    """
+    from attestory.core.lint import lint
+
+    as_text = {f.location for f in reported if f.kind == "number_stored_as_text"}
+    found = []
+    for finding in lint(candidate, select=list(AUDIT_LINT_RULES)).findings:
+        if finding.kind == "numbers_stored_as_text" and as_text & set(finding.locations or []):
+            kept = [location for location in finding.locations if location not in as_text]
+            if not kept:
+                continue
+            code, finding = finding.code, make_finding(
+                "numbers_stored_as_text", kept[0], finding.severity,
+                after=cell_state(candidate.cells[kept[0]]), locations=kept,
+            )
+            finding.code = code
+        found.append(finding)
+    if layout is None or not found:
+        return found
+    aligned = {
+        location: replace(cell, formula=f"={cell.normalized_formula}")
+        if cell.is_formula and cell.normalized_formula
+        else cell
+        for location, cell in layout.cells.items()
+        if not location.endswith(DELETED_SUFFIX)
+    }
+    earlier: dict[tuple[str, str], list[Finding]] = {}
+    for f in lint(replace(candidate, cells=aligned), select=list(AUDIT_LINT_RULES)).findings:
+        for location in f.locations or [f.location]:
+            earlier.setdefault((f.code, location), []).append(f)
+    for finding in found:
+        if _already_there(finding, earlier):
+            finding.severity = INFO
+            finding.explanation += _ALREADY_THERE
+    return found
+
+
+_RANK = {INFO: 0, REVIEW: 1, BLOCKING: 2}
+
+
+def _already_there(finding: Finding, earlier: dict) -> bool:
+    """Whether the original (as aligned with the edit) had this finding: the
+    same rule at each of its places, at the same severity or higher, showing
+    nothing it didn't (see Evidence). A finding that became more severe, is in
+    a new place (a copy of the formula the edit added) or shows something new
+    (keys further out of order, ranges further apart) is the edit's.
+
+    A cell can have several findings of one rule (two tables looked up, two
+    offsets): each is compared with each of the original's there, and one of
+    them must cover it."""
+    evidence = getattr(finding, "evidence", None)
+
+    def covers(before: Finding) -> bool:
+        return _RANK[finding.severity] <= _RANK[before.severity] and (
+            evidence is None or evidence.within(getattr(before, "evidence", None))
+        )
+
+    return all(
+        any(covers(before) for before in earlier.get((finding.code, location), []))
+        for location in finding.locations or [finding.location]
+    )
 
 
 def missing_sheets(
@@ -1192,13 +1791,13 @@ def _rules(
         checks.append(Check(id="rule", label=label, status=status, detail=reason))
         if status == "failed":
             findings.append(
-                _finding(
+                make_finding(
                     "rule_failed", location, BLOCKING, rule_label=label, reason=reason
                 )
             )
         elif status == "incomplete":
             findings.append(
-                _finding(
+                make_finding(
                     "rule_not_checked",
                     location,
                     BLOCKING,
@@ -1291,7 +1890,7 @@ def _rules(
             )
         )
         findings.append(
-            _finding(
+            make_finding(
                 "rule_not_checked",
                 "rules",
                 BLOCKING,
@@ -1344,7 +1943,7 @@ def audit(
                 detail="Needs the original workbook.",
             )
         )
-        findings.append(_finding("no_baseline", "workbook", BLOCKING))
+        findings.append(make_finding("no_baseline", "workbook", BLOCKING))
         layout = None
     else:
         checks.append(Check("baseline", "Original available for comparison", "passed"))
@@ -1379,6 +1978,22 @@ def audit(
                 ),
             )
         )
+        rescaled = [
+            f for f in comparison if f.kind == "input_rescaled" and f.severity == BLOCKING
+        ]
+        checks.append(
+            Check(
+                "units_kept",
+                "Typed numbers keep their units",
+                "failed" if rescaled else "passed",
+                detail=(
+                    f"{_count(len(rescaled), 'typed number was', 'typed numbers were')} "
+                    "scaled by 1,000 or 100."
+                    if rescaled
+                    else ""
+                ),
+            )
+        )
         altered = [f for f in comparison if _alters_inputs(f)]
         checks.append(
             Check(
@@ -1387,29 +2002,68 @@ def audit(
                 "failed" if altered else "passed",
                 detail=(
                     f"{_count(len(altered), 'change makes', 'changes make')} formulas "
-                    "calculate from different cells or a typed number."
+                    "calculate from different cells or typed values."
                     if altered
                     else ""
                 ),
             )
         )
+        missed = [f for f in comparison if f.kind == "total_misses_inserted"]
+        checks.append(
+            Check(
+                "totals_include_new_lines",
+                "Totals include the lines inserted into them",
+                "failed" if missed else "passed",
+                detail=(
+                    f"{_count(len(missed), 'total leaves', 'totals leave')} out lines "
+                    "inserted between its range and itself."
+                    if missed
+                    else ""
+                ),
+            )
+        )
+        masked = [f for f in comparison if f.kind in {"error_hidden", "lookup_made_approximate"}]
+        checks.append(
+            Check(
+                "errors_and_lookups_kept",
+                "Errors aren't hidden and lookups stay exact",
+                "failed" if masked else "passed",
+                detail=(
+                    f"{_count(len(masked), 'formula hides', 'formulas hide')} errors or "
+                    "match lookups approximately."
+                    if masked
+                    else ""
+                ),
+            )
+        )
         findings.extend(comparison)
+        all_edits = _edits(layout, candidate)
+        # An uncalculated formula the edit can't reach gives the result it
+        # gave before, so it can't hold a new error.
+        reachable = reached(baseline, candidate, all_edits[0] + all_edits[1])
         direct, knock_on = (
             [location for location in edits if not requests.on_list(location)]
-            for edits in _edits(layout, candidate)
+            for edits in all_edits
         )
         request_outcome = requests.evaluate(candidate, direct)
         _mark_requested(comparison, request_outcome[2])
         groups = groups_of(comparison)
     if baseline is None:
         groups = []
+        reachable = None
         direct, knock_on = [], []
         request_outcome = requests.evaluate(candidate, None)
 
     errors = _errors(layout, candidate)
     findings.extend(errors)
     new_errors = [f for f in errors if f.kind == "new_error"]
-    uncalculated = [key for key, cell in candidate.cells.items() if cell.uncalculated]
+    uncalculated, untouched = [], []
+    for key, cell in candidate.cells.items():
+        if cell.uncalculated:
+            if reachable is None or key in reachable:
+                uncalculated.append(key)
+            else:
+                untouched.append(key)
     if new_errors:
         status, detail = (
             "failed",
@@ -1439,6 +2093,38 @@ def audit(
             ),
         )
     )
+    doubled = _double_counts(layout, candidate)
+    findings.extend(doubled)
+    counted_twice = [f for f in doubled if f.kind == "subtotal_counted_twice"]
+    checks.append(
+        Check(
+            "totals_count_once",
+            "Totals don't count subtotals twice",
+            "failed" if counted_twice else "passed",
+            detail=(
+                f"{_count(len(counted_twice), 'total adds', 'totals add')} up a subtotal "
+                "and the cells it already adds up."
+                if counted_twice
+                else ""
+            ),
+        )
+    )
+    mistakes = _lint_findings(layout, candidate, findings)
+    findings.extend(mistakes)
+    new_mistakes = [f for f in mistakes if f.severity == BLOCKING]
+    checks.append(
+        Check(
+            "no_new_formula_mistakes",
+            "No new formula mistakes (ranges that don't line up, lookups on unsorted data)",
+            "failed" if new_mistakes else "passed",
+            detail=(
+                f"{_count(len(new_mistakes), 'formula has', 'formulas have')} a mistake the "
+                "original didn't."
+                if new_mistakes
+                else ""
+            ),
+        )
+    )
     stale = stale_results(candidate)
     checks.append(
         Check(
@@ -1455,7 +2141,7 @@ def audit(
     )
     for item in stale:
         findings.append(
-            _finding(
+            make_finding(
                 "result_out_of_date",
                 item["location"],
                 BLOCKING,
@@ -1465,12 +2151,22 @@ def audit(
         )
     if uncalculated:
         findings.append(
-            _finding(
+            make_finding(
                 "not_calculated",
                 uncalculated[0],
                 BLOCKING,
                 count=len(uncalculated),
                 locations=uncalculated,
+            )
+        )
+    if untouched:
+        findings.append(
+            make_finding(
+                "not_calculated_untouched",
+                untouched[0],
+                INFO,
+                count=len(untouched),
+                locations=untouched,
             )
         )
 
@@ -1568,7 +2264,7 @@ class _RequestState:
         self, candidate: WorkbookSnapshot, direct: list[str] | None
     ) -> tuple[list[Check], list[Finding], dict | None]:
         if self.error is not None:
-            finding = _finding(
+            finding = make_finding(
                 "change_list_unreadable", "change list", REVIEW, reason=self.error
             )
             report = {"source": self.source, "status": "unreadable", "reason": self.error}
@@ -1577,7 +2273,7 @@ class _RequestState:
             if self.previous is None:
                 return [], [], None
             count = len(self.previous.requests)
-            finding = _finding(
+            finding = make_finding(
                 "change_list_removed",
                 self.previous.sheet or "change list",
                 REVIEW,
@@ -1609,7 +2305,7 @@ class _RequestState:
             if entry["result"] == "done_wrong":
                 failed = next(c for c in entry["checks"] if c["result"] == "failed")
                 findings.append(
-                    _finding(
+                    make_finding(
                         "request_done_wrong",
                         failed["cell"],
                         BLOCKING,
@@ -1620,7 +2316,7 @@ class _RequestState:
                 )
             elif entry["result"] == "not_done":
                 findings.append(
-                    _finding(
+                    make_finding(
                         "request_not_done",
                         ", ".join(entry["covers"]) or "change list",
                         REVIEW,
@@ -1631,7 +2327,7 @@ class _RequestState:
                 )
         if unrequested:
             findings.append(
-                _finding(
+                make_finding(
                     "edit_not_requested",
                     unrequested[0],
                     REVIEW,

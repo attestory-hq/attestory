@@ -15,7 +15,13 @@ import openpyxl
 import pytest
 import test_calculated_results as calculated
 import test_change_list as change_lists
+import test_core_layout as layouts
 import test_direct_edits as direct_edits
+import test_errors_and_lookups as masking
+import test_formula_rewrites as rewrites
+import test_lint as lint_cases
+import test_resaved_workbooks as resaved
+import test_subtotals as subtotals
 from openpyxl.chart import BarChart, Reference
 from openpyxl.styles import Font
 from openpyxl.workbook.defined_name import DefinedName
@@ -287,6 +293,9 @@ def _input_cases() -> list[tuple]:
     consistent = {"B4": 300, "B5": 600, "B6": 5, "B7": 103.33333333333333, "B8": 100, "B9": 1,
                   "B10": 33.333333333333336, "B11": 150}
     data_names = {"Data": "S!$B$2:$B$3", "Rate": "S!$C$1"}
+    sales = {"A1": "Sales", "B2": 10, "B3": 20, "B4": 30, "B5": 40, "B7": "=SUM(Data)"}
+    sales_inserted = {"A1": "Sales", "B2": 10, "B3": 20, "B4": 5, "B5": 30, "B6": 40, "B8": "=SUM(Data)"}
+    sales_deleted = {"A1": "Sales", "B2": 10, "B3": 30, "B4": 40, "B6": "=SUM(Data)"}
     return [
         ("formula_to_text", book(growth, {"E1": 0.2}), book(growth, text={"E1"}), None),
         ("text_like_formula_unchanged", book(growth, text={"E1"}), book(growth, text={"E1"}), None),
@@ -300,6 +309,18 @@ def _input_cases() -> list[tuple]:
          book(inserted_tax, {"B6": 700}, {"TaxRate": "S!$B$2"}), None),
         ("name_follows_deleted_row", book(inserted_tax, {"B6": 700}, {"TaxRate": "S!$B$2"}),
          book(tax, {"B5": 700}, {"TaxRate": "S!$B$1"}), None),
+        ("name_grows_with_inserted_row",
+         book(sales, {"B7": 100}, {"Data": "S!$B$2:$B$5"}),
+         book(sales_inserted, {"B8": 105}, {"Data": "S!$B$2:$B$6"}), None),
+        ("name_shrinks_with_deleted_row",
+         book(sales, {"B7": 100}, {"Data": "S!$B$2:$B$5"}),
+         book(sales_deleted, {"B6": 80}, {"Data": "S!$B$2:$B$4"}), None),
+        ("name_left_behind_by_inserted_row",
+         book(sales, {"B7": 100}, {"Data": "S!$B$2:$B$5"}),
+         book(sales_inserted, {"B8": 70}, {"Data": "S!$B$2:$B$5"}), None),
+        ("name_over_several_areas",
+         book({**sales, "D2": 1, "D3": 2}, {"B7": 103}, {"Data": "S!$B$2:$B$5,S!$D$2:$D$3,S!$B$3"}),
+         book({**sales, "D2": 1, "D3": 2}, {"B7": 101}, {"Data": "S!$B$2:$B$5,S!$D$2"}), None),
         ("name_follows_renamed_sheet", book(tax, {"B5": 700}, {"TaxRate": "S!$B$1"}),
          book(tax, {"B5": 700}, {"TaxRate": "Tax!$B$1"}, title="Tax"), None),
         ("name_removed_in_use", book(tax, {"B5": 700}, {"TaxRate": "S!$B$1"}),
@@ -311,6 +332,87 @@ def _input_cases() -> list[tuple]:
         ("results_stale", book(inputs, consistent, data_names),
          book({**inputs, "B2": 500}, consistent, data_names), None),
         ("results_stale_no_baseline", None, book({**inputs, "B3": 0.1}, consistent, data_names), None),
+    ]
+
+
+def _swap_cases() -> list[tuple]:
+    """References pointed elsewhere and signs flipped (tests/test_swapped_terms.py)."""
+    inputs = {"A1": "WACC", "B1": 0.09, "A2": "Terminal growth", "B2": 0.02, "A3": "Tax rate", "B3": 0.25}
+    years = {"A1": "Year", "B1": 2026, "C1": 2027, "D1": 2028, "B2": 100, "C2": 110, "D2": 121}
+    bridge = {"A2": "Operating income", "B2": 400, "A6": "Adjustments", "B6": 30, "B3": 5}
+
+    def model(cells):
+        return _sheets({"Inputs": inputs, "Model": cells})
+
+    anchored = {**years, **{f"{c}4": f"={c}2*(1-Inputs!$B$3)" for c in "BCD"}}
+    dropped = {**years, **{f"{c}4": f"={c}2*(1-Inputs!{c}3)" for c in "BCD"}}
+    column = {f"B{r}": r for r in range(1, 6)}
+    return [
+        ("swap_reads_empty_cells", model(anchored), model(dropped), None),
+        ("swap_reads_empty_range", model({"B9": "=SUM(Inputs!B1:B3)"}), model({"B9": "=SUM(Inputs!D1:D3)"}), None),
+        ("swap_repointed_labelled", model({"B9": "=100*(1+Inputs!$B$2)/(Inputs!$B$1-Inputs!$B$2)"}),
+         model({"B9": "=100*(1+Inputs!$B$3)/(Inputs!$B$1-Inputs!$B$3)"}), None),
+        ("swap_repointed_between_empty", model({"B9": "=Inputs!D7*2"}), model({"B9": "=Inputs!D8*2"}), None),
+        ("swap_range_extended", model({"B9": "=SUM(Inputs!B1:B2)"}), model({"B9": "=SUM(Inputs!B1:B3)"}), None),
+        ("swap_range_shifted", model({"B9": "=SUM(Inputs!B1:B2)"}), model({"B9": "=SUM(Inputs!B2:B3)"}), None),
+        ("swap_sign_infix", model({**bridge, "B7": "=B2+B6"}), model({**bridge, "B7": "=B2-B6"}), None),
+        ("swap_sign_prefix", model({**bridge, "B7": "=-B6"}), model({**bridge, "B7": "=B6"}), None),
+        ("swap_sign_function", model({**bridge, "B7": "=B2-SUM(B3:B6)"}), model({**bridge, "B7": "=B2+SUM(B3:B6)"}), None),
+        ("swap_sign_and_repoint", model({**bridge, "B7": "=B2+B6"}), model({**bridge, "B7": "=B3-B6"}), None),
+        ("swap_repoint_grouped", model({**column, **{f"C{r}": f"=B{r}*Inputs!$B$2" for r in range(1, 6)}}),
+         model({**column, **{f"C{r}": f"=B{r}*Inputs!$B$3" for r in range(1, 6)}}), None),
+    ]
+
+
+def _rescale_cases() -> list[tuple]:
+    """Typed numbers in other units (tests/test_rescaled_inputs.py)."""
+    model = {"A1": "Revenue", "B1": 1250000, "C1": 900000, "D1": "=B1+C1",
+             "A2": "Tax rate", "B2": 0.25, "A4": "Net", "B4": "=D1*(1-B2)", "F9": 5000}
+
+    def book(cells):
+        return _sheets({"P": cells})
+
+    return [
+        ("rescale_thousands", book(model), book({**model, "B1": 1250}), None),
+        ("rescale_rounded", book(model), book({**model, "B1": 1251}), None),
+        ("rescale_rate", book(model), book({**model, "B2": 25}), None),
+        ("rescale_block", book(model), book({**model, "B1": 1250, "C1": 900}), None),
+        ("rescale_unused", book(model), book({**model, "F9": 5}), None),
+        ("rescale_not_a_rate", book(model), book({**model, "F9": 500000}), None),
+    ]
+
+
+def _lookup_key_cases() -> list[tuple]:
+    """Lookup keys retyped (tests/test_lookup_keys.py)."""
+    peers = {"A1": "Peer", "A2": "Peer A", "B2": 8.5, "A3": "Peer B", "B3": 10.2, "A4": "Peer C", "B4": 9.1}
+
+    def book(formula, label="Peer C"):
+        return _sheets({"Comps": {**peers, "A11": label, "B11": formula}})
+
+    xl = '=_xlfn.XLOOKUP("{}",A2:A4,B2:B4)'
+    vl = '=VLOOKUP("{}",A2:B4,2,FALSE)'
+    return [
+        ("key_away_from_label", book(xl.format("Peer C")), book(xl.format("Peer B")), None),
+        ("key_match_in_index", book('=INDEX(B2:B4,MATCH("Peer C",A2:A4,0))'),
+         book('=INDEX(B2:B4,MATCH("Peer B",A2:A4,0))'), None),
+        ("key_label_case", book(vl.format("PEER C"), "peer c"), book(vl.format("Peer B"), "peer c"), None),
+        ("key_fixed_to_label", book(vl.format("Peer B")), book(vl.format("Peer C")), None),
+        ("key_unlabelled", book(vl.format("Peer C"), "Selected"), book(vl.format("Peer B"), "Selected"), None),
+    ]
+
+
+def _new_text_number_cases() -> list[tuple]:
+    """Numbers entered as text into empty cells (tests/test_number_stored_as_text.py)."""
+    base = {"A1": "Q1", "B1": 100, "A2": "Q2", "B2": 200, "A3": "Q3", "B4": 400,
+            "A5": "Total", "B5": "=SUM(B1:B4)", "D1": "Notes"}
+
+    def book(cells):
+        return _sheets({"P": {**base, **cells}})
+
+    return [
+        (f"new_text_{name}", book({}), book(cells), None)
+        for name, cells in [("number", {"B3": "300"}), ("typed", {"B3": 300}), ("identifier", {"B3": "00300"}),
+                            ("unused", {"D2": "300"}), ("header", {"C1": "2027"})]
     ]
 
 
@@ -682,9 +784,29 @@ def _cases(tmp_path: Path) -> list[dict]:
              calculated.script_saved({**calculated.FORECAST, "B4": 412000}), None),
         ]
     )
+    cases.extend(_reach_cases())
+    for seed in range(3):
+        # Without 1e17: messages show whole numbers above 2**53 differently.
+        model = calculated._random_model(seed, large=False)
+        cases.append(
+            (f"calculated_random_{seed}", calculated.script_saved(model),
+             calculated.script_saved({**model, "A1": 7, "D20": 0.25}), None)
+        )
+    cases.extend(_subtotal_cases())
+    cases.extend(_fee_exception_cases())
+    cases.extend(_lint_cases())
+    cases.extend(_date_system_cases())
+    cases.extend(_masking_cases())
+    cases.extend(_rewrite_cases())
+    cases.extend(_resaved_cases())
+    cases.extend(_inserted_line_cases())
     cases.extend(_layout_cases())
     cases.extend(_input_cases())
     cases.extend(_replacement_cases())
+    cases.extend(_swap_cases())
+    cases.extend(_rescale_cases())
+    cases.extend(_lookup_key_cases())
+    cases.extend(_new_text_number_cases())
     saved = _libreoffice_saved(tmp_path)
     if saved is not None:
         book = openpyxl.load_workbook(io.BytesIO(saved))
@@ -711,6 +833,215 @@ def _cases(tmp_path: Path) -> list[dict]:
         Path(entry["edited"]).write_bytes(edited)
         manifest.append(entry)
     return manifest
+
+
+def _reach_cases() -> list[tuple]:
+    """Script-saved workbooks: which uncalculated formulas an edit reaches."""
+    cells = {
+        "A1": "Revenue", "B1": 100, "B2": 200, "B3": 0.1,
+        "C1": "=ROUND(B1,0)",  # uses B1
+        "C2": "=C1*2",  # reaches B1 through C1
+        "C3": "=MEDIAN(B2:B2)",  # uses only B2
+        "C4": "=ROUND(SUM(B:B),0)",  # a whole column
+        "C5": '=INDIRECT("B2")',  # inputs unknown
+        "C6": "=ROUND(Rate,2)",  # a defined name
+    }
+
+    def book(values, rate="$B$3"):
+        workbook = openpyxl.load_workbook(io.BytesIO(calculated.script_saved(values)))
+        workbook.defined_names["Rate"] = DefinedName("Rate", attr_text=f"Model!{rate}")
+        return _save(workbook)
+
+    return [
+        ("reach_nothing_edited", book(cells), book(cells), None),
+        ("reach_label_edited", book(cells), book({**cells, "A1": "Net revenue"}), None),
+        ("reach_input_edited", book(cells), book({**cells, "B1": 120}), None),
+        ("reach_name_redirected", book(cells), book(cells, rate="$B$2"), None),
+    ]
+
+
+def _resaved_cases() -> list[tuple]:
+    """Workbooks saved again by another app: links, names, ranges, errors."""
+    book, links, named = layouts._book, resaved._with_links, resaved._named
+    sales, a, b = resaved.SALES, resaved.BOOK_A, resaved.BOOK_B
+    swapped = {"S": {"A1": 1, "A2": 2, "B1": "=[2]Data!A1+[1]Data!A1"}}
+    cells = {"S": {"A1": 1}}
+    deals = {"Deals": {"F6": 1, "F7": 2}, "S": {"B1": "=SUM(Deals!F6:F7)"}}
+    addin = {"S": {"A1": 1, "B1": "=MYADDIN(A1)"}}
+    cancel = {"S": {"N8": 578867.695196627, "U8": -578867.695196626, "V8": "=N8+U8"}}
+    return [
+        ("resaved_links_renumbered", links(book(sales, {"S": {"B1": 3}}), [a, b]),
+         links(book(swapped, {"S": {"B1": 3}}), [b, a]), None),
+        ("resaved_link_repointed", links(book(sales, {"S": {"B1": 3}}), [a, b]),
+         links(book(sales, {"S": {"B1": 3}}), [b, a]), None),
+        ("resaved_names", named(cells, {"Rate": (None, "S!$A$1"), "Yearly": (None, "Rate*12"),
+                                        "Roll": ("S", "Liquids")}),
+         named(cells, {"Rate": (None, "s!$a$1"), "Yearly": (None, "rate*13"),
+                       "Roll": ("S", "S!Liquids")}), None),
+        ("resaved_range_sheet_twice", book(deals, {"S": {"B1": 3}}),
+         book({**deals, "S": {"B1": "=SUM(Deals!F6:Deals!F7)"}}, {"S": {"B1": 3}}), None),
+        ("resaved_error_changed", book(addin, {"S": {"B1": "#VALUE!"}}),
+         book(addin, {"S": {"B1": "#NAME?"}}), None),
+        ("resaved_sum_cancels", book(cancel, {"S": {"V8": 0}}), book(cancel, {"S": {"V8": 0}}), None),
+    ]
+
+
+def _rewrite_cases() -> list[tuple]:
+    """Full rewrites (review) and small edits (blocking), and a deleted row."""
+    def book(formula):
+        workbook = openpyxl.Workbook()
+        model = workbook.active
+        model.title = "Model"
+        for row in range(1, 31):
+            for col in "ABCDEF":
+                model[f"{col}{row}"] = row
+        model["Z1"] = formula
+        for name in ("Inputs", "Params"):
+            workbook.create_sheet(name)["B3"] = 0.1
+        return _save(workbook)
+
+    pairs = [(old, new) for old, new in rewrites.REWRITES]
+    pairs += [(old, new) for old, new, _, _ in rewrites.SMALL_EDITS]
+    cases = [(f"rewrite_{index}", book(old), book(new), None) for index, (old, new) in enumerate(pairs)]
+    before = {"S": {"A1": "a", "B1": 1, "C1": "=B1*2", "A2": "b", "B2": 2, "C2": "=B2*3"}}
+    after = {"S": {"A1": "b", "B1": 2, "C1": "=B1*3"}}
+    cases.append(("rewrite_deleted_row", rewrites._book(before, {"S": {"C1": 2, "C2": 6}}),
+                  rewrites._book(after, {"S": {"C1": 6}}), None))
+    return cases
+
+
+def _inserted_line_cases() -> list[tuple]:
+    """Totals and other ranges next to inserted rows."""
+    book = layouts._book
+    base, base_cache = layouts.BASE, layouts.BASE_CACHE
+    missed, missed_cache = layouts._with_east(total="=SUM(B2:B3)", total_value=412000)
+    elsewhere, elsewhere_cache = layouts._with_east()
+    elsewhere["Summary"].update({"A2": "First two", "B2": "=SUM(Revenue!B2:B3)"})
+    elsewhere_cache["Summary"]["B2"] = 412000
+    base_elsewhere = {**base, "Summary": {**base["Summary"], "A2": "First two",
+                                          "B2": "=SUM(Revenue!B2:B3)"}}
+    cache_elsewhere = {**base_cache, "Summary": {**base_cache["Summary"], "B2": 412000}}
+    return [
+        ("inserted_total_missed", book(base, base_cache), book(missed, missed_cache), None),
+        ("inserted_range_elsewhere", book(base_elsewhere, cache_elsewhere),
+         book(elsewhere, elsewhere_cache), None),
+        ("inserted_beside_row_totals",
+         book(layouts.ROW_TOTALS_BEFORE, layouts.ROW_TOTALS_BEFORE_CACHE),
+         book(layouts.ROW_TOTALS_AFTER, layouts.ROW_TOTALS_AFTER_CACHE), None),
+    ]
+
+
+def _masking_cases() -> list[tuple]:
+    """Formulas changed to hide errors or to match lookups approximately."""
+    base, book = masking.BASE, masking._book
+    edits = {
+        "masking_iferror": {"C2": "=IFERROR(B3/B2-1,0)"},
+        "masking_ifna_text": {"C2": '=_xlfn.IFNA(B3/B2-1,"n/a")'},
+        "masking_two": {"C2": "=IFERROR(B3/B2-1,0)+IFERROR(B2/B3,)"},
+        "masking_match_approximate": {"C3": '=INDEX(B2:B3,MATCH("South",A2:A3,1))'},
+        "masking_both": {
+            "C2": '=IFERROR(B3/B2-1,"")',
+            "C3": '=INDEX(B2:B3,MATCH("South",A2:A3))',
+            "D2": '=_xlfn.XLOOKUP("North",A2:A3,B2:B3,,-1)',
+        },
+    }
+    with_lookup = {**base, "D2": '=_xlfn.XLOOKUP("North",A2:A3,B2:B3)'}
+    return [(name, book(with_lookup), book({**with_lookup, **cells}), None)
+            for name, cells in edits.items()] + [
+        ("masking_xlookup_not_found", book(with_lookup),
+         book({**with_lookup, "D2": '=_xlfn.XLOOKUP("North",A2:A3,B2:B3,0)'}), None),
+    ]
+
+
+def _date_system_cases() -> list[tuple]:
+    """Lookups over date-formatted and plain keys, in both date systems."""
+    import test_lookup_date_systems as dates
+
+    cases = []
+    for epoch, calendar in dates.EPOCHS.items():
+        for name, (keys, others, formula, _) in dates.CASES.items():
+            cases.append((f"dates_{epoch}_{name}", dates.book(keys, others, None, calendar),
+                          dates.book(keys, others, formula, calendar), None))
+    # date1904="on": openpyxl reads any value but false/f/0 as true.
+    keys, others, formula, _ = dates.CASES["vlookup"]
+
+    def on(data: bytes) -> bytes:
+        source, out = zipfile.ZipFile(io.BytesIO(data)), io.BytesIO()
+        with zipfile.ZipFile(out, "w") as target:
+            for item in source.infolist():
+                body = source.read(item.filename)
+                if item.filename == "xl/workbook.xml":
+                    body = body.replace(b'date1904="1"', b'date1904="on"')
+                target.writestr(item, body)
+        return out.getvalue()
+
+    cases.append(("dates_1904_on", on(dates.book(keys, others, None, dates.EPOCHS["1904"])),
+                  on(dates.book(keys, others, formula, dates.EPOCHS["1904"])), None))
+    return cases
+
+
+def _lint_cases() -> list[tuple]:
+    """Lint rules inside the audit: problems the edit added fail, older ones don't."""
+    book = subtotals.workbook
+    sales = {"A2": "North", "A3": "South", "A4": "North", "A5": "West",
+             "B2": 10, "B3": 20, "B4": 30, "B5": 40, "D2": '=SUMIFS(B2:B5,A2:A5,"North")',
+             "F2": "a", "F3": "b", "F4": "c", "G2": 1, "G3": 2, "G4": 3, "D3": '=VLOOKUP("b",F2:G4,2)',
+             "H2": 1, "H3": 2, "H4": 3, "H5": 4, "H6": 5, "H7": 6}
+    broken = {**sales, "D2": '=SUMIFS(B3:B6,A2:A5,"North")'}
+    return [
+        ("lint_range_added", book(sales), book(broken), None),
+        ("lint_range_existing", book(broken), book({**broken, "B2": 15}), None),
+        ("lint_lookup_unsorted_added", book(sales), book({**sales, "F2": "b", "F3": "a"}), None),
+        ("lint_number_as_text", book(sales), book({**sales, "H4": "3"}), None),
+        ("lint_number_as_text_new", book(sales), book({**sales, "H8": "7", "H9": 8}), None),
+        *_evidence_cases(),
+    ]
+
+
+def _evidence_cases() -> list[tuple]:
+    """Lint findings at the same place that got worse, changed, moved or stayed
+    as they were (test_lint.EVIDENCE_PAIRS)."""
+    return [
+        (f"lint_evidence_{name}", lint_cases._bytes(before), lint_cases._bytes(after), None)
+        for name, (before, after, _, _) in lint_cases.EVIDENCE_PAIRS.items()
+    ]
+
+
+def _fee_exception_cases() -> list[tuple]:
+    """A fee typed over the rate by an edit: compare still fails it."""
+    from test_neighbours import _fees
+
+    return [
+        ("fee_waived_by_an_edit", _fees(), _fees("=B4*0"), None),
+        ("fee_fixed_by_an_edit", _fees(), _fees("=B4*0.05"), None),
+    ]
+
+
+def _subtotal_cases() -> list[tuple]:
+    """Totals that count a subtotal and the cells it adds up."""
+    costs, book = subtotals.COSTS, subtotals.workbook
+    lines = {**costs, "B5": 0, "B8": 0, "B10": "=SUM(B2:B8)"}
+    summed = {**costs, "B5": "=SUBTOTAL(9,B2:B4)", "B8": "=SUBTOTAL(109,B6:B7)"}
+    return [
+        ("subtotal_new_total", book(costs), book({**costs, "D10": "=SUM(B:B)"}), None),
+        ("subtotal_total_changed", book(costs), book({**costs, "B10": "=SUM(B2:B5)+B8"}), None),
+        ("subtotal_added_inside", book(lines), book({**lines, "B5": "=SUM(B2:B4)"}), None),
+        ("subtotal_existing", book({**costs, "B10": "=SUM(B2:B8)"}),
+         book({**costs, "B10": "=SUM(B2:B8)", "B2": 120}), None),
+        ("subtotal_many", book({f"B{r}": (f"=SUM(B{r - 2}:B{r - 1})" if r % 3 == 1 else r) for r in range(2, 17)}),
+         book({**{f"B{r}": (f"=SUM(B{r - 2}:B{r - 1})" if r % 3 == 1 else r) for r in range(2, 17)},
+               "D1": "=SUM(B2:B16)"}), None),
+        ("subtotal_of_subtotals", book(summed),
+         book({**summed, "B10": "=SUBTOTAL(9,B2:B8)", "D10": "=SUM(B2:B8)"}), None),
+        *(
+            (f"subtotal_taken_out_{index}", book(subtotals.BLOCK), book({**subtotals.BLOCK, "D2": total}), None)
+            for index, total in enumerate([
+                "=SUM(B2:B5)-(B5)", "=SUM(B2:B5)-SUM(B5)", "=ROUND(SUM(B2:B5)-B5,2)",
+                "=(SUM(B2:B5)-B5)/1000", '=IF(A1="",SUM(B2:B5)-B5,0)', "=ROUND(SUM(B2:B5),2)",
+                "=SUM(B2:B5)-ABS(B5)", "=(SUM(B2:B5)-B5)/C1",
+            ])
+        ),
+    ]
 
 
 def _python(case: dict) -> dict:
@@ -787,7 +1118,10 @@ def test_corpus_covers_the_interesting_outcomes(results):
         "constant_added", "number_stored_as_text", "existing_error",
         "references_not_updated", "range_narrowed", "sheet_renamed",
         "name_redirected", "name_removed", "name_added", "result_out_of_date",
-        "reference_replaced", "limit_added",
+        "reference_replaced", "limit_added", "subtotal_counted_twice",
+        "existing_subtotal_counted_twice", "error_hidden", "lookup_made_approximate",
+        "formula_deleted",
+        "total_misses_inserted",
     } <= kinds
     assert any("moved_from" in f for _, p, _ in results for f in p["report"]["findings"])
 
@@ -804,6 +1138,22 @@ def test_javascript_matches_python(results):
         if found:
             differences.append(f"{case['id']}: {found}")
     assert not differences, "\n".join(differences)
+
+
+def test_javascript_compares_lint_findings_by_what_they_show(results):
+    """Not only the same as Python: right. Each pair's outcome and lint findings
+    as test_lint.EVIDENCE_PAIRS expects them."""
+    wrong = []
+    for case, _, javascript in results:
+        name = case["id"].removeprefix("lint_evidence_")
+        if name == case["id"] or "error" in javascript:
+            continue
+        _, _, outcome, expected = lint_cases.EVIDENCE_PAIRS[name]
+        report = javascript["report"]
+        found = [(f["code"], f["location"], f["severity"]) for f in report["findings"] if f.get("code")]
+        if (report["outcome"], found) != (outcome, expected):
+            wrong.append(f"{name}: {report['outcome']} {found}, expected {outcome} {expected}")
+    assert not wrong, "\n".join(wrong)
 
 
 def test_unreadable_files_fail_in_both(tmp_path: Path):

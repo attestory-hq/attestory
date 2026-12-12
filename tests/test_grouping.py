@@ -7,14 +7,13 @@ nobody reads. Rolled on only half the rows, it gave 20 items and no warning.
 
 import io
 import re
-from pathlib import Path
 
 import openpyxl
+from edit_check import check_edit, findings
 from test_core_layout import _set_cache
 
-from attestory.cli import generate_report
+from attestory import compare_workbooks
 from attestory.core import audit_files
-from attestory.engine import commit_file, init_workspace
 
 
 def _bva(rows: int, rolled=(), overrides: dict | None = None) -> bytes:
@@ -132,35 +131,26 @@ def test_separate_runs_are_separate_groups():
     assert [(g.location, g.count) for g in report.groups] == [("BvA!C2:C5", 4), ("BvA!C8:C11", 4)]
 
 
-def test_engine_lists_a_group_once(tmp_path: Path):
-    init_workspace(tmp_path)
-    workbook = tmp_path / "BvA.xlsx"
-    workbook.write_bytes(_bva(40))
-    commit_file(tmp_path, workbook)
-    workbook.write_bytes(_bva(40, rolled=range(2, 42)))
+def test_compare_lists_a_group_once(tmp_path):
+    html = tmp_path / "report.html"
+    report = compare_workbooks(
+        _bva(40), _bva(40, rolled=range(2, 42)), filename="BvA.xlsx", html_report=html
+    )
 
-    result = commit_file(tmp_path, workbook)
-
-    assert result["record"]["audit_status"] == "PASS"
-    diff = result["diff"]
-    assert len(diff["formula_changes"]) == 40
-    assert {change["group"] for change in diff["formula_changes"]} == {"g1"}
-    [group] = diff["groups"]
+    assert report["outcome"] == "PASS"
+    changes = findings(report, "formula_changed")
+    assert len(changes) == 40
+    assert {change["group"] for change in changes} == {"g1"}
+    [group] = report["groups"]
     assert (group["location"], group["count"]) == ("BvA!C2:C41", 40)
 
-    receipt = (tmp_path / generate_report(tmp_path, "BvA.xlsx")["path"]).read_text(encoding="utf-8")
-    assert receipt.count("same change in 40 cells") == 1
-    assert not re.search(r">BvA!C(1[0-9]|2[0-9])<", receipt)
+    page = html.read_text(encoding="utf-8")
+    assert page.count("same change in 40 cells") == 1
+    assert not re.search(r">BvA!C(1[0-9]|2[0-9])<", page)
 
 
-def test_engine_lists_a_partially_applied_change(tmp_path: Path):
-    init_workspace(tmp_path)
-    workbook = tmp_path / "BvA.xlsx"
-    workbook.write_bytes(_bva(20))
-    commit_file(tmp_path, workbook)
-    workbook.write_bytes(_bva(20, rolled=range(2, 12)))
+def test_compare_lists_a_partially_applied_change():
+    report = check_edit(_bva(20), _bva(20, rolled=range(2, 12)), "BvA.xlsx")
 
-    diff = commit_file(tmp_path, workbook)["diff"]
-
-    [partial] = diff["partially_applied"]
-    assert (partial["location"], partial["changed"]) == ("BvA!C12:C21", "C2:C11")
+    [partial] = findings(report, "partially_applied")
+    assert (partial["location"], partial["range"]) == ("BvA!C12:C21", "C2:C11")

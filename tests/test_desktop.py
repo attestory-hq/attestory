@@ -30,9 +30,16 @@ def test_the_core_is_never_committed_as_a_copy():
 
 
 def test_the_window_imports_only_the_synced_core():
-    app = (DESKTOP / "ui" / "app.js").read_text(encoding="utf-8")
-    imports = re.findall(r'^import .* from "([^"]+)";', app, re.MULTILINE)
-    assert imports == ["./vendor/attestory-core.mjs"]
+    """The window's scripts import nothing but each other and the synced core."""
+    ui = DESKTOP / "ui"
+    for script in sorted(ui.glob("*.js")):
+        imports = re.findall(r'^import .* from "([^"]+)";', script.read_text(encoding="utf-8"), re.MULTILINE)
+        for target in imports:
+            assert target == "./vendor/attestory-core.mjs" or (
+                target.startswith("./") and "/" not in target[2:] and (ui / target[2:]).is_file()
+            ), f"{script.name} imports {target}"
+    app = (ui / "app.js").read_text(encoding="utf-8")
+    assert "./report.js" in app
 
 
 def test_the_app_has_no_network_access():
@@ -49,3 +56,72 @@ def test_the_app_has_no_network_access():
     assert capabilities["permissions"] == ["core:default", "dialog:allow-open"]
     cargo = (DESKTOP / "src-tauri" / "Cargo.toml").read_text(encoding="utf-8")
     assert "reqwest" not in cargo and "tauri-plugin-http" not in cargo
+
+
+# Plugins that would let the app (or its windows) reach the network or read
+# and write files beyond the workbooks the app side reads itself.
+_FORBIDDEN_PLUGINS = ("http", "fs", "shell", "websocket", "upload", "updater", "sql", "persisted-scope", "deep-link")
+_ALLOWED_PLUGINS = {"dialog", "notification", "opener", "single-instance"}
+
+
+def test_no_plugin_grants_network_or_broad_file_access():
+    tauri = DESKTOP / "src-tauri"
+    cargo = (tauri / "Cargo.toml").read_text(encoding="utf-8")
+    plugins = set(re.findall(r"^tauri-plugin-([a-z-]+)\s*=", cargo, re.MULTILINE))
+    assert plugins <= _ALLOWED_PLUGINS, f"unexpected plugins: {sorted(plugins - _ALLOWED_PLUGINS)}"
+    for crate in ("reqwest", "ureq", "hyper", "surf", "isahc", "attohttpc", "tungstenite"):
+        assert not re.search(rf"^{crate}\s*=", cargo, re.MULTILINE), crate
+    package = json.loads((DESKTOP / "package.json").read_text(encoding="utf-8"))
+    for name in {**package.get("dependencies", {}), **package.get("devDependencies", {})}:
+        assert not any(name == f"@tauri-apps/plugin-{p}" for p in _FORBIDDEN_PLUGINS), name
+
+    # The windows get the app's own commands and the open dialog, nothing
+    # more: not the opener's URLs or paths, not files, not the network.
+    capabilities = sorted((tauri / "capabilities").glob("*.json"))
+    assert [c.name for c in capabilities] == ["default.json"]
+    for capability in capabilities:
+        granted = json.loads(capability.read_text(encoding="utf-8"))["permissions"]
+        names = [g if isinstance(g, str) else g["identifier"] for g in granted]
+        assert set(names) <= {"core:default", "dialog:allow-open"}, names
+        assert all(isinstance(g, str) for g in granted), "no scoped permissions"
+
+    config = json.loads((tauri / "tauri.conf.json").read_text(encoding="utf-8"))
+    assert not set(config.get("plugins", {})) & set(_FORBIDDEN_PLUGINS)
+    asset = config["app"]["security"].get("assetProtocol", {})
+    assert not asset.get("enable"), "the asset protocol would let windows read files"
+
+
+def test_a_lint_rule_that_stopped_stays_incomplete_in_the_combined_report(tmp_path):
+    """A rule that stopped at the time limit on either version is incomplete in
+    the one report, and none of its findings are shown: which are new can't
+    be told."""
+    subprocess.run(
+        ["node", str(DESKTOP / "scripts" / "sync-core.mjs")], check=True, capture_output=True
+    )
+    script = tmp_path / "combine.mjs"
+    script.write_text(
+        f'import {{combine}} from "{(DESKTOP / "ui" / "report.js").as_uri()}";\n'
+        """
+const check = (id, status, detail = "") => ({id, label: id, status, required: id.startsWith("ERR"), detail});
+const finding = (code, location, severity) => ({code, kind: "k", location, severity, explanation: "x"});
+const compared = {outcome: "PASS", headline: "Checks passed.", findings: [], checks: [check("formulas_kept", "passed")], not_inspected: []};
+const stoppedDetail = "Stopped after 10 s: the workbook is too large to finish this rule in time.";
+const saved = {findings: [finding("ERR001", "S!B5", "blocking"), finding("ERR006", "S!C1", "blocking")],
+  checks: [check("ERR001", "failed"), check("ERR006", "failed"), check("ERR007", "incomplete", stoppedDetail)], not_inspected: []};
+const opened = {findings: [], checks: [check("ERR001", "incomplete", stoppedDetail), check("ERR006", "passed"), check("ERR007", "incomplete", stoppedDetail)], not_inspected: []};
+const report = combine(compared, saved, opened);
+console.log(JSON.stringify({outcome: report.outcome, checks: report.checks.map((c) => [c.id, c.status, c.detail]),
+  findings: report.findings.map((f) => f.code)}));
+"""
+    )
+    run = subprocess.run(["node", str(script)], check=True, capture_output=True, text=True)
+    result = json.loads(run.stdout)
+    stopped = "Stopped after 10 s: the workbook is too large to finish this rule in time."
+    assert result["checks"] == [
+        ["formulas_kept", "passed", ""],
+        ["ERR001", "incomplete", stopped],  # stopped on the opened version
+        ["ERR006", "failed", "1 finding in the saved workbook"],
+        ["ERR007", "incomplete", stopped],
+    ]
+    assert result["findings"] == ["ERR006"]
+    assert result["outcome"] == "FAIL"

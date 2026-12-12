@@ -10,17 +10,16 @@ Three misses from manual testing:
 """
 
 import io
-from pathlib import Path
 
 import openpyxl
 import pytest
-import yaml
+from edit_check import check_edit, findings, problems
 from openpyxl.workbook.defined_name import DefinedName
 from test_core_layout import _set_cache
 
+from attestory import compare_workbooks
 from attestory.core import audit_files, read_workbook
 from attestory.core.evaluate import stale_results
-from attestory.engine import commit_file, init_workspace
 
 
 def _book(cells, cache=None, names=None, text=()) -> bytes:
@@ -71,23 +70,15 @@ def test_formula_turned_into_text_fails():
     assert 'the text "=D13/D2-1"' in finding.explanation
 
 
-def test_engine_fails_formula_turned_into_text_and_its_formula_rule(tmp_path: Path):
-    init_workspace(tmp_path)
-    (tmp_path / ".attestory" / "rules.yaml").write_text(
-        yaml.safe_dump({"must_be_formula": ["S!E1"]}), encoding="utf-8"
-    )
-    workbook = tmp_path / "Model.xlsx"
-    workbook.write_bytes(_book(GROWTH, {"E1": 0.2}))
-    commit_file(tmp_path, workbook)
-    workbook.write_bytes(_book(GROWTH, text={"E1"}))
+def test_formula_turned_into_text_fails_and_fails_its_formula_rule():
+    original, edited = _book(GROWTH, {"E1": 0.2}), _book(GROWTH, text={"E1"})
 
-    record = commit_file(tmp_path, workbook)["record"]
+    report = check_edit(original, edited)
 
-    assert record["audit_status"] == "FAIL"
-    assert {f["location"] for f in record["findings"] if f["kind"] == "hardcode_override"} == {
-        "S!E1"
-    }
-    assert any(v["location"] == "S!E1" for v in record["rule_violations"])
+    assert report["outcome"] == "FAIL"
+    assert {f["location"] for f in findings(report, "formula_replaced")} == {"S!E1"}
+    report = compare_workbooks(original, edited, rules={"must_be_formula": ["S!E1"]})
+    assert ("rule_failed", "S!E1") in {(f["kind"], f["location"]) for f in report["findings"]}
 
 
 # -- 2. defined name pointed elsewhere --------------------------------------
@@ -134,19 +125,14 @@ def test_name_moved_by_an_inserted_row_passes():
     assert "name_redirected" not in {kind for kind, _ in _kinds(report)}
 
 
-def test_engine_fails_a_name_pointed_elsewhere(tmp_path: Path):
-    init_workspace(tmp_path)
-    workbook = tmp_path / "Model.xlsx"
-    workbook.write_bytes(_book(TAX, {"B5": 700}, {"TaxRate": "S!$B$1"}))
-    commit_file(tmp_path, workbook)
-    workbook.write_bytes(_book(TAX, {"B5": 1000}, {"TaxRate": "S!$B$2"}))
+def test_compare_fails_a_name_pointed_elsewhere():
+    report = check_edit(
+        _book(TAX, {"B5": 700}, {"TaxRate": "S!$B$1"}),
+        _book(TAX, {"B5": 1000}, {"TaxRate": "S!$B$2"}),
+    )
 
-    record = commit_file(tmp_path, workbook)["record"]
-
-    assert record["audit_status"] == "FAIL"
-    assert ("name_redirected", "TaxRate") in {
-        (v["rule"], v["location"]) for v in record["rule_violations"]
-    }
+    assert report["outcome"] == "FAIL"
+    assert ("name_redirected", "TaxRate") in problems(report)
 
 
 # -- 3. inputs edited, saved results kept -------------------------------------
@@ -213,17 +199,11 @@ def test_formulas_that_are_not_recomputed_are_skipped(formula):
     assert stale_results(snapshot) == []
 
 
-def test_engine_fails_stale_saved_results(tmp_path: Path):
-    init_workspace(tmp_path)
-    workbook = tmp_path / "Model.xlsx"
-    workbook.write_bytes(_book(INPUTS, RESULTS))
-    commit_file(tmp_path, workbook)
-    workbook.write_bytes(_book({**INPUTS, "B2": 500}, RESULTS))
+def test_compare_fails_stale_saved_results():
+    report = check_edit(_book(INPUTS, RESULTS), _book({**INPUTS, "B2": 500}, RESULTS))
 
-    record = commit_file(tmp_path, workbook)["record"]
-
-    assert record["audit_status"] == "FAIL"
-    [violation] = [v for v in record["rule_violations"] if v["rule"] == "result_out_of_date"]
-    assert violation["location"] == "S!B4"
-    assert violation["expected"] == "700 (calculated from the saved inputs)"
-    assert violation["actual"] == "300 (saved result)"
+    assert report["outcome"] == "FAIL"
+    [stale] = findings(report, "result_out_of_date")
+    assert (stale["location"], stale["severity"]) == ("S!B4", "blocking")
+    assert stale["calculated"] == 700  # calculated from the saved inputs
+    assert stale["after"]["value"] == 300  # the saved result

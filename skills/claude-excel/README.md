@@ -9,8 +9,15 @@ workbooks inside Excel, starting with Claude for Excel. It runs no code
 2. change only the cells listed for those requests;
 3. record what it did and report it, without claiming the work is verified.
 
-Attestory then checks the saved file against that list: in the browser
-checker today, and on every save once the desktop app exists (#118).
+When an agent edits the file on disk instead (Claude Code, a script), the
+skill also has it keep a copy before editing and run
+`attestory notify edited.xlsx --before original.xlsx --source claude` after
+saving, which checks the edit and shows it in the desktop app if it's
+running.
+
+Attestory then checks the saved file against that list: in the
+[browser checker](https://attestory-hq.github.io/attestory/), with `attestory compare`, or in the desktop app
+(in preview) as you save.
 
 ## Install
 
@@ -34,7 +41,8 @@ Use the example model in
 4. Check the `AI change list` sheet: marker in A1, headers in row 2, one
    row per item with `Covers` and checks.
 5. Save, then compare the original and the saved file in the browser
-   checker or with `attestory`. Expected: a "Requested changes" section with
+   checker or with `attestory compare "Forecast - original.xlsx" saved.xlsx`.
+   Expected: a "Requested changes" section with
    every item done and no edits nobody asked for.
 6. Repeat with a second request in the same file and confirm the first
    batch is listed as earlier requests, not checked again.

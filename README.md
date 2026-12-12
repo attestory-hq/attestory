@@ -7,253 +7,231 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](https://github.com/attestory-hq/attestory/blob/main/LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
 
-**Know exactly what the AI changed in your Excel workbook.**
+**Find the formulas that are quietly wrong in any Excel workbook, whoever or
+whatever edited it.**
 
-You asked an AI assistant to tidy up your forecast. It replaced the revenue
-total's formula with the number it showed: 412,000. The total still looks
-right. It just won't change when the inputs do. Attestory compares the
-workbook with the version before the edit, names the cell, and fails the
-check.
+Excel shows no error when a SUMIFS pairs each amount with the wrong row.
+Attestory does:
 
-**Use any AI in Excel. Save as usual. Attestory checks the saved file**: what
-changed, what broke, and whether the AI did what you asked. The check runs on
-your computer, with fixed rules and no AI. See
-[how it fits with Copilot, Claude for Excel and other tools](https://github.com/attestory-hq/attestory/blob/main/docs/AI_TOOLS.md).
+```text
+FAIL Model.xlsx: 1 problem found. Review it before sharing this workbook.
+  ERR001 Summary!D4  SUMIFS ranges don't line up
+      Cell D4 on the Summary sheet has the formula =SUMIFS(Data!C3:C41,Data!A2:A40,B4).
+      SUMIFS pairs Data!C3:C41 with Data!A2:A40 cell by cell, but the two start 1 row
+      apart. Each value is matched with the Region one row above it. Check whether that
+      offset is intentional.
+      What to do: If it isn't intentional, make the ranges start and end on the same rows
+      (or columns).
+```
 
-## Download the desktop app
+```sh
+attestory lint Model.xlsx
+```
 
-A preview of the Attestory desktop app is ready to download; no Python and
-no admin rights needed. It checks every saved workbook in the folders you
-track, shows the result in the menu bar or system tray, and keeps a receipt
-for each check.
+False alarm? [Tell us](https://github.com/attestory-hq/attestory/issues/new?template=false_alarm.yml): a finding
+that shouldn't fire is a bug, and a formula (or a small anonymised workbook)
+is enough to fix it.
 
-Download it from the
-[Attestory desktop 0.1.0 (preview) release](https://github.com/attestory-hq/attestory/releases/tag/desktop-v0.1.0)
-([all desktop releases](https://github.com/attestory-hq/attestory/releases?q=desktop&expanded=true)):
+The checks run on your computer, with fixed rules and no AI: the same file
+always gives the same answer, and it's never uploaded. Attestory is free and
+open source, all of it.
 
-- **Windows:** `attestory-windows-x64.exe` runs from any folder, with no
-  installer and no admin rights. To install it instead, use the file ending
-  in `-setup.exe` (or the `.msi`).
-- **macOS:** `Attestory-macos-universal.dmg` (Apple silicon and Intel Macs).
-  Drag the app anywhere, such as `~/Applications`; no admin rights needed.
-- **Linux:** `attestory-linux-x64.AppImage` or `attestory-linux-arm64.AppImage`:
-  `chmod +x` it and run it. On Debian and Ubuntu you can install the `.deb` instead.
+## Contributing
 
-**These preview builds aren't signed yet**, so your computer warns you the
-first time you open the app:
+New lint rules are the easiest first change: read
+[CONTRIBUTING](https://github.com/attestory-hq/attestory/blob/main/CONTRIBUTING.md), follow
+[Writing a lint rule](https://github.com/attestory-hq/attestory/blob/main/docs/WRITING_A_RULE.md), and pick one from
+[Rule ideas](https://github.com/attestory-hq/attestory/blob/main/docs/RULE_IDEAS.md).
 
-- **Windows:** on "Windows protected your PC", click **More info**, then
-  **Run anyway**.
-- **macOS:** open the app once and close the warning, then go to
-  **System Settings → Privacy & Security**, scroll down and click
-  **Open Anyway**.
+## What it finds
 
-## See exactly what changed
+| Code | Finds | By default |
+|---|---|---|
+| ERR001 | Conditional sums and INDEX/MATCH whose ranges start on different rows | on |
+| ERR002 | A total that adds up a subtotal and the cells it already adds up | on |
+| ERR003 | A typed number next to cell references, such as `=B4*1.05` | off |
+| ERR004 | A dynamic array blocked by other cells (`#SPILL!`) | on |
+| ERR005 | An approximate lookup on data that isn't sorted | on |
+| ERR006 | Cells showing Excel errors (`#REF!`, `#DIV/0!`, ...) | on |
+| ERR007 | Circular references | on |
+| ERR008 | Formulas that refer to deleted cells but show no error | off (experimental) |
+| STR001 | A formula that breaks the pattern of its row or column | on |
+| STR002 | Numbers stored as text in a column of numbers | off (experimental) |
+| STR003 | A column total that leaves out the numbers right above it | off (experimental) |
+| STR004 | The same number typed into many different formulas | off (experimental) |
+| PERF001, PERF002 | Volatile functions; whole columns in array formulas | off |
+| REF001 | A sheet name typed as text in `INDIRECT` | on |
+| CALC001 | Formulas saved without a result (files written by scripts) | on |
+| COMP001 | Functions Excel 2019 and earlier don't have | off |
+
+A workbook fails when an ERR rule finds something; the others are worth a
+look. Choose rules with `--select` and `--ignore`, or in `.attestory.toml`.
+Each rule, what it leaves alone and why: [Lint rules](https://github.com/attestory-hq/attestory/blob/main/docs/LINT.md).
+
+## Try it
+
+You need Python 3.11 or newer.
+
+```sh
+python -m pip install attestory
+attestory demo
+```
+
+`attestory demo` works in `./attestory-demo`, in three steps:
+
+1. It checks a sample sales workbook, `Sales.xlsx`, whose North total sums
+   amounts one row off from their regions: **FAIL**, with the ERR001 finding
+   above.
+2. It checks the same workbook with the total fixed: **PASS**.
+3. It compares a forecast before and after an edit that replaced a formula
+   with the number it showed: **FAIL**.
+
+Each check also writes its HTML report there. Then check a workbook of your
+own, fix what it finds in Excel, and check it again:
+
+```sh
+attestory lint Model.xlsx --html-report report.html
+```
+
+## No install: the browser checker
+
+[attestory-hq.github.io/attestory](https://attestory-hq.github.io/attestory/)
+runs the same checks inside the page: drop a workbook to check it, or add
+the version from before an edit to see what changed. "Try a sample" checks
+the sales workbook from the demo and highlights the two ranges; "See it
+fixed" shows the finding clear. After fixing your own workbook in Excel,
+"Check again" re-reads it (in Chrome and Edge; elsewhere, drop it again). The
+page makes no network requests, and the files never leave your computer.
+
+## Compare two versions
+
+When you have the workbook from before an edit, `attestory compare` shows
+what the edit changed and what it broke:
+
+```sh
+attestory compare Model-before.xlsx Model.xlsx
+```
+
+An AI tool asked to tidy a forecast replaced the total's formula with the
+number it showed. The total still looks right; it just won't change when the
+inputs do:
 
 | | `Revenue!B4` |
 |---|---|
 | Before the edit | `=SUM(B2:B3)` |
-| What the edit left | `412000`, a typed number |
+| After | `412000`, a typed number |
 | Attestory | **FAIL**: formula replaced by a typed value |
 
-For `Revenue!B4`, `attestory demo` reports:
+It also fails a formula deleted or saved as text, a number saved as text, a
+typed number or a floor added to a formula, a narrowed range, an error hidden
+with `IFERROR`, a lookup made approximate, a total that misses inserted
+lines, a name pointed elsewhere, a new Excel error, and a broken rule of
+your own (`--rules`). Inserted rows and renamed sheets are followed, and the
+report separates the cells edited from the values that changed as a result.
+The full list: [Excel verification coverage](https://github.com/attestory-hq/attestory/blob/main/docs/EXCEL_AUDIT.md).
 
-```text
-HARDCODE OVERRIDE at Revenue!B4: =SUM(B2:B3) -> 412000
-RULE VIOLATION Revenue!B4 must remain a formula.: expected Excel formula, actual 412000
-```
+Attestory stores nothing between runs, so keep a copy before asking an AI to
+change a workbook.
 
-And the finding in plain words, as the report states it:
+## Check an edit against what you asked for
 
-> **Formula replaced by a typed value.** Cell B4 on the Revenue sheet used to
-> calculate its value with =SUM(B2:B3). It now holds the fixed value 412,000,
-> so it won't update when its inputs change, even if the number looks right
-> today. *Put the formula back, or confirm with the workbook's owner that a
-> fixed value is intended.*
-
-## Try it in a minute
-
-You need Python 3.11 or newer. Two commands set up a sample forecast,
-simulate an AI edit and audit it:
-
-```sh
-python -m pip install "git+https://github.com/attestory-hq/attestory.git"
-attestory demo --dir ./attestory-demo
-```
-
-**FAIL is the expected result.** Open the receipt it names,
-`attestory-demo/.attestory/reports/Q4_Forecast_v2_receipt.html`, in your
-browser. Then audit your own workbook: `attestory commit
-Model.xlsx` once to record the original, again after each edit.
-
-> **Which version to install.** 0.4.0 was published without
-> Trusted Publishing; install `attestory==0.3.2` or from GitHub until the
-> next release. 0.3.2 (`python -m pip install "attestory==0.3.2"`) catches
-> typed values replacing formulas, deleted formulas, new Excel errors and
-> your own rules. Every other check in the table below needs the GitHub
-> install.
-
-### No install: check two files in your browser
-
-The repository includes a one-page checker: drop in the workbook before and
-after the edit, and read the result in plain words. It runs the same checks
-as the default audit inside the page, so the files never leave your
-computer. Its public address isn't live yet. Until it is, build the page
-once from a copy of the repository, then open it from your disk:
-
-```sh
-python -m pip install openpyxl
-python scripts/build_web.py --out checker.html
-```
-
-## Catch the edits that break your model
-
-Each of these passes a glance at the numbers. Each fails the audit.
-
-| What happened | Example | Result |
-|---|---|---|
-| Formula replaced by a typed value | `=SUM(B2:B3)` became `412000` | FAIL |
-| Formula deleted | the total cell is now empty | FAIL |
-| Formula saved as text | `=D13/D2-1` stored as text that only looks like a formula | FAIL |
-| Number saved as text | `200000` became the text `"200000"`, which SUM skips | FAIL |
-| Typed number added | `=SUM(B2:B13)` became `=SUM(B2:B13)+5000` | FAIL |
-| Input swapped for its value | `=D3*(1+Inputs!$B$3)` became `=D3*(1+0.15)` | FAIL |
-| Floor or cap added | `=SUM(D2:D13)` became `=MAX(SUM(D2:D13),20000)` | FAIL |
-| Range narrowed | `=SUM(GL!C:C)` became `=SUM(GL!C2:C50)` | FAIL |
-| Rows inserted by a script, formulas left behind | the total still reads the row that moved | FAIL |
-| Name pointed elsewhere, or deleted while in use | `TaxRate` moved from B1 to B2 | FAIL |
-| Inputs changed without recalculating | the saved total no longer matches its inputs | FAIL |
-| New Excel error | `#DIV/0!`, `#REF!` | FAIL |
-| Sheet deleted by a script while formulas use it | `=Inputs!B1*2` keeps its old result until Excel recalculates it to `#REF!` | FAIL |
-| Your own rule broken | "B4 must stay a formula", "between 0 and 1,000,000" | FAIL |
-
-Every receipt also separates what was edited from what changed as a
-result, for example *7 cells edited directly; 13 values changed as a
-result*, so one changed input doesn't bury the edits that matter.
-
-What doesn't fail: rows inserted or deleted in Excel and a renamed sheet are
-recognised, and each cell is compared with where it moved. Other formula
-changes, such as extending a range or wrapping a total in `ROUND`, are
-listed for a look without failing. The full list is in
-[Excel verification coverage](https://github.com/attestory-hq/attestory/blob/main/docs/EXCEL_AUDIT.md).
-
-## Check the edit against what you asked for
-
-AI tools can record what they were asked in a **change list**: a visible
-sheet in the workbook, in an [open format](https://github.com/attestory-hq/attestory/blob/main/docs/CHANGE_LIST.md),
+AI tools can record what they were asked in a **change list**: a sheet in
+the workbook, in an [open format](https://github.com/attestory-hq/attestory/blob/main/docs/CHANGE_LIST.md),
 listing each request, the cells it may change and how to tell it was done.
-Attestory checks the saved file against it. For the
-[example forecast](https://github.com/attestory-hq/attestory/blob/main/docs/examples/change-list/), where an AI was
-asked for three changes:
+`attestory compare` checks the edit against it and reports each request as
+done, done wrong or not done, plus the edits nobody asked for. A request done
+wrong fails the check. A [skill for Claude for Excel](https://github.com/attestory-hq/attestory/blob/main/skills/claude-excel/)
+makes the AI write the list (being tested); scripts can pass the same list
+as YAML with `--change-list requests.yaml`.
 
-> **1 of 3 requests done, 1 done wrong, 1 not done; 1 edit nobody asked for.**
->
-> - **Done:** Raise 2027 growth to 6%
-> - **Done wrong:** Make EBITDA a formula for 2026-2030 (F8 holds 250,000, not a formula)
-> - **Not done:** Include Other income in the total (C12 is =C8, without C11)
-> - **Edited without a request:** Inputs!B5, the tax rate
+## For agents and CI
 
-The AI's own claim ("done") is shown but never trusted; a request done wrong
-fails the check. A [skill for Claude for Excel](https://github.com/attestory-hq/attestory/blob/main/skills/claude-excel/)
-makes the AI write the list before editing and stay within it (being
-tested). Scripts and agents can pass the same list as YAML:
-`attestory commit Model.xlsx --requests requests.yaml`.
+Both commands print one line of JSON with `--json` and give the verdict in
+their exit code:
+
+```sh
+attestory lint Model.xlsx --json
+attestory compare Model-before.xlsx Model.xlsx --json
+```
+
+| Exit code | `lint` | `compare` |
+|---|---|---|
+| 0 | every workbook passed | PASS |
+| 1 | a workbook failed | FAIL |
+| 2 | a workbook couldn't be read | couldn't run (missing or unreadable file, invalid rules) |
+| 3 | a required rule stopped at the time limit | INCOMPLETE: a required check couldn't run |
+
+In Python, the same two checks return the same reports, from paths or bytes:
+
+```python
+import attestory
+
+report = attestory.compare_workbooks("Model-before.xlsx", "Model.xlsx")
+if report["outcome"] != "PASS":
+    print(report["headline"])
+attestory.lint_workbook(edited_bytes, select="ERR")
+```
+
+Every field, and the promise that fields are only added within a
+`format_version`: [JSON output](https://github.com/attestory-hq/attestory/blob/main/docs/JSON.md).
+More examples, including an agent that checks its edit before saving:
+[integrations](https://github.com/attestory-hq/attestory/blob/main/docs/INTEGRATIONS.md#python).
 
 ## Why you can trust the result
 
-- **Your workbook stays on your machine.** The command line, the Python
-  library and the browser checker all work on local files; nothing is sent
-  anywhere.
+- **Your workbook stays on your computer.** The command line, the Python
+  library and the browser checker work on local files and send nothing.
 - **Rules, not AI guesses.** Every check compares cells, formulas and saved
-  results. No AI model is involved, so the same two files always give the
-  same answer, and the report lists what wasn't checked.
-- **Open-source checks you can read.** The checks are in
+  results, and the report lists what wasn't checked.
+- **Checks you can read.** They're in
   [`src/attestory/core`](https://github.com/attestory-hq/attestory/blob/main/src/attestory/core/audit.py),
-  under the Apache-2.0 licence. The browser checker runs a copy that the
-  tests keep identical to it, case by case.
-- **A receipt you can hand to your reviewer.** Each audit writes an HTML
-  receipt naming the file (by its SHA-256 fingerprint), the version it was
-  compared with, every finding and every check. The record is signed, and
-  `attestory verify-manifest` checks the signature and the file offline.
-
-## Questions
-
-**Does my file get uploaded?** No. Every check runs on your computer. An
-audit never modifies your workbook either; `--recalculate` works on a
-temporary copy.
-
-**Do I need to code?** No. The command line needs a few typed commands, all
-shown above, and the browser checker is drag and drop once its page is
-built.
-
-**Does it work with Copilot, Claude or ChatGPT edits?** Yes: Attestory
-compares files, so it doesn't matter which tool saved the workbook. For AI
-tools inside Excel (Claude for Excel, Copilot, ChatGPT for Excel), save the
-workbook and check it against the original. A change list skill for Claude
-for Excel is being tested; whether Copilot accepts it too is still open.
-Agents that edit files on disk, such as Claude Code, can run `attestory
-commit` after each edit. See
-[Using Attestory with AI tools](https://github.com/attestory-hq/attestory/blob/main/docs/AI_TOOLS.md).
-
-**Will it check every save automatically?** Not yet for most people:
-`attestory watch` does it from the command line. A desktop app that checks
-every save in the folders you choose, with no Python needed, is next on the
-[roadmap](https://github.com/attestory-hq/attestory/blob/main/docs/ROADMAP.md).
-
-**What if the change was intended?** Read the finding, then accept it:
-`attestory approve Model.xlsx` makes that version the new reference
-(`--force` is required for a FAIL). Until then, later edits are still
-compared with the last version that passed.
-
-**Does a PASS mean the numbers are right?** No. It means the checks listed on
-the receipt ran and found nothing. Whether the model is financially correct
-is still your call.
+  under the Apache-2.0 licence; the browser checker runs a copy the tests
+  keep identical, case by case.
+- **A report you can hand on.** `--html-report` writes a standalone page
+  naming the files by their SHA-256 fingerprints, every finding and every
+  check.
 
 ## Limits
 
-- Excel checks cover `.xlsx` files. Macros aren't run.
+- `.xlsx` and `.xlsm` files only. Macros aren't run, and values from other
+  workbooks are listed, not checked.
 - Files saved by scripts (openpyxl, most AI agents) store formulas without
-  their results. Attestory calculates simple ones itself: numbers, cell
-  references, `+ - * / ^ %`, `SUM`, `MIN`, `MAX` and `AVERAGE`, including
-  formulas built on other such formulas; the receipt lists which. For other
-  formulas, run `attestory commit --recalculate` (needs LibreOffice) or open
-  and save the file in Excel; otherwise the result is INCOMPLETE rather than
-  PASS.
-- Values from other workbooks are listed, not checked.
-- A name used in a rule must refer to a single cell.
-- Sorting rows can be reported as a deleted row and an inserted one, and a
-  sheet of plain values deleted by a script isn't flagged yet.
-- The browser checker doesn't apply your rules, and its receipt isn't signed.
-- The signing key lives in the workspace's `.attestory/signing/` folder. A
-  valid signature shows the record hasn't changed since something with access
-  to that folder signed it; it isn't independent proof of who signed it.
+  their results. Attestory calculates simple ones (`+ - * / ^ %`, `SUM`,
+  `MIN`, `MAX`, `AVERAGE`); for the rest, open and save the file in Excel, or
+  the result is INCOMPLETE where an edit reached them.
+- A PASS means the listed checks found nothing, not that the model is
+  financially right.
 
-## Use it where you already work
+## Questions
 
-- **AI tools inside Excel**: save, then check the file. The
-  [change list skill](https://github.com/attestory-hq/attestory/blob/main/skills/claude-excel/) for Claude for Excel
-  records what was asked so the check can compare (being tested).
-- **Agents and scripts** (Claude Code and others): run `attestory commit`
-  after each edit; `--requests requests.yaml` checks the edit against a
-  change list given as YAML.
-- **Your own tools**: a Python API, and `attestory watch` to audit files as
-  they're saved. See
-  [integrations](https://github.com/attestory-hq/attestory/blob/main/docs/INTEGRATIONS.md)
-  and [Excel verification coverage](https://github.com/attestory-hq/attestory/blob/main/docs/EXCEL_AUDIT.md).
+**Does it work with Copilot, Claude or ChatGPT edits?** Yes: Attestory reads
+the saved file, so it doesn't matter which tool, script or person edited it.
+See [Using Attestory with AI tools](https://github.com/attestory-hq/attestory/blob/main/docs/AI_TOOLS.md).
 
-The Claude Cowork plugin, the ChatGPT Action and the Claude Code hooks were
-removed ([#134](https://github.com/attestory-hq/attestory/issues/134)); earlier
-releases still include them.
+**Can it check every save automatically?** The [desktop app](https://github.com/attestory-hq/attestory/blob/main/desktop/README.md),
+in preview, checks workbooks as you save them.
+
+**Does it keep a history of versions?** No: each check reads the files you
+give it and stores nothing. Version history in the desktop app is on the
+[roadmap](https://github.com/attestory-hq/attestory/blob/main/docs/ROADMAP.md).
+
+**Is there a paid version?** No. Everything is free and open source under
+Apache-2.0.
+
+**Do I need to code?** No. The command line needs one typed command, and the
+browser checker is drag and drop.
 
 ## Get involved
 
-- **Try it**: run `attestory demo`, then audit a workbook you know well.
-- **Star the repository** if it saved you a bad send.
-- **Found a mistake it missed?** [Open an issue](https://github.com/attestory-hq/attestory/issues/new)
-  with the formula before and after the edit (a small sample workbook helps).
-  The edits it's tested on are in the
-  [labelled corpus](https://github.com/attestory-hq/attestory/blob/main/tests/fixtures/corpus/cases.yaml).
-- **Contribute**: see [CONTRIBUTING](https://github.com/attestory-hq/attestory/blob/main/CONTRIBUTING.md).
+- **Try it** on a workbook you know well, and tell us what it got wrong or
+  missed: [false alarm](https://github.com/attestory-hq/attestory/issues/new?template=false_alarm.yml),
+  [missed problem](https://github.com/attestory-hq/attestory/issues/new?template=missed_problem.yml) or
+  [rule idea](https://github.com/attestory-hq/attestory/issues/new?template=rule_idea.yml). The formula is usually
+  enough; a small anonymised workbook helps. The edits it's tested on
+  are in the [labelled corpus](https://github.com/attestory-hq/attestory/blob/main/tests/fixtures/corpus/cases.yaml).
+- **Contribute**: see [CONTRIBUTING](https://github.com/attestory-hq/attestory/blob/main/CONTRIBUTING.md) and the
+  [code of conduct](https://github.com/attestory-hq/attestory/blob/main/CODE_OF_CONDUCT.md).
   Security issues: [SECURITY](https://github.com/attestory-hq/attestory/blob/main/SECURITY.md).
+- **Changes** between releases: [changelog](https://github.com/attestory-hq/attestory/blob/main/CHANGELOG.md).
 
 Apache-2.0. See [LICENSE](https://github.com/attestory-hq/attestory/blob/main/LICENSE).

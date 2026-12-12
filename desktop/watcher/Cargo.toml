@@ -1,0 +1,21 @@
+[package]
+name = "attestory-watcher"
+version = "0.1.0"
+description = "Decides when a saved workbook is ready to check: the desktop app's file watching, without the app."
+license = "Apache-2.0"
+edition = "2021"
+rust-version = "1.77"
+publish = false
+
+[lib]
+name = "attestory_watcher"
+
+# Runs the watcher on one folder and prints what it would check, one JSON line
+# each. Used by tests/test_desktop_excel_saves.py; not shipped with the app.
+[[bin]]
+name = "attestory-watch-probe"
+path = "src/bin/probe.rs"
+
+[dependencies]
+notify = "8"
+serde_json = "1"

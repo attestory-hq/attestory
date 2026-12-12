@@ -18,9 +18,11 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
+from functools import lru_cache
 
-from openpyxl.formula.tokenizer import Tokenizer, TokenizerError
 from openpyxl.utils import column_index_from_string, get_column_letter
+
+from attestory.core.formulas import tokenize
 
 # Sheets larger than this are compared by address only.
 MAX_ALIGNED_CELLS = 200_000
@@ -28,7 +30,7 @@ MAX_ALIGNED_CELLS = 200_000
 _CELL_PART = re.compile(r"^(\$?)([A-Z]{1,3})(\$?)([0-9]+)$")
 _COL_PART = re.compile(r"^(\$?)([A-Z]{1,3})$")
 _ROW_PART = re.compile(r"^(\$?)([0-9]+)$")
-_CELL_ID = re.compile(r"^([A-Z]{1,3})([0-9]+)$")
+CELL_ID = re.compile(r"^([A-Z]{1,3})([0-9]+)$")
 DELETED_SUFFIX = " (deleted)"
 
 
@@ -73,15 +75,15 @@ class AxisMap:
         return None  # deleted
 
     def map_span(self, start: int, end: int) -> tuple[int, int] | None:
-        """Map an inclusive span the way Excel shrinks or grows a range."""
-        survivors = [
-            mapped
-            for mapped in (self.map_index(i) for i in range(start, end + 1))
-            if mapped is not None
-        ]
-        if not survivors:
+        """Map an inclusive span the way Excel shrinks or grows a range: its
+        first and last lines that weren't deleted, looked for from each end."""
+        first = next(
+            (m for m in map(self.map_index, range(start, end + 1)) if m is not None), None
+        )
+        if first is None:
             return None
-        return survivors[0], survivors[-1]
+        last = next(m for m in map(self.map_index, range(end, start - 1, -1)) if m is not None)
+        return first, last
 
 
 @dataclass
@@ -97,8 +99,9 @@ class SheetAlignment:
         return new_col, new_row
 
 
+@lru_cache(maxsize=1 << 16)
 def split_cell_id(cell_id: str) -> tuple[int, int] | None:
-    match = _CELL_ID.match(cell_id or "")
+    match = CELL_ID.match(cell_id or "")
     if not match:
         return None
     return column_index_from_string(match.group(1)), int(match.group(2))
@@ -108,7 +111,7 @@ def _cell_id(col: int, row: int) -> str:
     return f"{get_column_letter(col)}{row}"
 
 
-def _split_operand(value: str) -> tuple[str | None, str] | None:
+def split_operand(value: str) -> tuple[str | None, str] | None:
     """Split a range operand into (unquoted upper-case sheet or None, reference).
 
     Returns None for operands this module doesn't translate: external
@@ -136,57 +139,130 @@ def _split_operand(value: str) -> tuple[str | None, str] | None:
     return sheet.upper(), reference
 
 
-def _parse_reference(reference: str) -> list[tuple[str, re.Match]] | None:
+@lru_cache(maxsize=1 << 16)
+def parse_reference(reference: str) -> tuple[tuple[str, re.Match], ...] | None:
+    """A reference's parts, worked out once per text (shared: a tuple)."""
     parts = reference.split(":")
     if len(parts) not in (1, 2):
         return None
     if all(_CELL_PART.match(part) for part in parts):
-        return [("cell", _CELL_PART.match(part)) for part in parts]
+        return tuple(("cell", _CELL_PART.match(part)) for part in parts)
     if len(parts) == 2 and all(_COL_PART.match(part) for part in parts):
-        return [("col", _COL_PART.match(part)) for part in parts]
+        return tuple(("col", _COL_PART.match(part)) for part in parts)
     if len(parts) == 2 and all(_ROW_PART.match(part) for part in parts):
-        return [("row", _ROW_PART.match(part)) for part in parts]
+        return tuple(("row", _ROW_PART.match(part)) for part in parts)
     return None
 
 
-def _tokens(norm_formula: str):
+def formula_tokens(norm_formula: str):
     body = norm_formula
     wrapped = body.startswith("{") and body.endswith("}")
     if wrapped:
         body = body[1:-1]
-    try:
-        return Tokenizer("=" + body).items, wrapped
-    except TokenizerError:
-        return None, wrapped
+    return tokenize("=" + body), wrapped
 
 
-def _rewrite(norm_formula: str, rewrite_operand) -> str:
+def _rewrite(norm_formula: str, rewrite_operand, *, external: bool = False) -> str:
     """Rewrite each range operand of a normalized formula.
 
     ``rewrite_operand(sheet, parsed_parts)`` returns the new reference text
-    (without sheet prefix) or None to keep the operand as written.
+    (without sheet prefix) or None to keep the operand as written. With
+    ``external``, references into other workbooks ([1]Data!A1) are rewritten
+    too, their book and sheet passed as written in place of the sheet.
     """
     if not norm_formula:
         return norm_formula
-    tokens, wrapped = _tokens(norm_formula)
+    if _plain(norm_formula):
+        # Without text, spaces or quotes, the tokenizer's range operands are
+        # exactly the runs of reference characters not followed by "(": skip it.
+        def run(match):
+            if norm_formula[match.end() : match.end() + 1] == "(":
+                return match.group()  # a function's name
+            return _rewrite_operand(match.group(), rewrite_operand)
+
+        return _REFERENCE_RUN.sub(run, norm_formula)
+    tokens, wrapped = formula_tokens(norm_formula)
     if tokens is None:
         return norm_formula
     pieces = []
     for token in tokens:
         value = token.value
         if token.type == "OPERAND" and token.subtype == "RANGE":
-            split = _split_operand(value)
-            if split is not None:
-                sheet, reference = split
-                parsed = _parse_reference(reference)
-                if parsed is not None:
-                    new_reference = rewrite_operand(sheet, parsed)
-                    if new_reference is not None:
-                        prefix = value[: len(value) - len(reference)]
-                        value = prefix + new_reference
+            value = _rewrite_operand(value, rewrite_operand, external=external)
         pieces.append(value)
     rebuilt = "".join(pieces)
     return f"{{{rebuilt}}}" if wrapped else rebuilt
+
+
+# A normalized formula the tokenizer splits only at these operators, commas
+# and parentheses; a range operator next to a parenthesis, as in
+# INDEX(...):B5, is left to the tokenizer.
+_PLAIN_BODY = re.compile(r"[A-Za-z0-9$:!._,+\-*/^&=<>%()]*")
+_REFERENCE_RUN = re.compile(r"[A-Za-z0-9$:!._]+")
+
+
+def range_operands(norm_formula: str) -> list[str]:
+    """The range operands of a normalized formula, in order, as the tokenizer
+    finds them (without it for plain formulas)."""
+    if _plain(norm_formula):
+        return [
+            match.group()
+            for match in _REFERENCE_RUN.finditer(norm_formula)
+            if norm_formula[match.end() : match.end() + 1] != "(" and _is_range(match.group())
+        ]
+    tokens, _ = formula_tokens(norm_formula)
+    return [t.value for t in tokens or () if t.type == "OPERAND" and t.subtype == "RANGE"]
+
+
+# 1E+5 is one number to the tokenizer but two runs here.
+_EXPONENT = re.compile(r"\d[Ee][+-]")
+
+
+def _plain(norm_formula: str) -> bool:
+    return (
+        _PLAIN_BODY.fullmatch(norm_formula) is not None
+        and "):" not in norm_formula
+        and ":(" not in norm_formula
+        and not _EXPONENT.search(norm_formula)
+    )
+
+
+def _is_range(operand: str) -> bool:
+    """Whether the tokenizer calls an operand a range: not a logical value
+    and not something float() reads, as openpyxl decides."""
+    if operand in {"TRUE", "FALSE"}:
+        return False
+    try:
+        float(operand)
+    except ValueError:
+        return True
+    return False
+
+
+def _rewrite_operand(value: str, rewrite_operand, *, external: bool = False) -> str:
+    split = split_operand(value)
+    if split is None and external:
+        split = _split_external(value)
+    if split is None:
+        return value
+    sheet, reference = split
+    parsed = parse_reference(reference)
+    if parsed is None:
+        return value
+    new_reference = rewrite_operand(sheet, parsed)
+    if new_reference is None:
+        return value
+    return value[: len(value) - len(reference)] + new_reference
+
+
+def _split_external(value: str) -> tuple[str, str] | None:
+    """A reference into another workbook as (book and sheet as written,
+    reference): [1]Data!A1 or '[Plan.xlsx]Q4 Data'!A1:B2. Not one across
+    several sheets ([1]A:C!A1)."""
+    prefix, bang, reference = value.rpartition("!")
+    if not bang or "[" not in prefix or ":" in prefix:
+        return None
+    return prefix, reference
 
 
 _PLAIN_SHEET = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*$")
@@ -207,14 +283,14 @@ def rename_sheets(norm_formula: str, renames: dict[str, str], *, upper: bool = T
     """
     if not norm_formula or not renames:
         return norm_formula
-    tokens, wrapped = _tokens(norm_formula)
+    tokens, wrapped = formula_tokens(norm_formula)
     if tokens is None:
         return norm_formula
     pieces = []
     for token in tokens:
         value = token.value
         if token.type == "OPERAND" and token.subtype == "RANGE":
-            split = _split_operand(value)
+            split = split_operand(value)
             if split is not None and split[0] is not None and split[0] in renames:
                 value = f"{sheet_prefix(renames[split[0]])}!{split[1]}"
                 if upper:
@@ -229,7 +305,7 @@ MAX_COLUMN = 16_384
 MAX_ROW = 1_048_576
 
 
-def _box(parsed) -> tuple[int, int, int, int] | None:
+def range_box(parsed) -> tuple[int, int, int, int] | None:
     """(first column, first row, last column, last row) of a parsed range."""
     if parsed is None or len(parsed) != 2:
         return None
@@ -257,8 +333,8 @@ def narrowed_ranges(old_formula: str | None, new_formula: str | None) -> list[tu
     """
     if not old_formula or not new_formula:
         return []
-    old_tokens, _ = _tokens(old_formula)
-    new_tokens, _ = _tokens(new_formula)
+    old_tokens, _ = formula_tokens(old_formula)
+    new_tokens, _ = formula_tokens(new_formula)
     if old_tokens is None or new_tokens is None or len(old_tokens) != len(new_tokens):
         return []
     narrowed = []
@@ -269,14 +345,14 @@ def narrowed_ranges(old_formula: str | None, new_formula: str | None) -> list[tu
             old.type == new.type == "OPERAND" and old.subtype == new.subtype == "RANGE"
         ):
             return []
-        old_split, new_split = _split_operand(old.value), _split_operand(new.value)
+        old_split, new_split = split_operand(old.value), split_operand(new.value)
         if old_split is None or new_split is None or old_split[0] != new_split[0]:
             return []
-        outer = _box(_parse_reference(old_split[1]))
-        inner = _parse_reference(new_split[1])
+        outer = range_box(parse_reference(old_split[1]))
+        inner = parse_reference(new_split[1])
         if inner is not None and len(inner) == 1 and inner[0][0] == "cell":
             inner = [inner[0], inner[0]]
-        inner = _box(inner)
+        inner = range_box(inner)
         if outer is None or inner is None:
             return []
         if not (
@@ -320,7 +396,9 @@ def relative_form(norm_formula: str, col: int, row: int, *, absolute: bool = Fal
                 out.append(part(int(match.group(2)), match.group(1), row, "R"))
         return ":".join(out)
 
-    return _rewrite(norm_formula, rewrite)
+    # Excel copies a reference into another workbook as it copies any other:
+    # [1]Data!B5 filled down becomes [1]Data!B6.
+    return _rewrite(norm_formula, rewrite, external=True)
 
 
 def translate_formula(
@@ -474,8 +552,23 @@ def _has_moves(old_grid, new_grid, axis_map: AxisMap, axis: int) -> bool:
     return any(new_lines[j - 1] in deleted for j in axis_map.inserted)
 
 
+def _contents(rows: list[dict]) -> dict[str, tuple[str, str]]:
+    """What _grid reads from each cell, before working out relative forms."""
+    contents = {}
+    for record in rows:
+        if record.get("is_formula"):
+            contents[record.get("cell_id") or ""] = ("=", record.get("norm_formula") or "")
+        elif record.get("val_str"):
+            contents[record.get("cell_id") or ""] = ("v", record["val_str"])
+    return contents
+
+
 def align_sheet(old_rows: list[dict], new_rows: list[dict]) -> SheetAlignment | None:
     """Return an alignment for one sheet, or None to compare by address."""
+    if _contents(old_rows) == _contents(new_rows):
+        # The same cells give the same grids, whose alignment is the identity:
+        # most sheets of a saved workbook weren't touched.
+        return None
     old_grid, new_grid = _grid(old_rows), _grid(new_rows)
     if not old_grid or not new_grid:
         return None
@@ -631,7 +724,12 @@ def ranges_not_extended(
             cols = sorted(column_index_from_string(m.group(2)) for _, m in parsed)
             rows = sorted(int(m.group(4)) for _, m in parsed)
             text = ":".join(m.group(0) for _, m in parsed)
-            for start, end in inserted_rows.get(key, []):
+            # Where the formula is, when the range is on its own sheet.
+            here = split_cell_id(record.get("cell_id") or "") if key == own else None
+            # Only a range that runs down rows can miss inserted rows, and only
+            # one that runs across columns can miss inserted columns: a row
+            # total such as SUM(B8:M8) beside an inserted row 9 can't.
+            for start, end in inserted_rows.get(key, []) if rows[1] > rows[0] else []:
                 if rows[1] == start - 1 or rows[0] == end + 1:
                     has_data = any(
                         new_values.get((key, c, r))
@@ -640,8 +738,16 @@ def ranges_not_extended(
                     )
                     if has_data and text not in seen:
                         seen.add(text)
-                        findings.append(_range_finding(record, text, "rows", start, end, str))
-            for start, end in inserted_cols.get(key, []):
+                        # The inserted rows lie between the range and the
+                        # formula, as a new line above its total.
+                        between = here is not None and cols[0] <= here[0] <= cols[1] and (
+                            (rows[1] == start - 1 and here[1] > end)
+                            or (rows[0] == end + 1 and here[1] < start)
+                        )
+                        findings.append(
+                            _range_finding(record, text, "rows", start, end, str, between)
+                        )
+            for start, end in inserted_cols.get(key, []) if cols[1] > cols[0] else []:
                 if cols[1] == start - 1 or cols[0] == end + 1:
                     has_data = any(
                         new_values.get((key, c, r))
@@ -650,8 +756,14 @@ def ranges_not_extended(
                     )
                     if has_data and text not in seen:
                         seen.add(text)
+                        between = here is not None and rows[0] <= here[1] <= rows[1] and (
+                            (cols[1] == start - 1 and here[0] > end)
+                            or (cols[0] == end + 1 and here[0] < start)
+                        )
                         findings.append(
-                            _range_finding(record, text, "columns", start, end, get_column_letter)
+                            _range_finding(
+                                record, text, "columns", start, end, get_column_letter, between
+                            )
                         )
             return
 
@@ -659,9 +771,10 @@ def ranges_not_extended(
     return findings
 
 
-def _range_finding(record, text, axis, start, end, render) -> dict:
+def _range_finding(record, text, axis, start, end, render, between=False) -> dict:
     span = f"{render(start)}:{render(end)}"
     return {
+        "between": between,
         "location": f"{record['sheet_name']}!{record['cell_id']}",
         "formula": record.get("formula", ""),
         "range": text,

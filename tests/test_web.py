@@ -10,7 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from attestory.core import audit_files
+from attestory.core import audit_files, lint, read_workbook
+from attestory.samples import sales_workbook
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location(
@@ -37,11 +38,24 @@ def _module_script(page: str) -> str:
     return re.search(r'<script type="module">(.*?)</script>', page, re.DOTALL).group(1)
 
 
-def test_page_is_complete_and_loads_nothing_but_its_font(page: str):
+def test_page_is_complete_and_makes_no_network_request(page: str):
     assert not re.findall(r"__[A-Z_]+__", page)
     assert "pyodide" not in page.lower()
-    hosts = set(re.findall(r"https://([a-z0-9.-]+)/", page))
-    assert hosts <= {"fonts.googleapis.com", "fonts.gstatic.com", "github.com"}
+    # The browser itself refuses any request: nothing loaded, nothing sent.
+    policy = re.search(r'http-equiv="Content-Security-Policy" content="([^"]+)"', page).group(1)
+    assert "default-src 'none'" in policy and "connect-src 'none'" in policy
+    assert "form-action 'none'" in policy
+    # Nothing to load: no style sheet, script, frame or image from a URL.
+    assert not re.search(r"<(link|iframe|img|object|embed|audio|video)\b", page, re.IGNORECASE)
+    assert not re.search(r"<script[^>]*\bsrc=", page, re.IGNORECASE)
+    assert not re.search(r"@import|url\(\s*['\"]?(https?:)?//", page, re.IGNORECASE)
+    # Nothing to send.
+    script = _module_script(page)
+    for call in ("fetch(", "XMLHttpRequest", "WebSocket", "sendBeacon", "EventSource", "import("):
+        assert call not in script, call
+    # The only address is a link people can follow.
+    assert re.findall(r"https?://[^\s\"'<>]+", page) == ["https://github.com/attestory-hq/attestory"]
+    assert '<a href="https://github.com/attestory-hq/attestory">' in page
 
 
 def test_engine_is_inlined_without_module_syntax(page: str):
@@ -50,14 +64,66 @@ def test_engine_is_inlined_without_module_syntax(page: str):
     assert not re.search(r"^\s*(export|import)\b", script, re.MULTILINE)
 
 
+def _sample(page: str) -> dict:
+    return json.loads(re.search(r'id="sample">(.*?)</script>', page, re.DOTALL).group(1))
+
+
 def test_sample_workbooks_show_a_failed_check(page: str):
-    sample = json.loads(
-        re.search(r'id="sample">(.*?)</script>', page, re.DOTALL).group(1)
-    )
-    files = {k: base64.b64decode(v) for k, v in sample["files"].items()}
+    files = {k: base64.b64decode(v) for k, v in _sample(page)["files"].items()}
     report = audit_files(files["original"], files["edited"])
     assert report.outcome == "FAIL"
     assert report.findings[0].kind == "formula_replaced"
+
+
+def test_lint_sample_has_one_err001_and_its_fixed_version_passes(page: str):
+    # attestory.core only: the Pages workflow runs this with just openpyxl.
+    sample = _sample(page)["lint"]
+    report = lint(read_workbook(base64.b64decode(sample["file"])), select=["ALL"])
+    [finding] = report.findings
+    assert (finding.code, finding.header, finding.direction) == ("ERR001", "Region", "above")
+    assert report.outcome == "FAIL"
+    fixed = lint(read_workbook(base64.b64decode(sample["fixed"])), select=["ALL"])
+    assert fixed.outcome == "PASS" and fixed.findings == []
+    # The same workbooks as `attestory demo`.
+    assert base64.b64decode(sample["file"]) == sales_workbook()
+
+
+def test_first_visit_controls(page: str):
+    script = _module_script(page)
+    assert '<button id="try">Try a sample</button>' in page
+    assert "See it fixed" in script and "Check again" in script
+    # Re-reading a file needs a handle: from the file picker or the drop, in
+    # Chrome and Edge. Elsewhere the page asks for the file again.
+    assert "window.showOpenFilePicker" in script and "getAsFileSystemHandle" in script
+    assert "drop it here again" in script
+    # The sample is shown, already checked, on the first visit.
+    assert "lintFile(sampleBytes(sample.lint.file))" in script
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_err001_is_highlighted_with_its_offset(page: str, tmp_path: Path):
+    """The page's highlight, run on the bundled sample by the JavaScript core."""
+    script = _module_script(page)
+    parts = [
+        re.search(pattern, script, re.DOTALL).group(0)
+        for pattern in (r"const esc = [^\n]*\n", r"const SIDE = [^\n]*\n",
+                        r"function markRanges\(.*?\n}\n", r"function offsets\(.*?\n}\n")
+    ]
+    sample = _sample(page)["lint"]
+    (tmp_path / "check.mjs").write_text(
+        f"import {{lintFile}} from {json.dumps((ROOT / 'web' / 'attestory-core.mjs').as_uri())};\n"
+        + "".join(parts)
+        + "const bytes = (b64) => Uint8Array.from(Buffer.from(b64, 'base64'));\n"
+        + f"console.log(offsets(await lintFile(bytes({json.dumps(sample['file'])}))));\n"
+        + f"console.log(JSON.stringify(offsets(await lintFile(bytes({json.dumps(sample['fixed'])})))));\n",
+        encoding="utf-8",
+    )
+    result = subprocess.run(["node", str(tmp_path / "check.mjs")], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+    highlight, fixed = result.stdout.strip().split("\n")
+    assert '<mark class="r1">B3:B10</mark>,<mark class="r2">A2:A9</mark>' in highlight
+    assert '<span class="r2">A2:A9</span> (Region) starts one row above <span class="r1">B3:B10</span>' in highlight
+    assert fixed == '""'  # fixed: nothing to highlight
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
@@ -74,7 +140,7 @@ def test_page_script_is_valid_javascript(page: str, tmp_path: Path):
 
 @pytest.mark.skipif(CHROME is None, reason="Chrome is not installed")
 def test_engine_runs_in_a_real_browser(page: str, tmp_path: Path):
-    """The example shown on load is computed by the JavaScript engine in the page."""
+    """The sample shown on load is checked by the JavaScript engine in the page."""
     path = tmp_path / "index.html"
     path.write_text(page, encoding="utf-8")
     result = subprocess.run(
@@ -93,13 +159,20 @@ def test_engine_runs_in_a_real_browser(page: str, tmp_path: Path):
         check=False,
     )
     dom = result.stdout
-    assert 'class="stamp FAIL"' in dom, dom[-2000:]
-    assert "Formula replaced by a typed value" in dom
-    assert (
-        "Cell B4 on the Revenue sheet used to calculate its value with =SUM(B2:B3)"
-        in dom
-    )
+    assert 'class="pill FAIL"' in dom, dom[-2000:]
+    assert "SUMIFS ranges don" in dom
+    assert '<mark class="r1">B3:B10</mark>' in dom
+    assert "Each value is matched with the Region one row above it." in dom
+    assert 'id="fixed"' in dom  # See it fixed
     assert re.search(r"SHA-256 <code>[0-9a-f]{64}</code>", dom)
     assert "couldn't" not in re.search(
         r'id="error"[^>]*>(.*?)</div>', dom, re.DOTALL
     ).group(1)
+
+
+def test_one_workbook_alone_is_linted(page: str):
+    """With only the edited file, the page checks it on its own (attestory lint)."""
+    script = _module_script(page)
+    assert "export function lint(" not in script and "function lint(" in script
+    assert "alone ? await lintFile(editedBytes)" in script
+    assert "Check this workbook" in script

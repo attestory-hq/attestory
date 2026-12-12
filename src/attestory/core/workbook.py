@@ -9,46 +9,34 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import io
+import posixpath
+import re
 import zipfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import BinaryIO
 
 import openpyxl
-from openpyxl.utils import get_column_letter, range_boundaries
+from openpyxl.formula.tokenizer import TokenizerError
+from openpyxl.utils import range_boundaries
 from openpyxl.utils.cell import column_index_from_string, coordinate_from_string
+from openpyxl.utils.datetime import CALENDAR_MAC_1904
 from openpyxl.utils.exceptions import CellCoordinatesException
+from openpyxl.xml.functions import fromstring
 
 from attestory.core.formulas import (
     EXTERNAL_REFERENCE,
     formula_kind,
     formula_text,
     has_external_reference,
+    link_name,
+    name_links,
     normalize_formula,
 )
+from attestory.core.locations import describe_boxes
 
-SNAPSHOT_FORMAT = "attestory.workbook/1"
+SNAPSHOT_FORMAT = "attestory.workbook/2"
 
-EXCEL_ERRORS = frozenset(
-    {
-        "#NULL!",
-        "#DIV/0!",
-        "#VALUE!",
-        "#REF!",
-        "#NAME?",
-        "#NUM!",
-        "#N/A",
-        "#GETTING_DATA",
-        "#SPILL!",
-        "#CALC!",
-        "#FIELD!",
-        "#DATA!",
-        "#BLOCKED!",
-        "#UNKNOWN!",
-        "#CONNECT!",
-        "#BUSY!",
-    }
-)
 
 # Package parts that hold content this snapshot does not inspect.
 _UNINSPECTED_PARTS = {
@@ -95,6 +83,11 @@ class WorkbookSnapshot:
     defined_names: dict[str, dict] = field(default_factory=dict)
     external_references: list[str] = field(default_factory=list)
     uninspected: list[str] = field(default_factory=list)
+    # Excel's "Enable iterative calculation": circular references are meant.
+    iterative_calculation: bool = False
+    # The 1904 date system (Excel for Mac's old default): a date-formatted
+    # number N is N days after 1904-01-01 rather than 1899-12-30.
+    date1904: bool = False
     format: str = SNAPSHOT_FORMAT
 
     def to_dict(self) -> dict:
@@ -106,6 +99,8 @@ class WorkbookSnapshot:
             "defined_names": self.defined_names,
             "external_references": self.external_references,
             "uninspected": self.uninspected,
+            "iterative_calculation": self.iterative_calculation,
+            "date1904": self.date1904,
         }
 
     @classmethod
@@ -119,6 +114,8 @@ class WorkbookSnapshot:
             defined_names=dict(data.get("defined_names", {})),
             external_references=list(data.get("external_references", [])),
             uninspected=list(data.get("uninspected", [])),
+            iterative_calculation=bool(data.get("iterative_calculation", False)),
+            date1904=bool(data.get("date1904", False)),
         )
 
 
@@ -126,9 +123,9 @@ def _value(cell) -> tuple[object, str]:
     raw = cell.value
     if raw is None:
         return None, "empty"
-    if getattr(cell, "data_type", None) == "e" or (
-        isinstance(raw, str) and raw in EXCEL_ERRORS
-    ):
+    # Only the stored type makes an error: text that reads "#REF!", typed in
+    # or returned by a formula, is text.
+    if getattr(cell, "data_type", None) == "e":
         return str(raw), "error"
     if isinstance(raw, bool):
         return raw, "bool"
@@ -157,46 +154,154 @@ def _worksheets(workbook) -> dict[str, object]:
     return sheets
 
 
-def _describe_name(defined_name) -> dict:
+def _external_links(data: bytes) -> dict[str, str]:
+    """Each external link's number ([1], [2]...) -> the workbook it points to:
+    the target of the first relationship of each link part, in the order of
+    <externalReferences>, as openpyxl numbers them, without reading the parts
+    (whose cached values some apps write as invalid XML)."""
+    links: dict[str, str] = {}
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as package:
+            book = next(
+                (_resolve("", target, mode) for _, kind, target, mode in _relations(package, "_rels/.rels")
+                 if kind.endswith("/officeDocument")),
+                "xl/workbook.xml",
+            )
+            folder, _, name = book.rpartition("/")
+            parts = {
+                rel_id: _resolve(folder, target, mode)
+                for rel_id, _, target, mode in _relations(package, f"{folder}/_rels/{name}.rels")
+            }
+            references = fromstring(package.read(book)).find(f"{{{_MAIN}}}externalReferences")
+            for index, reference in enumerate([] if references is None else references, start=1):
+                part = parts.get(reference.get(f"{{{_REL}}}id"))
+                if part is None:
+                    continue
+                link_folder, _, link_part = part.rpartition("/")
+                rels = _relations(package, f"{link_folder}/_rels/{link_part}.rels")
+                if rels and rels[0][2]:
+                    links[str(index)] = link_name(rels[0][2])
+    except (KeyError, ValueError, SyntaxError, zipfile.BadZipFile):
+        pass
+    return links
+
+
+_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+_PKG = "http://schemas.openxmlformats.org/package/2006/relationships"
+
+
+def _relations(package, path: str) -> list[tuple[str, str, str, str | None]]:
+    """(id, type, target as written, target mode) of each relationship in a .rels part."""
+    try:
+        root = fromstring(package.read(path))
+    except KeyError:
+        return []
+    return [
+        (rel.get("Id"), rel.get("Type") or "", rel.get("Target") or "", rel.get("TargetMode"))
+        for rel in root.findall(f"{{{_PKG}}}Relationship")
+    ]
+
+
+def _resolve(folder: str, target: str, mode: str | None) -> str:
+    """A relationship's target as a path in the package."""
+    if mode == "External":
+        return target
+    if target.startswith("/"):
+        return target[1:]
+    return posixpath.normpath(posixpath.join(folder, target))
+
+
+def _describe_name(defined_name, links: dict[str, str] | None = None) -> dict:
     text = getattr(defined_name, "attr_text", "") or ""
     if EXTERNAL_REFERENCE.search(text):
-        return {"status": "external", "refers_to": text}
+        return {"status": "external", "refers_to": name_links(text, links or {})}
     try:
-        cells = []
+        boxes = []
         for sheet, ref in defined_name.destinations:
             min_col, min_row, max_col, max_row = range_boundaries(ref)
-            for row in range(min_row, max_row + 1):
-                for col in range(min_col, max_col + 1):
-                    cells.append(f"{sheet}!{get_column_letter(col)}{row}")
-    except (AttributeError, TypeError, ValueError):
+            if None in (min_col, min_row, max_col, max_row):
+                raise ValueError(ref)  # whole rows or columns
+            boxes.append((sheet, min_col, min_row, max_col, max_row))
+    except (AttributeError, TypeError, ValueError, TokenizerError):
+        # TokenizerError: text another app garbled, such as ROWS(#NAME!CANADA).
         return {"status": "unsupported", "refers_to": text}
-    if len(cells) == 1:
-        return {"status": "single", "location": cells[0]}
-    if cells:
-        return {"status": "range", "locations": sorted(set(cells))}
-    return {"status": "unsupported", "refers_to": text}
+    if not boxes:
+        return {"status": "unsupported", "refers_to": text}
+    return describe_boxes(boxes)
+
+
+def _read_bytes(source: str | Path | bytes | BinaryIO) -> bytes:
+    if isinstance(source, str | Path):
+        return Path(source).read_bytes()
+    if isinstance(source, bytes | bytearray | memoryview):
+        return bytes(source)
+    return source.read()
 
 
 def read_workbook(source: str | Path | bytes | BinaryIO) -> WorkbookSnapshot:
     """Read a workbook from a path, bytes or a binary file object."""
-    if isinstance(source, str | Path):
-        data = Path(source).read_bytes()
-    elif isinstance(source, bytes | bytearray | memoryview):
-        data = bytes(source)
-    else:
-        data = source.read()
+    data = _read_bytes(source)
+    try:
+        return _read(data, data)
+    except ValueError as error:
+        # openpyxl checks the autofilter of each sheet as it reads the rows
+        # and rejects some Excel accepts, such as one on whole rows (3:1068),
+        # failing the whole workbook. Filters change no cell or formula: read
+        # once more without them.
+        unfiltered = _without_filters(data)
+        if unfiltered is None:
+            raise
+        try:
+            return _read(unfiltered, data)
+        except ValueError:
+            raise error from None
+
+
+# An autofilter and its sort state, written <autoFilter .../> or with filter
+# columns inside, with or without a namespace prefix.
+_FILTERS = re.compile(
+    rb"<(?:\w+:)?(autoFilter|sortState)\b[^>]*?/>|<((?:\w+:)?)(autoFilter|sortState)\b[^>]*>.*?</\2\3>",
+    re.DOTALL,
+)
+
+
+def _without_filters(data: bytes) -> bytes | None:
+    """The package with every sheet's autofilter and sort state removed, or
+    None if it has none (or isn't a zip package)."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as package:
+            parts = [(info, package.read(info)) for info in package.infolist()]
+    except (zipfile.BadZipFile, OSError):
+        return None
+    out, changed = io.BytesIO(), False
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as package:
+        for info, content in parts:
+            if info.filename.startswith("xl/worksheets/") and info.filename.endswith(".xml"):
+                content, count = _FILTERS.subn(b"", content)
+                changed = changed or count > 0
+            package.writestr(info, content)
+    return out.getvalue() if changed else None
+
+
+def _read(data: bytes, original: bytes) -> WorkbookSnapshot:
+    """The snapshot of ``data``; its sha256 is that of ``original``, the file as given."""
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as package:
             names = package.namelist()
-        formulas = openpyxl.load_workbook(io.BytesIO(data), read_only=True)
+        # keep_links=False: openpyxl would parse each link part's cached
+        # values, which some apps write as invalid XML, and fail the whole
+        # workbook. The links' targets are read from their relationships.
+        formulas = openpyxl.load_workbook(io.BytesIO(data), read_only=True, keep_links=False)
         values = openpyxl.load_workbook(
-            io.BytesIO(data), read_only=True, data_only=True
+            io.BytesIO(data), read_only=True, data_only=True, keep_links=False
         )
     except (zipfile.BadZipFile, KeyError, OSError, ValueError) as error:
         raise WorkbookReadError(f"Not a readable .xlsx workbook: {error}") from error
 
     try:
         formula_sheets = _worksheets(formulas)
+        links = _external_links(data)
         value_sheets = _worksheets(values)
         cells: dict[str, Cell] = {}
         external: set[str] = set()
@@ -205,7 +310,9 @@ def read_workbook(source: str | Path | bytes | BinaryIO) -> WorkbookSnapshot:
                 cell.coordinate: cell
                 for row in value_sheets[name].iter_rows()
                 for cell in row
+                # A formula's empty text result is None of type "str": keep it.
                 if getattr(cell, "value", None) is not None
+                or getattr(cell, "data_type", None) == "str"
             }
             for row in sheet.iter_rows():
                 for cell in row:
@@ -218,8 +325,12 @@ def read_workbook(source: str | Path | bytes | BinaryIO) -> WorkbookSnapshot:
                         value, value_type = (
                             _value(value_cell) if value_cell else (None, "empty")
                         )
+                        if value is None and getattr(value_cell, "data_type", None) == "str":
+                            # <c t="str"><f>..</f><v></v></c>: the formula's saved
+                            # result is empty text (=IF(A1="","",...)), not missing.
+                            value, value_type = "", "text"
                         kind = formula_kind(raw)
-                        normalized = normalize_formula(text)
+                        normalized = name_links(normalize_formula(text), links)
                         if kind != "normal" and normalized:
                             normalized = f"{{{normalized}}}"
                         if has_external_reference(text):
@@ -236,11 +347,11 @@ def read_workbook(source: str | Path | bytes | BinaryIO) -> WorkbookSnapshot:
                     )
 
         defined_names = {
-            name: _describe_name(item) for name, item in formulas.defined_names.items()
+            name: _describe_name(item, links) for name, item in formulas.defined_names.items()
         }
         for sheet_name, sheet in formula_sheets.items():
             for name, item in (getattr(sheet, "defined_names", {}) or {}).items():
-                defined_names[f"{sheet_name}!{name}"] = _describe_name(item)
+                defined_names[f"{sheet_name}!{name}"] = _describe_name(item, links)
         external.update(
             f"name:{name}"
             for name, info in defined_names.items()
@@ -254,7 +365,7 @@ def read_workbook(source: str | Path | bytes | BinaryIO) -> WorkbookSnapshot:
             }
         )
         return WorkbookSnapshot(
-            sha256=hashlib.sha256(data).hexdigest(),
+            sha256=hashlib.sha256(original).hexdigest(),
             sheets=list(formula_sheets),
             cells=dict(
                 sorted(
@@ -266,6 +377,8 @@ def read_workbook(source: str | Path | bytes | BinaryIO) -> WorkbookSnapshot:
                 external, key=lambda key: _sort_key(key, formula_sheets)
             ),
             uninspected=uninspected,
+            iterative_calculation=bool(getattr(formulas.calculation, "iterate", False)),
+            date1904=values.epoch == CALENDAR_MAC_1904,
         )
     finally:
         formulas.close()

@@ -27,10 +27,10 @@ AI add-ins inside Excel can't run outside code anyway.
 
 | Tool | Where it edits | How to check its work today | Change list |
 |---|---|---|---|
-| **Claude for Excel** | Inside Excel, through its own spreadsheet tools | Save, then check the original and the saved file in the browser checker or with `attestory commit` | The [change list skill](../skills/claude-excel/) makes it write one. Being tested ([#126](https://github.com/attestory-hq/attestory/issues/126)) |
+| **Claude for Excel** | Inside Excel, through its own spreadsheet tools | Save, then check the original and the saved file in the [browser checker](https://attestory-hq.github.io/attestory/) or with `attestory compare` | The [change list skill](../skills/claude-excel/) makes it write one. Being tested ([#126](https://github.com/attestory-hq/attestory/issues/126)) |
 | **Copilot in Excel** | Inside Excel | Same as above | Whether it accepts the same skill is being tested ([#126](https://github.com/attestory-hq/attestory/issues/126)) |
 | **ChatGPT for Excel** | Inside Excel | Same as above | Not tested |
-| **Claude Code, scripts and agents** | On the file on disk | Run `attestory commit Model.xlsx` after each edit, or keep `attestory watch` running | Pass the list as YAML: `attestory commit Model.xlsx --requests requests.yaml` |
+| **Claude Code, scripts and agents** | On the file on disk | Keep a copy before the edit, then run `attestory notify Model.xlsx --before original.xlsx --source claude` (add `--json` to read the result) and act on the exit code. It checks like `attestory compare` and, when the [desktop app](../desktop/README.md) is running, shows the edit there too | Pass the list as YAML: `--change-list requests.yaml` |
 | **Claude Cowork, ChatGPT with a file upload** | A copy of the file | Download the edited copy and check it against the original | Not supported |
 
 The Claude Cowork plugin, the ChatGPT Action and the Claude Code hooks were
@@ -41,23 +41,45 @@ above cover the same needs for every tool.
 Whatever made the edit, the check is the same: Attestory compares two files.
 A tool doesn't need an integration to be checked.
 
+## Agents that edit the file on disk
+
+An agent or script that writes the workbook itself can check its own edit
+and show it to the person in the [desktop app](../desktop/README.md):
+
+```sh
+cp Model.xlsx /tmp/Model-before.xlsx          # 1. keep a copy before editing
+# 2. edit and save Model.xlsx
+attestory notify Model.xlsx --before /tmp/Model-before.xlsx --source claude
+```
+
+`attestory notify` always runs the check itself and prints the result like
+`attestory compare` (exit code 0 PASS, 1 FAIL, 3 INCOMPLETE, 2 can't run),
+so it's useful without the app. When the app is running, it also drops a
+request into the app's inbox folder: the app copies the "before" file at
+once (the copy can be deleted afterwards), shows the edit as "Edited by
+claude" with the full comparison, and notifies the person if the edit
+brought a problem. Nothing goes over a network. Without `--before` the
+workbook is linted on its own. From Python:
+`attestory.notify_app("Model.xlsx", before="/tmp/Model-before.xlsx", source="claude")`
+(it only tells the app; `compare_workbooks` does the check). The request
+format is in [JSON output](JSON.md#desktop-app).
+
 ## A typical edit today
 
-1. **Keep the original.** Either save a copy before asking the AI, or record
-   it once with `attestory commit Model.xlsx` in the workbook's folder.
+1. **Keep the original.** Save a copy before asking the AI.
 2. **Ask the AI tool** for the change. With the change list skill, it first
    writes each request into the `AI change list` sheet, then edits only the
    cells listed and tells you what it did.
 3. **Save the workbook** as usual. Files saved by Excel keep their
    calculated results, so every check can run.
-4. **Check it**: drop the original and the saved file into the browser
-   checker, or run `attestory commit Model.xlsx` again. The receipt shows the
-   outcome, the cells edited, any problems with their cells, and the
-   requested changes.
+4. **Check it**: drop the saved file, and the original beside it, into the
+   browser checker, or run `attestory compare original.xlsx Model.xlsx`. The
+   report (`--html-report report.html`) shows the outcome, the cells edited,
+   any problems with their cells, and the requested changes.
 
-A planned desktop app ([roadmap](ROADMAP.md)) does steps 1 and 4 for you:
-choose the folders to watch, and every save is checked, quietly when it's
-fine and with a notification naming the cell when it isn't.
+The [desktop app](../desktop/README.md), in preview, checks workbooks as you
+save them, quietly when it's fine and with a notification naming the cell
+when it isn't. What comes next is in the [roadmap](ROADMAP.md).
 
 ## What the AI tool should and shouldn't do
 

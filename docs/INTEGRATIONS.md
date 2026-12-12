@@ -2,117 +2,131 @@
 
 For how Attestory fits with AI tools that edit inside Excel (Claude for
 Excel, Copilot, ChatGPT for Excel), see [Using Attestory with AI
-tools](AI_TOOLS.md). This page covers the Python API, storage, rules and
-offline verification.
+tools](AI_TOOLS.md). This page covers the Python API and rules.
 
-## Audit two workbooks in Python
+Attestory keeps nothing between runs: each check reads the two workbooks it
+is given and reports. Keep a copy of the workbook before the edit to compare
+with.
 
-```python
-from attestory.core import audit_files
+## Python
 
-report = audit_files("Forecast - original.xlsx", "Forecast - edited.xlsx")
-print(report.outcome, report.headline)
-print(report.edit_summary)           # "7 cells edited directly; 13 values changed as a result."
-if report.change_list:               # present when a change list was found or given
-    print(report.change_list["summary"])
-```
-
-`attestory.core` needs only openpyxl. To check against a change list kept
-outside the workbook, read both files with `read_workbook` and call
-`audit(original, edited, change_list=data)` with the
-[YAML form](CHANGE_LIST.md#same-list-without-a-workbook) as a dict.
-
-## Python API
+The Python API is the two commands as functions. Each takes paths or bytes
+and returns the report its command prints with `--json`, as a dictionary
+([JSON output](JSON.md)); the commands are built on them.
 
 ```python
 import attestory
 
-attestory.snapshot("Q4_Forecast.xlsx", message="Approved baseline")
-result = attestory.verify("Q4_Forecast.xlsx", message="Updated forecast")
-print(result.to_dict())
-```
+# Like `attestory lint`: one workbook on its own.
+report = attestory.lint_workbook("Forecast.xlsx")
+print(report["outcome"], report["headline"])
+for finding in report["findings"]:
+    print(finding.get("code"), finding["location"], finding["title"])
 
-`verify()` creates a snapshot and returns `PASS`, `FAIL`, or `INCOMPLETE`
-alongside formula changes, formula errors, rule violations, and summary fields.
-
-### Shared Excel edit-and-verify workflow
-
-Assistant integrations can pass XLSX bytes directly and keep the original
-bytes untouched:
-
-```python
-import attestory
-
-prepared = attestory.prepare_excel_edit(original_bytes, filename="forecast.xlsx")
-# Pass prepared.working_copy_bytes to the spreadsheet editor.
-result = attestory.verify_excel_edit(
-    prepared,
-    candidate_bytes,
-    filename="forecast.xlsx",
+# Like `attestory compare`: an edit, from the workbook before it and after it.
+report = attestory.compare_workbooks(
+    "Forecast - original.xlsx",
+    "Forecast - edited.xlsx",
+    rules="rules.yaml",            # optional: a path or a dict
+    change_list="requests.yaml",   # optional: a path or a dict
+    html_report="report.html",     # optional: also write the HTML report
 )
-print(result.to_dict())
+print(report["outcome"], report["edit_summary"])
 ```
 
-The original SHA-256 and an independent working copy are captured before
-editing. Verification audits exact candidate bytes and returns a structured
-`PASS`, `FAIL`, or `INCOMPLETE` outcome, cell-level findings, and an HTML
-receipt bound to the candidate and baseline hashes. Only `PASS` sets
-`verified=True`.
+`lint_workbook(workbook, *, select=None, ignore=None, html_report=None,
+time_limit=10.0)` runs the default lint rules, or the ones you choose:
+`select` and `ignore` take rule codes or prefixes, as text (`"ERR001,STR"`)
+or a list (`["ERR", "STR"]`), and `select="ALL"` runs every rule.
+`time_limit` is the seconds each rule may take (`None` for no limit; see
+[Time limit](LINT.md#time-limit)). Unlike the command, it doesn't read
+`.attestory.toml` or `pyproject.toml`.
 
-## Local storage
+`compare_workbooks(before, after, *, rules=None, change_list=None,
+filename=None, html_report=None)` checks the edit, with your
+[rules](#rules) and a [change list](CHANGE_LIST.md) if you give them.
+`filename` names the edited workbook for rules that have a `file:` key, and
+for the HTML report; it defaults to the name of `after`, so pass it when you
+give bytes.
 
-Attestory keeps audit data in the `.attestory/` directory beside the
-workbook. It contains:
+The only file either function writes is `html_report`.
 
-- `snapshots/` — versioned Parquet fingerprints of each file's cells and formulas
-  (for comparison; they can't restore a workbook).
-- `history.json` and `changelog.md` — recorded audit manifests and a readable
-  change history.
-- `rules.yaml` — workspace checks and business rules.
-- `reports/` — standalone HTML audit receipts.
-- `signing/` — the workspace Ed25519 signing keys. Protect the private key
-  when backing up or sharing audit data.
+### An agent that edits a workbook in memory
 
-Keep `.attestory/` with the workbook when you need its baseline and audit
-history; a workbook copied without its snapshots cannot be compared to that
-baseline.
+An agent can edit with openpyxl and check the result before saving anything:
+
+```python
+import io
+
+import openpyxl
+
+import attestory
+
+original = open("Forecast.xlsx", "rb").read()
+
+book = openpyxl.load_workbook(io.BytesIO(original))
+book["Revenue"]["B2"] = 260000          # the edit
+buffer = io.BytesIO()
+book.save(buffer)
+edited = buffer.getvalue()
+
+report = attestory.compare_workbooks(original, edited, filename="Forecast.xlsx")
+if report["outcome"] == "PASS":
+    open("Forecast.xlsx", "wb").write(edited)
+else:
+    for finding in report["findings"]:
+        if finding["severity"] == "blocking":
+            print(finding["location"], finding["title"], finding["next_step"])
+```
+
+openpyxl saves formulas without their results. Attestory calculates simple
+ones (`+ - * / ^ %`, `SUM`, `MIN`, `MAX`, `AVERAGE`); where an edit reaches
+other formulas, the outcome is `INCOMPLETE` until the file is opened and saved
+in Excel.
+
+### Errors
+
+| Exception | When |
+|---|---|
+| `FileNotFoundError` | A workbook, the rules file or the change list doesn't exist. |
+| `attestory.WorkbookReadError` | A workbook isn't an Excel workbook (`.xlsx`, `.xlsm`), is empty or can't be read. It's a `ValueError`. |
+| `ValueError` | Invalid rules, an invalid change list, or an unknown rule code in `select` or `ignore`. |
+| `OSError` | `html_report` can't be written. |
+
+A check that ran always returns a report, whatever its outcome.
 
 ## Rules
 
-Edit `.attestory/rules.yaml` after initialization. A complete example is
-available in [`examples/rules.yaml`](../examples/rules.yaml).
+Rules add checks of your own. Write them in a YAML file and pass it with
+`attestory compare --rules rules.yaml`, or as `rules=` in Python. A complete
+example is in [`docs/examples/rules.yaml`](examples/rules.yaml).
 
-Supported rule groups include:
-
-- `must_be_formula`
-- `assertions` / `numeric_assertions`
-- `cross_file_checks`
-- Presentation, HTML, and CSV selectors
-
-Cell locations accept Excel-style references (`'Q4 Plan'!$B$4`, `revenue!b4`)
-and defined names. A name scoped to one sheet can be written `'Q4 Plan'!Total`,
-or just `Total` when only one sheet defines it.
-
-Add `file:` to a `must_be_formula` entry or an assertion to apply it to one
-workbook (a workspace-relative path, or a bare file name). A rule without
-`file:` is skipped for a workbook only when the referenced sheet or name
-belongs to another tracked workbook and this workbook has never had it, so a
-deleted sheet or a typo in a rule is still reported.
-
-Missing baselines and unsupported required checks are `INCOMPLETE`. A mismatch
-or failed assertion is `FAIL`.
-
-## Offline manifest verification
-
-Generate or load workspace signing keys:
-
-```bash
-attestory keygen
-attestory verify-manifest .attestory/history.json Q4_Forecast.xlsx \
-  --public-key .attestory/signing/public_key.pem \
-  --audit-id <audit-id>
+```yaml
+must_be_formula:
+  - Revenue!B4
+  - location: "'Q4 Plan'!$C$10"
+    file: Q4_Forecast.xlsx
+assertions:
+  - location: Revenue!B4
+    min_value: 100000          # also: max_value, equals (with tolerance)
+    description: Revenue total must stay above the approved floor.
 ```
 
-Manifests use deterministic JSON and Ed25519 signatures. The verifier reports
-signature validity and workbook hash match separately from the recorded audit
-outcome.
+- `must_be_formula`: cells that must still hold a formula.
+- `assertions` (or `numeric_assertions`): cells whose value must be a number
+  within limits. Text that looks like a number doesn't count.
+
+Cell locations accept Excel-style references (`'Q4 Plan'!$B$4`, `revenue!b4`)
+and defined names that refer to one cell. A name scoped to one sheet can be
+written `'Q4 Plan'!Total`, or just `Total` when only one sheet defines it.
+
+Add `file:` to a rule to apply it to one workbook only: it's matched against
+the edited workbook's name (or path). A rule without `file:` applies to every
+workbook.
+
+A broken rule fails the check. A rule that can't be checked, because the
+cell or name doesn't exist, the name refers to several cells, or the formula
+has no saved result, makes it `INCOMPLETE`. `cross_file_checks` from earlier
+versions can't run on one comparison and also make it `INCOMPLETE`; `version`
+and `business_rules` are accepted and ignored. Any other key is an error, so a
+misspelled rule isn't silently skipped.

@@ -1,18 +1,146 @@
-// The desktop app's window. The checks are web/attestory-core.mjs, copied in
+// The desktop app's window. It stays loaded while hidden: the checks of
+// saved workbooks run here. The checks are web/attestory-core.mjs, copied in
 // unchanged at build time (scripts/sync-core.mjs): the same checks, and the
 // same report, as the browser checker.
-import {auditFiles} from "./vendor/attestory-core.mjs";
+import {coalesced} from "./redraw.js";
+import {REPORT_CSS, checkSaved, issueCount, problems, reportDocument, reportHtml, summaryLine} from "./report.js";
 
 const {invoke} = window.__TAURI__.core;
 const {open} = window.__TAURI__.dialog;
+const {listen} = window.__TAURI__.event;
 const $ = (id) => document.getElementById(id);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) =>
   ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 const fileName = (path) => path.split(/[\\/]/).pop();
 
+// The report's styles, as in the standalone page. A constructed style sheet
+// is allowed by the window's content security policy.
+const reportStyles = new CSSStyleSheet();
+reportStyles.replaceSync(REPORT_CSS);
+document.adoptedStyleSheets = [...document.adoptedStyleSheets, reportStyles];
+
+// A hidden window may be slowed down or suspended. macOS 14 and later honour
+// the window's "backgroundThrottling": "disabled"; Windows and Linux don't,
+// and a held Web Lock is the workaround Tauri suggests there.
+if (navigator.locks) navigator.locks.request("attestory-checks", () => new Promise(() => {})).catch(() => {});
+
+// ------------------------------------------------------------------ checking saves
+// The app side asks for a check once a workbook in use has been saved and
+// its saves have stopped. Checks run here one at a time.
+
+const when = (ms) => new Date(ms).toLocaleString([], {dateStyle: "medium", timeStyle: "short"});
+const started = new Set();
+let queue = Promise.resolve();
+
+function enqueue(request) {
+  if (started.has(request.id)) return;
+  started.add(request.id);
+  queue = queue.then(() => checkSave(request)).catch(() => {});
+}
+
+// How the app names a comparison with a pinned workbook's baseline.
+const PINNED_WITH = "the last version that passed (pinned baseline)";
+
+async function checkSave(request) {
+  const {id, path, name, compare, note, change_list: changeListText, pinned_compare: pinnedCompare,
+    pinned_since_ms: pinnedSince} = request;
+  const pinnedWith = `the last version that passed (pinned baseline, from ${pinnedSince ? when(pinnedSince) : "when it was pinned"})`;
+  const comparedWith = request.compared_with === PINNED_WITH ? pinnedWith : request.compared_with;
+  const checkedLabel = when(Date.now());
+  try {
+    const original = compare ? new Uint8Array(await invoke("check_bytes", {id, which: "original"})) : null;
+    const edited = new Uint8Array(await invoke("check_bytes", {id, which: "edited"}));
+    const changeList = changeListText ? JSON.parse(changeListText) : null;
+    const {report, facts} = await checkSaved(original, edited, {artifact: name, changeList});
+    const html = reportDocument(report, facts, {name, path, checkedAt: checkedLabel, comparedWith, note});
+    // A pinned workbook whose baseline isn't the copy above: compared with that too.
+    let pinned = null;
+    if (pinnedCompare) {
+      const baseline = new Uint8Array(await invoke("check_bytes", {id, which: "pinned"}));
+      const second = await checkSaved(baseline, edited, {artifact: name});
+      pinned = {outcome: second.report.outcome, headline: second.report.headline, summary: summaryLine(second.report, second.facts),
+        issues: issueCount(second.report), problems: problems(second.report),
+        report: reportDocument(second.report, second.facts, {name, path, checkedAt: checkedLabel, comparedWith: pinnedWith})};
+    }
+    await invoke("finish_check", {id, outcome: report.outcome, headline: report.headline,
+      summary: summaryLine(report, facts), problems: problems(report), issues: issueCount(report), report: html, checkedLabel, pinned});
+  } catch (error) {
+    await invoke("finish_check", {id, outcome: "ERROR", summary: null, problems: null, issues: 0, report: null, checkedLabel,
+      pinned: null, headline: `Couldn't be checked: ${error.message ?? error}`}).catch(() => {});
+  }
+}
+
+// ------------------------------------------------------------------ workbooks in use
+
+const OUTCOME = {PASS: "Passed", FAIL: "Needs a look", INCOMPLETE: "Not fully checked", ERROR: "Couldn't be checked"};
+
+const state = (check) => `<span class="st ${check.outcome === "PASS" ? "passed" : "failed"}">${esc(OUTCOME[check.outcome] || check.outcome)}</span>`;
+
+function row(w, i) {
+  const last = w.last;
+  const head = w.checking ? `<span class="st incomplete">Checking…</span>`
+    : !last ? `<span class="st not_applicable">${w.pinned ? "Pinned" : "Waiting for a save"}</span>` : state(last);
+  const waiting = w.pinned
+    ? `Checked whenever it changes, against the last version that passed${w.pin_since_ms ? ` (from ${esc(when(w.pin_since_ms))})` : ""}.`
+    : `${esc(w.label)} since ${esc(when(w.since_ms))}. Each save is checked once the saves stop.`;
+  const detail = last
+    ? `${esc(last.headline)} <span class="where">${esc(last.checked_label)}</span>` +
+      (last.note ? `<br><span class="where">${esc(last.note)}</span>` : "")
+    : `<span class="where">${waiting}</span>`;
+  // Open in Excel and pinned, with a baseline other than the version as opened: both results.
+  const second = w.last_pinned
+    ? `<br>Against the last version that passed: ${state(w.last_pinned)} ${esc(w.last_pinned.headline)}` +
+      (w.last_pinned.report ? ` <button type="button" class="small" data-pinned-report="${i}">Report</button>` : "")
+    : "";
+  const label = w.pinned && !w.label.startsWith("Pinned") ? `Pinned • ${w.label}` : w.label;
+  return `<li>${head}<span class="grow"><b>${esc(w.name)}</b> <span class="tag">${esc(label)}</span><br>${detail}${second}` +
+    `<br><span class="where">${esc(w.path)}</span></span>` +
+    (last && last.report ? `<button type="button" data-report="${i}">Report</button>` : "") +
+    (w.pinned
+      ? `<button type="button" data-reset="${i}" title="Accept the current version as the one saves are compared with">Reset baseline</button>` +
+        `<button type="button" data-unpin="${i}">Unpin</button>`
+      : `<button type="button" data-pin="${i}" title="Check it whenever it changes, even when it isn't open">Pin</button>`) + `</li>`;
+}
+
+async function renderActive() {
+  const status = await invoke("active_status");
+  $("paused").checked = status.paused;
+  $("pinned-only").checked = status.pinned_only_alerts;
+  // Pinned workbooks first.
+  const list = [...status.workbooks.filter((w) => w.pinned), ...status.workbooks.filter((w) => !w.pinned)];
+  $("active").innerHTML = list.map(row).join("") || `<li class="muted">${status.paused ? "Paused." :
+    "No workbook in use. Open one in Excel, or let a program save one, in a location below. Drop a workbook here to pin it."}</li>`;
+  const on = (attribute, action) => {
+    for (const button of $("active").querySelectorAll(`[data-${attribute}]`)) {
+      const w = list[Number(button.dataset[attribute.replace(/-(.)/g, (_, c) => c.toUpperCase())])];
+      button.addEventListener("click", () => action(w).catch(showError));
+    }
+  };
+  on("report", (w) => invoke("open_report", {path: w.path, pinned: false}));
+  on("pinned-report", (w) => invoke("open_report", {path: w.path, pinned: true}));
+  on("pin", (w) => invoke("pin", {path: w.path}));
+  on("unpin", (w) => invoke("unpin", {path: w.path}));
+  on("reset", (w) => invoke("reset_baseline", {path: w.path}));
+}
+
+// Dropping workbooks onto the window pins them.
+const isWorkbook = (path) => /\.(xlsx|xlsm)$/i.test(path) && !fileName(path).startsWith("~$");
+window.__TAURI__.webview.getCurrentWebview().onDragDropEvent(async ({payload}) => {
+  document.body.classList.toggle("dropping", payload.type === "enter" || payload.type === "over");
+  if (payload.type !== "drop") return;
+  const books = (payload.paths || []).filter(isWorkbook);
+  if (!books.length) { showError("Only Excel workbooks (.xlsx or .xlsm) can be pinned."); return; }
+  for (const path of books) await invoke("pin", {path}).catch(showError);
+  $("active-status").textContent = books.length === 1 ? `Pinned ${fileName(books[0])}.` : `Pinned ${books.length} workbooks.`;
+}).catch(() => {});
+
+function showError(error) {
+  $("active-status").textContent = String(error);
+}
+
+// ------------------------------------------------------------------ check two workbooks by hand
+
 const chosen = {original: null, edited: null};
-const LABEL = {passed: "Passed", failed: "Failed", incomplete: "Not checked", not_applicable: "Not applicable"};
-const RESULT = {done: "Done", done_wrong: "Done wrong", not_done: "Not done", unverified: "Unverified"};
 
 function choose(role, path) {
   chosen[role] = path;
@@ -32,108 +160,68 @@ async function readBytes(path) {
 
 async function check() {
   $("status").textContent = "Checking…";
-  $("receipt").innerHTML = "";
+  $("report").innerHTML = "";
   try {
     const original = chosen.original ? await readBytes(chosen.original) : null;
     const edited = await readBytes(chosen.edited);
-    const report = await auditFiles(original, edited, null, {artifact: fileName(chosen.edited)});
-    $("receipt").innerHTML = receiptHtml(report);
-    $("status").textContent = chosen.original ? "Done." : "Done. Without the original, changes couldn't be compared.";
+    const {report, facts} = await checkSaved(original, edited, {artifact: fileName(chosen.edited)});
+    $("report").innerHTML = reportHtml(report, facts);
+    $("status").textContent = chosen.original ? "Done." : "Done. Checked on its own; choose the original too to see what an edit changed.";
   } catch (error) {
     $("status").textContent = `Couldn't check the workbook: ${error.message ?? error}`;
   }
 }
 
-// ------------------------------------------------------------------ receipt
+// ------------------------------------------------------------------ settings
 
-function findingHtml(f) {
-  return `<div class="finding"><b>${esc(f.title)}</b> <span class="where">${esc(f.location)}</span>` +
-    `<div>${esc(f.explanation)}</div>${f.next_step ? `<div class="where">What to do: ${esc(f.next_step)}</div>` : ""}</div>`;
-}
-
-function findingsHtml(title, items, open) {
-  if (!items.length) return "";
-  const body = items.slice(0, 100).map(findingHtml).join("") +
-    (items.length > 100 ? `<p class="muted">And ${items.length - 100} more.</p>` : "");
-  return open ? `<h3>${esc(title)}</h3>${body}` : `<details><summary>${esc(title)} (${items.length})</summary>${body}</details>`;
-}
-
-function changeListHtml(list) {
-  if (!list) return "";
-  if (list.status !== "found") return `<h3>Requested changes</h3><p>${esc(list.reason)}</p>`;
-  const rows = (list.requests || []).filter((r) => r.current).map((r) => {
-    const detail = r.checks.filter((c) => c.result !== "passed" && c.detail).map((c) => c.detail).join(" ");
-    return `<li><span class="st ${esc(r.result)}">${esc(RESULT[r.result] || r.result)}</span>` +
-      `<span class="grow">${esc(r.id)}. ${esc(r.request)}${detail ? ` <span class="where">${esc(detail)}</span>` : ""}</span></li>`;
-  }).join("");
-  const unrequested = list.unrequested && list.unrequested.length
-    ? `<p><b>Edited without a request:</b> ${esc(list.unrequested.slice(0, 20).join(", "))}</p>` : "";
-  return `<h3>Requested changes</h3><p>${esc(list.summary || list.reason)}</p><ul class="rows">${rows}</ul>${unrequested}`;
-}
-
-function receiptHtml(report) {
-  const f = report.findings;
-  const knockOn = new Set(report.knock_on_changes || []);
-  const result = (x) => x.kind === "value_changed" && knockOn.has(x.location);
-  const info = f.filter((x) => x.severity === "info");
-  const checks = report.checks.map((c) =>
-    `<li><span class="st ${esc(c.status)}">${esc(LABEL[c.status] || c.status)}</span>` +
-    `<span class="grow">${esc(c.label)}${c.detail ? ` <span class="where">${esc(c.detail)}</span>` : ""}</span></li>`).join("");
-  const calculated = report.calculated_results || [];
-  return `<div><span class="stamp ${esc(report.outcome)}">${esc(report.outcome)}</span>` +
-    `<span class="headline">${esc(report.headline)}</span></div>` +
-    (report.edit_summary ? `<p>${esc(report.edit_summary)}</p>` : "") +
-    changeListHtml(report.change_list) +
-    findingsHtml("Needs attention", f.filter((x) => x.severity === "blocking"), true) +
-    findingsHtml("Worth a look", f.filter((x) => x.severity === "review"), true) +
-    findingsHtml("Other changes", info.filter((x) => !result(x)), false) +
-    findingsHtml("Values changed as a result", info.filter(result), false) +
-    `<h3>What was checked</h3><ul class="rows">${checks}</ul>` +
-    (calculated.length ? `<p class="muted">${calculated.length} formula result(s) weren't saved in the file, so Attestory calculated them from the saved values.</p>` : "") +
-    `<h3>Not checked</h3><ul>${report.not_inspected.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` +
-    `<p class="muted">Edited file SHA-256: ${esc(report.candidate_sha256)}</p>`;
-}
-
-// ------------------------------------------------------------------ folders
-
-async function refresh(settings) {
-  settings = settings ?? await invoke("get_settings");
-  $("folders").innerHTML = settings.folders.length
-    ? settings.folders.map((folder, i) =>
-      `<li><span class="grow">${esc(folder.path)}</span>${folder.paused ? `<span class="tag">Paused</span>` : ""}` +
-      `<button type="button" data-pause="${i}">${folder.paused ? "Resume" : "Pause"}</button>` +
+async function renderSettings(view) {
+  view = view ?? await invoke("get_settings");
+  $("paused").checked = view.paused;
+  if (document.activeElement !== $("quiet")) $("quiet").value = view.quiet_seconds;
+  $("locations").innerHTML = view.locations.length
+    ? view.locations.map((path, i) =>
+      `<li><span class="grow">${esc(path)}</span>` +
+      (view.missing.includes(path) ? `<span class="tag">Not found</span>` : "") +
       `<button type="button" data-remove="${i}">Remove</button></li>`).join("")
-    : `<li class="muted">No folders yet.</li>`;
-  for (const button of $("folders").querySelectorAll("[data-pause]")) {
-    const folder = settings.folders[Number(button.dataset.pause)];
-    button.addEventListener("click", async () => refresh(await invoke("set_paused", {path: folder.path, paused: !folder.paused})));
+    : `<li class="muted">No locations: nothing is checked automatically.</li>`;
+  for (const button of $("locations").querySelectorAll("[data-remove]")) {
+    const path = view.locations[Number(button.dataset.remove)];
+    button.addEventListener("click", async () => renderSettings(await invoke("remove_location", {path})).catch(showError));
   }
-  for (const button of $("folders").querySelectorAll("[data-remove]")) {
-    const folder = settings.folders[Number(button.dataset.remove)];
-    button.addEventListener("click", async () => refresh(await invoke("remove_folder", {path: folder.path})));
-  }
-  const workbooks = await invoke("list_workbooks");
-  $("workbooks").innerHTML = workbooks.length
-    ? workbooks.map((w, i) =>
-      `<li><span class="grow"><b>${esc(w.name)}</b><br><span class="where">${esc(w.path)}</span></span>` +
-      `<span class="where">${esc(new Date(w.modified).toLocaleString())}</span>` +
-      `<button type="button" data-original="${i}">As original</button>` +
-      `<button type="button" data-edited="${i}">As edited</button></li>`).join("")
-    : `<li class="muted">No workbooks in the tracked folders.</li>`;
-  for (const role of ["original", "edited"]) {
-    for (const button of $("workbooks").querySelectorAll(`[data-${role}]`)) {
-      button.addEventListener("click", () => choose(role, workbooks[Number(button.dataset[role])].path));
-    }
-  }
+  $("reset-locations").hidden = view.defaults;
 }
 
-async function addFolder() {
+async function addLocation() {
   const path = await open({directory: true, multiple: false});
-  if (path) refresh(await invoke("add_folder", {path}));
+  if (path) renderSettings(await invoke("add_location", {path})).catch(showError);
 }
 
 $("pick-original").addEventListener("click", () => pick("original"));
 $("pick-edited").addEventListener("click", () => pick("edited"));
 $("check").addEventListener("click", check);
-$("add-folder").addEventListener("click", addFolder);
-refresh().catch((error) => { $("status").textContent = String(error); });
+$("add-location").addEventListener("click", () => addLocation().catch(showError));
+$("reset-locations").addEventListener("click", async () => renderSettings(await invoke("reset_locations")).catch(showError));
+$("paused").addEventListener("change", (e) => invoke("set_paused", {paused: e.target.checked}).catch(showError));
+$("pinned-only").addEventListener("change", (e) => invoke("set_pinned_only_alerts", {on: e.target.checked}).catch(showError));
+$("quiet").addEventListener("change", (e) => {
+  const seconds = Math.round(Number(e.target.value));
+  if (seconds >= 2 && seconds <= 600) invoke("set_quiet_seconds", {seconds}).catch(showError);
+});
+// Drawn at most four times a second, however many saves come in (redraw.js).
+const statusChanged = coalesced(() => renderActive().catch(showError));
+await listen("status-changed", statusChanged);
+await listen("check-requested", (event) => enqueue(event.payload));
+// "Check with Attestory" from a file manager, or `--check`: check it here.
+async function checkAsked() {
+  const path = await invoke("take_check_request");
+  if (!path) return;
+  choose("original", null);
+  choose("edited", path);
+  $("check-section").scrollIntoView();
+  await check();
+}
+await listen("check-requested-by-user", () => checkAsked().catch(showError));
+checkAsked().catch(showError);
+for (const request of await invoke("pending_checks")) enqueue(request);
+renderSettings().catch(showError);
+statusChanged();

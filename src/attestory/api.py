@@ -1,555 +1,230 @@
-"""In-process Python API for snapshotting and verifying supported files."""
+"""The Python API: the two commands as functions.
 
-import hashlib
-import tempfile
+``lint_workbook`` checks one workbook on its own, like ``attestory lint``;
+``compare_workbooks`` checks an edit from the workbook before and after it,
+like ``attestory compare``. Each returns the report its command prints with
+``--json`` (docs/JSON.md), and the commands are built on them, so the two
+can't differ. Nothing is stored between calls; the only file ever written is
+the optional ``html_report``.
+"""
+
+from __future__ import annotations
+
 import zipfile
-from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from attestory.engine import (
-    approve_baseline,
-    commit_file,
-    init_workspace,
-    is_baseline_eligible,
-)
+import yaml
+
+from attestory.core.audit import AuditReport, audit
+from attestory.core.lint import FAIL_ON, lint, selected_rules
+from attestory.core.receipt import receipt_page
+from attestory.core.workbook import WorkbookReadError, WorkbookSnapshot, read_workbook
+
+# The version of the JSON reports (docs/JSON.md). Fields are only added within
+# a version, never renamed or removed.
+FORMAT_VERSION = 1
+
+_EXCEL_SUFFIXES = (".xlsx", ".xlsm")
+# Keys a rules file may have. version and business_rules are notes that older
+# rules.yaml files carry; guardrails was never read.
+_RULE_KEYS = {"must_be_formula", "assertions", "numeric_assertions", "cross_file_checks"}
+_IGNORED_RULE_KEYS = {"version", "business_rules", "guardrails"}
+
+# Seconds each lint rule may take before it stops and is reported incomplete.
+DEFAULT_TIME_LIMIT = 10.0
+
+Workbook = str | Path | bytes | bytearray | memoryview
+Codes = str | list[str] | tuple[str, ...] | None
 
 
-@dataclass(frozen=True)
-class AuditResult:
-    """Structured result from an audit, with a stable JSON representation."""
+def lint_workbook(
+    workbook: Workbook,
+    *,
+    select: Codes = None,
+    ignore: Codes = None,
+    html_report: str | Path | None = None,
+    time_limit: float | None = DEFAULT_TIME_LIMIT,
+    fail_on: str = "error",
+) -> dict[str, Any]:
+    """Check one workbook on its own for formula mistakes; return the report.
 
-    passed: bool
-    hardcoded_regressions: list[dict[str, str]]
-    formula_errors: list[dict[str, str]]
-    rule_violations: list[dict[str, Any]]
-    summary_stats: dict[str, Any]
-    record: dict[str, Any]
-    diff: dict[str, Any] | None
-    formula_changes: list[dict[str, Any]] = field(default_factory=list)
-    formula_to_blanks: list[dict[str, Any]] = field(default_factory=list)
-    missing_formula_cells: list[dict[str, Any]] = field(default_factory=list)
-    status: str = "PASS"
-    incomplete_findings: list[dict[str, Any]] | None = None
+    ``workbook`` is a path or the workbook's bytes. ``select`` and ``ignore``
+    are rule codes or prefixes (``"ERR001,STR"`` or ``["ERR001", "STR"]``;
+    ``"ALL"`` selects every rule); without ``select`` the default rules run.
+    Settings files (``.attestory.toml``, ``pyproject.toml``) aren't read: pass
+    the rules you want. ``html_report`` is a path to also write the report to
+    as a standalone HTML page. ``time_limit`` is the seconds each rule may
+    take (None: no limit): a rule that runs past it is reported as
+    ``incomplete``, and the outcome is INCOMPLETE when a required rule
+    stopped and nothing failed. ``fail_on`` ("error", "warning" or "advisory")
+    is the lowest level that fails the workbook (default "error").
 
-    def to_dict(self) -> dict[str, Any]:
-        """Return the versioned-by-shape diagnostic payload used by ``--json``."""
-        return {
-            "passed": self.passed,
-            "status": self.status,
-            "hardcoded_regressions": self.hardcoded_regressions,
-            "formula_changes": self.formula_changes,
-            "formula_to_blanks": self.formula_to_blanks,
-            "missing_formula_cells": self.missing_formula_cells,
-            "formula_errors": self.formula_errors,
-            "rule_violations": self.rule_violations,
-            "incomplete_findings": self.incomplete_findings or [],
-            "summary_stats": self.summary_stats,
-        }
+    Returns one workbook's entry of ``attestory lint --json``, with
+    ``format_version`` added (docs/JSON.md).
 
-    @classmethod
-    def from_findings(
-        cls,
-        *,
-        hardcoded_regressions: list[dict[str, Any]] | None = None,
-        formula_changes: list[dict[str, Any]] | None = None,
-        formula_to_blanks: list[dict[str, Any]] | None = None,
-        missing_formula_cells: list[dict[str, Any]] | None = None,
-        formula_errors: list[dict[str, Any]] | None = None,
-        rule_violations: list[dict[str, Any]] | None = None,
-        incomplete_findings: list[dict[str, Any]] | None = None,
-        summary_stats: dict[str, Any] | None = None,
-        record: dict[str, Any] | None = None,
-        diff: dict[str, Any] | None = None,
-    ) -> "AuditResult":
-        hardcodes = [
-            {
-                "cell": item["location"],
-                "old_formula": item["old_formula"],
-                "new_hardcoded_value": item["new_hardcoded_val"],
-            }
-            for item in (hardcoded_regressions or [])
-        ]
-        changed_formulas = formula_changes or []
-        cleared_formulas = formula_to_blanks or []
-        removed_formulas = missing_formula_cells or []
-        errors = [
-            {
-                "cell": item["location"],
-                "error_type": item["error"],
-                "formula": item.get("formula", ""),
-            }
-            for item in (formula_errors or [])
-        ]
-        violations = [
-            {
-                "rule_id": item["rule"],
-                "location": item["location"],
-                "expected": item.get("expected", ""),
-                "actual": item.get("actual", ""),
-                "remediation_hint": item.get("description")
-                or item.get("remediation_hint")
-                or "",
-            }
-            for item in (rule_violations or [])
-        ]
-        incomplete = incomplete_findings or []
-        status = (
-            "FAIL"
-            if hardcodes or cleared_formulas or removed_formulas or errors or violations
-            else "INCOMPLETE"
-            if incomplete
-            else "PASS"
-        )
-        return cls(
-            passed=status == "PASS",
-            hardcoded_regressions=hardcodes,
-            formula_changes=changed_formulas,
-            formula_to_blanks=cleared_formulas,
-            missing_formula_cells=removed_formulas,
-            formula_errors=errors,
-            rule_violations=violations,
-            summary_stats=summary_stats or {},
-            record=record or {},
-            diff=diff,
-            status=status,
-            incomplete_findings=incomplete,
-        )
-
-
-def _resolve_file_and_root(
-    path: str | Path, root: str | Path | None = None
-) -> tuple[Path, Path]:
-    target = Path(path).expanduser().resolve()
-    if not target.is_file():
-        raise FileNotFoundError(
-            f"Audit target does not exist or is not a file: {target}"
-        )
-
-    if root is None:
-        cwd = Path.cwd().resolve()
-        try:
-            target.relative_to(cwd)
-            workspace = cwd
-        except ValueError:
-            workspace = target.parent
-    else:
-        workspace = Path(root).expanduser().resolve()
-        try:
-            target.relative_to(workspace)
-        except ValueError as error:
-            raise ValueError(
-                f"Audit target {target} is outside workspace {workspace}."
-            ) from error
-    return target, workspace
-
-
-def snapshot(path: str | Path, message: str = "") -> dict[str, Any]:
-    """Create a local snapshot and return the underlying commit and diff details.
-
-    Relative paths are resolved from the current directory. Absolute paths inside
-    the current directory use it as the workspace; otherwise their parent is used.
+    Raises FileNotFoundError when the file doesn't exist; WorkbookReadError
+    when it isn't an Excel workbook (.xlsx, .xlsm) or can't be read;
+    ValueError for an unknown rule code or ``fail_on`` value; OSError when ``html_report`` can't be
+    written.
     """
-    target, workspace = _resolve_file_and_root(path)
-    return commit_file(workspace, target, message=message)
+    chosen_select, chosen_ignore = _codes(select), _codes(ignore)
+    selected_rules(chosen_select, chosen_ignore)  # unknown codes fail before reading
+    if fail_on not in FAIL_ON:
+        raise ValueError(f"fail_on must be one of {', '.join(FAIL_ON)}, not {fail_on!r}.")
+    snapshot = _snapshot(_workbook_bytes(workbook, "workbook"), _label(workbook, "the workbook"))
+    report = lint(snapshot, chosen_select, chosen_ignore, time_limit=time_limit, fail_on=fail_on)
+    output = {"format_version": FORMAT_VERSION, "file": _path_text(workbook), **report.to_dict()}
+    if html_report is not None:
+        _write_report(report, snapshot, html_report, {
+            **_names(workbook, None),
+            "compared_with": "nothing (checked on its own)",
+        })
+        output["html_report"] = str(html_report)
+    return output
 
 
-def verify(
-    path: str | Path,
-    message: str = "",
+def compare_workbooks(
+    before: Workbook,
+    after: Workbook,
     *,
-    root: str | Path | None = None,
-) -> AuditResult:
-    """Snapshot ``path`` and return a PASS/FAIL/INCOMPLETE result in-process."""
-    target, workspace = _resolve_file_and_root(path, root=root)
-    result = commit_file(workspace, target, message=message)
-    record = result["record"]
-    diff = result["diff"]
-    hardcodes = diff.get("hardcode_overrides", []) if diff else []
-    formula_changes = diff.get("formula_changes", []) if diff else []
-    formula_to_blanks = diff.get("formula_to_blanks", []) if diff else []
-    missing_formula_cells = diff.get("missing_formula_cells", []) if diff else []
-    formula_errors = (
-        record.get("stats", {}).get("errors", [])
-        if target.suffix.lower() == ".xlsx"
-        else []
-    )
-    violations = record.get("rule_violations", [])
-    return AuditResult.from_findings(
-        hardcoded_regressions=hardcodes,
-        formula_changes=formula_changes,
-        formula_to_blanks=formula_to_blanks,
-        missing_formula_cells=missing_formula_cells,
-        formula_errors=formula_errors,
-        rule_violations=violations,
-        incomplete_findings=record.get("incomplete_findings", []),
-        summary_stats={
-            "total_changes": diff["total_changes"] if diff else 0,
-            "hardcode_overrides": len(hardcodes),
-            "formula_changes": len(formula_changes),
-            "formula_to_blanks": len(formula_to_blanks),
-            "missing_formula_cells": len(missing_formula_cells),
-            "formula_errors": len(formula_errors),
-            "value_changes": len(diff.get("value_changes", [])) if diff else 0,
-            "rule_violations": len(violations),
-            "incomplete_findings": len(record.get("incomplete_findings", [])),
-        },
-        record=record,
-        diff=diff,
-    )
+    rules: str | Path | dict | None = None,
+    change_list: str | Path | dict | None = None,
+    filename: str | None = None,
+    html_report: str | Path | None = None,
+) -> dict[str, Any]:
+    """Compare a workbook before and after an edit; return the report.
 
+    ``before`` and ``after`` are paths or bytes. ``rules`` and
+    ``change_list`` are mappings or paths to YAML files (docs/INTEGRATIONS.md,
+    docs/CHANGE_LIST.md). ``filename`` is the edited workbook's name, which
+    rules with a ``file`` key are matched against; it defaults to the name of
+    ``after``. ``html_report`` is a path to also write the report to as a
+    standalone HTML page.
 
-@dataclass(frozen=True)
-class PreparedExcelEdit:
-    """An immutable capture of original XLSX bytes and their working copy."""
+    Returns what ``attestory compare --json`` prints (docs/JSON.md).
 
-    filename: str
-    original_sha256: str
-    working_copy: bytes
-
-    @property
-    def working_copy_bytes(self) -> bytes:
-        return self.working_copy
-
-
-@dataclass(frozen=True)
-class ExcelEditResult:
-    """Structured outcome for an edit-and-verify XLSX integration workflow."""
-
-    status: str
-    verified: bool
-    original_sha256: str | None
-    candidate_sha256: str | None
-    baseline_sha256: str | None
-    outcome: dict[str, Any]
-    findings: list[dict[str, Any]]
-    cell_findings: list[dict[str, Any]]
-    record: dict[str, Any] | None
-    diff: dict[str, Any] | None
-    receipt_html: str | None = None
-    receipt_sha256: str | None = None
-
-    @property
-    def passed(self) -> bool:
-        return self.status == "PASS"
-
-    @property
-    def receipt(self) -> dict[str, Any] | None:
-        if self.receipt_html is None:
-            return None
-        return {
-            "format": "html",
-            "sha256": self.receipt_sha256,
-            "candidate_sha256": self.candidate_sha256,
-            "baseline_sha256": self.baseline_sha256,
-            "status": self.status,
-            "html": self.receipt_html,
-        }
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "status": self.status,
-            "outcome": self.status,
-            "verified": self.verified,
-            "passed": self.passed,
-            "original_sha256": self.original_sha256,
-            "candidate_sha256": self.candidate_sha256,
-            "baseline_sha256": self.baseline_sha256,
-            "findings": self.findings,
-            "cell_findings": self.cell_findings,
-            "incomplete_findings": self.outcome.get("incomplete_findings", []),
-            "required_checks": self.record.get("required_checks", [])
-            if self.record
-            else [],
-            "receipt": self.receipt,
-        }
-
-
-def _excel_filename(filename: str | Path) -> str:
-    name = Path(filename).name
-    if not name:
-        name = "workbook.xlsx"
-    if Path(name).suffix.lower() != ".xlsx":
-        raise ValueError("The edit-and-verify workflow accepts XLSX bytes only.")
-    return name
-
-
-def prepare_excel_edit(
-    original_bytes: bytes | bytearray | memoryview | None = None,
-    *,
-    original: bytes | bytearray | memoryview | None = None,
-    filename: str | Path = "workbook.xlsx",
-) -> PreparedExcelEdit:
-    """Capture an original workbook and return an independent working copy."""
-    if original_bytes is None:
-        original_bytes = original
-    if original_bytes is None:
-        raise ValueError("The original XLSX baseline is unavailable.")
-
-    name = _excel_filename(filename)
-    capture = bytes(original_bytes)
-    if not capture:
-        raise ValueError("The original XLSX baseline is unavailable.")
-    return PreparedExcelEdit(
-        filename=name,
-        original_sha256=hashlib.sha256(capture).hexdigest(),
-        working_copy=capture,
-    )
-
-
-def _incomplete_excel_result(
-    *,
-    original_sha256: str | None,
-    candidate_sha256: str | None,
-    reason: str,
-    rule: str,
-) -> ExcelEditResult:
-    finding = {
-        "rule": rule,
-        "location": "workbook",
-        "reason": reason,
+    Raises FileNotFoundError when a workbook, the rules file or the change
+    list doesn't exist; WorkbookReadError when a workbook isn't an Excel
+    workbook (.xlsx, .xlsm) or can't be read; ValueError for invalid rules or
+    an invalid change list; OSError when ``html_report`` can't be written.
+    """
+    rule_set = _read_rules(rules)
+    requests = _read_yaml_mapping(change_list, "change list")
+    baseline = _snapshot(_workbook_bytes(before, "original"), _label(before, "the original workbook"))
+    candidate = _snapshot(_workbook_bytes(after, "edited"), _label(after, "the edited workbook"))
+    artifact = filename or (Path(after).name if isinstance(after, str | Path) else None)
+    report = audit(baseline, candidate, rule_set, artifact=artifact, change_list=requests)
+    output = {
+        "format_version": FORMAT_VERSION,
+        "before": _path_text(before),
+        "after": _path_text(after),
+        "file": artifact,
+        **report.to_dict(),
     }
-    return ExcelEditResult(
-        status="INCOMPLETE",
-        verified=False,
-        original_sha256=original_sha256,
-        candidate_sha256=candidate_sha256,
-        baseline_sha256=original_sha256,
-        outcome={
-            "status": "INCOMPLETE",
-            "passed": False,
-            "incomplete_findings": [finding],
-        },
-        findings=[{"kind": "incomplete", **finding}],
-        cell_findings=[],
-        record=None,
-        diff=None,
-    )
+    if html_report is not None:
+        _write_report(report, candidate, html_report, {
+            **_names(after, filename),
+            "compared_with": Path(before).name if isinstance(before, str | Path) else "the original",
+        })
+        output["html_report"] = str(html_report)
+    return output
 
 
-def verify_excel_edit(
-    original_bytes: bytes | bytearray | memoryview | PreparedExcelEdit | None = None,
-    candidate_bytes: bytes | bytearray | memoryview | None = None,
-    *,
-    original: bytes | bytearray | memoryview | PreparedExcelEdit | None = None,
-    candidate: bytes | bytearray | memoryview | None = None,
-    filename: str | Path = "workbook.xlsx",
-) -> ExcelEditResult:
-    """Audit exact original and candidate XLSX bytes with Attestory's engine."""
-    if isinstance(original_bytes, PreparedExcelEdit):
-        prepared = original_bytes
-        original_bytes = prepared.working_copy
-        if filename == "workbook.xlsx":
-            filename = prepared.filename
-    if original is None:
-        original = original_bytes
-    elif original_bytes is None:
-        original_bytes = original
-    if candidate is None:
-        candidate = candidate_bytes
-    elif candidate_bytes is None:
-        candidate_bytes = candidate
+def _codes(value: Codes) -> list[str] | None:
+    """'ERR001, STR' or ['ERR001', 'STR'] -> ['ERR001', 'STR']."""
+    if value is None:
+        return None
+    parts = value.split(",") if isinstance(value, str) else list(value)
+    if not all(isinstance(part, str) for part in parts):
+        raise ValueError("Rule codes must be strings, such as 'ERR001' or 'STR'.")
+    return [part.strip() for part in parts if part.strip()]
 
-    name = _excel_filename(filename)
-    original_capture = (
-        bytes(original)
-        if original is not None and not isinstance(original, PreparedExcelEdit)
-        else None
-    )
-    candidate_capture = bytes(candidate) if candidate is not None else None
-    original_sha256 = (
-        hashlib.sha256(original_capture).hexdigest()
-        if original_capture
-        else None
-    )
-    candidate_sha256 = (
-        hashlib.sha256(candidate_capture).hexdigest()
-        if candidate_capture
-        else None
-    )
 
-    if original_capture is None:
-        if candidate_capture is not None:
-            try:
-                from attestory.cli import generate_report
+def _read_yaml_mapping(source: str | Path | dict | None, what: str) -> dict | None:
+    """A mapping given as is, or read from a YAML file."""
+    if source is None or isinstance(source, dict):
+        return source
+    path = Path(source)
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except FileNotFoundError as error:
+        raise FileNotFoundError(f"{path}: {what} not found.") from error
+    except (OSError, UnicodeDecodeError) as error:
+        raise ValueError(f"{path}: couldn't read the {what}: {error}") from error
+    except yaml.YAMLError as error:
+        raise ValueError(f"{path} isn't valid YAML: {error}") from error
+    if not isinstance(data, dict):
+        raise ValueError(f"{path}: the {what} must be a YAML mapping.")  # noqa: TRY004
+    return data
 
-                name = _excel_filename(filename)
-                with tempfile.TemporaryDirectory(prefix="attestory-excel-") as temporary:
-                    root = Path(temporary)
-                    workbook = root / name
-                    init_workspace(root)
-                    workbook.write_bytes(candidate_capture)
-                    result = commit_file(
-                        root,
-                        workbook,
-                        message="Assistant integration candidate without baseline",
-                    )
-                    report = generate_report(root, name)
-                    receipt_html = (
-                        root / report["path"]
-                    ).read_text(encoding="utf-8")
-            except (OSError, RuntimeError, ValueError, EOFError, zipfile.BadZipFile) as error:
-                reason = (
-                    "The original XLSX baseline is unavailable, and required "
-                    f"candidate checks could not run: {error}"
-                )
-            else:
-                record = result["record"]
-                finding = {
-                    "rule": "missing_baseline",
-                    "location": "workbook",
-                    "reason": "The original XLSX baseline is unavailable.",
-                }
-                # Without the original, changes can't be compared, so the
-                # result is never PASS; but problems in the candidate itself,
-                # such as new Excel errors, still FAIL.
-                status = "FAIL" if record.get("audit_status") == "FAIL" else "INCOMPLETE"
-                problems = [
-                    item
-                    for item in record.get("findings", [])
-                    if item.get("kind") != "incomplete"
-                ]
-                findings = [{"kind": "incomplete", **finding}, *problems]
-                receipt_sha256 = hashlib.sha256(
-                    receipt_html.encode("utf-8")
-                ).hexdigest()
-                return ExcelEditResult(
-                    status=status,
-                    verified=False,
-                    original_sha256=None,
-                    candidate_sha256=candidate_sha256,
-                    baseline_sha256=None,
-                    outcome={
-                        "status": status,
-                        "passed": False,
-                        "incomplete_findings": [finding],
-                        "required_checks": record.get("required_checks", []),
-                    },
-                    findings=findings,
-                    cell_findings=[
-                        item
-                        for item in problems
-                        if item.get("location") not in {None, "", "workbook"}
-                    ],
-                    record=record,
-                    diff=result["diff"],
-                    receipt_html=receipt_html,
-                    receipt_sha256=receipt_sha256,
-                )
-        else:
-            reason = "The original XLSX baseline is unavailable."
-        return _incomplete_excel_result(
-            original_sha256=None,
-            candidate_sha256=candidate_sha256,
-            reason=reason,
-            rule="missing_baseline",
+
+def _read_rules(source: str | Path | dict | None) -> dict | None:
+    """Rules (must_be_formula, assertions) given as a mapping or a YAML file."""
+    rules = _read_yaml_mapping(source, "rules file")
+    if rules is None:
+        return None
+    unknown = sorted(set(rules) - _RULE_KEYS - _IGNORED_RULE_KEYS)
+    if unknown:
+        raise ValueError(
+            f"Unknown key{'s' if len(unknown) > 1 else ''} in the rules: "
+            f"{', '.join(unknown)}. Rules files hold must_be_formula and assertions."
         )
-    if candidate_capture is None:
-        return _incomplete_excel_result(
-            original_sha256=original_sha256,
-            candidate_sha256=None,
-            reason="The candidate XLSX is unavailable.",
-            rule="missing_candidate",
-        )
-
-    with tempfile.TemporaryDirectory(prefix="attestory-excel-") as temporary:
-        root = Path(temporary)
-        workbook = root / name
-        try:
-            from attestory.cli import generate_report
-
-            init_workspace(root)
-            workbook.write_bytes(original_capture)
-            original_record = commit_file(
-                root,
-                workbook,
-                message="Assistant integration original baseline",
-            )
-            if not is_baseline_eligible(original_record["record"]):
-                # The caller supplied this original as the reference, so it is
-                # the baseline even if it already has findings (e.g. #REF!).
-                original_record["record"] = approve_baseline(
-                    root,
-                    workbook,
-                    audit_id=original_record["record"]["audit_id"],
-                    force=True,
-                    note="Original workbook supplied to edit-and-verify.",
-                )
-            workbook.write_bytes(candidate_capture)
-            result = commit_file(
-                root,
-                workbook,
-                message="Assistant integration candidate",
-            )
-
-            report = generate_report(root, name)
-            report_path = root / report["path"]
-            receipt_html = report_path.read_text(encoding="utf-8")
-        except (OSError, RuntimeError, ValueError, EOFError, zipfile.BadZipFile) as error:
-            return _incomplete_excel_result(
-                original_sha256=original_sha256,
-                candidate_sha256=candidate_sha256,
-                reason=f"Required XLSX checks could not run: {error}",
-                rule="audit_unavailable",
-            )
-
-    record = result["record"]
-    diff = result["diff"]
-    status = record.get("audit_status", "INCOMPLETE")
-    baseline_sha256 = record.get("baseline_sha256") or original_record["record"]["sha256"]
-    findings = record.get("findings", [])
-    cell_findings = [
-        finding
-        for finding in findings
-        if finding.get("location") not
-        in {None, "", "workbook"}
-        or finding.get("kind") in {
-            "hardcode_override",
-            "formula_change",
-            "formula_to_blank",
-            "missing_formula_cell",
-            "value_change",
-            "formula_error",
-        }
-    ]
-    receipt_sha256 = hashlib.sha256(receipt_html.encode("utf-8")).hexdigest()
-    outcome = {
-        "status": status,
-        "passed": status == "PASS",
-        "record": record,
-        "diff": diff,
-        "incomplete_findings": record.get("incomplete_findings", []),
-        "required_checks": record.get("required_checks", []),
-    }
-    return ExcelEditResult(
-        status=status,
-        verified=status == "PASS",
-        original_sha256=original_sha256,
-        candidate_sha256=candidate_sha256,
-        baseline_sha256=baseline_sha256,
-        outcome=outcome,
-        findings=findings,
-        cell_findings=cell_findings,
-        record=record,
-        diff=diff,
-        receipt_html=receipt_html,
-        receipt_sha256=receipt_sha256,
-    )
+    return rules
 
 
-def audit_excel_edit(
-    original_bytes: bytes | bytearray | memoryview | PreparedExcelEdit | None = None,
-    candidate_bytes: bytes | bytearray | memoryview | None = None,
-    **kwargs: Any,
-) -> ExcelEditResult:
-    """Compatibility name for the shared Excel edit-and-verify integration API."""
-    return verify_excel_edit(original_bytes, candidate_bytes, **kwargs)
+def _workbook_bytes(source: Workbook, role: str) -> bytes:
+    if isinstance(source, bytes | bytearray | memoryview):
+        data = bytes(source)
+        if not data:
+            raise WorkbookReadError(f"The {role} workbook is empty.")
+        return data
+    path = Path(source)
+    if not path.exists():
+        raise FileNotFoundError(f"{path}: file not found.")
+    if not path.is_file():
+        raise WorkbookReadError(f"{path} isn't a file.")
+    if path.suffix.lower() not in _EXCEL_SUFFIXES:
+        raise WorkbookReadError(f"{path} isn't an Excel workbook (.xlsx or .xlsm).")
+    try:
+        return path.read_bytes()
+    except OSError as error:
+        raise WorkbookReadError(f"{path}: couldn't read the file: {error}") from error
 
 
-def edit_and_verify_excel(
-    original_bytes: bytes | bytearray | memoryview | PreparedExcelEdit | None = None,
-    candidate_bytes: bytes | bytearray | memoryview | None = None,
-    **kwargs: Any,
-) -> ExcelEditResult:
-    """Prepare and audit an Excel edit through the shared integration workflow."""
-    return verify_excel_edit(original_bytes, candidate_bytes, **kwargs)
+def _snapshot(data: bytes, label: str) -> WorkbookSnapshot:
+    try:
+        return read_workbook(data)
+    except (ValueError, KeyError, EOFError, zipfile.BadZipFile) as error:
+        raise WorkbookReadError(f"{label}: couldn't read the workbook: {error}") from error
+
+
+def _write_report(report: AuditReport, snapshot: WorkbookSnapshot, target: str | Path, meta: dict) -> None:
+    """The standalone HTML report, as --html-report writes it."""
+    target = Path(target)
+    page = receipt_page(report, {
+        **meta,
+        "checked_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "formulas": sum(1 for cell in snapshot.cells.values() if cell.formula),
+    })
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(page, encoding="utf-8")
+    except OSError as error:
+        raise OSError(f"{target}: couldn't write the HTML report: {error}") from error
+
+
+def _names(source: Workbook, filename: str | None) -> dict:
+    """The file name and path shown at the top of the HTML report."""
+    if isinstance(source, str | Path):
+        return {"name": filename or Path(source).name, "path": str(Path(source).resolve())}
+    return {"name": filename or "workbook"}
+
+
+def _path_text(source: Workbook) -> str | None:
+    return str(source) if isinstance(source, str | Path) else None
+
+
+def _label(source: Workbook, default: str) -> str:
+    return str(source) if isinstance(source, str | Path) else default

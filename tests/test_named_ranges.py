@@ -10,17 +10,22 @@ deleted the way Excel does it, is not a change.
 """
 
 import io
-from pathlib import Path
 
 import openpyxl
 import pytest
+from edit_check import check_edit, problems
 from openpyxl.workbook.defined_name import DefinedName
 from test_core_layout import _set_cache
 
 from attestory.core import audit_files
-from attestory.engine import commit_file, init_workspace
 
 TAX = {"A1": "Tax", "B1": 0.3, "B2": 0, "A4": "Profit", "B4": 1000, "B5": "=B4*(1-TaxRate)"}
+# A total over a named range, then the same with a row inserted inside the
+# range and with one deleted from it, as Excel saves them: the name grows or
+# shrinks with its range.
+SALES = {"A1": "Sales", "B2": 10, "B3": 20, "B4": 30, "B5": 40, "B7": "=SUM(Data)"}
+SALES_INSERTED = {"A1": "Sales", "B2": 10, "B3": 20, "B4": 5, "B5": 30, "B6": 40, "B8": "=SUM(Data)"}
+SALES_DELETED = {"A1": "Sales", "B2": 10, "B3": 30, "B4": 40, "B6": "=SUM(Data)"}
 
 
 def _book(cells, cache=None, names=None, local=None, title="S") -> bytes:
@@ -153,6 +158,16 @@ def test_sheet_scoped_name_redirected_fails():
             _book(TAX, {"B5": 700}, {"TaxRate": "S!$B$1"}),
             id="row-deleted-above",
         ),
+        pytest.param(
+            _book(SALES, {"B7": 100}, {"Data": "S!$B$2:$B$5"}),
+            _book(SALES_INSERTED, {"B8": 105}, {"Data": "S!$B$2:$B$6"}),
+            id="row-inserted-inside-a-range",
+        ),
+        pytest.param(
+            _book(SALES, {"B7": 100}, {"Data": "S!$B$2:$B$5"}),
+            _book(SALES_DELETED, {"B6": 80}, {"Data": "S!$B$2:$B$4"}),
+            id="row-deleted-inside-a-range",
+        ),
     ],
 )
 def test_names_that_follow_their_cells_are_unchanged(before, after):
@@ -162,18 +177,31 @@ def test_names_that_follow_their_cells_are_unchanged(before, after):
     assert not [f for f in report.findings if f.kind.startswith("name_")]
 
 
-def test_engine_fails_a_removed_name_still_in_use(tmp_path: Path):
-    init_workspace(tmp_path)
-    workbook = tmp_path / "Model.xlsx"
-    workbook.write_bytes(_book(TAX, {"B5": 700}, {"TaxRate": "S!$B$1"}))
-    commit_file(tmp_path, workbook)
-    workbook.write_bytes(_book(TAX, {"B5": 700}, {"Spare": "S!$B$2"}))
+def test_a_range_name_that_doesnt_grow_with_an_inserted_row_fails():
+    """Excel grows the name over the inserted row; one that still stops at the
+    old last row now leaves a row out of the total."""
+    report = audit_files(
+        _book(SALES, {"B7": 100}, {"Data": "S!$B$2:$B$5"}),
+        _book(SALES_INSERTED, {"B8": 70}, {"Data": "S!$B$2:$B$5"}),
+    )
 
-    result = commit_file(tmp_path, workbook)
+    [finding] = _findings(report, "name_redirected")
+    assert finding.severity == "blocking"
+    assert finding.before == {"refers_to": "cells B2:B6 on the S sheet"}
+    assert finding.after == {"refers_to": "cells B2:B5 on the S sheet"}
 
-    assert result["record"]["audit_status"] == "FAIL"
-    changes = {(c["change"], c["location"], c["blocking"]) for c in result["diff"]["names_changed"]}
-    assert changes == {("name_removed", "TaxRate", True), ("name_added", "Spare", False)}
-    assert {(v["rule"], v["location"]) for v in result["record"]["rule_violations"]} == {
-        ("name_removed", "TaxRate")
+
+def test_compare_fails_a_removed_name_still_in_use():
+    report = check_edit(
+        _book(TAX, {"B5": 700}, {"TaxRate": "S!$B$1"}),
+        _book(TAX, {"B5": 700}, {"Spare": "S!$B$2"}),
+    )
+
+    assert report["outcome"] == "FAIL"
+    changes = {
+        (f["kind"], f["location"], f["severity"])
+        for f in report["findings"]
+        if f["kind"].startswith("name_")
     }
+    assert changes == {("name_removed", "TaxRate", "blocking"), ("name_added", "Spare", "info")}
+    assert problems(report) == {("name_removed", "TaxRate")}

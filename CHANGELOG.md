@@ -1,0 +1,499 @@
+# Changelog
+
+## Unreleased
+
+- ERR002 and ERR005 recognize ranges in redundant parentheses. ERR002 also
+  recognizes a subtotal enclosed in parentheses.
+- When reading a double-count finding, use `location` for the total and
+  `subtotal_locations` for its contributing subtotals (formerly in `locations`).
+- Compare no longer reports a changed numeric literal as a newly added constant.
+
+### The first five minutes
+
+- **ERR001 says what it knows and leaves intent open.** Instead of "each value
+  is matched with the wrong row … the result is just wrong", it states the
+  offset and asks: "Each value is matched with the Region one row above it.
+  Check whether that offset is intentional." It names the other range's
+  column header when the cell at the head of the range is a text label
+  (otherwise "its criteria"), says above, below, to the left or to the right,
+  and counts the rows or columns. INDEX/MATCH says which value it returns
+  ("one row below the matching Region"). The next step starts "If it isn't
+  intentional, …". The finding's JSON gains `header` and `direction`
+  ([docs/JSON.md](docs/JSON.md)); nothing else changes.
+- **`attestory demo` starts with lint.** It checks a sample sales workbook
+  whose total's SUMIFS ranges start a row apart (FAIL, ERR001), checks it
+  fixed (PASS), then compares an edit as before (FAIL). It writes
+  `Sales.xlsx`, `Sales_fixed.xlsx` and an HTML report for each check.
+- **The browser checker:**
+  - "Try a sample" checks that sales workbook, and it's shown, already
+    checked, on the first visit.
+  - An ERR001 finding shows the formula with its two ranges in two colours,
+    and the offset in words.
+  - "See it fixed" checks the fixed sample, so the finding clears.
+  - "Check again" re-reads your own workbook after you fix it in Excel, in
+    Chrome and Edge, which can keep a handle to the file. Other browsers ask
+    you to drop it again.
+  - The comparison sample is under "Or see an edit compared".
+  - The page now makes no network request at all. It no longer loads its
+    web font, and a Content-Security-Policy blocks any request.
+- The GitHub Pages workflow installs the package before testing the page:
+  the tests it runs import the CLI, which it didn't install.
+
+### Python API: two functions, the two commands
+
+The public API is now exactly `lint_workbook`, `compare_workbooks`,
+`WorkbookReadError` and `__version__`, plus `notify_app` (see `attestory
+notify` below). Both check functions take paths or bytes,
+return the reports `lint --json` and `compare --json` print
+([docs/JSON.md](docs/JSON.md)), and can write the HTML report
+(`html_report=`). The commands are built on them.
+
+| Removed | Use instead |
+|---|---|
+| `verify_excel_edit`, `audit_excel_edit`, `edit_and_verify_excel` | `compare_workbooks(original, edited, filename=...)`; read `outcome` instead of `status` and `verified`, and the report's `findings` list instead of the old `findings`, `cell_findings`, `record` and `diff` |
+| `prepare_excel_edit`, `PreparedExcelEdit` | Keep the original bytes yourself; `compare_workbooks` never changes them and reports their SHA-256 as `baseline_sha256` |
+| `ExcelEditResult` | The report dictionary |
+| `ExcelEditResult.receipt`, `receipt_html`, `receipt_sha256` | `html_report="report.html"` |
+| The edit API's finding kinds (`hardcode_override`, `formula_to_blank`, `missing_formula_cell`, `formula_change`, `value_change`, `rule_violation`, `formula_error`...) | The report's finding kinds (`formula_replaced`, `formula_removed`, `formula_changed`, `value_changed`, `new_error`...; [docs/JSON.md](docs/JSON.md#finding-kinds)) |
+| Checking a candidate with no original (`verify_excel_edit(None, candidate)`) | `lint_workbook(candidate)` |
+
+- New: `lint_workbook(workbook, *, select=None, ignore=None, html_report=None)`.
+  Unlike `attestory lint`, it reads no settings file.
+- `compare_workbooks` gains `html_report`.
+- Errors: `FileNotFoundError` for a missing file; `attestory.WorkbookReadError`
+  (a `ValueError`) for a file that isn't a readable `.xlsx` or `.xlsm`
+  workbook, where 0.5.0 raised a plain `ValueError`; `ValueError` for invalid
+  rules, change lists and rule codes; `OSError` when the HTML report can't be
+  written.
+- `attestory lint` now refuses files that aren't `.xlsx` or `.xlsm` by name,
+  as `compare` does.
+- `compare --json`, when its HTML report can't be written, prints the
+  [error output](docs/JSON.md#compare-error) instead of the report with an
+  `error` added.
+
+### Desktop app: checks the workbooks in use
+
+The desktop app ([desktop/README.md](desktop/README.md)) no longer watches
+folders you add or keeps a baseline of every workbook in them. It checks
+only workbooks in use, and forgets them afterwards. No folders to set up,
+no history, no network.
+
+- **Open in Excel.** Found from the lock file Excel keeps next to an open
+  workbook (`~$Model.xlsx`), also when it was opened before the app started.
+  The app copies the workbook as opened into its private `session/` folder.
+  Each save, once the saves stop, is compared with that copy and linted, in
+  one result. When Excel closes the workbook, a pending save is checked,
+  then the copy is deleted and the workbook forgotten.
+- **Saved by a program.** A `.xlsx` or `.xlsm` an AI agent or a script
+  wrote, with no lock file, is linted once the write settles ("Saved by a
+  program, not open in Excel: checked on its own"). It's listed until 5
+  minutes after its last write.
+- **Locations, not tracked folders.** Your Desktop, Documents and Downloads
+  folders and every synced OneDrive or SharePoint folder, by default. You
+  can add and remove locations. They're watched for file events only: a
+  workbook nothing touches is never read.
+- **Notifications** only when a save brings a problem or a change worth a
+  look that the check before didn't find, naming the file and the first
+  cell. A pass stays quiet.
+- **The tray popover** lists the workbooks in use with their latest result
+  and report.
+- **A first-run window**, shown once: what the app does, its locations, the
+  macOS folder permissions, and turning on notifications.
+- **Checks in the background.** If the hidden window doesn't answer a check
+  within 30 seconds, the workbook shows "Couldn't be checked" and the check
+  is retried once. On macOS 14 and later, the hidden window isn't slowed
+  down.
+- **Removed:** tracked folders, pausing a single folder, the workbook list,
+  baselines and approvals ("Approve as Saved"). The app keeps the newest
+  100 reports (it kept 500 receipts).
+- **Upgrading from a preview build** happens silently: tracked folders are
+  added to the locations, receipts move to `reports/`, and baselines are
+  deleted. An unreadable settings file falls back to the defaults.
+- New sources of workbooks plug in behind one Rust trait,
+  `WorkbookSource` ("Adding a source" in desktop/README.md).
+
+### Desktop app: pinned workbooks
+
+Pin the few workbooks you care about most. They're checked whenever they
+change, even when they aren't open, against the last version that passed.
+Pinning is free and on by default; nothing is pinned until you pin it.
+
+- **Pin and Unpin** on each workbook in the window and the tray popover, or
+  drop workbooks onto the window. The popover lists pinned workbooks first,
+  each with its latest result.
+- **The baseline** is the version when you pinned it, then each version
+  whose comparison with it passed. A save that fails never replaces it.
+  **Reset baseline** accepts the current version. Baselines are kept in the
+  app's `pinned/` folder, and deleted on unpin.
+- **Anywhere.** A pinned workbook outside the locations is watched through
+  its own folder, for that file and its lock file only.
+- **Open in Excel**, it's still compared with the version as opened. When
+  the baseline is a different version, it's compared with that too, and
+  both results are shown.
+- **Renamed** in its folder, the pin follows. **Deleted**, it's shown as
+  "Pinned • not found" and stays pinned.
+- **"Only alert me about pinned workbooks"** (off by default): the tray
+  colour and notifications follow pinned workbooks only.
+- **`--pin <path>` and `--check <path>`** when launching the app. A second
+  launch hands them to the running app. The Explorer and Finder menu items
+  that would use them aren't there yet: they need installer and signing
+  work, described in desktop/README.md.
+
+### `attestory notify`: agents show their edits in the desktop app
+
+```sh
+attestory notify edited.xlsx --before original.xlsx --source claude
+```
+
+- **Checks the edit** like `attestory compare` (or `attestory lint` without
+  `--before`, with the default rules). It prints the same result and exits
+  with the same codes, so it's useful without the app. `--change-list
+  requests.yaml` checks the requests too; it needs `--before`. `--json`
+  prints the report with `sent_to_app` added.
+- **Tells the desktop app** when it's running (its heartbeat,
+  `app-running.json`, is under 90 seconds old). It writes a request file
+  into the app's `inbox/` folder, whole or not at all, and says "Sent to the
+  Attestory app". There's no socket or network: they share a folder.
+- **The app** copies `before` at once (the agent may delete it), and checks
+  the edited workbook straight away, wherever it is. It's compared with that
+  copy and the change list, and listed as "Edited by claude" for 5 minutes.
+  A workbook already listed as saved by a program becomes that comparison.
+  Requests the app can't use, or over 10 minutes old, move to
+  `inbox/rejected/` with the reason.
+- **Python:** `attestory.notify_app(after, before=None, change_list=None,
+  source="agent")` returns whether the app was told. It runs no check.
+- `ATTESTORY_APP_DIR` sets the app's data folder, for the app and `notify`.
+- The request and heartbeat formats are in
+  [docs/JSON.md](docs/JSON.md#desktop-app). [AI tools](docs/AI_TOOLS.md)
+  and the [change list skill](skills/claude-excel/SKILL.md) now have agents
+  that edit files on disk keep a copy before editing and run `notify` after
+  saving.
+
+### New lint rules (experimental)
+
+- **ERR008: a formula that refers to deleted cells behind a result.** When a
+  formula still refers to `#REF!` (a row, column or sheet it used was deleted)
+  but `IFERROR`, an `ISERROR`/`ISNUMBER` test or an `IF` branch keeps the error
+  out of its result, the cell shows a plausible value: a total that skips a
+  line, a lookup on a deleted table returning 0. ERR006 only sees cells that
+  show an error. Off by default; `--select ERR008` runs it. Python and JS.
+
+- **STR003: a total that leaves out the numbers right above it.** A column
+  total `=SUM(B2:B9)` in B11 while B10 holds a number: Excel doesn't extend
+  a total's range to a row added right above the total. Worth a look, never a
+  failure; only typed numbers count (a formula right above a total is
+  usually a subtotal), and it's skipped when the neighbouring totals stop at
+  the same row (the layout), when another formula adds the cells up, and for
+  gaps of three rows or more. Off by default; `--select STR003` runs it. Python and JS.
+
+- **STR004: the same number typed into many formulas.** A number typed into
+  formulas built three or more different ways on one sheet (a rate in a tax
+  line, a margin and a forecast) is listed once per sheet, with every formula:
+  if it's an assumption, a copy missed when it changes keeps the old value.
+  Units, calendar numbers, years and positions (a lookup's column) aren't
+  counted; trade-specific constants can't all be told apart, so the message
+  says the number may be a fixed constant. Worth a look, never a failure. Off
+  by default; ERR003 stays off by default too. Python and JS.
+
+### Changed
+
+- **Severity by what each finding shows.**
+  - ERR005: when the only value out of order is a heading at the top of the
+    lookup range, above values in order, the finding is a warning
+    (`review`) that names the heading; other unsorted data stays an error.
+  - ERR007: a loop that runs only through the results of `IF` functions is a
+    warning; a loop that exists whichever way the conditions go stays an
+    error (a warning too with iterative calculation on, as before).
+  - Advisories (`info`): ERR003, STR004, PERF001 (all functions, not only
+    NOW and TODAY), PERF002 and COMP001.
+  - CALC001 is about coverage: its findings are advisories that never fail a
+    workbook at any `--fail-on` level, and the report's `coverage` counts the
+    formulas without a saved result. It used to be `review`.
+- **`--fail-on error|warning|advisory`** (and `fail_on` in lint settings,
+  `fail_on=` in `lint_workbook`): the lowest level that fails a workbook.
+  The default, `error`, is today's behaviour. A lower level also makes the
+  rules that can reach it count toward `INCOMPLETE` when they stop at the
+  time limit, so no level turns an unfinished check into a pass. Rule
+  selection is separate: selecting an experimental advisory rule doesn't fail
+  a workbook unless you ask for `--fail-on advisory`. Exit codes don't change.
+- **Errors, warnings and advisories, in words.** Findings are shown as
+  ERROR, WARNING or ADVISORY in the terminal (with a count of each), and as a
+  labelled badge in the HTML report, the browser checker and the desktop app,
+  not by colour alone. The JSON `severity` values (`blocking`, `review`,
+  `info`) don't change.
+- **What a lint report covered.** Lint reports have a `coverage` object
+  (sheets, formulas, formulas without a saved result, rules that ran and that
+  stopped), shown as a "Checked:" line in the terminal and in the HTML
+  report's "What was checked" panel. It's counted from the workbook, whatever
+  the findings.
+- **Rule metadata in one place.** Each lint rule now records, separately,
+  whether it's on by default, its maturity (`stable`, `experimental`,
+  `deprecated`), the severities its findings can have, and whether its check
+  decides the outcome. That last one used to follow the rule's code (`ERR`
+  rules decided it); it's now stated per rule, with the same result for every
+  rule today. The JS core's rule list is checked against the Python one, and
+  [docs/LINT.md](docs/LINT.md#rules) has a table of every rule. No finding,
+  severity or outcome changes.
+- **ERR001 and ERR005 report a copied formula once.** A misaligned SUMIF
+  copied across 100 columns, or an approximate lookup copied down thousands
+  of rows into the same unsorted table, was one blocking finding per cell.
+  Copies of one misaligned formula (ERR001), and lookups on one sheet into the
+  same unsorted data with the same function (ERR005), are now one finding
+  whose `locations` lists every formula, and whose explanation names how many
+  there are. **JSON:** `lookup_on_unsorted_data` now gives the two cells of
+  the data that are out of order in `references` (they were in `locations`,
+  which now lists the formulas, as for other findings).
+- **ERR002 finds subtotals written with `+`.** A total such as `=SUM(B2:B5)`
+  over a subtotal written `=B2+B3+B4` (or `=SUM(B2:B3)+B4`) counts B2:B4 twice,
+  as it does over `=SUM(B2:B4)`, but only the `SUM` form was recognised. A cell
+  that adds an unbroken run of cells along one column or row with `+` alone is
+  now a subtotal too, in lint and compare. Differences, cells with a gap
+  between them and cells from two lines aren't.
+- **STR002 is off by default and experimental.** Years, account codes and
+  footnote markers typed in headings next to a column of numbers read as
+  amounts left out of the column; such headings are common, so the rule
+  reported more headings than amounts.
+  `--select ALL` or `--select STR002` (or `select` in settings) still runs it;
+  `attestory compare`, the desktop app and the browser checker no longer run
+  it in edit checks, where an edit that replaces a number with text is still
+  reported by the edit check's own check. It goes back on by default once it
+  tells headings from amounts ([docs/LINT.md](docs/LINT.md#str002-numbers-stored-as-text-off-by-default-experimental)).
+- **ERR002 recognises more ways of taking a subtotal back out.**
+  `=SUM(B2:B5)-(B5)`, `=SUM(B2:B5)-SUM(B5)`, `=ROUND(SUM(B2:B5)-B5,2)`,
+  `=-(SUM(B2:B5)-B5)`, `=(SUM(B2:B5)-B5)/1000` and
+  `=IF(A1="",SUM(B2:B5)-B5,0)` are no longer reported as counting the
+  subtotal twice, in lint, compare and the browser checker. `=ROUND(SUM(B2:B5),2)`,
+  `=SUM(B2:B5)-ABS(B5)`, `=SUM(B2:B5)-IF(A1,B5,0)` and
+  `=(SUM(B2:B5)-B5)/C1` still are.
+- **STR001 never fails a workbook on its own.** In `attestory lint`, a
+  formula with a typed number where its neighbours use an input (`=B4*0` for
+  a waived fee among `=B2*$F$1`) is now an item to review, like every other
+  STR001 finding: the check passes, the headline counts it as worth a look,
+  not a problem, and the report shows it as a review card. Before, the
+  outcome was PASS while the finding was `blocking` and the headline said
+  "1 problem found". `attestory compare` still fails an edit that types a
+  number over an input.
+- **ERR005 reads date keys in the workbook's date system.** In a workbook
+  using the 1904 date system, a date-formatted lookup key was compared as if
+  it counted from 1900, 1,462 days too high: sorted keys mixing dates and
+  plain numbers were reported as unsorted, and some unsorted ones were missed.
+  Dates before 1 March 1900 were also a day off. Keys are now compared by the
+  number the file stores, in lint, compare and the browser checker; the
+  workbook snapshot records `date1904`.
+- **"Report", not "receipt".** The HTML page the checks write is called a
+  report: its title is "… (Attestory report)", its heading "Workbook check
+  report" and its footer "Keep this report with the exact file…".
+  `attestory lint` prints "Report:" for the page it writes. The browser
+  checker saves "… - Attestory report.html". The JSON field is
+  `html_report`; no public name says "receipt" any more.
+- **The browser checker starts with one workbook.** It asks for a workbook
+  to check, with "Compare with the version before the edit" as an optional
+  second file. One file is still linted, two are still compared. It will be
+  at [attestory-hq.github.io/attestory](https://attestory-hq.github.io/attestory/).
+- **The README starts with lint**, then comparing two versions, and is
+  shorter; the detail is in `docs/`.
+- **A new roadmap** ([docs/ROADMAP.md](docs/ROADMAP.md)): one list of what's
+  done, now, next and later. Attestory is free and open source, all of it;
+  there is no paid plan.
+- **Contributing:** a rewritten [CONTRIBUTING.md](CONTRIBUTING.md) (set up in
+  minutes, a map of the repository, every test suite),
+  [Writing a lint rule](docs/WRITING_A_RULE.md), [Rule ideas](docs/RULE_IDEAS.md),
+  issue templates for false alarms, missed problems and rule ideas, a pull
+  request template and a code of conduct.
+
+### Moved
+
+- `examples/rules.yaml` → `docs/examples/rules.yaml`.
+- `docs/images/` → `docs/assets/`.
+- `docs/examples/sample_receipt.*` → `docs/examples/sample_report.*`,
+  regenerated with `attestory demo`.
+- `docs/assets/terminal-receipt.png` → `docs/assets/terminal-report.png`.
+
+### New checks in `compare`
+
+- **A formula that now reads empty cells fails** (`reads_empty_cells`): its
+  only edit pointed a reference at cells that are empty, where it read a
+  value, so it calculates with 0. The usual cause is a reference copied along
+  a row after losing its `$` signs: `=C3*(1-Inputs!$B$3)` becomes
+  `=C3*(1-Inputs!C3)`. Part of the check "Formulas still use the cells they
+  did".
+- **A reference pointed at another filled cell, and a flipped sign, are
+  named for a look** (`reference_repointed`, `sign_flipped`), not failed:
+  fixing a wrong reference or sign looks the same as breaking a right one.
+  The finding says it in words: "It now reads Inputs!$B$3 (Tax rate) where
+  it read Inputs!$B$2 (Terminal growth)", "B6 is now subtracted where it was
+  added". Identical ones side by side are grouped. They used to be a plain
+  "formula changed".
+- **A lookup key retyped away from its row's label fails**
+  (`lookup_key_changed`): the row labelled Peer C looked up "Peer C" and now
+  looks up "Peer B", so it shows Peer B's value under Peer C's label.
+- **A number typed as text into an empty cell fails**
+  (`number_stored_as_text`), when formulas use the cell and its column holds
+  numbers: `SUM` skips it, so the total leaves it out without an error. A
+  script writing `"300"` instead of `300` does this.
+- **A typed number in other units fails** (`input_rescaled`, new check
+  `units_kept`): an input that formulas use changed by 1,000 times or a
+  thousandth (revenue 1,250,000 typed as 1,250), or a rate by 100 times or a
+  hundredth (0.25 typed as 25). Numbers next to it changing by the same
+  factor (a block converted on purpose) are for a look instead.
+- Findings gain `instead_of`, the references a formula's new ones replaced
+  ([docs/JSON.md](docs/JSON.md)). Same in the browser checker.
+
+### Fixed
+
+- ERR005 compared every key in Excel's overall order (numbers, then text,
+  then TRUE/FALSE), so text among sorted numbers was an error
+  (`1, "unknown", 2, 3` with a number looked up), text keys out of order
+  above numbers were only a warning when text is looked up (`"Z", "A", 1, 2`
+  with `"M"`), and numbers stored as text at the top were called a heading.
+  The order that counts is now among the keys of the lookup value's type
+  (read from the formula; otherwise the keys' main type), since an
+  approximate lookup skips keys of another type: those out of order are an
+  error; in order, with a heading above them or other types among them, a
+  warning with its own wording. Findings gain `key_type` in the JSON
+  ([docs/JSON.md](docs/JSON.md)). Same in the browser checker and the
+  desktop app.
+- ERR005 checked only the first approximate lookup in a formula that it found
+  on unsorted data, so the outcome depended on the order of the formula.
+  `=MATCH(2,A1:A4,1)+MATCH(2,B1:B3,1)`, with only a heading out of order in
+  A1:A4 and B1:B3 unsorted, passed with a warning; written the other way
+  round it failed. Every lookup is now checked, nested ones too; each table
+  looked up is its own finding, the same lookup twice in a formula is listed
+  once, and the findings come out in the same order whichever way the
+  formula is written. Same in the browser checker and the desktop app.
+- ERR001 reported only the first range out of line in a call: in
+  `=SUMIFS(E1:E4,C2:C5,"x",A4:A7,">2")` it named C2:C5 (1 row apart) and
+  not A4:A7 (3 rows apart). Each offset is now its own finding; ranges out
+  of line by the same offset are still one. Findings in one cell are listed
+  by offset, not in the order the formula's calls are written. Same in the
+  browser checker and the desktop app.
+- ERR001 listed a cell twice when its formula repeats a misaligned call, as
+  `=SUMIFS(E1:E4,C2:C5,"x")+SUMIFS(E1:E4,C2:C5,"y")`: the finding's
+  `locations` was `[D1, D1]` and its message counted "2 formulas on the
+  Model sheet (D1, D1)". Each cell is now listed once. Same in the browser
+  checker and the desktop app.
+- ERR007 grouped every formula that uses its own result on a sheet into one
+  finding and classed the group by its worst member. With `=IF(C1,A1,0)` in
+  A1 (a warning: the loop runs only through an IF result), an unrelated
+  `=B2+1` in B2 made both one error that called both uncalculable. Each loop
+  is now classed on its own, and only loops of the same class are grouped:
+  B2 is an error, A1 stays a warning, in the CLI, JSON and HTML report.
+  Copied loops are grouped the same way. Same in the browser checker and
+  the desktop app.
+- ERR007 with iterative calculation on dropped the explanation that a loop
+  runs only through IF results, and said Excel repeats the calculation
+  "until the results settle". Both explanations are now given when both
+  apply, the iterative one says Excel repeats up to its iteration limit and
+  the results may not settle, and findings gain `through_if` and
+  `iterative` in the JSON ([docs/JSON.md](docs/JSON.md)). No severity
+  changes.
+- `compare` let an edit make an ERR001 or ERR005 finding worse without
+  failing, when the original already had one in the same cell: a lookup
+  whose only out-of-order key was its heading (a warning) whose keys the
+  edit put out of order (an error), more keys out of order, or ranges moved
+  from one row apart to three. A finding now counts as the original's only
+  when it is no more severe and shows nothing new: no key pair out of order
+  and no offset the original didn't have, and no copy of the formula the
+  edit added. Unchanged findings stay information, also after inserted
+  rows or a renamed sheet; one that got milder (an error down to a warning)
+  stays information too. When the edit fixed the first of several copies,
+  the others no longer fail as new. A cell with two findings of one rule
+  (two tables looked up, two offsets) has each matched with the original's
+  for the same table or offset. Same in the browser checker and the
+  desktop app. The JSON doesn't change.
+- The release workflow's smoke test looked for the report the 0.4 demo wrote
+  in `.attestory/reports/`; it now checks the 0.5 demo's report and runs
+  `compare` and `lint`. Without this, publishing 0.5.0 would fail.
+- ERR006 no longer fails a workbook for text that reads like an Excel error.
+  A cell typed in as `#REF!`, or a formula like `="#REF!"`, is text; only a
+  value saved as an error counts. Same in the browser checker.
+- ERR001 missed two offsets: a `SUMIF` or `AVERAGEIF` whose sum range is a
+  single cell (`=SUMIF(A2:A4,1,B3)` adds from B3:B5), and a range in
+  parentheses (`=SUMIFS((B3:B5),A2:A4,1)`). Both are now checked, also in the
+  browser checker.
+- ERR002 (and `compare`'s subtotal check) reports a total that counts only
+  part of a subtotal's cells twice (`=SUM(B3:B5)` over `B5: =SUM(B2:B4)`)
+  and subtotals in `ROUND`, `ROUNDUP` or `ROUNDDOWN`, and no longer reports
+  a total that takes the subtotal back out (`=SUM(B2:B5)-B5`). The finding
+  names the cells counted twice in `references`, and says when a subtotal is
+  rounded (`detail: "rounded"`). Same in the browser checker.
+- `compare` failed an edit that inserted a row inside a named range: Excel
+  grows the name over the new row, and that was reported as the name pointed
+  elsewhere (`name_redirected`). A name's range now grows and shrinks with
+  inserted and deleted rows and columns as in Excel; a name left at its old
+  size is still reported. Same in the browser checker.
+- Names over large ranges are read as their ranges, not cell by cell: a
+  filter or print-area name over hundreds of thousands of cells no longer
+  costs seconds and hundreds of megabytes, in Python or in the browser. A
+  formula that uses a name over more than 10,000 cells isn't recalculated,
+  as for a range that size. A name over several areas is shown as its areas
+  ("Data!B2:B5, Data!D2") rather than every cell.
+
+### Removed
+
+- Most of `.gitignore`: it now lists only what this repository produces.
+
+## 0.5.0
+
+The command line and the Python API no longer keep local history. Each check
+reads the workbooks it is given and stores nothing.
+
+### Removed
+
+- **Local history.** The commands `init`, `commit`, `snapshot-before`,
+  `status`, `diff`, `report`, `approve`, `log`, `watch`, `keygen` and
+  `verify-manifest` were removed, with the `.attestory/` folder they kept
+  (snapshots, `history.json`, `changelog.md`, `rules.yaml`, receipts and
+  signing keys) and the signed audit records. Existing `.attestory/` folders
+  are no longer used and can be deleted. To keep a rules file, move
+  `.attestory/rules.yaml` elsewhere and pass it with `--rules`.
+- **Python API:** `snapshot`, `verify`, `verify_audit`, `load_public_key`,
+  `deterministic_json` and `AuditResult`.
+- **LibreOffice recalculation** (`commit --recalculate`). Formulas saved
+  without a result are still calculated when simple; for others, open and
+  save the workbook in Excel and compare again.
+- **Excel only.** Checks of PowerPoint, HTML and CSV files were removed
+  (#155); Attestory checks `.xlsx` and `.xlsm` workbooks.
+- **Assistant integrations:** the Claude Cowork plugin, the ChatGPT Action
+  (`attestory serve`) and the Claude Code hooks (`attestory install-skill`)
+  (#136).
+- **Dependencies:** duckdb, pyarrow, watchdog and cryptography.
+
+### Added
+
+- `attestory compare BEFORE AFTER`: compares a workbook before and after an
+  edit and reports PASS, FAIL or INCOMPLETE. Options: `--json`,
+  `--html-report PATH`, `--rules PATH` (`must_be_formula`, `assertions`) and
+  `--change-list PATH`. Exits 0 on PASS, 1 on FAIL, 3 on INCOMPLETE and 2
+  when it can't run.
+- `attestory.compare_workbooks(before, after, *, rules=None, change_list=None,
+  filename=None)`: the same report from paths or bytes.
+- `format_version` in the JSON of `compare --json` and `lint --json`, and
+  [docs/JSON.md](docs/JSON.md), which lists every field. Within a format
+  version, fields are only added.
+
+### Changed
+
+- `attestory demo` writes two sample workbooks, before and after an edit,
+  compares them and writes the HTML report next to them. FAIL is still the
+  expected result.
+- `verify_excel_edit`, `audit_excel_edit`, `edit_and_verify_excel` and
+  `prepare_excel_edit` keep their signatures and results, and no longer write
+  a temporary workspace. Their `record` is smaller: it no longer has the
+  history fields (version, audit ID, signature, manifest, snapshot hashes).
+  The receipt no longer lists a version, a signature or an audit ID.
+
+### Also since 0.4.0
+
+- `attestory lint`: checks one workbook on its own, with rules ERR001 to
+  ERR007, STR001, STR002, PERF001, PERF002, REF001, CALC001 and COMP001
+  ([docs/LINT.md](docs/LINT.md); #152, #159, #160, #161).
+- Change lists: a sheet, or a YAML file, listing what an AI tool was asked to
+  change, checked against the edit ([docs/CHANGE_LIST.md](docs/CHANGE_LIST.md);
+  #130).
+- New checks on edits: formulas that break their neighbours' pattern and
+  identical changes grouped (#110), formulas that refer to a deleted sheet
+  (#114), subtotals counted twice (#144), errors hidden and lookups made
+  approximate (#147), totals that leave out inserted lines (#148).
+- Results of simple formulas saved without one are calculated (#137), and
+  formulas the edit can't reach no longer make a check INCOMPLETE (#142).

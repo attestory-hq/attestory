@@ -352,94 +352,83 @@ def test_invalid_provided_change_list_raises(data):
 # ------------------------------------------------------------------ CLI
 
 
-def _commit(tmp_path, monkeypatch, *args):
+def _compare(tmp_path, original: bytes, edited: bytes, *args):
     import json
 
     from typer.testing import CliRunner
 
     from attestory.cli import app
 
-    monkeypatch.chdir(tmp_path)
-    result = CliRunner().invoke(app, ["commit", "Model.xlsx", "--json", *args])
-    return result, json.loads(result.output)
-
-
-def test_cli_checks_the_change_list_and_keeps_it_in_history(tmp_path, monkeypatch):
-    import json
-
-    original, edited = six_requests()
-    (tmp_path / "Model.xlsx").write_bytes(original)
-    _commit(tmp_path, monkeypatch)
+    (tmp_path / "before.xlsx").write_bytes(original)
     (tmp_path / "Model.xlsx").write_bytes(edited)
-    result, output = _commit(tmp_path, monkeypatch)
+    result = CliRunner().invoke(
+        app,
+        ["compare", str(tmp_path / "before.xlsx"), str(tmp_path / "Model.xlsx"), *args],
+    )
+    return result, (json.loads(result.output) if "--json" in args else None)
+
+
+def test_cli_checks_the_change_list(tmp_path):
+    original, edited = six_requests()
+    result, output = _compare(tmp_path, original, edited, "--json")
     assert result.exit_code == 1
     assert output["change_list"]["summary"].startswith("3 of 6 requests done")
-    violation = next(
-        v for v in output["rule_violations"] if v["rule_id"] == "request_done_wrong"
-    )
-    assert violation["location"] == "Model!B2"
-    assert violation["expected"] == "request 4 in the change list done as asked"
-
-    history = json.loads((tmp_path / ".attestory" / "history.json").read_text())
-    latest = history["commits"][-1] if isinstance(history, dict) else history[-1]
-    assert latest["change_list"]["unrequested"] == ["Model!B4"]
+    assert output["change_list"]["unrequested"] == ["Model!B4"]
+    [wrong] = [f for f in output["findings"] if f["kind"] == "request_done_wrong"]
+    assert wrong["location"] == "Model!B2"
+    assert wrong["request"] == "4"
 
 
-def test_cli_change_list_sheet_is_not_a_value_change(tmp_path, monkeypatch):
+def test_change_list_sheet_is_not_a_value_change(tmp_path):
+    from attestory import compare_workbooks
+
     original, edited = six_requests()
-    (tmp_path / "Model.xlsx").write_bytes(original)
-    _commit(tmp_path, monkeypatch)
-    (tmp_path / "Model.xlsx").write_bytes(edited)
-    from attestory.engine import commit_file
-
-    monkeypatch.chdir(tmp_path)
-    diff = commit_file(tmp_path, tmp_path / "Model.xlsx")["diff"]
-    assert not any(
-        change["location"].startswith("AI change list!") for change in diff["value_changes"]
-    )
+    report = compare_workbooks(original, edited)
+    assert not any(f["location"].startswith("AI change list!") for f in report["findings"])
+    assert not any(cell.startswith("AI change list!") for cell in report["direct_edits"])
 
 
-def test_cli_requests_file(tmp_path, monkeypatch):
+def test_cli_change_list_file(tmp_path):
     import yaml
 
-    (tmp_path / "Model.xlsx").write_bytes(workbook({"Model": model()}))
-    _commit(tmp_path, monkeypatch)
-    (tmp_path / "Model.xlsx").write_bytes(
-        workbook({"Model": model(B1=3, C4=("=B1*B2", 300), C6=("=SUM(C4:C5)", 350))})
-    )
     (tmp_path / "requests.yaml").write_text(yaml.safe_dump(PROVIDED))
-    result, output = _commit(tmp_path, monkeypatch, "--requests", "requests.yaml")
+    result, output = _compare(
+        tmp_path,
+        workbook({"Model": model()}),
+        workbook({"Model": model(B1=3, C4=("=B1*B2", 300), C6=("=SUM(C4:C5)", 350))}),
+        "--json",
+        "--change-list",
+        str(tmp_path / "requests.yaml"),
+    )
     assert result.exit_code == 0, result.output
     assert output["change_list"]["source"] == "provided"
     assert output["change_list"]["summary"] == "1 of 2 requests done, 1 not done."
 
 
-def test_cli_rejects_an_invalid_requests_file(tmp_path, monkeypatch):
-    from typer.testing import CliRunner
+@pytest.mark.parametrize(
+    "contents, message",
+    [
+        ("- just a list\n", "must be a YAML mapping"),
+        ("requests: [\n", "isn't valid YAML"),
+        ("version: 1\n", "has no requests list"),
+    ],
+)
+def test_cli_rejects_an_invalid_change_list_file(tmp_path, contents, message):
+    (tmp_path / "requests.yaml").write_text(contents)
+    book = workbook({"Model": model()})
+    result, _ = _compare(tmp_path, book, book, "--change-list", str(tmp_path / "requests.yaml"))
+    assert result.exit_code == 2
+    assert message in " ".join(result.output.split())
 
-    from attestory.cli import app
 
-    (tmp_path / "Model.xlsx").write_bytes(workbook({"Model": model()}))
-    (tmp_path / "requests.yaml").write_text("- just a list\n")
-    monkeypatch.chdir(tmp_path)
-    result = CliRunner().invoke(app, ["commit", "Model.xlsx", "--requests", "requests.yaml"])
-    assert result.exit_code == 1
-    assert "must hold a mapping" in result.output
-
-
-def test_cli_receipt_shows_the_change_list(tmp_path, monkeypatch):
-    from attestory.cli import generate_report
-
+def test_cli_report_shows_the_change_list(tmp_path):
     original, edited = six_requests()
-    (tmp_path / "Model.xlsx").write_bytes(original)
-    _commit(tmp_path, monkeypatch)
-    (tmp_path / "Model.xlsx").write_bytes(edited)
-    _commit(tmp_path, monkeypatch)
-    receipt = generate_report(tmp_path, "Model.xlsx")
-    html = (tmp_path / receipt["path"]).read_text()
-    assert "Requested changes" in html
-    assert "DONE WRONG</strong> — 4. Price to 150: B2 is 140, not 150." in html
-    assert "EDITED WITHOUT A REQUEST</strong> — Model!B4" in html
+    receipt = tmp_path / "receipt.html"
+    _compare(tmp_path, original, edited, "--html-report", str(receipt))
+    html = receipt.read_text()
+    assert "Requested changes (AI change list)" in html
+    assert "4. Price to 150 <span class=\"st done_wrong\">Done wrong</span><br><span class=\"where\">B2 is 140, not 150.</span>" in html
+    assert "<b>Edited without a request:</b> Model!B4" in html
 
 
 def _totals(totals: dict[str, str]):

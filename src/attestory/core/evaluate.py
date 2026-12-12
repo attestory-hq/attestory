@@ -17,11 +17,12 @@ from __future__ import annotations
 import math
 from dataclasses import replace
 
-from openpyxl.formula import Tokenizer
 from openpyxl.formula.tokenizer import TokenizerError
 from openpyxl.utils import column_index_from_string, get_column_letter
 
-from attestory.core.align import _parse_reference, _split_operand
+from attestory.core.align import parse_reference, split_operand
+from attestory.core.formulas import tokens_of
+from attestory.core.locations import name_boxes, name_cell_count
 from attestory.core.workbook import Cell, WorkbookSnapshot
 
 MAX_RANGE_CELLS = 10_000
@@ -32,12 +33,55 @@ class _Skip(Exception):
     """The formula uses something this module doesn't recompute."""
 
 
+def _cell_position(ref: str) -> tuple[int, int]:
+    letters = ref.rstrip("0123456789")
+    return column_index_from_string(letters), int(ref[len(letters):])
+
+
+# A saved result within a millionth of the calculated one isn't out of date:
+# inputs saved to 15 digits can leave a sum that should cancel to 0 at 1e-9.
+_ABSOLUTE_TOLERANCE = 1e-6
+
+
 def _close(first: float, second: float) -> bool:
-    return abs(first - second) <= 1e-9 * max(1.0, abs(first), abs(second))
+    difference = abs(first - second)
+    return difference <= max(1e-9 * max(1.0, abs(first), abs(second)), _ABSOLUTE_TOLERANCE)
+
+
+class _Running:
+    """A range's numbers added up row by row from its first row.
+
+    ``sums[i]``, ``counts[i]``, ``lows[i]`` and ``highs[i]`` describe the
+    numbers in rows ``first`` to ``first + i``, read in the order SUM reads
+    them (row by row, left to right) and added one by one from 0.0, so a
+    range ending at any of those rows gets exactly the result of adding its
+    cells. Rows are added only once every cell in them has a value, and a
+    cell with a value never changes, so the rows kept stay right.
+    """
+
+    __slots__ = ("counts", "first", "highs", "lows", "sums")
+
+    def __init__(self, first: int) -> None:
+        self.first = first
+        self.sums: list[float] = []
+        self.counts: list[int] = []
+        self.lows: list[float | None] = []
+        self.highs: list[float | None] = []
+
+
+class _Stats:
+    """The numbers of one range argument, as SUM, AVERAGE, MIN and MAX use them."""
+
+    __slots__ = ("count", "high", "low", "total")
+
+    def __init__(self, total: float, count: int, low, high) -> None:
+        self.total, self.count, self.low, self.high = total, count, low, high
 
 
 class _Evaluator:
     def __init__(self, snapshot: WorkbookSnapshot) -> None:
+        # Running totals by (sheet, first column, last column, first row).
+        self.running: dict[tuple[str, int, int, int], _Running] = {}
         self.cells: dict[tuple[str, str], Cell] = {}
         for location, cell in snapshot.cells.items():
             sheet, _, ref = location.rpartition("!")
@@ -47,7 +91,7 @@ class _Evaluator:
 
     def run(self, sheet: str, ref: str, formula: str) -> float:
         try:
-            tokens = Tokenizer(formula).items
+            tokens = tokens_of(formula)
         except TokenizerError as error:
             raise _Skip from error
         if any(token.type == "WHITE-SPACE" for token in tokens):
@@ -149,7 +193,8 @@ class _Evaluator:
     def function(self, name: str) -> float:
         if name not in _FUNCTIONS:
             raise _Skip
-        numbers: list[float] = []
+        # Numbers, and _Stats for range arguments read from running totals.
+        numbers: list = []
         while True:
             token, following = self.peek(), (
                 self.tokens[self.index + 1] if self.index + 1 < len(self.tokens) else None
@@ -165,8 +210,14 @@ class _Evaluator:
                 # A reference argument: text, logical values and empty cells
                 # in it are ignored, as Excel does.
                 self.take()
-                for location in self.resolve(token.value):
-                    numbers.extend(self.range_number(location))
+                area = self.area(token.value)
+                # SUM and AVERAGE add from 0.0 in order, so only a first
+                # argument can use a running total; MIN and MAX any.
+                if area is not None and (name in {"MIN(", "MAX("} or not numbers):
+                    numbers.append(self.stats(*area))
+                else:
+                    for location in self.resolve(token.value):
+                        numbers.extend(self.range_number(location))
             else:
                 numbers.append(self.expression())
             if self.at("SEP"):
@@ -176,32 +227,40 @@ class _Evaluator:
                 self.take()
                 break
             raise _Skip
-        if name == "SUM(":
-            total = 0.0
+        if name in {"SUM(", "AVERAGE("}:
+            total, count = 0.0, 0
             for number in numbers:
-                total += number
-            return total
-        if name == "AVERAGE(":
-            if not numbers:
+                if isinstance(number, _Stats):
+                    total, count = number.total, number.count  # always the first
+                else:
+                    total += number
+                    count += 1
+            if name == "SUM(":
+                return total
+            if not count:
                 raise _Skip
-            total = 0.0
-            for number in numbers:
-                total += number
-            return total / len(numbers)
-        if not numbers:
-            return 0.0
-        return min(numbers) if name == "MIN(" else max(numbers)
+            return total / count
+        # min() and max() keep the first of equal numbers; so does this.
+        best = None
+        for number in numbers:
+            if isinstance(number, _Stats):
+                if not number.count:
+                    continue
+                number = number.low if name == "MIN(" else number.high
+            if best is None or (number < best if name == "MIN(" else number > best):
+                best = number
+        return 0.0 if best is None else best
 
     # -- references ----------------------------------------------------
     def resolve(self, operand: str) -> list[tuple[str, str]]:
-        split = _split_operand(operand)
+        split = split_operand(operand)
         if split is None:
             raise _Skip
         sheet, reference = split
         sheet = sheet or self.own[0]
         if sheet not in self.sheets:
             raise _Skip
-        parsed = _parse_reference(reference)
+        parsed = parse_reference(reference)
         if parsed is None:
             return self.name(sheet, reference, explicit=split[0] is not None)
         if parsed[0][0] != "cell":
@@ -221,19 +280,85 @@ class _Evaluator:
             raise _Skip
         return locations
 
+    def area(self, operand: str) -> tuple[str, int, int, int, int] | None:
+        """(sheet, first column, last column, first row, last row) of a range
+        of cells, or None for a name; raises _Skip where resolve would."""
+        split = split_operand(operand)
+        if split is None:
+            raise _Skip
+        sheet, reference = split
+        sheet = sheet or self.own[0]
+        if sheet not in self.sheets:
+            raise _Skip
+        parsed = parse_reference(reference)
+        if parsed is None:
+            return None
+        if parsed[0][0] != "cell":
+            raise _Skip
+        cols = [column_index_from_string(m.group(2)) for _, m in parsed]
+        rows = [int(m.group(4)) for _, m in parsed]
+        first_col, last_col = min(cols), max(cols)
+        first_row, last_row = min(rows), max(rows)
+        if (last_col - first_col + 1) * (last_row - first_row + 1) > MAX_RANGE_CELLS:
+            raise _Skip
+        own_sheet, own_ref = self.own
+        own_col, own_row = _cell_position(own_ref)
+        if (
+            sheet == own_sheet
+            and first_col <= own_col <= last_col
+            and first_row <= own_row <= last_row
+        ):
+            raise _Skip
+        return sheet, first_col, last_col, first_row, last_row
+
+    def stats(self, sheet: str, first_col: int, last_col: int, first_row: int, last_row: int):
+        key = (sheet, first_col, last_col, first_row)
+        running = self.running.get(key)
+        if running is None:
+            running = self.running[key] = _Running(first_row)
+        done = first_row + len(running.sums) - 1
+        if last_row > done:
+            total = running.sums[-1] if running.sums else 0.0
+            count = running.counts[-1] if running.counts else 0
+            low = running.lows[-1] if running.lows else None
+            high = running.highs[-1] if running.highs else None
+            letters = [get_column_letter(col) for col in range(first_col, last_col + 1)]
+            for row in range(done + 1, last_row + 1):
+                # A cell without a value raises _Skip before the row is kept.
+                for letter in letters:
+                    for number in self.range_number((sheet, f"{letter}{row}")):
+                        total += number
+                        count += 1
+                        if low is None or number < low:
+                            low = number
+                        if high is None or number > high:
+                            high = number
+                running.sums.append(total)
+                running.counts.append(count)
+                running.lows.append(low)
+                running.highs.append(high)
+        index = last_row - first_row
+        return _Stats(
+            running.sums[index], running.counts[index], running.lows[index], running.highs[index]
+        )
+
     def name(self, sheet: str, name: str, *, explicit: bool) -> list[tuple[str, str]]:
         info = self.names.get(f"{sheet}!{name}".upper())
         if info is None and not explicit:
             info = self.names.get(name.upper())
-        if info is None or info.get("status") not in {"single", "range"}:
+        boxes = name_boxes(info) if info is not None else None
+        # A name is read as the range it stands for, with the same limit.
+        if not boxes or name_cell_count(info) > MAX_RANGE_CELLS:
             raise _Skip
-        targets = [info["location"]] if info["status"] == "single" else info["locations"]
         locations = []
-        for target in targets:
-            target_sheet, _, ref = target.rpartition("!")
+        for target_sheet, c1, r1, c2, r2 in boxes:
             if target_sheet.upper() not in self.sheets:
                 raise _Skip
-            locations.append((target_sheet.upper(), ref))
+            locations.extend(
+                (target_sheet.upper(), f"{get_column_letter(col)}{row}")
+                for row in range(r1, r2 + 1)
+                for col in range(c1, c2 + 1)
+            )
         if self.own in locations:
             raise _Skip
         return locations

@@ -15,8 +15,23 @@
 
   <main>
     <section>
+      <h2>Workbooks in use</h2>
+      <p class="muted">Attestory checks workbooks open in Excel each time they're saved, compared with how they were when opened.
+        It also checks workbooks a program or an AI agent saved in the last 5 minutes, on their own.
+        It forgets each workbook when it's closed, or 5 minutes after a program last wrote it.
+        Pin the workbooks you care about most (or drop them here): they're checked whenever they change, even when they aren't open,
+        against the last version that passed.</p>
+      <div class="actions">
+        <label><input id="paused" type="checkbox"> Pause checking</label>
+        <label title="The tray colour and notifications follow pinned workbooks only"><input id="pinned-only" type="checkbox"> Only alert me about pinned workbooks</label>
+        <span id="active-status" class="muted" role="status"></span>
+      </div>
+      <ul id="active" class="rows"></ul>
+    </section>
+
+    <section id="check-section">
       <h2>Check a saved workbook</h2>
-      <p class="muted">Choose the workbook as it was before the edit, and as it was saved after.</p>
+      <p class="muted">Choose the workbook as it was before the edit, and as it was saved after. Or choose only the edited one to check it on its own.</p>
       <div class="pair">
         <button id="pick-original" type="button">Original…</button>
         <span id="name-original" class="file">No file chosen</span>
@@ -27,19 +42,20 @@
         <button id="check" type="button" class="primary" disabled>Check</button>
         <span id="status" class="muted" role="status"></span>
       </div>
-      <div id="receipt"></div>
+      <div id="report"></div>
     </section>
 
     <section>
-      <h2>Tracked folders</h2>
-      <p class="muted">Folders whose workbooks Attestory lists, such as a OneDrive or SharePoint folder synced to this computer. Checks on every save come in the next version.</p>
-      <ul id="folders" class="rows"></ul>
-      <button id="add-folder" type="button">Add folder…</button>
-    </section>
-
-    <section>
-      <h2>Workbooks</h2>
-      <ul id="workbooks" class="rows"></ul>
+      <h2>Where Attestory looks</h2>
+      <p class="muted">Workbooks in these folders and the folders inside them. Attestory only notices files as they're opened or written; it never reads the others.</p>
+      <ul id="locations" class="rows"></ul>
+      <div class="actions">
+        <button id="add-location" type="button">Add location…</button>
+        <button id="reset-locations" type="button" hidden>Use the usual locations</button>
+      </div>
+      <div class="actions">
+        <label>Check after saves stop for <input id="quiet" type="number" min="2" max="600" step="1"> seconds</label>
+      </div>
     </section>
   </main>
 </body>
