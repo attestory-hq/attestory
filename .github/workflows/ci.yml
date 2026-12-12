@@ -66,3 +66,9 @@ jobs:
 
       - name: Run pytest
         run: pytest -v
+
+      - name: Standalone lint scorecard
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
+        run: |
+          python scripts/benchmark_lint.py --out "$RUNNER_TEMP/lint" | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
