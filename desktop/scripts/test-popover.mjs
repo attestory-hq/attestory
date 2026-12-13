@@ -1,5 +1,6 @@
 // Exercise the production popover in Edge with synthetic Excel status data.
 // No workbook, credentials or real login item are needed.
+import {once} from "node:events";
 import {spawn} from "node:child_process";
 import {mkdtempSync, readFileSync, writeFileSync, rmSync} from "node:fs";
 import {tmpdir} from "node:os";
@@ -58,6 +59,7 @@ try {
       "--user-data-dir=" + join(temp, "profile-" + scale), "--force-device-scale-factor=" + scale,
       "--virtual-time-budget=2000", "--dump-dom", pathToFileURL(file).href],
       {timeout: 45000, killSignal: "SIGKILL", stdio: ["ignore", "pipe", "inherit"]});
+    const closed = once(child, "close");
     let html = "";
     for await (const data of child.stdout) {
       html += data;
@@ -66,10 +68,11 @@ try {
         break;
       }
     }
+    await closed;
     if (!/<body[^>]* data-result="passed"/.test(html))
       throw Error("Popover layout failed at scale " + scale);
     console.log("Popover passed at " + scale * 100 + "%");
   }
 } finally {
-  rmSync(temp, {recursive: true, force: true, maxRetries: 5});
+  rmSync(temp, {recursive: true, force: true, maxRetries: 10});
 }
