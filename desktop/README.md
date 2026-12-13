@@ -60,8 +60,10 @@ for development settings.
 ## Reviewing a save
 
 Select **Review** in the window or menu bar. The opening check lists existing
-findings. Later checks separate new and resolved issues, existing issues
-and other edits. Expand a group to see its cells. The full checker report
+findings and fails on blocking errors. Later checks fail on new blocking
+issues. An unchanged error remains in the summary and the existing issues
+section even if the latest edit passes. A new #SPILL! counts once, under
+the blocked array rule. Expand a group to see its cells. The full checker report
 keeps the original findings and coverage. A resolved issue means a lint
 rule ran again and no longer reported that location. A change in layout
 can move a finding to another address.

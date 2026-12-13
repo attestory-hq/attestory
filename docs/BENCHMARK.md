@@ -7,13 +7,14 @@
 Run from the checkout with the Python development dependencies and Node 22.
 
 ```sh
-python scripts/benchmark_lint.py --out /tmp/attestory-lint
+python scripts/benchmark_lint.py --strict --out /tmp/attestory-lint
 ```
 
-The Ubuntu Python 3.12 CI job posts the scorecard in its job summary. The
-command writes `SCORECARD.md` and `results.json` with the revision, formulas,
+The CI job `workbook-regressions` runs this strict check and posts the
+scorecard in its job summary. The command writes `SCORECARD.md` and
+`results.json` with the revision, formulas,
 cached values, findings and verdicts. Errors and incomplete checks return a
-nonzero status. Add `--strict` to fail on any incorrect case as well.
+nonzero status. With `--strict`, any incorrect case also fails the run.
 
 Both engines use default lint rules. Each generated workbook has one target
 in Sales!E2. For ERR001 the task is to find North's sale (100). For ERR002
