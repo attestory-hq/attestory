@@ -1,9 +1,9 @@
 //! Attestory desktop app.
 //!
-//! Checks workbooks open in Excel or Calc, pins and agent requests.
+//! Checks workbooks open in Excel or Calc.
 //! The checks run in the window, in
 //! `web/attestory-core.mjs`, the same file the browser checker runs. This
-//! side does what a web page can't: watch the locations for file events,
+//! side does what a web page can't: query the spreadsheet application,
 //! tell which workbooks are in use (`desktop/watcher`, re-exported here as
 //! `watch`), read them, keep the app's settings and reports in its private
 //! storage, and live in the tray. `checker.rs` runs it all.
@@ -11,6 +11,9 @@
 
 pub mod active;
 mod checker;
+#[cfg(target_os = "macos")]
+mod desktop_actions;
+mod stream;
 #[cfg(windows)]
 #[path = "excel_windows.rs"]
 mod excel;
@@ -31,7 +34,6 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use serde_json::Value;
 use tauri::image::Image;
-use tauri::ipc::Response;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, WindowEvent};
@@ -257,8 +259,6 @@ pub fn read_workbook_file(path: &Path) -> Result<Vec<u8>, String> {
 #[derive(Serialize)]
 pub struct SettingsView {
     paused: bool,
-    quiet_seconds: u64,
-    pinned_only_alerts: bool,
     /// windows, macos or linux.
     platform: &'static str,
 }
@@ -266,8 +266,6 @@ pub struct SettingsView {
 fn settings_view(settings: &Settings) -> SettingsView {
     SettingsView {
         paused: settings.paused_all,
-        quiet_seconds: settings.quiet().as_secs(),
-        pinned_only_alerts: settings.pinned_only_alerts,
         platform: std::env::consts::OS,
     }
 }
@@ -286,48 +284,6 @@ fn get_settings(app: AppHandle) -> Result<SettingsView, String> {
 #[tauri::command]
 fn set_paused(app: AppHandle, paused: bool) -> Result<SettingsView, String> {
     changed(&app, |s| Settings { paused_all: paused, ..s })
-}
-
-#[tauri::command]
-fn set_quiet_seconds(app: AppHandle, seconds: u64) -> Result<SettingsView, String> {
-    changed(&app, |s| Settings { quiet_seconds: Some(seconds), ..s })
-}
-
-#[tauri::command]
-fn set_pinned_only_alerts(app: AppHandle, on: bool) -> Result<SettingsView, String> {
-    let view = changed(&app, |s| Settings { pinned_only_alerts: on, ..s })?;
-    checker::refresh(&app);
-    Ok(view)
-}
-
-/// Do what a launch asked for: pin, or check and show the report.
-fn launched(app: &AppHandle, args: &[String], cwd: &Path) {
-    for action in parse_launch_args(args, cwd) {
-        let result = match &action {
-            LaunchAction::Pin(path) => checker::pin_path(app, path).map(|()| {
-                use tauri_plugin_notification::NotificationExt;
-                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                let _ = app
-                    .notification()
-                    .builder()
-                    .title(format!("Pinned {name}"))
-                    .body("Attestory checks it whenever it changes, against the last version that passed.")
-                    .show();
-            }),
-            LaunchAction::Check(path) => checker::open_check(app, path),
-        };
-        if let Err(error) = result {
-            eprintln!("Attestory: {action:?}: {error}");
-            use tauri_plugin_notification::NotificationExt;
-            let _ = app.notification().builder().title("Attestory").body(error).show();
-        }
-    }
-}
-
-/// The workbook's bytes, for a check the user starts in the window.
-#[tauri::command]
-fn read_workbook(path: String) -> Result<Response, String> {
-    read_workbook_file(Path::new(&path)).map(Response::new)
 }
 
 pub(crate) fn show_main_window(app: &AppHandle) {
@@ -367,35 +323,26 @@ fn prepare(app: &AppHandle) -> Result<(), String> {
 pub fn run() {
     tauri::Builder::default()
         // Launching Attestory again shows the running app instead of a second one.
-        // Launching Attestory again (from a file manager's menu, say) passes
-        // its arguments here: --pin and --check.
-        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
-            let actions = parse_launch_args(&args, Path::new(&cwd));
-            if actions.is_empty() {
-                show_main_window(app);
-            }
-            launched(app, &args, Path::new(&cwd));
-        }))
-        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| show_main_window(app)))
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             get_settings,
             set_paused,
-            set_quiet_seconds,
-            set_pinned_only_alerts,
-            read_workbook,
             checker::pending_checks,
             checker::check_bytes,
+            checker::inflate_entry,
             checker::finish_check,
             checker::active_status,
+            checker::review_status,
+            #[cfg(target_os = "macos")]
+            desktop_actions::launch_at_login,
+            #[cfg(target_os = "macos")]
+            checker::go_to_cell,
             checker::open_report,
             checker::tray_summary,
-            checker::tray_action,
-            checker::pin,
-            checker::unpin,
-            checker::reset_baseline,
-            checker::take_check_request
+            checker::fit_popover,
+            checker::tray_action
         ])
         .setup(|app| {
             if let Err(e) = prepare(app.handle()) {
@@ -406,7 +353,7 @@ pub fn run() {
             #[cfg(not(target_os = "linux"))]
             WebviewWindowBuilder::new(app, "popover", WebviewUrl::App("popover.html".into()))
                 .title("Attestory")
-                .inner_size(380.0, 380.0)
+                .inner_size(380.0, 254.0)
                 .resizable(false)
                 .decorations(false)
                 .always_on_top(true)
@@ -421,7 +368,7 @@ pub fn run() {
             let menu = Menu::with_items(app, &[&open, &report, &separator, &pause, &quit])?;
             let tray = TrayIconBuilder::with_id("main")
                 .tooltip("Attestory")
-                .icon(Image::from_bytes(include_bytes!("../icons/tray/idle.png"))?)
+                .icon_templated(Image::from_bytes(checker::ICON_IDLE)?)
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| {
@@ -481,15 +428,11 @@ pub fn run() {
                 #[cfg(target_os = "linux")]
                 rows: Default::default(),
             });
-            let args: Vec<String> = std::env::args().skip(1).collect();
-            let cwd = std::env::current_dir().unwrap_or_default();
-            let regular_launch = parse_launch_args(&args, &cwd).is_empty();
-            if regular_launch && !cfg!(target_os = "linux") {
+            let background = cfg!(target_os = "macos") && std::env::args().any(|a| a == "--background");
+            if !cfg!(target_os = "linux") && !background {
                 show_main_window(app.handle());
             }
-            checker::start(app.handle(), regular_launch && cfg!(target_os = "linux"));
-            // Launched with --pin or --check.
-            launched(app.handle(), &args, &cwd);
+            checker::start(app.handle(), cfg!(target_os = "linux"));
             Ok(())
         })
         // Closing the window keeps Attestory running in the tray / menu bar.
@@ -514,12 +457,8 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while starting Attestory")
         .run(|app, event| {
-            // Quitting: `attestory notify` mustn't think anyone reads the inbox.
-            if let tauri::RunEvent::Exit = event {
-                if let Ok(dir) = data_dir(app) {
-                    let _ = fs::remove_file(dir.join(checker::HEARTBEAT_FILE));
-                }
-            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app, event);
             // macOS: the window starts hidden, so clicking the Dock icon with
             // no window showing opens it.
             #[cfg(target_os = "macos")]

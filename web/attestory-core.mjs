@@ -468,7 +468,7 @@ async function inflateRaw(bytes) {
 }
 
 /** Read a ZIP archive's entries into {name: () => Promise<Uint8Array>}. */
-function readZip(bytes) {
+function readZip(bytes, inflate = inflateRaw) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let end = -1;
   for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--) {
@@ -494,7 +494,7 @@ function readZip(bytes) {
       const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
       const data = bytes.subarray(start, start + size);
       if (method === 0) return data;
-      if (method === 8) return inflateRaw(data);
+      if (method === 8) return inflate(data);
       throw new WorkbookReadError(`Not a readable .xlsx workbook: unsupported compression in ${name}`);
     });
     offset += 46 + nameLength + extraLength + commentLength;
@@ -555,7 +555,7 @@ const DATE_BUILTINS = {14: "mm-dd-yy", 15: "d-mmm-yy", 16: "d-mmm", 17: "mmm-yy"
   19: "h:mm:ss AM/PM", 20: "h:mm", 21: "h:mm:ss", 22: "m/d/yy h:mm", 45: "mm:ss", 46: "[h]:mm:ss", 47: "mmss.0"};
 const STRIP_RE = /".*?"|\[(?!hh?\]|mm?\]|ss?\])[^\]]*\]/g;
 const TIMEDELTA_RE = /\[hh?\](:mm(:ss(\.0*)?)?)?|\[mm?\](:ss(\.0*)?)?|\[ss?\](\.0*)?/i;
-const isDateFormat = (fmt) => fmt != null && /(?<![_\\])[dmhysDMHYS]/.test(fmt.split(";")[0].replace(STRIP_RE, ""));
+const isDateFormat = (fmt) => fmt != null && /(?:^|[^_\\])[dmhysDMHYS]/.test(fmt.split(";")[0].replace(STRIP_RE, ""));
 const isTimedeltaFormat = (fmt) => fmt != null && TIMEDELTA_RE.test(fmt.split(";")[0]);
 
 const pad = (n, w = 2) => String(n).padStart(w, "0");
@@ -846,9 +846,9 @@ async function sha256Hex(bytes) {
 }
 
 /** Port of attestory.core.read_workbook: bytes -> snapshot. */
-export async function readWorkbook(input) {
+export async function readWorkbook(input, {inflate} = {}) {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
-  const entries = readZip(bytes);
+  const entries = readZip(bytes, inflate);
   const decoder = new TextDecoder();
   const xml = async (name) => {
     const entry = entries.get(name);

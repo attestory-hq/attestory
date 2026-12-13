@@ -14,6 +14,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+flate2 = "1"
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-notification = "2"
@@ -23,6 +24,9 @@ notify = "8"
 attestory-watcher = { path = "../watcher" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+zip = { version = "0.6.6", default-features = false, features = ["deflate"] }
+quick-xml = "0.42"
+sha2 = "0.11"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [

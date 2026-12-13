@@ -6,11 +6,13 @@
 
 import {RECEIPT_CSS, audit, lint, readWorkbook, receiptBody, receiptPage} from "./vendor/attestory-core.mjs";
 
+import {buildReview} from "./review.js";
+import {pack, unpack} from "./session.js";
 export {RECEIPT_CSS as REPORT_CSS};
 
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const RANK = {blocking: 0, review: 1, info: 2};
-const ALREADY = " It was already there when the workbook was opened.";
+const ALREADY = " It was already there at the previous check.";
 
 /** A finding's identity from one save to the next: its rule or kind, and its cell. */
 export const findingKey = (f) => `${f.code || f.kind}|${f.location}`;
@@ -66,7 +68,7 @@ export function combine(compared, lintSaved, lintOpened) {
   const newReviews = added.filter((f) => f.severity === "review").length;
   let headline = compared.headline;
   if (outcome === "FAIL" && compared.outcome !== "FAIL") {
-    headline = `The saved workbook has ${plural(newProblems, "formula mistake", "formula mistakes")} the opened version didn't have.`;
+    headline = `The saved workbook has ${plural(newProblems, "formula mistake", "formula mistakes")} the previous version didn't have.`;
   } else if (outcome === "PASS" && newReviews && !compared.findings.some((f) => f.severity === "review")) {
     headline = `Checks passed, but ${plural(newReviews, "thing in the saved workbook needs", "things in the saved workbook need")} a look.`;
   }
@@ -81,16 +83,26 @@ export function combine(compared, lintSaved, lintOpened) {
  * report shows besides: how many formulas the saved workbook has and how
  * long the check took.
  */
-export async function checkSaved(opened, saved, {artifact = null, changeList = null} = {}) {
+export async function checkSaved(opened, saved, {artifact = null, changeList = null, previous, retain = false, fallback, phase} = {}) {
   const started = performance.now();
-  const before = opened && opened.byteLength ? await readWorkbook(opened) : null;
-  const after = await readWorkbook(saved);
+  // Earlier macOS WebKit lacks raw DEFLATE streams. Use the local Rust decoder there.
+  let inflate;
+  try {
+    new DecompressionStream("deflate-raw");
+  } catch {
+    inflate = fallback ?? (async data => new Uint8Array(await window.__TAURI__.core.invoke("inflate_entry", data.slice().buffer)));
+  }
+  const cached = previous ? unpack(previous) : null;
+  const before = cached?.snapshot ?? (opened?.byteLength ? await readWorkbook(opened, {inflate}) : null);
+  const after = await readWorkbook(saved, {inflate});
+  phase?.("Checking formulas…");
   const linted = lint(after, null, null, LINT_TIME_LIMIT);
+  if (before) phase?.("Comparing changes…");
   const report = before
-    ? combine(audit(before, after, null, {artifact, changeList}), linted, lint(before, null, null, LINT_TIME_LIMIT))
+    ? combine(audit(before, after, null, {artifact, changeList}), linted, cached?.lint ?? lint(before, null, null, LINT_TIME_LIMIT))
     : linted;
   const formulas = Object.values(after.cells).filter((cell) => cell.formula).length;
-  return {report, facts: {formulas, ms: Math.max(1, Math.round(performance.now() - started))}};
+  return {report, review: retain ? buildReview(report, linted, cached?.lint, before, after) : null, next: retain ? pack(after, linted) : null, facts: {formulas, ms: Math.max(1, Math.round(performance.now() - started))}};
 }
 
 /** Problems and things worth a look, for the tray and the list. */
@@ -133,4 +145,15 @@ export function reportDocument(report, facts, {name, path, checkedAt, comparedWi
     name, path, checked_at: note ? `${checkedAt}. ${note}` : checkedAt, compared_with: comparedWith || null,
     formulas: facts.formulas, duration_ms: facts.ms,
   });
+}
+
+/** Pass only the summary, rendered report and encoded snapshot across the worker boundary. */
+export async function fullCheck(bytes, previous, name, fallback, phase) {
+  const {report, facts, next, review} = await checkSaved(null, bytes, {artifact: name, previous, retain: true, fallback, phase});
+  return {
+    review: {...review, ...facts},
+    next: review.incomplete ? null : next,
+    outcome: report.outcome, headline: report.headline, summary: summaryLine(report, facts),
+    html: reportHtml(report, facts), problems: problems(report), issues: issueCount(report),
+  };
 }

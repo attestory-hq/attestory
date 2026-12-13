@@ -24,7 +24,7 @@ use crate::watch::content_hash;
 use crate::watch::sources::{Baseline, Claim, Update};
 
 /// How long the window has to answer a check before it's tried once more.
-pub const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
+pub const CHECK_TIMEOUT: Duration = Duration::from_secs(120);
 /// How many times to read a workbook just opened before giving up on its copy
 /// (twice a second: about 10 seconds).
 pub const COPY_ATTEMPTS: u32 = 20;
@@ -59,7 +59,7 @@ pub struct Check {
     /// Problems and things worth a look.
     #[serde(default)]
     pub issues: u32,
-    /// The report's file name in `reports/`.
+    /// In-memory report identifier in the main window.
     #[serde(default)]
     pub report: Option<String>,
     #[serde(default)]
@@ -214,6 +214,11 @@ impl Active {
 
     pub fn is_closing(&self, path: &Path) -> bool {
         self.books.get(path).is_some_and(|b| b.closing)
+    }
+
+    /// Ignore late answers and retries after the spreadsheet app releases a file.
+    pub fn cancel_checks(&mut self, path: &Path) {
+        self.pending.retain(|_, pending| pending.path != path);
     }
 
     pub fn checking(&self, path: &Path) -> bool {
@@ -451,6 +456,12 @@ impl Active {
     }
 
     /// The check this id answers, if it still waits.
+    pub fn start_read(&mut self, id: u64) -> Option<PathBuf> {
+        let pending = self.pending.get_mut(&id)?;
+        pending.started = Some(Instant::now());
+        Some(pending.path.clone())
+    }
+
     pub fn request_of(&self, id: u64) -> Option<Request> {
         self.answering(id).map(|id| self.pending[&id].request.clone())
     }
@@ -518,8 +529,11 @@ impl Active {
         if let Some((_, pinned_problems)) = &pinned {
             found.extend(pinned_problems.iter().map(|p| Problem { key: format!("pinned|{}", p.key), ..p.clone() }));
         }
-        let new = if pending.opening { Vec::new() } else { new_problems(&book.known, &found) };
-        book.known = found.iter().map(|p| p.key.clone()).collect();
+        let limited = matches!(check.outcome.as_str(), "ERROR" | "INCOMPLETE");
+        let new = if pending.opening || limited { Vec::new() } else { new_problems(&book.known, &found) };
+        if !limited {
+            book.known = found.iter().map(|p| p.key.clone()).collect();
+        }
         let passed = (plan.primary_is_pin && check.outcome == "PASS")
             || pinned.as_ref().is_some_and(|(c, _)| c.outcome == "PASS");
         let outcome = check.outcome.clone();
@@ -577,9 +591,9 @@ impl Active {
                 Some(request)
             };
             let headline = if retry.is_some() {
-                "Couldn't be checked: no answer in 30 seconds. Trying once more."
+                "Couldn't be checked: no answer in 120 seconds. Trying once more."
             } else {
-                "Couldn't be checked: no answer in 30 seconds, twice."
+                "Couldn't be checked: no answer in 120 seconds, twice."
             };
             if let Some(book) = self.books.get_mut(&path) {
                 book.last = Some(Check::error(headline, now_ms));
@@ -717,13 +731,13 @@ mod tests {
         let finished = active.finish(newer.id, check("FAIL"), &[problem("ERR001|A1", "blocking")], t0).unwrap();
         assert_eq!(finished.new.len(), 1);
 
-        // Closed while a save is still settling: kept until it's checked.
+        // A close cancels a pending check, including any late answer.
+        let last = active.saved(&path, b"final".to_vec(), None, t0).unwrap();
+        active.cancel_checks(&path);
         active.update(Update::Inactive(path.clone()), 3);
         assert!(active.is_closing(&path));
-        assert!(active.sweep(&store, |_| true).is_empty());
-        let last = active.saved(&path, b"final".to_vec(), None, t0).unwrap();
-        assert!(active.sweep(&store, |_| false).is_empty(), "being checked");
-        active.finish(last.id, check("PASS"), &[], t0).unwrap();
+        assert!(active.requests().is_empty());
+        assert!(active.finish(last.id, check("PASS"), &[], t0).is_none());
         assert_eq!(active.sweep(&store, |_| false), vec![path.clone()]);
         assert!(active.books.is_empty());
         assert!(!dir.join("session").join(&copy).exists(), "the copy is deleted");
@@ -876,7 +890,7 @@ mod tests {
         let given_up = active.timeouts(t0 + CHECK_TIMEOUT * 2, 4);
         assert_eq!(given_up, vec![TimedOut { path: path.clone(), retry: None }]);
         let last = active.books[&path].last.clone().unwrap();
-        assert_eq!((last.outcome.as_str(), last.headline.as_str()), ("ERROR", "Couldn't be checked: no answer in 30 seconds, twice."));
+        assert_eq!((last.outcome.as_str(), last.headline.as_str()), ("ERROR", "Couldn't be checked: no answer in 120 seconds, twice."));
         assert!(active.busy().is_none());
         assert!(active.timeouts(t0 + CHECK_TIMEOUT * 5, 5).is_empty());
     }
@@ -892,7 +906,7 @@ mod tests {
         let first = active.saved(&a, b"a".to_vec(), None, t0).unwrap();
         let queued = active.saved(&b, b"b".to_vec(), None, t0).unwrap();
         active.bytes(&store, first.id, "edited", t0).unwrap();
-        // A's check is slow: retried at 30 s. B waits its turn behind it.
+        // A's check is slow: retried at the deadline. B waits its turn behind it.
         let t30 = t0 + CHECK_TIMEOUT;
         let late = active.timeouts(t30, 2);
         assert_eq!(late.len(), 1);

@@ -21,46 +21,77 @@ function ago(ms) {
 
 const RESULT = {PASS: "Passed", FAIL: "Needs a look", INCOMPLETE: "Not fully checked", ERROR: "Couldn't be checked"};
 
-// The worse of a pinned workbook's two results, as the tray counts it.
-const shown = (w) => (w.last_pinned && w.last_pinned.outcome !== "PASS" && (!w.last || w.last.outcome === "PASS")) ? w.last_pinned : w.last;
-
 function row(w) {
-  if (w.unavailable) return `<li><div class="name"><b title="${esc(w.path)}">${esc(w.name)}</b></div>` +
-    `<div class="muted small">${esc(w.label)} • ${esc(w.unavailable)}</div></li>`;
-  const last = shown(w);
-  const pinnedReport = last && last === w.last_pinned;
-  const state = w.checking ? `<span class="st busy">Checking…</span>`
-    : !last ? `<span class="st idle">${w.excel ? "Pending" : w.pinned ? "No change yet" : "Waiting for a save"}</span>`
-    : `<span class="st ${last.outcome === "PASS" ? "pass" : "fail"}">${esc(RESULT[last.outcome] || last.outcome)}</span>`;
-  const detail = w.checking ? "" : last ? `${esc(last.headline)} <span class="muted">${esc(ago(last.checked_ms))}</span>` : "";
-  const label = w.pinned && !w.label.startsWith("Pinned") ? `Pinned • ${w.label}` : w.label;
-  return `<li><div class="name"><b title="${esc(w.path)}">${esc(w.name)}</b><span>` +
-    (last && last.report ? `<button type="button" class="link" data-action="${pinnedReport ? "pinned-report" : "report"}" data-path="${esc(w.path)}">Report</button>` : "") +
-    `<button type="button" class="link" data-action="${w.pinned ? "unpin" : "pin"}" data-path="${esc(w.path)}">${w.pinned ? "Unpin" : "Pin"}</button>` +
-    `</span></div><div class="muted small">${esc(label)} • ${state}</div>` +
-    (detail ? `<div class="detail small">${detail}</div>` : "") + `</li>`;
+  const last = w.last;
+  const showResult = !w.unavailable && !w.checking && last;
+  const meta = [w.label, showResult && last.outcome === "INCOMPLETE" && "Limited check", showResult && ago(last.checked_ms)].filter(Boolean).join(" · ");
+  const detail = w.unavailable || (w.checking ? "Checking…" : !last ? "Pending" :
+    last.summary || last.headline || RESULT[last.outcome]);
+  const review = showResult && last.report
+    ? `<button type="button" class="link" data-action="report" data-path="${esc(w.path)}">Review ↗</button>` : "";
+  return `<li><div class="name"><b title="${esc(w.path)}">${esc(w.name)}</b></div>
+    <div class="meta muted">${esc(meta)}</div>
+    <div class="detail"><span>${esc(detail)}</span>${review}</div></li>`;
 }
 
 async function render() {
   const s = await invoke("tray_summary");
   $("pill").className = `pill ${s.light}`;
   $("pill").textContent = s.label;
+  $("pause").textContent = s.paused ? "Resume checking" : "Pause checking";
+  $("pause").disabled = false;
   const message = s.excel_message ? `<li class="muted">${esc(s.excel_message)}</li>` : "";
-  const other = s.workbooks.findIndex((w) => !w.excel);
-  $("books").innerHTML = message + s.workbooks.map((w, i) =>
-    (i === other ? '<li class="muted">Pins and agent requests</li>' : "") + row(w)).join("");
+  $("books").innerHTML = message + s.workbooks.map(row).join("") ||
+    '<li class="muted">Open a workbook in Excel to start checking.</li>';
   $("empty").hidden = true;
   for (const button of document.querySelectorAll("[data-action]")) {
     const {action, path} = button.dataset;
-    const fail = (e) => { $("empty").hidden = false; $("empty").textContent = String(e); };
-    button.addEventListener("click", () => (action === "pin" || action === "unpin"
-      ? invoke(action, {path}).then(render)
-      : invoke("tray_action", {action, path})).catch(fail));
+    button.addEventListener("click", () => invoke("tray_action", {action, path}).catch(fail));
   }
 }
 
-$("open").addEventListener("click", () => invoke("tray_action", {action: "open", path: null}).catch(() => {}));
+function fail(error) {
+  $("empty").textContent = String(error);
+  $("empty").hidden = false;
+}
+
+$("pause").addEventListener("click", async () => {
+  $("pause").disabled = true;
+  try {
+    const {paused} = await invoke("get_settings");
+    await invoke("set_paused", {paused: !paused});
+    await render();
+  } catch (error) { fail(error); }
+  finally { $("pause").disabled = false; }
+});
+
+async function setupLogin() {
+  const {platform} = await invoke("get_settings");
+  if (platform !== "macos") return;
+  const card = document.querySelector(".card");
+  card.classList.add("fit");
+  const observer = new ResizeObserver(() => {
+    invoke("fit_popover", {height: Math.ceil(card.getBoundingClientRect().height)}).catch(fail);
+  });
+  observer.observe(card);
+  const login = $("login");
+  const set = async enabled => {
+    login.setAttribute("aria-checked", String(await invoke("launch_at_login", {enabled})));
+  };
+  await set(null);
+  login.hidden = false;
+  login.addEventListener("click", async () => {
+    login.disabled = true;
+    try { await set(login.getAttribute("aria-checked") !== "true"); }
+    catch (error) { fail(error); }
+    finally { login.disabled = false; }
+  });
+}
+setupLogin().catch(fail);
+for (const action of ["open", "quit"]) {
+  $(action).addEventListener("click", () => invoke("tray_action", {action, path: null}).catch(fail));
+}
 // Drawn at most four times a second, however many saves come in (redraw.js).
-await listen("status-changed", coalesced(() => render().catch(() => {})));
-setInterval(() => render().catch(() => {}), 30_000); // keeps "min ago" current
-render().catch(() => {});
+await listen("status-changed", coalesced(() => render().catch(fail)));
+setInterval(() => render().catch(fail), 30_000); // keeps "min ago" current
+render().catch(fail);
