@@ -338,6 +338,7 @@ def receipt_body(report, meta: dict | None = None) -> str:
         + "</span></li>"
         for c in report["checks"]
     )
+    calc = report.get("recalculation")
     calculated = report.get("calculated_results") or []
     details = "".join(f"<dt>{_esc(label)}</dt><dd>{_esc(value)}</dd>" for label, value in meta.get("details") or [])
     other_title = "Other changes" if report.get("baseline_sha256") else "Advisories"
@@ -345,6 +346,8 @@ def receipt_body(report, meta: dict | None = None) -> str:
         '<div class="receipt">'
         f'<p class="lead"><span class="pill {_esc(report["outcome"])}">{_esc(_pill(report))}</span> {_esc(report["headline"])}</p>'
         + (f'<p class="where">{_esc(report["edit_summary"])}</p>' if report.get("edit_summary") else "")
+        + (f'<p class="where">LibreOffice Calc ({_esc(calc["status"])}): {_esc(calc["detail"])} '
+           f'{_esc(calc["limitation"])}</p>' if calc else "")
         + _stats(report, meta)
         + _more(blocking, _card)
         + _more(review, _card)

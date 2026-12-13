@@ -67,6 +67,7 @@ def test_incomplete(tmp_path: Path):
     assert code == 3
     assert output.startswith("INCOMPLETE")
     assert "Formulas without calculated results" in output or "no result" in output
+    assert "LibreOffice Calc" in " ".join(output.split())
 
 
 def test_json(files):
@@ -223,3 +224,34 @@ def test_compare_and_demo_never_create_an_attestory_folder(files, tmp_path: Path
         "demo", "attestory-demo",
     }
     assert not list(tmp_path.rglob(".attestory*"))
+
+
+def test_calculation_limits_in_cli_json_and_html(files, tmp_path):
+    report = tmp_path / "comparison.html"
+    code, output = _run(files["before"], files["edited"], "--html-report", report)
+    assert code == 0 and "No full workbook recalculation" in output
+    assert "full workbook recalculation" in report.read_text(encoding="utf8")
+    _, raw = _run(files["before"], files["edited"], "--json")
+    data = json.loads(raw)
+    assert data["calculated_results"] == ["Revenue!B4"]
+    assert any("full workbook recalculation" in s for s in data["not_inspected"])
+    assert next(c for c in data["checks"] if c["id"] == "results_current")["label"].endswith(
+        "supported simple formulas"
+    )
+
+
+def test_lint_discloses_missing_results_even_when_calc001_is_off(files):
+    args = ["lint", str(files["edited"]), "--ignore", "CALC001"]
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0
+    assert "without recalculating" in " ".join(result.output.split())
+    entry = json.loads(runner.invoke(app, [*args, "--json"]).output)["results"][0]
+    assert entry["coverage"]["formulas_without_saved_result"] == 1
+    assert any("formula recalculation" in s for s in entry["not_inspected"])
+
+
+def test_no_calculation_warning_for_values_only(files):
+    result = runner.invoke(app, ["lint", str(files["hardcoded"])])
+    assert "without recalculating" not in result.output
+    _, raw = _run(files["before"], files["hardcoded"], "--json")
+    assert not any("full workbook recalculation" in s for s in json.loads(raw)["not_inspected"])

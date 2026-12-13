@@ -1565,7 +1565,12 @@ def lint(
     order = {code: i for i, code in enumerate(RULE_CODES)}
     rank = {BLOCKING: 0, REVIEW: 1, INFO: 2}
     findings.sort(key=lambda f: (rank[f.severity], order[f.code], _sort_location(f.location, snapshot)))
+    coverage = _coverage(snapshot, codes, stopped)
     not_inspected = [*snapshot.uninspected]
+    if coverage["formulas"]:
+        not_inspected.append(
+            "formula recalculation. Lint reads saved results and cannot check missing values for errors."
+        )
     if snapshot.external_references:
         not_inspected.append("values that come from other workbooks")
     if stopped:
@@ -1585,7 +1590,7 @@ def lint(
         findings=findings,
         checks=checks,
         not_inspected=not_inspected,
-        coverage=_coverage(snapshot, codes, stopped),
+        coverage=coverage,
     )
 
 

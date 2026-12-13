@@ -67,6 +67,23 @@ attestory lint Model.xlsx --html-report report.html
 attestory compare Model-before.xlsx Model.xlsx --json
 ```
 
+#### Optional recalculation for automation (unreleased)
+
+If a script changes a formula’s inputs, its saved result can be missing or
+stale. For trusted workbooks, install LibreOffice Calc separately and put
+`soffice` on PATH. From a checkout of this branch, run the following commands.
+
+```sh
+python -m pip install -e .
+attestory compare Model-before.xlsx Model.xlsx --recalculate --json
+```
+
+Attestory checks the original files, then uses Calc to recalculate temporary
+copies. Both inputs stay untouched. If Calc cannot complete the request,
+the command returns `INCOMPLETE` (exit 3). Only exit 0 means the comparison
+passed. Calc can differ from Excel.
+[Setup, Python example and limitations](https://github.com/attestory-hq/attestory/blob/main/docs/INTEGRATIONS.md#unattended-recalculation)
+
 ### Desktop
 
 The desktop app is in **preview**. It checks workbooks as you save them.
@@ -89,9 +106,10 @@ Reports identify the cells to review.
 | **FAIL** | A finding reached the threshold. Review the flagged cells. |
 | **INCOMPLETE** | A required check could not finish. |
 
-Attestory reads `.xlsx` and `.xlsm` files without running macros. If a script
-omitted formula results, open and save the file in Excel before checking again.
-A pass covers only the checks listed in the report.
+Attestory reads `.xlsx` and `.xlsm` files without running macros. **PASS covers
+the listed checks. It does not certify every formula result.** The CLI runs
+without Excel or LibreOffice. Lint reads saved results. Compare can also
+recompute some simple formulas.
 
 ## Help us catch the next mistake
 
@@ -104,5 +122,5 @@ One formula is enough. Use invented names and numbers in public reports.
 ## Documentation
 
 - **Workbook reviewers** · [Excel coverage](https://github.com/attestory-hq/attestory/blob/main/docs/EXCEL_AUDIT.md) · [Change lists](https://github.com/attestory-hq/attestory/blob/main/docs/CHANGE_LIST.md)
-- **Automation** · [Python and CI](https://github.com/attestory-hq/attestory/blob/main/docs/INTEGRATIONS.md) · [JSON output](https://github.com/attestory-hq/attestory/blob/main/docs/JSON.md) · [AI tools](https://github.com/attestory-hq/attestory/blob/main/docs/AI_TOOLS.md) · [Claude for Excel](https://github.com/attestory-hq/attestory/blob/main/skills/claude-excel/README.md)
+- **Automation** · [LibreOffice recalculation](https://github.com/attestory-hq/attestory/blob/main/docs/INTEGRATIONS.md#unattended-recalculation) · [Python and CI](https://github.com/attestory-hq/attestory/blob/main/docs/INTEGRATIONS.md) · [JSON output](https://github.com/attestory-hq/attestory/blob/main/docs/JSON.md) · [AI tools](https://github.com/attestory-hq/attestory/blob/main/docs/AI_TOOLS.md) · [Claude for Excel](https://github.com/attestory-hq/attestory/blob/main/skills/claude-excel/README.md)
 - **Project** · [Contributing](https://github.com/attestory-hq/attestory/blob/main/CONTRIBUTING.md) · [Roadmap](https://github.com/attestory-hq/attestory/blob/main/docs/ROADMAP.md) · [Changelog](https://github.com/attestory-hq/attestory/blob/main/CHANGELOG.md) · [Apache-2.0](https://github.com/attestory-hq/attestory/blob/main/LICENSE)

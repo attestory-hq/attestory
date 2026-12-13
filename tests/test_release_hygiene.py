@@ -51,7 +51,8 @@ USER_DOCS = [
 def test_docs_mention_no_removed_command_or_history():
     removed = re.compile(
         r"attestory (" + "|".join(map(re.escape, REMOVED_COMMANDS)) + r")\b"
-        r"|\.attestory/|verify-manifest|--recalculate"
+        # Recalculation is now on compare. The retired commit workflow stays removed.
+        r"|\.attestory/|verify-manifest|\b(?:commit|lint|notify)\b[^`]*--recalculate"
     )
     found = [
         f"{path.relative_to(ROOT)}:{number}: {line.strip()}"

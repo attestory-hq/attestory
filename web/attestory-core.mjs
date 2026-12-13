@@ -1242,7 +1242,7 @@ function describe(kind, location, data) {
     case "result_out_of_date":
       return ["Saved result out of date",
         `${upperFirst(where)} has the formula ${get(after, "formula")}. Calculated from the values saved in the file, it gives ${show(data.calculated)}, but the file's saved result is ${show(after.value, "number")}. Its inputs were changed without recalculating, so this result, and anything that uses it, is out of date wherever the saved results are shown.`,
-        "Open the workbook in Excel or LibreOffice, save it, and check again."];
+        "Recalculate and save a copy in Excel or LibreOffice Calc, then check again."];
     case "sheet_renamed":
       return ["Sheet renamed",
         `The ${pyStr(data.moved_from)} sheet was renamed to ${location}. Its cells were compared with the renamed sheet.`,
@@ -1594,7 +1594,7 @@ function describe(kind, location, data) {
       return [n === 1 ? "Formula without a saved result" : `${n} formulas without saved results`,
         `${shown}. The file was probably written by a script or tool that doesn't calculate: Excel calculates `
         + "them when it opens the file, but previews, other apps and code that read the file see them as empty.",
-        "Open the workbook in Excel or LibreOffice and save it, so the results are stored."];
+        "Recalculate and save a copy in Excel or LibreOffice Calc to store the results."];
     }
     case "error_shown": {
       const error = get(after, "value");
@@ -1757,7 +1757,7 @@ function describe(kind, location, data) {
       const count = data.count ?? 1;
       return ["Formulas without calculated results",
         `${count} formula${count !== 1 ? "s have" : " has"} no saved result, which happens when a file is saved by a script instead of Excel. Without results, Attestory can't check them for errors or test rules on them.`,
-        "Open the workbook in Excel or LibreOffice, save it, and check again."];
+        "Recalculate and save a copy in Excel or LibreOffice Calc, then check again."];
     }
     case "not_calculated_untouched": {
       const count = data.count ?? 1;
@@ -5504,7 +5504,7 @@ function auditSnapshots(baseline, candidate, rules = null, {artifact = null, cha
     status: newMistakes ? "failed" : "passed", required: true,
     detail: newMistakes ? `${count(newMistakes, "formula has", "formulas have")} a mistake the original didn't.` : ""});
   const stale = staleResults(candidate);
-  checks.push({id: "results_current", label: "Saved results match their inputs", status: stale.length ? "failed" : "passed",
+  checks.push({id: "results_current", label: "Check for stale results in supported simple formulas", status: stale.length ? "failed" : "passed",
     required: true, detail: stale.length ? `${count(stale.length, "formula has", "formulas have")} an out-of-date saved result.` : ""});
   for (const item of stale) {
     findings.push(finding("result_out_of_date", item.location, BLOCKING,
@@ -5524,6 +5524,9 @@ function auditSnapshots(baseline, candidate, rules = null, {artifact = null, cha
   const outcome = required.some((c) => c.status === "failed") ? "FAIL"
     : required.some((c) => c.status === "incomplete") ? "INCOMPLETE" : "PASS";
   const notInspected = [...candidate.uninspected];
+  if (Object.values(candidate.cells).some(cell => cell.formula)) {
+    notInspected.push("full workbook recalculation. Attestory can recompute only supported simple formulas.");
+  }
   if (candidate.external_references.length) {
     notInspected.push(`values that come from other workbooks (${count(candidate.external_references.length, "reference", "references")})`);
   }
@@ -6932,7 +6935,9 @@ function lintSnapshot(snapshot, select = null, ignore = null, timeLimit = null, 
     for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] - y[i];
     return 0;
   });
+  const coverage = lintCoverage(snapshot, codes, stopped);
   const notInspected = [...snapshot.uninspected];
+  if (coverage.formulas) notInspected.push("formula recalculation. Lint reads saved results and cannot check missing values for errors.");
   if (snapshot.external_references.length) notInspected.push("values that come from other workbooks");
   if (stopped.length) notInspected.push(`rules that stopped at the time limit: ${stopped.join(", ")}`);
   notInspected.push("whether formulas are financially correct; only the rules listed ran");
@@ -6942,7 +6947,7 @@ function lintSnapshot(snapshot, select = null, ignore = null, timeLimit = null, 
     outcome, passed: outcome === "PASS", headline: lintHeadline(findings, codes.length, stopped.length, failOn),
     baseline_sha256: null, candidate_sha256: snapshot.sha256, findings, checks, not_inspected: notInspected,
     groups: [], direct_edits: [], knock_on_changes: [], edit_summary: "", change_list: null, calculated_results: [],
-    coverage: lintCoverage(snapshot, codes, stopped),
+    coverage,
   };
 }
 
