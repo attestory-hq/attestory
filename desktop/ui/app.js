@@ -15,7 +15,7 @@ const $ = (id) => document.getElementById(id);
 const historyByPath = new Map();
 const exceptions = new Map();
 const phases = new Map();
-let mac = false;
+let canNavigate = false;
 function progress(path, phase) {
   if (phase) phases.set(path, phase);
   else phases.delete(path);
@@ -113,7 +113,7 @@ function showReport(path, keepPosition = false) {
   const entry = JSON.parse(new TextDecoder().decode(data));
   visible = path;
   $("report-name").textContent = entry.name;
-  $("report").innerHTML = renderReview(entry, exceptions.get(path) ?? new Set(), historyByPath.get(path) ?? [], mac);
+  $("report").innerHTML = renderReview(entry, exceptions.get(path) ?? new Set(), historyByPath.get(path) ?? [], canNavigate);
   $("workbooks-section").hidden = true;
   $("details").hidden = false;
   $("active-status").textContent = "";
@@ -176,7 +176,7 @@ function limited(scan) {
     <p>Large workbook. Checks saved Excel errors and compares cell contents by address when a previous snapshot is available.
     Moving rows or renaming sheets may look like deletions. Shared formula references are not expanded.
     Formula dependencies, circular references and other full checks were skipped.</p>
-    <ul>${details.map(([address, reason]) => `<li><b>${esc(address)}</b> — ${esc(reason)} ${jumpButton(address, mac)}</li>`).join("")}</ul>
+    <ul>${details.map(([address, reason]) => `<li><b>${esc(address)}</b> — ${esc(reason)} ${jumpButton(address, canNavigate)}</li>`).join("")}</ul>
     ${details.length < errors + overwritten + deleted ? "<p>Showing the first 80 findings.</p>" : ""}`;
   return {outcome: "INCOMPLETE", headline, summary, html, issues: errors + overwritten + deleted, problems: []};
 }
@@ -276,7 +276,7 @@ function showError(error) {
 
 async function displayPlatform() {
   const {platform} = await invoke("get_settings");
-  mac = platform === "macos";
+  canNavigate = platform === "macos" || platform === "windows";
   $("workbooks-section").querySelector("h2").textContent = platform === "linux" ? "Open in LibreOffice Calc" : "Open in Excel";
 }
 

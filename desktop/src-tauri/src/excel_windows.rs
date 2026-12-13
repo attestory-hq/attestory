@@ -1,4 +1,4 @@
-//! Read-only automation on a dedicated apartment. The running object table
+//! Read-only discovery and explicit Go to cell on separate COM apartments. The running object table
 //! can return just one Excel instance. OBJID_NATIVEOM on an EXCEL7 window
 //! gives us that window's Excel.Application without starting a server.
 use crate::watch::excel::{Instances, Snapshot, Workbook};
@@ -62,7 +62,7 @@ unsafe extern "system" fn document(hwnd: HWND, data: LPARAM) -> BOOL {
     true.into()
 }
 
-fn poll(instances: &mut Instances) -> Result<Snapshot> {
+fn processes() -> Result<Vec<(u32, Vec<HWND>)>> {
     let mut frames: Vec<HWND> = Vec::new();
     unsafe { EnumWindows(Some(top), LPARAM(std::ptr::addr_of_mut!(frames) as isize))? };
     // Multiple XLMAIN frames can belong to one process, including an
@@ -83,8 +83,12 @@ fn poll(instances: &mut Instances) -> Result<Snapshot> {
             );
         }
     }
+    Ok(processes)
+}
+
+fn poll(instances: &mut Instances) -> Result<Snapshot> {
     let mut results = Vec::new();
-    for (pid, children) in processes {
+    for (pid, children) in processes()? {
         // The Excel start screen has no document window.
         let books = if children.is_empty() {
             Some(Vec::new())
@@ -100,17 +104,24 @@ struct Object(IDispatch);
 
 impl Object {
     fn property(&self, name: &str, index: Option<i32>) -> Result<VARIANT> {
+        self.invoke(name, DISPATCH_PROPERTYGET, index.map(VARIANT::from))
+    }
+
+    fn invoke(
+        &self,
+        name: &str,
+        flags: DISPATCH_FLAGS,
+        mut value: Option<VARIANT>,
+    ) -> Result<VARIANT> {
         let wide: Vec<_> = name.encode_utf16().chain([0]).collect();
         let mut id = 0;
         let mut args = DISPPARAMS::default();
-        let mut value = index.map(VARIANT::from);
         if let Some(arg) = &mut value {
             args.rgvarg = arg;
             args.cArgs = 1;
         }
         let mut out = VARIANT::default();
-        // Arguments and output remain alive until Invoke returns. Only
-        // property gets are allowed, including Workbooks.Item(index).
+        // Arguments and output remain alive until Invoke returns.
         unsafe {
             self.0
                 .GetIDsOfNames(&GUID::zeroed(), &PCWSTR(wide.as_ptr()), 1, 0x400, &mut id)?;
@@ -118,7 +129,7 @@ impl Object {
                 id,
                 &GUID::zeroed(),
                 0x400,
-                DISPATCH_PROPERTYGET,
+                flags,
                 &args,
                 Some(&mut out),
                 None,
@@ -137,13 +148,17 @@ impl Object {
     }
 }
 
-fn workbooks(hwnd: HWND) -> Result<Vec<Workbook>> {
+fn application(hwnd: HWND) -> Result<Object> {
     let mut raw = std::ptr::null_mut();
     let window = unsafe {
         AccessibleObjectFromWindow(hwnd, OBJID_NATIVEOM.0 as u32, &IDispatch::IID, &mut raw)?;
         Object(IDispatch::from_raw(raw))
     };
-    let app = window.object("Application")?;
+    window.object("Application")
+}
+
+fn workbooks(hwnd: HWND) -> Result<Vec<Workbook>> {
+    let app = application(hwnd)?;
     let books = app.object("Workbooks")?;
     let count = i32::try_from(&books.property("Count", None)?)?;
     let active = app
@@ -159,15 +174,7 @@ fn workbooks(hwnd: HWND) -> Result<Vec<Workbook>> {
         } else {
             book.string("FullName")?
         };
-        let file = if location.is_empty() {
-            Err("Waiting for first save")
-        } else if !crate::is_workbook(std::path::Path::new(&location)) {
-            Err("Only .xlsx and .xlsm files can be checked")
-        } else if location.contains("://") {
-            synced_file(&location).ok_or("Excel reported a cloud URL with no readable local copy")
-        } else {
-            Ok(PathBuf::from(&location))
-        };
+        let file = local_file(&location);
         result.push(Workbook {
             active: active.as_ref() == Some(&name),
             read_only: bool::try_from(&book.property("ReadOnly", None)?)?,
@@ -179,6 +186,79 @@ fn workbooks(hwnd: HWND) -> Result<Vec<Workbook>> {
     Ok(result)
 }
 
+fn local_file(location: &str) -> std::result::Result<PathBuf, &'static str> {
+    if location.is_empty() {
+        Err("Waiting for first save")
+    } else if !crate::is_workbook(std::path::Path::new(location)) {
+        Err("Only .xlsx and .xlsm files can be checked")
+    } else if location.contains("://") {
+        synced_file(location).ok_or("Excel reported a cloud URL with no readable local copy")
+    } else {
+        Ok(PathBuf::from(location))
+    }
+}
+
+// Resolve the full path again on the click. Never open a workbook, attach
+// by basename, or pass a string expression to Excel's Goto method.
+fn select_in(app: &Object, target: &std::path::Path, sheet: &str, cell: &str) -> Result<bool> {
+    let books = app.object("Workbooks")?;
+    let count = i32::try_from(&books.property("Count", None)?)?;
+    for i in 1..=count {
+        let book = Object(IDispatch::try_from(&books.property("Item", Some(i))?)?);
+        if book.string("Path")?.is_empty()
+            || local_file(&book.string("FullName")?).as_deref() != Ok(target)
+        {
+            continue;
+        }
+        let sheets = book.object("Worksheets")?;
+        let ws = Object(IDispatch::try_from(&sheets.invoke(
+            "Item",
+            DISPATCH_PROPERTYGET,
+            Some(sheet.into()),
+        )?)?);
+        if ws.string("Name")? != sheet {
+            return Ok(false);
+        }
+        let range = ws.invoke("Range", DISPATCH_PROPERTYGET, Some(cell.into()))?;
+        let reference = IDispatch::try_from(&range)?;
+        app.invoke("Goto", DISPATCH_METHOD, Some(reference.into()))?;
+        if let Ok(handle) = app.property("Hwnd", None).and_then(|v| i32::try_from(&v)) {
+            let frame = HWND(handle as isize as *mut _);
+            if class(frame, "XLMAIN") {
+                unsafe {
+                    let _ = SetForegroundWindow(frame);
+                }
+            }
+        }
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+pub fn go_to_cell(
+    target: &std::path::Path,
+    sheet: &str,
+    cell: &str,
+) -> std::result::Result<(), String> {
+    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }
+        .ok()
+        .map_err(|e| e.to_string())?;
+    let selected = processes().is_ok_and(|groups| {
+        groups.into_iter().any(|(_, children)| {
+            children
+                .into_iter()
+                .find_map(|hwnd| application(hwnd).ok())
+                .is_some_and(|app| select_in(&app, target, sheet, cell).unwrap_or(false))
+        })
+    });
+    unsafe { CoUninitialize() };
+    if selected {
+        Ok(())
+    } else {
+        Err("Excel could not select the cell. Finish editing and check that the workbook and sheet are visible.".into())
+    }
+}
+
 // Use the sync provider's explicit URL-to-mount mapping. Never search by
 // filename or download a URL. Reject paths that could escape the mount.
 fn synced_file(url: &str) -> Option<PathBuf> {
@@ -186,16 +266,23 @@ fn synced_file(url: &str) -> Option<PathBuf> {
     let roots = RegKey::predef(HKEY_CURRENT_USER)
         .open_subkey(r"Software\SyncEngines\Providers\OneDrive")
         .ok()?;
+    let mounts = roots.enum_keys().flatten().filter_map(|key| {
+        let root = roots.open_subkey(key).ok()?;
+        Some((
+            root.get_value("UrlNamespace").ok()?,
+            root.get_value("MountPoint").ok()?,
+        ))
+    });
+    resolve_mount(url, mounts)
+}
+
+fn resolve_mount(url: &str, mounts: impl IntoIterator<Item = (String, String)>) -> Option<PathBuf> {
     let url = percent_encoding::percent_decode_str(url)
         .decode_utf8()
         .ok()?;
-    roots
-        .enum_keys()
-        .flatten()
-        .filter_map(|key| {
-            let root = roots.open_subkey(key).ok()?;
-            let prefix: String = root.get_value("UrlNamespace").ok()?;
-            let mount: String = root.get_value("MountPoint").ok()?;
+    mounts
+        .into_iter()
+        .filter_map(|(prefix, mount)| {
             let decoded = percent_encoding::percent_decode_str(&prefix)
                 .decode_utf8()
                 .ok()?;
@@ -220,4 +307,46 @@ fn synced_file(url: &str) -> Option<PathBuf> {
         })
         .max_by_key(|(len, _)| *len)
         .map(|(_, path)| path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_books_keep_their_full_paths() {
+        let a = local_file(r"C:\Team A\Sales.xlsx").unwrap();
+        let b = local_file(r"C:\Team B\Sales.xlsx").unwrap();
+        assert_ne!(a, b);
+        assert!(local_file("").is_err());
+        assert!(local_file(r"C:\Sales.xls").is_err());
+    }
+
+    #[test]
+    fn onedrive_uses_the_longest_registered_mount_and_stays_inside_it() {
+        let resolve = |url| {
+            resolve_mount(
+                url,
+                [
+                    ("https://example.org/docs".into(), r"C:\Docs".into()),
+                    (
+                        "https://example.org/docs/Team%20A/".into(),
+                        r"D:\Team A".into(),
+                    ),
+                ],
+            )
+        };
+        assert_eq!(
+            resolve("https://example.org/docs/Team%20A/Q1%20Sales.xlsm"),
+            Some(PathBuf::from(r"D:\Team A\Q1 Sales.xlsm"))
+        );
+        for path in [
+            "docs-other/book.xlsx",
+            "docs/%2e%2e/book.xlsx",
+            "docs/a%5cb.xlsx",
+            "docs/C:/book.xlsx",
+        ] {
+            assert!(resolve(&format!("https://example.org/{path}")).is_none());
+        }
+    }
 }

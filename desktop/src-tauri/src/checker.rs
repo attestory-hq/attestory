@@ -32,7 +32,9 @@ macro_rules! tray_asset {
     ($state:literal) => {{
         #[cfg(target_os = "macos")]
         let bytes = include_bytes!(concat!("../icons/tray/mac-", $state, ".png"));
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(windows)]
+        let bytes = include_bytes!(concat!("../icons/tray/win-", $state, ".png"));
+        #[cfg(target_os = "linux")]
         let bytes = include_bytes!(concat!("../icons/tray/", $state, ".png"));
         bytes
     }};
@@ -674,7 +676,7 @@ pub fn review_status(app: AppHandle, path: String, checked_label: String, outcom
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 #[tauri::command]
 pub async fn go_to_cell(app: AppHandle, path: String, sheet: String, cell: String) -> Result<(), String> {
     let open = {
@@ -687,13 +689,18 @@ pub async fn go_to_cell(app: AppHandle, path: String, sheet: String, cell: Strin
         return Err("This cell is unavailable. Check that the workbook is still open in Excel.".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
-        let output = std::process::Command::new("/usr/bin/osascript")
-            .args(["-l", "JavaScript", "-e", include_str!("excel_macos.js"), &path, &sheet, &cell])
-            .output().map_err(|e| e.to_string())?;
-        if output.status.success() && output.stdout == b"selected\n" {
-            Ok(())
-        } else {
-            Err("Excel could not select that cell. Check the sheet name, visibility and Automation access.".to_string())
+        #[cfg(windows)]
+        { crate::excel::go_to_cell(Path::new(&path), &sheet, &cell) }
+        #[cfg(target_os = "macos")]
+        {
+            let output = std::process::Command::new("/usr/bin/osascript")
+                .args(["-l", "JavaScript", "-e", include_str!("excel_macos.js"), &path, &sheet, &cell])
+                .output().map_err(|e| e.to_string())?;
+            if output.status.success() && output.stdout == b"selected\n" {
+                Ok(())
+            } else {
+                Err("Excel could not select that cell. Check the sheet name, visibility and Automation access.".to_string())
+            }
         }
     }).await.map_err(|e| e.to_string())?
 }
@@ -769,13 +776,44 @@ pub fn tray_summary(app: AppHandle) -> TraySummary {
     }
 }
 
-/// Keep the menu anchored below the macOS menu bar as workbooks come and go.
+type TrayRect = (f64, f64, f64, f64);
+
+#[derive(Default)]
+pub struct PopoverLayout {
+    icon: Mutex<Option<TrayRect>>,
+    height: Mutex<Option<u32>>,
+}
+
+// Re-anchor on every content resize. On a bottom taskbar the top edge
+// must move up as rows arrive. Use the icon monitor's DPI and work area.
+fn layout(window: &tauri::WebviewWindow, icon: TrayRect, height: u32) -> tauri::Result<()> {
+    let (x, y, w, h) = icon;
+    let Some(monitor) = window.monitor_from_point(x + w / 2.0, y + h / 2.0)?
+        .or(window.current_monitor()?) else { return Ok(()) };
+    let scale = monitor.scale_factor();
+    let area = monitor.work_area();
+    let (p, s) = (area.position, area.size);
+    let screen = (f64::from(p.x), f64::from(p.y), f64::from(s.width), f64::from(s.height));
+    let width = (380.0 * scale).round().min(screen.2);
+    let height = (f64::from(height) * scale).ceil().min(screen.3);
+    let (px, py) = popover_position(icon, (width, height), screen);
+    window.set_position(tauri::PhysicalPosition::new(px.round() as i32, py.round() as i32))?;
+    window.set_size(tauri::PhysicalSize::new(width as u32, height as u32))
+}
+
 #[tauri::command]
-pub fn fit_popover(window: tauri::WebviewWindow, height: u32) -> Result<(), String> {
+pub async fn fit_popover(window: tauri::WebviewWindow, height: u32) -> Result<(), String> {
     if window.label() != "popover" {
         return Err("Expected the menu window".into());
     }
-    window.set_size(tauri::LogicalSize::new(380, height.clamp(160, 480))).map_err(|e| e.to_string())
+    let state = window.state::<PopoverLayout>();
+    let height = height.clamp(160, 480);
+    *state.height.lock().unwrap() = Some(height);
+    let icon = *state.icon.lock().unwrap();
+    if let Some(icon) = icon {
+        layout(&window, icon, height).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// The popover's buttons.
@@ -807,22 +845,12 @@ pub fn toggle_popover(app: &AppHandle, icon: (f64, f64, f64, f64)) {
         let _ = popover.hide();
         return;
     }
-    let (x, y, w, h) = icon;
-    let size = popover.outer_size().unwrap_or_default();
-    let (pw, ph) = (f64::from(size.width), f64::from(size.height));
-    let screen = popover
-        .current_monitor()
-        .ok()
-        .flatten()
-        .or_else(|| popover.primary_monitor().ok().flatten());
-    let (sx, sy, sw, sh) = screen
-        .map(|m| {
-            let (p, s) = (m.position(), m.size());
-            (f64::from(p.x), f64::from(p.y), f64::from(s.width), f64::from(s.height))
-        })
-        .unwrap_or((0.0, 0.0, 1920.0, 1080.0));
-    let (px, py) = popover_position((x, y, w, h), (pw, ph), (sx, sy, sw, sh));
-    let _ = popover.set_position(tauri::PhysicalPosition::new(px.round() as i32, py.round() as i32));
+    let state = app.state::<PopoverLayout>();
+    *state.icon.lock().unwrap() = Some(icon);
+    let height = state.height.lock().unwrap().unwrap_or(254);
+    if let Err(error) = layout(&popover, icon, height) {
+        eprintln!("Attestory: could not position menu: {error}");
+    }
     let _ = app.emit_to("popover", "status-changed", ());
     let _ = popover.show();
     let _ = popover.set_focus();
@@ -932,6 +960,20 @@ mod tests {
         assert_eq!(outcome_label(&c("FAIL", 1)), "FAIL (1 issue)");
         assert_eq!(outcome_label(&c("INCOMPLETE", 0)), "Not fully checked");
         assert_eq!(outcome_label(&c("ERROR", 0)), "Couldn't be checked");
+    }
+
+    #[test]
+    fn tray_stays_above_taskbar_when_resized_at_windows_display_scales() {
+        for scale in [1.0, 1.25, 1.5] {
+            let screen = (-1920.0, 0.0, 1920.0, 1040.0);
+            let icon = (-48.0, 1040.0, 32.0, 40.0);
+            for height in [240.0, 480.0] {
+                let size = (380.0 * scale, height * scale);
+                let (x, y) = popover_position(icon, size, screen);
+                assert!(x >= screen.0 && x + size.0 <= 0.0);
+                assert_eq!(y + size.1, 1034.0);
+            }
+        }
     }
 
     #[test]
