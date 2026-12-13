@@ -4,8 +4,8 @@ Desktop preview releases are separate from Python package releases. Maintainers
 publish a tested desktop commit by pushing an annotated or lightweight tag:
 
 ```sh
-git tag desktop-v0.1.0
-git push origin desktop-v0.1.0
+git tag desktop-v0.2.0
+git push origin desktop-v0.2.0
 ```
 
 The tag must match `desktop/src-tauri/tauri.conf.json`'s `version`. The
@@ -16,8 +16,8 @@ combined `SHA256SUMS.txt` manifest.
 Before publishing, verify:
 
 ```sh
-gh release view "desktop-v0.1.0"
-gh release download "desktop-v0.1.0" --dir desktop-release
+gh release view "desktop-v0.2.0"
+gh release download "desktop-v0.2.0" --dir desktop-release
 (cd desktop-release && sha256sum --check SHA256SUMS.txt)
 ```
 
@@ -26,7 +26,7 @@ its checksum with the matching `.sha256` file or `SHA256SUMS.txt`. Public
 download URLs are:
 
 ```text
-https://github.com/attestory-hq/attestory/releases/download/desktop-v0.1.0/<asset>
+https://github.com/attestory-hq/attestory/releases/download/desktop-v0.2.0/<asset>
 ```
 
 The default preview names are:

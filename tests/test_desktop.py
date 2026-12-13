@@ -255,7 +255,7 @@ assert.equal(error, undefined);
 assert.equal(result.outcome, fresh.report.outcome);
 assert.ok(result.html.includes("receipt"));
 assert.ok(result.next.length > 0);
-""", text=True, check=True,
+""", encoding="utf-8", check=True,
     )
 
 

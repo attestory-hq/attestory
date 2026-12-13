@@ -16,7 +16,7 @@ Maintainers publish and verify public desktop assets in
 
 ## Install the preview
 
-Download the [Windows or Mac installer](https://github.com/attestory-hq/attestory/releases/tag/desktop-v0.1.0).
+Download the [Windows or Mac installer](https://github.com/attestory-hq/attestory/releases/tag/desktop-v0.2.0).
 These builds are unsigned. Windows may show an unknown publisher warning
 and macOS may block the first launch. If you cannot verify the download
 or your device requires signed software, use the
