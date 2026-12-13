@@ -149,7 +149,7 @@ impl Summary {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(test, windows, target_os = "macos"))]
 pub fn valid_cell(text: &str) -> bool {
     let letters = text.bytes().take_while(u8::is_ascii_uppercase).count();
     (1..=3).contains(&letters)
@@ -460,6 +460,15 @@ fn read_with_limit(
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn navigation_only_accepts_single_cells_within_excel_limits() {
+        assert!(valid_cell("A1"));
+        assert!(valid_cell("XFD1048576"));
+        for invalid in ["XFE1", "A1048577", "A0", "A01", "A1:B2", "A1!B2", "=A1", "Sheet!A1"] {
+            assert!(!valid_cell(invalid));
+        }
+    }
 
     fn fixture(path: &Path, changed: bool) {
         let mut writer = zip::ZipWriter::new(File::create(path).unwrap());

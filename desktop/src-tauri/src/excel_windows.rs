@@ -324,7 +324,7 @@ mod tests {
 
     #[test]
     fn onedrive_uses_the_longest_registered_mount_and_stays_inside_it() {
-        let resolve = |url| {
+        let resolve = |url: &str| {
             resolve_mount(
                 url,
                 [
