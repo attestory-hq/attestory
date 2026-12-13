@@ -3,14 +3,14 @@ import {describeReview, groupFindings} from "./review.js";
 export const esc = v => String(v ?? "").replace(/[&<>"']/g, c =>
   ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 
-export function jumpButton(location, mac) {
+export function jumpButton(location, canNavigate) {
   const match = /^(.+)!([A-Z]{1,3}[1-9][0-9]{0,6})$/.exec(location);
-  if (!match || !mac) return "";
+  if (!match || !canNavigate) return "";
   return `<button type="button" class="jump" data-cell="${match[2]}" data-sheet="${esc(match[1])}">Go to cell ↗</button>`;
 }
 
 const value = v => v == null ? '<i>Empty</i>' : esc(typeof v === "string" && v === "" ? '""' : v);
-function finding(f, mac) {
+function finding(f, canNavigate) {
   const comparing = f.changed ? `<div class="diff">
     <div><small>Before</small><code>${value(f.from)}</code></div>
     <div><small>After</small><code>${value(f.to)}</code></div></div>`
@@ -22,17 +22,17 @@ function finding(f, mac) {
     <div class="address">${esc(f.location)}</div>${comparing}
     ${f.text ? `<p>${esc(f.text)}</p>` : ""}
     ${f.action ? `<p class="guidance">${esc(f.action)}</p>` : ""}
-    <div class="lineup">${jumpButton(f.location, mac)}
+    <div class="lineup">${jumpButton(f.location, canNavigate)}
     ${f.signature ? `<button class="text-button" type="button" data-toggle="${f.index}">${f.ignored ? "Restore finding" : "Mark as intentional"}</button>` : ""}</div>
     </article>`;
 }
 
-function group(group, mac) {
+function group(group, canNavigate) {
   const {sheet, rows} = group;
-  if (rows.length === 1) return finding(rows[0], mac);
+  if (rows.length === 1) return finding(rows[0], canNavigate);
   const label = rows[0].code === "edit" ? "Cell edits" : rows[0].title;
   return `<details class="group"><summary>${esc(sheet)} · ${esc(label)} <b>${rows.length}</b></summary>
-    ${rows.map(f => finding(f, mac)).join("")}</details>`;
+    ${rows.map(f => finding(f, canNavigate)).join("")}</details>`;
 }
 
 function timeline(history) {
@@ -42,7 +42,7 @@ function timeline(history) {
     <p class="muted">Last 20 checks while this workbook is open. Times and summaries only.</p></details>`;
 }
 
-export function renderReview({review, html, checkedLabel}, ignored, history, mac) {
+export function renderReview({review, html, checkedLabel}, ignored, history, canNavigate) {
   if (!review) return html + timeline(history);
   const sections = [["new", "New issues"], ["resolved", "Resolved"], ["existing", "Existing issues"],
     ["other", "Other edits"], ["intentional", "Intentional"]];
@@ -54,7 +54,7 @@ export function renderReview({review, html, checkedLabel}, ignored, history, mac
     const expand = id === "new" || (id === "existing" && !review.compared) || (id === "other" && !buckets[0].rows.length);
     return `<details class="panel" data-section="${id}" ${expand ? "open" : ""}>
       <summary>${title} <b>${rows.length}</b></summary>
-      ${groupFindings(rows).map(g => group(g, mac)).join("")}</details>`;
+      ${groupFindings(rows).map(g => group(g, canNavigate)).join("")}</details>`;
   }).join("");
   const quantity = (n, word) => n.toLocaleString() + " " + word + (n === 1 ? "" : "s");
   const scope = review.incomplete ? "Incomplete" : review.compared ? "Compared with previous check" : "Current workbook only";

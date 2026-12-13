@@ -67,7 +67,7 @@ $("pause").addEventListener("click", async () => {
 
 async function setupLogin() {
   const {platform} = await invoke("get_settings");
-  if (platform !== "macos") return;
+  if (platform !== "macos" && platform !== "windows") return;
   const card = document.querySelector(".card");
   card.classList.add("fit");
   const observer = new ResizeObserver(() => {

@@ -13,6 +13,9 @@ pub mod active;
 mod checker;
 #[cfg(target_os = "macos")]
 mod desktop_actions;
+#[cfg(windows)]
+#[path = "windows_login.rs"]
+mod desktop_actions;
 mod stream;
 #[cfg(windows)]
 #[path = "excel_windows.rs"]
@@ -335,9 +338,9 @@ pub fn run() {
             checker::finish_check,
             checker::active_status,
             checker::review_status,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(windows, target_os = "macos"))]
             desktop_actions::launch_at_login,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(windows, target_os = "macos"))]
             checker::go_to_cell,
             checker::open_report,
             checker::tray_summary,
@@ -348,6 +351,7 @@ pub fn run() {
             if let Err(e) = prepare(app.handle()) {
                 eprintln!("Attestory: start-up housekeeping failed: {e}");
             }
+            app.manage(checker::PopoverLayout::default());
             app.manage(Checker::new(app.handle())?);
             // Linux shows workbook rows in the native tray menu.
             #[cfg(not(target_os = "linux"))]
@@ -428,7 +432,7 @@ pub fn run() {
                 #[cfg(target_os = "linux")]
                 rows: Default::default(),
             });
-            let background = cfg!(target_os = "macos") && std::env::args().any(|a| a == "--background");
+            let background = cfg!(any(windows, target_os = "macos")) && std::env::args().any(|a| a == "--background");
             if !cfg!(target_os = "linux") && !background {
                 show_main_window(app.handle());
             }

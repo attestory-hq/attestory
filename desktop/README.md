@@ -72,12 +72,14 @@ affected cell to have it reviewed again. The session history shows up to
 20 check summaries. Only new blocking findings from full comparisons
 trigger notifications. Large-workbook checks have a separate limited report.
 
-**Go to cell** uses Excel Automation on macOS and targets an already open
-workbook by path. **Menu bar → Launch at login** is opt-in.
-It registers the current executable in the user's LaunchAgents directory
-and starts it in the menu bar. Turn it off before moving or removing the app.
-For a lasting login item enable it from an installed app, since development
-builds can be replaced or cleaned.
+**Go to cell** selects a cell in an already open Excel workbook on Windows
+and macOS. Attestory matches the full workbook path and sheet name. Finish
+editing in Excel before clicking it.
+
+**Launch at login** in the taskbar or menu bar is opt-in. It registers the
+current executable for your account using the Windows Run key or a macOS
+LaunchAgent. The app starts in the background. Enable this from the installed
+app and turn it off before moving or removing the executable.
 
 ## Memory and coverage
 
@@ -150,3 +152,17 @@ Allow 30 seconds after saving for the default quiet period, then wait for checki
    stays empty. Check that a blocked Excel connection shows a warning.
 6. On macOS, deny Automation permission and check the warning. Enable
    access in System Settings → Privacy & Security → Automation and retry.
+
+### Windows checks with desktop Excel
+
+1. At 100%, 125% and 150% scaling, open the tray on each monitor. Open one
+   workbook, then six. Check that the menu grows above the taskbar, the list
+   scrolls, and the bottom buttons remain accessible.
+2. In two Excel processes (start the second with `excel.exe /x`), open
+   same-named workbooks from different directories. Save a change in each,
+   review the findings and use **Go to cell**. Confirm the correct workbook,
+   sheet and cell are selected. Close one book and verify it leaves the list.
+3. Repeat with a locally synced OneDrive workbook. An unmapped cloud URL
+   should show a message and never open a second copy.
+4. Enable **Launch at login**, sign out and back in, and check that Attestory
+   starts in the tray. Disable it and verify it stays off after signing in.
