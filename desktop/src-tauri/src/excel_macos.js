@@ -2,7 +2,8 @@
 // their PIDs so a quit between enumeration and the query can't open Excel.
 ObjC.import("AppKit");
 
-function run() {
+function run(args) {
+  const target = args && args.length === 3 ? args : null;
   const apps = $.NSRunningApplication.runningApplicationsWithBundleIdentifier("com.microsoft.Excel");
   const front = $.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
   const instances = [];
@@ -26,6 +27,15 @@ function run() {
             if (folder.startsWith("/") && !name.includes("/")) location = folder.replace(/\/$/, "") + "/" + name;
           } catch (_) { /* Keep the URL for the explanation. */ }
         }
+        // Arguments are data, never an Excel formula or part of the script.
+        if (target && location === target[0]) {
+          const sheet = book.worksheets.byName(target[1]);
+          if (sheet.name() !== target[1]) throw Error("Worksheet unavailable");
+          const cell = sheet.ranges.byName(target[2]);
+          excel.goto({reference: cell, scroll: true});
+          excel.activate();
+          return {selected: true};
+        }
         let read_only = false;
         try { read_only = book.readOnly(); } catch (_) { /* Older dictionaries omit this. */ }
         return {name, location, active: name === active, read_only};
@@ -33,7 +43,8 @@ function run() {
     } catch (_) {
       // Busy or denied. Keep the previous rows for this process and retry.
     }
+    if (target && instance.books && instance.books.some(b => b.selected)) return "selected";
     instances.push(instance);
   }
-  return JSON.stringify(instances);
+  return target ? "missing" : JSON.stringify(instances);
 }

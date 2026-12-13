@@ -112,9 +112,7 @@ impl WorkbookSource for Excel {
     }
 }
 
-/// Changes between successive Excel snapshots. Sample a departing file
-/// once more to catch Save-and-Close between polls. A new file is handled
-/// by the opening lint, so only subsequent changes restart the quiet period.
+/// Poll only paths in the current snapshot. Opening lint handles new files.
 #[derive(Default)]
 pub struct SavedFiles(BTreeMap<PathBuf, Option<(u64, u64)>>);
 
@@ -133,12 +131,7 @@ impl SavedFiles {
             }
             next.insert(path.clone(), current);
         }
-        for (path, old) in std::mem::replace(&mut self.0, next) {
-            let current = stamp(&path);
-            if current.is_some() && current != old {
-                changes.push((path, true));
-            }
-        }
+        self.0 = next;
         changes
     }
 }
@@ -172,7 +165,7 @@ mod tests {
     }
 
     #[test]
-    fn autosave_settles_once_and_close_samples_the_final_write() {
+    fn autosave_settles_once_and_close_stops_all_reads() {
         use std::time::Duration;
         let mut files = SavedFiles::default();
         let mut saves = crate::Debouncer::new();
@@ -190,10 +183,6 @@ mod tests {
             }
             assert_eq!(saves.take_due(now, quiet).len(), usize::from(second == 6));
         }
-        assert_eq!(
-            files.poll(&Snapshot::default(), |_| Some((100, 4))),
-            vec![(PathBuf::from("synced/test.xlsx"), true)]
-        );
         assert!(files
             .poll(&Snapshot::default(), |_| panic!("closed workbook"))
             .is_empty());

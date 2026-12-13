@@ -118,7 +118,7 @@ def test_tagline_matches_across_public_entry_points():
     tagline = "Catch Excel mistakes before they become expensive."
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     assert project["description"].startswith(tagline)
-    for filename in (project["readme"], "desktop/README.md", "desktop/ui/index.html", "desktop/ui/welcome.html"):
+    for filename in (project["readme"], "desktop/README.md", "desktop/ui/index.html"):
         assert tagline in (ROOT / filename).read_text(encoding="utf-8"), filename
     page = (ROOT / "web/index.template.html").read_text(encoding="utf-8")
     assert f'<p class="lede">{tagline}</p>' in page
@@ -132,7 +132,7 @@ def test_brand_artwork_matches_the_desktop_svg():
         "src/attestory/core/receipt.py", "docs/examples/sample_report.html", "docs/assets/sales-example.svg",
     ):
         assert shapes in (ROOT / filename).read_text(encoding="utf-8"), filename
-    for page in ("index", "welcome", "popover"):
+    for page in ("index", "popover"):
         assert 'src="attestory.svg"' in (ROOT / f"desktop/ui/{page}.html").read_text(encoding="utf-8")
     template = (ROOT / "web/index.template.html").read_text(encoding="utf-8")
     favicon = unquote(template.split("data:image/svg+xml,", 1)[1].split('"', 1)[0])

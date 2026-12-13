@@ -44,7 +44,8 @@ async function desktopIcons() {
       write(dir + "icon.ico", icons.createICO(png, icons.BICUBIC2, 0, false, true));
     }
   }
-  // Keep the existing tray status colours and check/dot cues on both light and dark menus.
+  await require("./build_macos_tray.cjs")();
+  // Windows and Linux use the colored tray assets.
   for (const [name, color] of Object.entries({idle:"#7c8491", busy:"#e39b1b", fail:"#e04a24", pass:"#169a5a"})) {
     const badge = name === "pass"
       ? '<path d="M39 48l7 7 14-16" fill="none" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>'

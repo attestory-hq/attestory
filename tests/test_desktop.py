@@ -42,37 +42,22 @@ def test_the_window_imports_only_the_synced_core():
     assert "./report.js" in app
 
 
-def test_desktop_first_screen_matches_the_checker_composition():
+def test_desktop_only_offers_checks_of_open_workbooks():
     ui = DESKTOP / "ui"
     page = (ui / "index.html").read_text(encoding="utf-8")
-    css = (ui / "style.css").read_text(encoding="utf-8")
-    app = (ui / "app.js").read_text(encoding="utf-8")
-
-    assert "Find the formulas that are quietly wrong." in page
-    assert 'id="pick-edited"' in page
-    assert "Choose a workbook" in page
-    assert 'id="compare-toggle"' in page
-    assert "Compare two versions" in page
-    assert "Your file stays on this device." in page
-    assert 'id="check"' in page
-    assert "Check this workbook" in page
-    assert 'class="worksheet"' in page
-    assert "section.onboarding" in css
-    assert "grid-template-columns: minmax(280px, 0.72fr) minmax(440px, 1.28fr)" in css
-    assert "grid-template-columns: minmax(0, 1fr)" in css
-    assert "@media (max-width: 1100px)" in css
-    assert "$(\"check\").hidden = !chosen.edited;" in app
-    assert "$(\"compare-toggle\").addEventListener" in app
-
-
-def test_desktop_sales_illustration_matches_the_bundled_fixture():
-    page = (DESKTOP / "ui" / "index.html").read_text(encoding="utf-8")
-    assert "A2:A9" not in page or "D/E" not in page
-    assert "B3:B10" in page
-    assert "1,600" in page
-    assert "B10 empty" in page
-    assert "North total · Sales!E2" in page
-    assert "2,400" in page
+    assert 'id="active"' in page
+    assert "Settings" not in page and "<input" not in page
+    popover = (ui / "popover.html").read_text(encoding="utf-8")
+    for name in ("pause", "login", "open", "quit"):
+        assert f'id="{name}"' in popover
+    assert "quiet" not in popover
+    assert "Checking stops when you close" in page
+    for name in ("pick-edited", "compare-toggle", "pinned-only", "check-section"):
+        assert name not in page
+    for script in ("app.js", "popover.js"):
+        source = (ui / script).read_text(encoding="utf-8")
+        for action in ("read_workbook", "take_check_request", "data-pin", "drag-drop", 'invoke("pin"'):
+            assert action not in source
 
 
 def test_the_app_has_no_network_access():
@@ -86,7 +71,7 @@ def test_the_app_has_no_network_access():
     capabilities = json.loads(
         (DESKTOP / "src-tauri" / "capabilities" / "default.json").read_text(encoding="utf-8")
     )
-    assert capabilities["permissions"] == ["core:default", "dialog:allow-open"]
+    assert capabilities["permissions"] == ["core:default"]
     cargo = (DESKTOP / "src-tauri" / "Cargo.toml").read_text(encoding="utf-8")
     assert "reqwest" not in cargo and "tauri-plugin-http" not in cargo
 
@@ -108,14 +93,14 @@ def test_no_plugin_grants_network_or_broad_file_access():
     for name in {**package.get("dependencies", {}), **package.get("devDependencies", {})}:
         assert not any(name == f"@tauri-apps/plugin-{p}" for p in _FORBIDDEN_PLUGINS), name
 
-    # The windows get the app's own commands and the open dialog, nothing
+    # The windows get the app's own commands, nothing
     # more: not the opener's URLs or paths, not files, not the network.
     capabilities = sorted((tauri / "capabilities").glob("*.json"))
     assert [c.name for c in capabilities] == ["default.json"]
     for capability in capabilities:
         granted = json.loads(capability.read_text(encoding="utf-8"))["permissions"]
         names = [g if isinstance(g, str) else g["identifier"] for g in granted]
-        assert set(names) <= {"core:default", "dialog:allow-open"}, names
+        assert set(names) <= {"core:default"}, names
         assert all(isinstance(g, str) for g in granted), "no scoped permissions"
 
     config = json.loads((tauri / "tauri.conf.json").read_text(encoding="utf-8"))
@@ -207,3 +192,143 @@ console.log(JSON.stringify({empty, open: JSON.parse(run()), queried}));
     unsaved, synced = first["books"]
     assert unsaved["active"] and unsaved["location"] == ""
     assert synced["read_only"] and synced["location"] == "/Users/me/OneDrive/Å.xlsx"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_memory_snapshot_matches_two_workbook_check_and_evicts(tmp_path):
+    from openpyxl import Workbook
+
+    book = Workbook()
+    sheet = book.active
+    sheet.append([5, 10, "=A1+B1", "test"])
+    sheet.append([7, 8, "=A2+B2", "text"])
+    book.save(tmp_path / "before.xlsx")
+    sheet["C1"] = 42
+    sheet["D2"] = "changed"
+    book.save(tmp_path / "after.xlsx")
+    subprocess.run(["node", str(DESKTOP / "scripts" / "sync-core.mjs")], check=True, capture_output=True)
+    subprocess.run(
+        ["node", "--input-type=module", "-", str(tmp_path)], cwd=DESKTOP,
+        input="""
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {checkSaved} from "./ui/report.js";
+import {Cache} from "./ui/session.js";
+const before = new Uint8Array(readFileSync(process.argv[2] + "/before.xlsx"));
+const after = new Uint8Array(readFileSync(process.argv[2] + "/after.xlsx"));
+const first = await checkSaved(null, before, {retain: true});
+const fresh = await checkSaved(before, after);
+const cached = await checkSaved(null, after, {previous: first.next, retain: true});
+assert.deepEqual(cached.report, fresh.report);
+assert.ok(cached.report.findings.some(f => f.kind === "formula_replaced"));
+const again = await checkSaved(null, after, {previous: cached.next});
+assert.equal(again.report.direct_edits.length, 0);
+const store = new Cache(first.next.length);
+assert.ok(store.set("one", first.next));
+assert.ok(store.set("two", first.next));
+assert.equal(store.get("one"), undefined);
+assert.equal(store.bytes, first.next.length);
+store.forget("two");
+assert.equal(store.bytes, 0);
+assert.equal(store.set("big",new Uint8Array(first.next.length + 1)), false);
+assert.equal(store.bytes, 0);
+
+// Exercise the older WebKit bridge without needing Excel on CI.
+const {inflateRawSync} = await import("node:zlib");
+globalThis.DecompressionStream = undefined;
+const messages = [];
+globalThis.self = {
+  postMessage(message) {
+    if (message.inflate) {
+      const inflated = new Uint8Array(inflateRawSync(new Uint8Array(message.inflate)));
+      queueMicrotask(() => self.onmessage({data: {inflated: inflated.buffer}}));
+    } else messages.push(message);
+  },
+};
+await import("./ui/check-worker.js");
+assert.equal(messages.shift().ready, true);
+await self.onmessage({data: {name: "after.xlsx", bytes: after, previous: first.next}});
+assert.equal(messages.shift().phase, "Checking formulas…");
+assert.equal(messages.shift().phase, "Comparing changes…");
+const {result, error} = messages.shift();
+assert.equal(error, undefined);
+assert.equal(result.outcome, fresh.report.outcome);
+assert.ok(result.html.includes("receipt"));
+assert.ok(result.next.length > 0);
+""", text=True, check=True,
+    )
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_review_groups_suppression_resolution_and_navigation():
+    subprocess.run(
+        ["node", "--input-type=module", "-"], cwd=DESKTOP, text=True, check=True,
+        input="""
+import assert from "node:assert/strict";
+import {buildReview, describeReview, groupFindings} from "./ui/review.js";
+import {renderReview} from "./ui/review-view.js";
+const location = "Plan!Q1!A1";
+const f = {code:"ERR006", location, severity:"blocking", title:"Error", explanation:"<script>bad</script>"};
+const warning = {...f, code:"STR001", severity:"review", title:"Pattern", location:"Plan!Q1!B1"};
+const warnings = [warning, {...warning,location:"Plan!Q1!B2"}];
+const snapshot = formula => ({sheets:["Plan!Q1"], cells:{[location]:{formula}}});
+const lint = findings => ({findings, checks:[{id:"ERR006",status:"passed"}]});
+const report = {findings:[],direct_edits:[],checks:[],outcome:"PASS"};
+const first = snapshot("=1/0");
+const opening = buildReview(report, lint([f,...warnings]), null, null, first);
+assert.equal(describeReview(opening,new Set()).problems.length,0);
+assert.deepEqual(groupFindings(opening.items).map(g => g.rows.length),[1,2]);
+const ignored = new Set([opening.items[0].signature]);
+const same = buildReview(report, lint([f]), lint([f]), first, first);
+assert.equal(describeReview(same, ignored).issues,0);
+const changed = buildReview(report, lint([f]), lint([f]), first, snapshot("=2/0"));
+const status = describeReview(changed, ignored);
+assert.equal(status.problems.length,1);
+assert.equal(status.outcome,"FAIL");
+const resolved = buildReview(report, lint([]), lint([f]), first, snapshot("=2/1"));
+assert.equal(resolved.items[0].section,"resolved");
+const stopped = buildReview(report,{findings:[],checks:[{id:"ERR006",status:"incomplete"}]},lint([f]),first,first);
+assert.equal(stopped.items.length,0);
+assert.equal(describeReview(stopped,ignored).outcome,"INCOMPLETE");
+const loop = {...f, kind:"circular_reference", code:"ERR007", locations:[location,"Plan!Q1!A2"]};
+const stale = {...f, code:undefined, kind:"result_out_of_date", location:"Plan!Q1!A2"};
+const repeat = buildReview({...report,findings:[stale]},lint([loop]),lint([loop]),first,first);
+assert.equal(repeat.items.length, 1);
+assert.equal(repeat.items[0].section, "existing");
+assert.equal(describeReview(repeat,new Set()).problems.length,0);
+const html = renderReview({review:{...changed,formulas:1,ms:10}, html:"", checkedLabel:"now"},ignored,[],true);
+assert.ok(html.includes("=1/0") && html.includes("=2/0"));
+assert.ok(html.includes('data-sheet="Plan!Q1"') && html.includes('data-cell="A1"'));
+assert.ok(!html.includes("<script>"));
+""",
+    )
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_jump_to_cell_matches_complete_open_path_and_preserves_sheet_spaces():
+    script = DESKTOP / "src-tauri" / "src" / "excel_macos.js"
+    subprocess.run(
+        ["node", "-"], text=True, check=True,
+        input="""
+const assert = require("node:assert/strict");
+const ObjC = {import() {}};
+const $ = {NSWorkspace:{sharedWorkspace:{frontmostApplication:{processIdentifier:7}}},
+  NSRunningApplication:{runningApplicationsWithBundleIdentifier(){
+    return {count:1,objectAtIndex(){return {processIdentifier:7}}};
+  }}};
+const selected = [];
+function Application() {
+  return {
+    workbooks: () => ["/a", "/b"].map(folder => ({
+      name: () => "Plan.xlsx", fullName: () => folder + "/Plan.xlsx",
+      worksheets:{byName(name){return {name:()=>name,ranges:{byName:cell=>[folder,name,cell]}}}}
+    })),
+    goto({reference}){selected.push(reference)}, activate(){}
+  };
+}
+""" + script.read_text(encoding="utf-8") + """
+assert.equal(run(["/missing/Plan.xlsx","Cash ","H12"]),"missing");
+assert.equal(run(["/b/Plan.xlsx","Cash ","H12"]),"selected");
+assert.deepEqual(selected,[["/b","Cash ","H12"]]);
+""",
+    )
