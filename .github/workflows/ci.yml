@@ -67,8 +67,35 @@ jobs:
       - name: Run pytest
         run: pytest -v
 
-      - name: Standalone lint scorecard
-        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
+  workbook-regressions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - name: Install checker and browser
+        id: install
         run: |
-          python scripts/benchmark_lint.py --out "$RUNNER_TEMP/lint" | tee -a "$GITHUB_STEP_SUMMARY"
+          python -m pip install -e ".[dev]" playwright
+          python -m playwright install --with-deps chromium
+      - name: Standalone lint scorecard
         shell: bash
+        run: |
+          python scripts/benchmark_lint.py --strict --out build/lint | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Compare CLI, web and desktop
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: python -m scripts.consistency --strict
+      - name: Save scorecard and consistency dashboard
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: workbook-regressions
+          path: |
+            build/lint
+            build/consistency-report
+          retention-days: 14

@@ -1,5 +1,22 @@
 # CI split
 
+## Workbook regressions
+
+The regular CI workflow runs `workbook-regressions` on pull requests into
+`main` and pushes to `main`. Both checks run in strict mode on Ubuntu with
+Python 3.12 and Node 22.
+
+* The [lint benchmark](BENCHMARK.md) fails on misses, false alarms,
+  off-target findings, incomplete checks or engine errors in either engine.
+* The [consistency suite](../scripts/consistency/README.md) fails on
+  unexplained differences or adapter errors. Expected differences such
+  as Desktop listing resolved findings remain visible in the dashboard.
+  This exercises the desktop review modules in Chromium.
+
+Download the `workbook-regressions` artifact within 14 days of a run.
+Extract the whole archive and open `consistency-report/index.html` or
+`lint/SCORECARD.md`. The workflow uploads available results even on failure.
+
 ## Desktop validation
 
 Pull requests run a small set of validation jobs selected from the changed

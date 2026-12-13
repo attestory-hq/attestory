@@ -30,7 +30,9 @@ export function buildReview(report, lint, previousLint, before, after) {
       findings.set(id, {...loop, stale: [...(loop.stale ?? []), f.location]});
       continue;
     }
-    if (f.kind === "new_error" && live.has(key({code: "ERR006", location: f.location}))) continue;
+    // Keep the specific Excel error from lint, including the dedicated spill rule.
+    if (f.kind === "new_error" && ["ERR004", "ERR006"].some(code =>
+      live.has(key({code, location: f.location})))) continue;
     if (actionable(f) && !findings.has(key(f))) findings.set(key(f), f);
   }
   const items = [];
@@ -79,7 +81,10 @@ export function describeReview(review, ignored) {
     count(errors.length, "error"), count(warnings, "warning")].filter(Boolean).join(" · ");
   const problems = fresh.filter(f => f.severity === "blocking")
     .map(f => ({key: f.signature, title: f.title, severity: f.severity, location: f.location}));
-  return {outcome: review.incomplete ? "INCOMPLETE" : errors.length ? "FAIL" : "PASS",
+  // Opening checks cover the whole workbook. Later verdicts cover changes,
+  // while the summary and existing section still include inherited findings.
+  const failed = review.compared ? problems.length > 0 : errors.length > 0;
+  return {outcome: review.incomplete ? "INCOMPLETE" : failed ? "FAIL" : "PASS",
     headline, summary, issues: open.length, problems};
 }
 
