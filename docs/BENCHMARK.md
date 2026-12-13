@@ -84,7 +84,7 @@ to the Model sheet). Every value in it is invented.
 **Saved results.** Workbooks written by openpyxl store formulas without
 results, and compare can't check a changed formula it can't calculate (it
 says INCOMPLETE). So both sides of every mutated pair are opened and saved by
-LibreOffice, which calculates every formula, after the same openpyxl round
+LibreOffice Calc to populate saved results after the same openpyxl round
 trip: the mutation is the only difference between them. LibreOffice isn't
 Excel: where they calculate differently, a saved result may differ from
 Excel's (none of the mutations rely on such a difference). The labelled

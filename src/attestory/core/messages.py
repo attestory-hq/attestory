@@ -187,7 +187,7 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
                 "recalculating, so this result, and anything that uses it, is out of "
                 "date wherever the saved results are shown."
             ),
-            "Open the workbook in Excel or LibreOffice, save it, and check again.",
+            "Recalculate and save a copy in Excel or LibreOffice Calc, then check again.",
         )
     if kind == "sheet_renamed":
         return (
@@ -785,7 +785,7 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
                 "calculate: Excel calculates them when it opens the file, but previews, other "
                 "apps and code that read the file see them as empty."
             ),
-            "Open the workbook in Excel or LibreOffice and save it, so the results are stored.",
+            "Recalculate and save a copy in Excel or LibreOffice Calc to store the results.",
         )
     if kind == "error_shown":
         error = after.get("value")
@@ -1165,7 +1165,7 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
                 "Without results, Attestory can't check them for errors or test rules "
                 "on them."
             ),
-            "Open the workbook in Excel or LibreOffice, save it, and check again.",
+            "Recalculate and save a copy in Excel or LibreOffice Calc, then check again.",
         )
     if kind == "not_calculated_untouched":
         count = data.get("count", 1)

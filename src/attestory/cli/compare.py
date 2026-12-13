@@ -19,6 +19,7 @@ from attestory.cli.common import (
     print_json,
     severity_tag,
 )
+from attestory.core.audit import CALCULATION_LIMIT
 
 EXIT_CODES = {"PASS": EXIT_PASS, "FAIL": EXIT_FAIL, "INCOMPLETE": EXIT_INCOMPLETE}
 
@@ -31,6 +32,10 @@ def compare_command(
     ),
     html_report: Path | None = typer.Option(
         None, "--html-report", help="Also write the report as a standalone HTML page."
+    ),
+    recalculate: bool = typer.Option(
+        False, "--recalculate",
+        help="Run LibreOffice Calc on temporary copies of trusted workbooks. Requires soffice on PATH.",
     ),
     rules: Path | None = typer.Option(
         None,
@@ -47,9 +52,12 @@ def compare_command(
 ):
     """Compare a workbook before and after an edit, and check what changed.
 
+    Uses saved results and can calculate some simple formulas. With
+    --recalculate, Calc also refreshes copies. Calc can differ from Excel.
+
     Fails when a formula was replaced by a typed value or deleted, a number
     became text, a formula's inputs changed, the edit added Excel errors, or a
-    rule is broken. Stores nothing: the only file written is --html-report.
+    rule is broken. The only output file kept is --html-report.
 
     Exits 0 on PASS, 1 on FAIL, 3 on INCOMPLETE (a required check couldn't
     run) and 2 when the files or options can't be read.
@@ -57,7 +65,8 @@ def compare_command(
     try:
         # The same function as attestory.compare_workbooks, so the two can't differ.
         report = compare_workbooks(
-            before, after, rules=rules, change_list=change_list, html_report=html_report
+            before, after, rules=rules, change_list=change_list, html_report=html_report,
+            recalculate=recalculate,
         )
     except READ_ERRORS as error:
         message = str(error)
@@ -96,6 +105,11 @@ def print_report(report: dict, before: Path, after: Path) -> None:
     )
     if report["edit_summary"]:
         console.print(f"  [dim]{escape_markup(report['edit_summary'])}[/dim]")
+    if calc := report.get("recalculation"):
+        console.print(f"  LibreOffice Calc ({calc['status']}): {escape_markup(calc['detail'])}")
+        console.print(f"  [dim]{calc['limitation']}[/dim]")
+    elif CALCULATION_LIMIT in report["not_inspected"]:
+        console.print("  [dim]Only simple formulas can be recomputed. No full workbook recalculation.[/dim]")
     if report["calculated_results"]:
         count = len(report["calculated_results"])
         console.print(

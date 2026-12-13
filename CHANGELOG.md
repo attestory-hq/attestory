@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- [Optional recalculation](docs/INTEGRATIONS.md#unattended-recalculation)
+  is available through `attestory compare --recalculate` and Python
+  `compare_workbooks(..., recalculate=True)`. LibreOffice Calc processes
+  temporary copies of trusted workbooks. Terminal, HTML and JSON reports
+  show coverage. Unavailable recalculation returns `INCOMPLETE` (exit 3).
+
 - ERR001 checks grouped and unary-plus MATCH calls, skips adjusted positions
   and keeps checking known pairs alongside dynamic criteria (#252, #253, #254).
 

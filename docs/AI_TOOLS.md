@@ -11,6 +11,12 @@ AI add-ins inside Excel can't run outside code anyway.
                  asked in the change list)                   and whether each request was done)
 ```
 
+Scripts can write a formula without saving its result. If an agent needs
+fresh values, [recalculate copies with LibreOffice Calc](INTEGRATIONS.md#unattended-recalculation)
+using `attestory compare before.xlsx after.xlsx --recalculate --json` on
+trusted inputs. Reject incomplete runs. A passing check alone cannot certify
+Excel-specific behavior.
+
 ## What Attestory checks
 
 1. **What changed**: every cell edited directly, kept apart from the values

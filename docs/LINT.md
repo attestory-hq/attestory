@@ -501,8 +501,13 @@ read the file see the cells as empty. Opening the file in Excel or
 LibreOffice and saving it stores the results. A formula whose result is empty
 text (`=IF(A1="","",...)`) has a saved result and isn't reported.
 
-CALC001 is about coverage, not a problem: rules that read what a formula
-shows can't check a formula without a saved result. Its findings are
+Lint never launches a spreadsheet application. Rules that depend on a
+formula’s result cannot check it when that result is missing. For a single
+workbook, recalculate and save a copy before linting it again. If you have
+both versions, [compare with Calc](INTEGRATIONS.md#unattended-recalculation)
+to check the edit using temporary copies.
+
+CALC001 findings are
 advisories that never fail a workbook, at any `--fail-on` level, and the
 report's coverage counts them (`formulas_without_saved_result` in the
 [JSON](JSON.md#coverage)).

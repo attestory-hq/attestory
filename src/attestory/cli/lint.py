@@ -56,6 +56,9 @@ def lint_command(
 ):
     """Check workbooks on their own for formula mistakes (no original needed).
 
+    Reads saved results without recalculating. For unattended recalculation,
+    save a copy with LibreOffice Calc first. Calc can differ from Excel.
+
     Rules: ERR001 ranges that don't line up, ERR002 subtotals counted twice,
     ERR003 typed numbers in formulas (off by default), ERR004 #SPILL!, ERR005
     approximate lookups on unsorted data, ERR006 Excel errors, ERR007 circular
@@ -159,6 +162,8 @@ def print_lint_report(entry: dict) -> None:
         if coverage["formulas_without_saved_result"]:
             n = coverage["formulas_without_saved_result"]
             line += f" {n:,} formula{'s have' if n != 1 else ' has'} no saved result."
+        if coverage["formulas"]:
+            line += " Lint reads saved results without recalculating."
         if coverage["rules_stopped"]:
             line += f" Stopped at the time limit: {', '.join(coverage['rules_stopped'])}."
         console.print(f"  [dim]{line}[/dim]")

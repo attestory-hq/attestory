@@ -101,7 +101,7 @@ def _lint(*args: str) -> tuple[int, dict]:
 
 def test_the_doc_has_every_table():
     assert set(TABLES) == {
-        "compare", "compare error", "lint", "lint result", "finding", "cell state",
+        "compare", "recalculation", "compare error", "lint", "lint result", "finding", "cell state",
         "check", "group", "change list", "request", "request check",
         "notify", "desktop app request", "desktop app heartbeat", "coverage",
     }
@@ -227,3 +227,10 @@ def test_notify_json_and_the_desktop_app_request_match_the_doc(pairs, tmp_path: 
         _check_object(request, "desktop app request", "request")
     heartbeat = {"format_version": 1, "updated_at": "2026-12-08T10:15:30Z", "version": "0.1.0", "pid": 7}
     _check_object(heartbeat, "desktop app heartbeat", "heartbeat")
+
+def test_optional_calc_coverage_schema(monkeypatch):
+    monkeypatch.setenv("PATH", "")
+    model = script_saved({"A1": 1, "B1": "=ROUND(A1,0)"})
+    report = compare_workbooks(model, model, recalculate=True)
+    assert report["recalculation"]["status"] == "incomplete"
+    _check_object(report, "compare", "recalculated comparison")

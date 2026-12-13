@@ -31,7 +31,7 @@ verdict rather than counting findings.
 | 0 | PASS | every workbook passed |
 | 1 | FAIL | at least one workbook failed |
 | 2 | couldn't run: a file is missing, isn't an Excel workbook (`.xlsx`, `.xlsm`) or can't be read; the rules or change list file is invalid; the HTML report can't be written; or an option is wrong | a workbook can't be read or its HTML report written, the lint settings are invalid, or an option is wrong |
-| 3 | INCOMPLETE: nothing failed, but a required check couldn't run | nothing failed, but a required rule stopped at the time limit |
+| 3 | INCOMPLETE: a required check or requested recalculation could not finish | nothing failed, but a required rule stopped at the time limit |
 
 `attestory notify` exits like `compare` with `--before`, and like `lint` on
 one workbook without it.
@@ -47,11 +47,29 @@ An unknown option or rule code is reported on standard error, without JSON.
 |---|---|
 | `PASS` | Every required check ran and passed. |
 | `FAIL` | A required check failed. Some others may also not have run. |
-| `INCOMPLETE` | Nothing failed, but a required check couldn't run, for example a formula without a saved result that the edit reached, or a rule naming a cell that doesn't exist. |
+| `INCOMPLETE` | Requested recalculation was unavailable, or nothing failed and a required check could not run, for example a formula without a saved result that the edit reached, or a rule naming a cell that doesn't exist. |
 
 `lint` reports `INCOMPLETE` only when a required (`ERR`) rule stopped at the
 time limit (see [Time limit](LINT.md#time-limit)); its check is then
 `incomplete`.
+
+### Calculation coverage
+
+A `PASS` covers the checks run. It does not establish that a spreadsheet
+application refreshed every result. For `lint`, inspect
+`results[].coverage.formulas_without_saved_result`. For `compare`,
+`calculated_results` lists missing results filled in memory by Attestory.
+Inspect `findings` for `not_calculated` and `not_calculated_untouched` even
+if another check failed. An empty `calculated_results` list does not certify
+the saved values. See [unattended recalculation](INTEGRATIONS.md#unattended-recalculation).
+
+Only `compare --recalculate` (Python `recalculate=True`) adds
+`checks[].id == "recalculation"` and a top-level `recalculation` object.
+
+The input hashes always identify the original bytes. `calculated_results`
+continues to refer to Attestory's built-in calculations. If recalculation is
+incomplete, the overall verdict is `INCOMPLETE` even when the original
+comparison found a failure. Retain those findings for review.
 
 ## Fields
 
@@ -84,6 +102,19 @@ What `compare --json` prints and `compare_workbooks` returns.
 | `change_list` | [change list](#change-list) or null | always | The change list checked, from the workbook or `--change-list`; null when there is none. |
 | `calculated_results` | array of strings | always | Formulas saved without a result whose result Attestory calculated (simple formulas only). |
 | `html_report` | string | with `--html-report` or `html_report=` | Where the HTML report was written. |
+| `recalculation` | [recalculation](#recalculation) | with `--recalculate` | What Calc could refresh. |
+
+### recalculation
+
+| Field | Type | Present | Meaning |
+|---|---|---|---|
+| `engine` | string | always | LibreOffice Calc. |
+| `status` | string | always | `passed` if results were available for both copies, otherwise `incomplete`. Read the top-level verdict for the comparison outcome. |
+| `before_formulas` | integer | always | Formula cells in the original input. |
+| `after_formulas` | integer | always | Formula cells in the edited input. |
+| `original_outcome` | string | always | Verdict before recalculation. |
+| `detail` | string | always | Coverage summary or reason for an incomplete check. |
+| `limitation` | string | always | Excel compatibility caveat. |
 
 ### compare error
 

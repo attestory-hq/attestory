@@ -4,8 +4,8 @@
 ``compare_workbooks`` checks an edit from the workbook before and after it,
 like ``attestory compare``. Each returns the report its command prints with
 ``--json`` (docs/JSON.md), and the commands are built on them, so the two
-can't differ. Nothing is stored between calls; the only file ever written is
-the optional ``html_report``.
+can't differ. Optional recalculation uses temporary files. Only the optional
+``html_report`` is kept.
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ from attestory.core.audit import AuditReport, audit
 from attestory.core.lint import FAIL_ON, lint, selected_rules
 from attestory.core.receipt import receipt_page
 from attestory.core.workbook import WorkbookReadError, WorkbookSnapshot, read_workbook
+from attestory.recalculate import recalculate as recalculate_pair
 
 # The version of the JSON reports (docs/JSON.md). Fields are only added within
 # a version, never renamed or removed.
@@ -92,6 +93,7 @@ def compare_workbooks(
     rules: str | Path | dict | None = None,
     change_list: str | Path | dict | None = None,
     filename: str | None = None,
+    recalculate: bool = False,
     html_report: str | Path | None = None,
 ) -> dict[str, Any]:
     """Compare a workbook before and after an edit; return the report.
@@ -101,7 +103,8 @@ def compare_workbooks(
     docs/CHANGE_LIST.md). ``filename`` is the edited workbook's name, which
     rules with a ``file`` key are matched against; it defaults to the name of
     ``after``. ``html_report`` is a path to also write the report to as a
-    standalone HTML page.
+    standalone HTML page. With ``recalculate=True``, run LibreOffice Calc on
+    temporary copies of trusted inputs and check the refreshed results too.
 
     Returns what ``attestory compare --json`` prints (docs/JSON.md).
 
@@ -112,10 +115,26 @@ def compare_workbooks(
     """
     rule_set = _read_rules(rules)
     requests = _read_yaml_mapping(change_list, "change list")
-    baseline = _snapshot(_workbook_bytes(before, "original"), _label(before, "the original workbook"))
-    candidate = _snapshot(_workbook_bytes(after, "edited"), _label(after, "the edited workbook"))
+    if html_report is not None:
+        target = Path(html_report)
+        for source in (before, after):
+            if isinstance(source, str | Path) and target.exists() and target.samefile(source):
+                raise ValueError("The HTML report must not overwrite an input workbook.")
+    before_bytes = _workbook_bytes(before, "original")
+    baseline = _snapshot(before_bytes, _label(before, "the original workbook"))
+    if not recalculate:
+        del before_bytes
+    after_bytes = _workbook_bytes(after, "edited")
+    candidate = _snapshot(after_bytes, _label(after, "the edited workbook"))
+    if not recalculate:
+        del after_bytes
     artifact = filename or (Path(after).name if isinstance(after, str | Path) else None)
     report = audit(baseline, candidate, rule_set, artifact=artifact, change_list=requests)
+    if recalculate:
+        report = recalculate_pair(
+            report, (before_bytes, after_bytes), baseline, candidate, rule_set,
+            artifact=artifact, change_list=requests,
+        )
     output = {
         "format_version": FORMAT_VERSION,
         "before": _path_text(before),

@@ -43,13 +43,13 @@ or a list (`["ERR", "STR"]`), and `select="ALL"` runs every rule.
 `.attestory.toml` or `pyproject.toml`.
 
 `compare_workbooks(before, after, *, rules=None, change_list=None,
-filename=None, html_report=None)` checks the edit, with your
+filename=None, recalculate=False, html_report=None)` checks the edit, with your
 [rules](#rules) and a [change list](CHANGE_LIST.md) if you give them.
 `filename` names the edited workbook for rules that have a `file:` key, and
 for the HTML report; it defaults to the name of `after`, so pass it when you
 give bytes.
 
-The only file either function writes is `html_report`.
+The only output file kept is `html_report`. Optional recalculation uses temporary files.
 
 ### An agent that edits a workbook in memory
 
@@ -79,10 +79,62 @@ else:
             print(finding["location"], finding["title"], finding["next_step"])
 ```
 
-openpyxl saves formulas without their results. Attestory calculates simple
-ones (`+ - * / ^ %`, `SUM`, `MIN`, `MAX`, `AVERAGE`); where an edit reaches
-other formulas, the outcome is `INCOMPLETE` until the file is opened and saved
-in Excel.
+openpyxl writes formulas without their saved results. The example above gates
+the edit on the configured checks. If downstream users need fresh calculated
+values, also follow the recalculation workflow below. Attestory never writes
+calculated values back into the workbook.
+
+## Unattended recalculation
+
+By default, the CLI and Python API run without office software. Lint reads
+saved values. Compare can also compute simple arithmetic and some functions
+(`SUM`, `MIN`, `MAX`, `AVERAGE`). A script can leave a formula with no saved
+value or a stale one. For example, if an edit sets A1 to zero and
+`=ROUND(10/A1,0)` has no saved result, ordinary comparison returns
+`INCOMPLETE`. Calc can expose the new `#DIV/0!` and turn that into `FAIL`.
+
+Install LibreOffice Calc separately and make its `soffice` executable
+available on PATH. On macOS, the executable is typically in
+`/Applications/LibreOffice.app/Contents/MacOS`. On Ubuntu, our CI uses
+`sudo apt-get install --no-install-recommends libreoffice-calc`.
+
+```sh
+attestory compare before.xlsx after.xlsx --recalculate --json --html-report review.html
+```
+
+```python
+import attestory
+
+report = attestory.compare_workbooks("before.xlsx", "after.xlsx", recalculate=True)
+if report["outcome"] != "PASS":
+    raise SystemExit(report["headline"])
+```
+
+Only use this option with trusted workbooks. It launches an external
+application. A temporary user profile disables macros and requests a hard
+recalculation. The profile does not sandbox Calc.
+
+1. Attestory checks the original bytes and records their SHA-256 hashes.
+2. [Headless Calc](https://help.libreoffice.org/latest/en-US/text/shared/guide/start_parameters.html)
+   processes temporary copies of both workbooks with a 120-second timeout.
+3. Attestory reads the returned formula values by worksheet and address.
+   It rechecks the original formulas, inputs, rules and change list with
+   those values. Calc's rewritten formulas and formatting are discarded.
+   A confirmed failure in the original files still fails the completed run.
+4. The temporary copies and profile are removed. No calculated results are
+   saved back to either workbook.
+
+If Calc is unavailable, times out, or fails to return usable results for
+both inputs, the command returns `INCOMPLETE` (exit 3). The original findings
+and `recalculation.original_outcome` remain available, including any failures.
+Detected external workbook references, lost formula cells and new unresolved
+names also prevent verification. Unreadable input files remain exit 2.
+
+The [JSON report](JSON.md#calculation-coverage) distinguishes successful
+recalculation from a passing comparison. Calc can differ from Excel on
+functions, dates and add-ins. Verify Excel-specific behavior in Excel.
+For lint automation, inspect `coverage.formulas_without_saved_result`
+even when CALC001 is disabled. Lint never launches Calc.
 
 ### Errors
 

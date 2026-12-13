@@ -82,6 +82,7 @@ from attestory.core.workbook import Cell, WorkbookSnapshot
 BLOCKING = "blocking"
 REVIEW = "review"
 INFO = "info"
+CALCULATION_LIMIT = "full workbook recalculation. Attestory can recompute only supported simple formulas."
 # What each severity is called wherever findings are shown. The JSON keeps the
 # severity values; only the display names are these.
 SEVERITY_NAMES = {BLOCKING: "error", REVIEW: "warning", INFO: "advisory"}
@@ -226,6 +227,7 @@ class AuditReport:
     # What a lint report covered, measured (sheets, formulas, formulas without a
     # saved result, rules that ran or stopped); None for compare.
     coverage: dict | None = None
+    recalculation: dict | None = None
 
     @property
     def passed(self) -> bool:
@@ -250,6 +252,7 @@ class AuditReport:
             "edit_summary": self.edit_summary,
             "change_list": self.change_list,
             "calculated_results": self.calculated_results,
+            **({"recalculation": self.recalculation} if self.recalculation is not None else {}),
             **({"coverage": self.coverage} if self.coverage is not None else {}),
         }
 
@@ -2129,7 +2132,7 @@ def audit(
     checks.append(
         Check(
             "results_current",
-            "Saved results match their inputs",
+            "Check for stale results in supported simple formulas",
             "failed" if stale else "passed",
             detail=(
                 f"{_count(len(stale), 'formula has', 'formulas have')} an out-of-date "
@@ -2187,6 +2190,8 @@ def audit(
         outcome = "PASS"
 
     not_inspected = list(candidate.uninspected)
+    if any(cell.formula for cell in candidate.cells.values()):
+        not_inspected.append(CALCULATION_LIMIT)
     if candidate.external_references:
         count = len(candidate.external_references)
         not_inspected.append(

@@ -2,9 +2,16 @@
 
 `attestory compare BEFORE AFTER` reads both workbooks (`.xlsx` or `.xlsm`)
 and compares their worksheets, cells, formulas, saved results, defined names
-and Excel errors. It stores nothing: give it the workbook before the edit
-each time. The [browser checker](https://attestory-hq.github.io/attestory/), the desktop app and the Python API
-(`compare_workbooks`) run the same checks.
+and Excel errors. Supply the original workbook on each run. The
+[browser checker](https://attestory-hq.github.io/attestory/) and desktop
+full checks share the default comparison logic with Python.
+
+Only the CLI and Python API offer [optional LibreOffice Calc recalculation](INTEGRATIONS.md#unattended-recalculation).
+Use `attestory compare before.xlsx after.xlsx --recalculate` or
+`compare_workbooks(before, after, recalculate=True)` for trusted inputs.
+The checks below describe the default comparison. With recalculation,
+Attestory also checks refreshed formula values against the original
+workbook structure, rules and change list.
 
 ## Supported checks
 
@@ -55,20 +62,28 @@ with the workbook that has it.
 
 ## Checks and outcome
 
-Every report lists each check with its status: `passed`, `failed`,
-`incomplete` (it couldn't run) or `not_applicable`. A failed required check
-makes the outcome `FAIL`; otherwise a check that couldn't run makes it
-`INCOMPLETE`; otherwise it's `PASS`. `attestory compare` exits 0, 1 and 3 for
-these, and 2 when it can't run at all. The JSON fields are in
-[JSON output](JSON.md).
+Every check has a status of `passed`, `failed`, `incomplete` or `not_applicable`.
+
+| Exit | Comparison result |
+|---|---|
+| 0 | `PASS` when all required checks pass. Warnings can remain. |
+| 1 | `FAIL` when a required check fails. Successful recalculation preserves confirmed failures in the saved files. |
+| 2 | The command could not run, for example because an input was unreadable. |
+| 3 | `INCOMPLETE` when a required check could not finish and nothing failed, or when requested recalculation could not finish. |
+
+If Calc cannot complete the request, exit 3 takes precedence even when
+the original comparison failed. Inspect `recalculation.original_outcome`
+and the findings in the [JSON report](JSON.md#recalculation).
 
 ## Known boundaries
 
 - Formula macros and VBA execution are not performed.
 - External workbooks are not opened or recalculated.
-- Formulas are never recalculated by another program. Formulas saved
-  without a result are calculated only when simple (see above); for others,
-  open and save the workbook in Excel, then compare again.
+- The default comparison uses only the built-in evaluator. With
+  `--recalculate`, Calc runs on temporary copies with macros disabled.
+  Detected external workbook references prevent that extra pass.
+- Calc can differ from Excel. Validate Excel-specific behavior in Excel.
+  Neither mode writes refreshed values into the inputs.
 - Single-cell named ranges are supported. Ambiguous ranges or unsupported
   range expressions are incomplete.
 - OneDrive/SharePoint synchronization and merge behavior are deployment-specific.
