@@ -143,6 +143,9 @@ jobs:
         working-directory: desktop
       - run: npm run sync-core
         working-directory: desktop
+      - name: Check taskbar popover in Edge
+        if: runner.os == 'Windows'
+        run: node desktop/scripts/test-popover.mjs
       - name: Desktop Rust tests
         run: cargo test
         working-directory: desktop/src-tauri
