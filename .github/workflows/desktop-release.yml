@@ -1,7 +1,7 @@
-# Builds the desktop app's installers when a tag like desktop-v0.1.0 is pushed
+# Builds the desktop app's installers when a tag like desktop-v0.2.0 is pushed
 # and publishes them, with a SHA-256 checksum for each, as a GitHub pre-release
-# named "Attestory desktop 0.1.0 (preview)". The installers aren't signed yet
-# (#123). Only publish after all four builds and their checksums pass.
+# named "Attestory desktop 0.2.0 (preview)". The installers aren't signed yet
+# (#123). Only publish after both builds and their checksums pass.
 name: Desktop release
 
 on:
@@ -78,9 +78,10 @@ jobs:
       - name: Publish the preview
         run: |
           cat > notes.md <<'EOF'
-          A preview of the Attestory desktop app. It checks every saved workbook
-          in the folders you track, shows the result in the menu bar or system
-          tray, and keeps a receipt for each check.
+          Attestory checks saved workbooks while they are open in Excel.
+          The opening check surfaces existing errors. After a save, review new
+          and resolved issues from the menu bar or system tray. Checking stops
+          when you close the workbook. No folder setup is required.
 
           **Which file do I download?**
 
@@ -88,8 +89,7 @@ jobs:
             admin rights.
           - **macOS:** `Attestory-macos-universal.dmg` (Apple silicon and Intel Macs);
             drag the app anywhere, such as `~/Applications`.
-          - **Linux:** use the browser checker or Python CLI. Linux desktop folder
-            watching is not in this preview.
+          - **Linux:** use the browser checker or Python CLI. This preview covers Windows and macOS.
 
           **These preview builds aren't signed yet**, so your computer will warn
           you the first time you open the app:

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.1 - 2026-12-13
 
 - [Optional recalculation](docs/INTEGRATIONS.md#unattended-recalculation)
   is available through `attestory compare --recalculate` and Python

@@ -86,12 +86,12 @@ passed. Calc can differ from Excel.
 
 ### Desktop
 
-The desktop app is in **preview**. It checks workbooks as you save them.
+The desktop app is in **preview**. It checks open Excel workbooks on opening and after saves.
 **Desktop preview** builds are unsigned. [Installation guide](https://github.com/attestory-hq/attestory/blob/main/desktop/README.md#install-the-preview)
 
-[**Download for Windows**](https://github.com/attestory-hq/attestory/releases/download/desktop-v0.1.0/attestory-windows-x64.exe) ·
-[**Download for Mac**](https://github.com/attestory-hq/attestory/releases/download/desktop-v0.1.0/Attestory-macos-universal.dmg) ·
-[**All downloads**](https://github.com/attestory-hq/attestory/releases/tag/desktop-v0.1.0)
+[**Download for Windows**](https://github.com/attestory-hq/attestory/releases/download/desktop-v0.2.0/attestory-windows-x64.exe) ·
+[**Download for Mac**](https://github.com/attestory-hq/attestory/releases/download/desktop-v0.2.0/Attestory-macos-universal.dmg) ·
+[**All downloads**](https://github.com/attestory-hq/attestory/releases/tag/desktop-v0.2.0)
 
 Linux users can use the browser or CLI. Linux folder watching is not offered in this preview.
 
