@@ -58,6 +58,7 @@ from attestory.core.formulas import (
     added_constants,
     added_limits,
     approximate_lookups,
+    function_calls,
     hidden_errors,
     normalize_formula,
     replaced_references,
@@ -559,6 +560,14 @@ def _compare(layout: _Layout, candidate: WorkbookSnapshot) -> list[Finding]:
             if expected != actual:
                 findings.append(
                     _formula_change(layout, location, expected, actual, where, candidate)
+                )
+                continue
+            reordered = _reordered_lookup(layout, location, actual)
+            if reordered:
+                findings.append(
+                    make_finding(
+                        "lookup_columns_reordered", location, BLOCKING, range=reordered, **where
+                    )
                 )
                 continue
         elif new.is_formula:
@@ -1332,6 +1341,50 @@ def as_written(references: list[str], formula: str | None) -> list[str]:
     return [written.get(reference, reference) for reference in references]
 
 
+def _positive_integer(text: str) -> int | None:
+    return int(text) if text.isdigit() and int(text) > 0 else None
+
+
+def _reordered_lookup(layout: _Layout, location: str, formula: str) -> str | None:
+    """The table, as written, of a lookup in the formula that reads columns
+    by position (VLOOKUP's key and returned columns, INDEX's column) where
+    the columns inside the table were reordered: the formula is what Excel
+    keeps after such a move (the range covers the same cells), but the
+    columns at those positions now hold other data. None if there is none.
+
+    VLOOKUP(B1,Rates!$A$2:$B$7,2) after Rates' two columns trade places
+    looks up the rates and returns the thresholds.
+    """
+    if not layout.alignments:
+        return None
+    own = location.rpartition("!")[0].upper()
+    for name, arguments in function_calls(formula) or []:
+        if name == "VLOOKUP" and len(arguments) >= 3:
+            table, index = arguments[1], _positive_integer(arguments[2])
+            offsets = None if index is None else {0, index - 1}
+        elif name == "INDEX" and len(arguments) >= 3 and arguments[2]:
+            table, index = arguments[0], _positive_integer(arguments[2])
+            offsets = None if index is None else {index - 1}
+        else:
+            continue
+        split = split_operand(table)
+        if split is None:
+            continue
+        alignment = layout.alignments.get(split[0] or own)
+        box = range_box(parse_reference(split[1]))
+        if alignment is None or box is None or alignment.cols.is_identity:
+            continue
+        came_from = {new: old for old, new in alignment.cols.mapping.items()}
+        olds = [came_from.get(col) for col in range(box[0], box[2] + 1)]
+        if None in olds or olds == sorted(olds):
+            continue  # inserted or deleted columns, or none moved past another
+        first = min(olds)
+        positions = range(len(olds)) if offsets is None else sorted(offsets)
+        if any(p < len(olds) and olds[p] != first + p for p in positions):
+            return table
+    return None
+
+
 def _formula_change(
     layout: _Layout,
     location: str,
@@ -1543,6 +1596,7 @@ def _swapped_terms_finding(
 
 _FORMULA_INPUT_KINDS = {
     "references_not_updated",
+    "lookup_columns_reordered",
     "constant_added",
     "limit_added",
     "reference_replaced",

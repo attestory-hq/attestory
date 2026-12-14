@@ -16,9 +16,11 @@ address-based comparison.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from functools import lru_cache
+from itertools import pairwise
 
 from openpyxl.utils import column_index_from_string, get_column_letter
 
@@ -45,6 +47,7 @@ class AxisMap:
     deleted: list[int] = field(default_factory=list)
     inserted: list[int] = field(default_factory=list)
     last_old: int = 0
+    non_monotonic: bool = False  # lines moved past each other (a reorder)
 
     @classmethod
     def build(cls, mapping: dict[int, int], old_count: int, new_count: int) -> AxisMap:
@@ -53,6 +56,7 @@ class AxisMap:
         last_old = max(mapping, default=0)
         last_new = max(mapping.values(), default=0)
         image = set(mapping.values())
+        ordered = sorted(mapping.items())
         return cls(
             mapping=mapping,
             old_count=old_count,
@@ -60,11 +64,14 @@ class AxisMap:
             deleted=[i for i in range(1, last_old + 1) if i not in mapping],
             inserted=[j for j in range(1, last_new + 1) if j not in image],
             last_old=last_old,
+            non_monotonic=any(a[1] > b[1] for a, b in pairwise(ordered)),
         )
 
     @property
     def is_identity(self) -> bool:
-        return not self.deleted and not self.inserted
+        return not self.deleted and not self.inserted and all(
+            old == new for old, new in self.mapping.items()
+        )
 
     def map_index(self, index: int) -> int | None:
         if index in self.mapping:
@@ -77,14 +84,19 @@ class AxisMap:
 
     def map_span(self, start: int, end: int) -> tuple[int, int] | None:
         """Map an inclusive span the way Excel shrinks or grows a range: its
-        first and last lines that weren't deleted, looked for from each end."""
-        first = next(
-            (m for m in map(self.map_index, range(start, end + 1)) if m is not None), None
+        first and last lines that weren't deleted, looked for from each end.
+        Where lines inside it were reordered, it covers its surviving lines'
+        new places, first to last, as Excel writes a range: one holding both
+        of two swapped columns keeps its extent (A2:B7 stays A2:B7). Formulas
+        that read such a range by position are checked on their own
+        (audit's lookup_columns_reordered)."""
+        if self.non_monotonic:
+            mapped = [i for n in range(start, end + 1) if (i := self.map_index(n)) is not None]
+            return (min(mapped), max(mapped)) if mapped else None
+        first = next((i for i in map(self.map_index, range(start, end + 1)) if i is not None), None)
+        return None if first is None else (
+            first, next(i for i in map(self.map_index, range(end, start - 1, -1)) if i is not None)
         )
-        if first is None:
-            return None
-        last = next(m for m in map(self.map_index, range(end, start - 1, -1)) if m is not None)
-        return first, last
 
 
 @dataclass
@@ -559,15 +571,48 @@ def _match(old: list, new: list, old_loose: list, new_loose: list) -> dict[int, 
     return mapping
 
 
+def _typed(grid):
+    """The grid's typed values, without its formulas."""
+    return {position: signature for position, signature in grid.items() if signature[0] != "="}
+
+
+def _unique_matches(old_lines: list, new_lines: list, taken_old, taken_new) -> dict[int, int]:
+    """Old line -> new line (1-based) for non-empty lines that occur exactly
+    once on each side, leaving out lines already matched."""
+    def unique(lines, taken):
+        counts = Counter(lines)
+        return {line: i for i, line in enumerate(lines, 1) if line and counts[line] == 1 and i not in taken}
+
+    old, new = unique(old_lines, taken_old), unique(new_lines, taken_new)
+    return dict(sorted((old[line], new[line]) for line in old.keys() & new.keys()))
+
+
 def _axis_map(old_grid, new_grid, axis: int) -> AxisMap:
     old_count = max((position[axis] for position in old_grid), default=0)
     new_count = max((position[axis] for position in new_grid), default=0)
-    mapping = _match(
-        _line_signatures(old_grid, axis, old_count, loose=False),
-        _line_signatures(new_grid, axis, new_count, loose=False),
-        _line_signatures(old_grid, axis, old_count, loose=True),
-        _line_signatures(new_grid, axis, new_count, loose=True),
-    )
+    old_exact = _line_signatures(old_grid, axis, old_count, loose=False)
+    new_exact = _line_signatures(new_grid, axis, new_count, loose=False)
+    old_loose = _line_signatures(old_grid, axis, old_count, loose=True)
+    new_loose = _line_signatures(new_grid, axis, new_count, loose=True)
+    mapping = _match(old_exact, new_exact, old_loose, new_loose)
+    if axis == 0:
+        # Moved columns (a reorder) are found by content that occurs once on
+        # each side: the whole column (values, and formulas as copied), then
+        # its typed values alone (its formulas may read moved cells), then
+        # its text labels. Anchors only say where cells went: a column a
+        # script moved without adjusting references is found the same way,
+        # and its formulas are then compared with the ones Excel would have
+        # written, so the references it didn't update are still reported.
+        old_values = _line_signatures(_typed(old_grid), axis, old_count, loose=False)
+        new_values = _line_signatures(_typed(new_grid), axis, new_count, loose=False)
+        anchors: dict[int, int] = {}
+        for old_lines, new_lines in ((old_exact, new_exact), (old_values, new_values), (old_loose, new_loose)):
+            anchors.update(_unique_matches(old_lines, new_lines, anchors, set(anchors.values())))
+        anchored_new = set(anchors.values())
+        mapping = {
+            i: j for i, j in mapping.items() if i not in anchors and j not in anchored_new
+        }
+        mapping.update(anchors)
     return AxisMap.build(mapping, old_count, new_count)
 
 
