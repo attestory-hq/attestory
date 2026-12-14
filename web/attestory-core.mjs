@@ -1884,6 +1884,7 @@ function opcodes(a, b) {
 // and deleted rows and columns.
 
 const MAX_ALIGNED_CELLS = 200000;
+const MAX_LCS_CELLS = 250000;
 const CELL_PART = /^(\$?)([A-Z]{1,3})(\$?)([0-9]+)$/;
 const COL_PART = /^(\$?)([A-Z]{1,3})$/;
 const ROW_PART = /^(\$?)([0-9]+)$/;
@@ -1926,6 +1927,9 @@ class AxisMap {
     this.oldCount = oldCount;
     this.newCount = newCount;
     this.lastOld = mapping.size ? maxOf(mapping.keys()) : 0;
+    const ordered = [...mapping].sort(([a], [b]) => a - b);
+    this.nonMonotonic = ordered.some(
+      ([, now], index) => index > 0 && ordered[index - 1][1] > now);
     const lastNew = mapping.size ? maxOf(mapping.values()) : 0;
     const image = new Set(mapping.values());
     this.deleted = [];
@@ -1934,7 +1938,10 @@ class AxisMap {
     for (let j = 1; j <= lastNew; j++) if (!image.has(j)) this.inserted.push(j);
   }
 
-  get isIdentity() { return !this.deleted.length && !this.inserted.length; }
+  get isIdentity() {
+    return !this.deleted.length && !this.inserted.length
+      && [...this.mapping].every(([old, now]) => old === now);
+  }
 
   mapIndex(index) {
     if (this.mapping.has(index)) return this.mapping.get(index);
@@ -1944,13 +1951,28 @@ class AxisMap {
   }
 
   mapSpan(start, end) {
-    // The first and last lines that weren't deleted, looked for from each end.
-    let first = null;
-    for (let i = start; i <= end && first === null; i++) first = this.mapIndex(i);
-    if (first === null) return null;
-    let last = null;
-    for (let i = end; i >= start && last === null; i--) last = this.mapIndex(i);
-    return [first, last];
+    if (!this.nonMonotonic) {
+      let first = null;
+      for (let i = start; i <= end && first === null; i++) first = this.mapIndex(i);
+      if (first === null) return null;
+      let last = null;
+      for (let i = end; i >= start && last === null; i--) last = this.mapIndex(i);
+      return [first, last];
+    }
+    const mapped = [];
+    for (let i = start; i <= end; i++) {
+      const index = this.mapIndex(i);
+      if (index !== null) mapped.push(index);
+    }
+    if (!mapped.length) return null;
+    let min = mapped[0];
+    let max = mapped[0];
+    for (let i = 1; i < mapped.length; i++) {
+      const index = mapped[i];
+      min = Math.min(min, index);
+      max = Math.max(max, index);
+    }
+    return [min, max];
   }
 }
 
@@ -2170,7 +2192,9 @@ function grid(rows) {
     const position = splitCellId(record.cell_id || "");
     if (position === null) continue;
     const [col, row] = position;
-    if (record.is_formula) cells.set(`${col},${row}`, {col, row, sig: ["=", relativeForm(record.norm_formula || "", col, row)]});
+    if (record.is_formula) cells.set(`${col},${row}`, {
+      col, row, sig: ["=", relativeForm(record.norm_formula || "", col, row, true)],
+    });
     else if (record.val_str) cells.set(`${col},${row}`, {col, row, sig: ["v", record.val_str]});
   }
   return cells;
@@ -2194,10 +2218,52 @@ function lineSignatures(cells, axis, count, loose) {
   return lines.map((line) => JSON.stringify(line.sort((x, y) => x[0] - y[0])));
 }
 
+function uniqueLines(lines) {
+  const counts = new Map();
+  lines.forEach((line) => counts.set(line, (counts.get(line) || 0) + 1));
+  return new Map(lines.flatMap((line, index) => (
+    line !== "[]" && counts.get(line) === 1 ? [[line, index + 1]] : []
+  )));
+}
+
+function lcsOpcodes(old, now) {
+  const width = now.length + 1;
+  const scores = new Uint32Array((old.length + 1) * width);
+  for (let i = old.length - 1; i >= 0; i--) {
+    for (let j = now.length - 1; j >= 0; j--) {
+      scores[i * width + j] = old[i] === now[j]
+        ? scores[(i + 1) * width + j + 1] + 1
+        : Math.max(scores[(i + 1) * width + j], scores[i * width + j + 1]);
+    }
+  }
+  const matches = [];
+  let i = 0;
+  let j = 0;
+  while (i < old.length && j < now.length) {
+    if (old[i] === now[j]) matches.push([i++, j++]);
+    else if (scores[(i + 1) * width + j] > scores[i * width + j + 1]) i++;
+    else j++;
+  }
+  const result = [];
+  let i1 = 0;
+  let j1 = 0;
+  for (const [i, j] of [...matches, [old.length, now.length]]) {
+    if (i > i1 || j > j1) {
+      result.push([i > i1 ? (j > j1 ? "replace" : "delete") : "insert", i1, i, j1, j]);
+    }
+    if (i < old.length) result.push(["equal", i, i + 1, j, j + 1]);
+    i1 = i + 1;
+    j1 = j + 1;
+  }
+  return result;
+}
+
 function matchLines(old, now, oldLoose, nowLoose) {
   const mapping = new Map();
   const pair = (i1, j1, length) => { for (let o = 0; o < length; o++) mapping.set(i1 + o + 1, j1 + o + 1); };
-  for (const [tag, i1, i2, j1, j2] of opcodes(old, now)) {
+  const changes = old.length && now.length && old.length * now.length <= MAX_LCS_CELLS
+    ? lcsOpcodes(old, now) : opcodes(old, now);
+  for (const [tag, i1, i2, j1, j2] of changes) {
     if (tag === "equal" || (tag === "replace" && i2 - i1 === j2 - j1)) pair(i1, j1, i2 - i1);
     else if (tag === "replace") {
       for (const [inner, a1, a2, b1, b2] of opcodes(oldLoose.slice(i1, i2), nowLoose.slice(j1, j2))) {
@@ -2217,9 +2283,21 @@ const maxAxis = (cells, axis) => {
 function axisMap(oldGrid, newGrid, axis) {
   const oldCount = maxAxis(oldGrid, axis);
   const newCount = maxAxis(newGrid, axis);
+  const oldLoose = lineSignatures(oldGrid, axis, oldCount, true);
+  const newLoose = lineSignatures(newGrid, axis, newCount, true);
   const mapping = matchLines(
     lineSignatures(oldGrid, axis, oldCount, false), lineSignatures(newGrid, axis, newCount, false),
-    lineSignatures(oldGrid, axis, oldCount, true), lineSignatures(newGrid, axis, newCount, true));
+    oldLoose, newLoose);
+  if (axis === 0) {
+    const old = uniqueLines(oldLoose);
+    const now = uniqueLines(newLoose);
+    const anchors = new Map([...old].filter(([line]) => now.has(line))
+      .map(([line, index]) => [index, now.get(line)]));
+    const anchoredNew = new Set(anchors.values());
+    const kept = [...mapping].filter(([i, j]) => !anchors.has(i) && !anchoredNew.has(j));
+    mapping.clear();
+    for (const [i, j] of [...kept, ...anchors]) mapping.set(i, j);
+  }
   return new AxisMap(mapping, oldCount, newCount);
 }
 
