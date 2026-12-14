@@ -1927,6 +1927,9 @@ class AxisMap {
     this.oldCount = oldCount;
     this.newCount = newCount;
     this.lastOld = mapping.size ? maxOf(mapping.keys()) : 0;
+    const ordered = [...mapping].sort(([a], [b]) => a - b);
+    this.nonMonotonic = ordered.some(
+      ([, now], index) => index > 0 && ordered[index - 1][1] > now);
     const lastNew = mapping.size ? maxOf(mapping.values()) : 0;
     const image = new Set(mapping.values());
     this.deleted = [];
@@ -1935,7 +1938,10 @@ class AxisMap {
     for (let j = 1; j <= lastNew; j++) if (!image.has(j)) this.inserted.push(j);
   }
 
-  get isIdentity() { return !this.deleted.length && !this.inserted.length; }
+  get isIdentity() {
+    return !this.deleted.length && !this.inserted.length
+      && [...this.mapping].every(([old, now]) => old === now);
+  }
 
   mapIndex(index) {
     if (this.mapping.has(index)) return this.mapping.get(index);
@@ -1945,13 +1951,28 @@ class AxisMap {
   }
 
   mapSpan(start, end) {
-    // The first and last lines that weren't deleted, looked for from each end.
-    let first = null;
-    for (let i = start; i <= end && first === null; i++) first = this.mapIndex(i);
-    if (first === null) return null;
-    let last = null;
-    for (let i = end; i >= start && last === null; i--) last = this.mapIndex(i);
-    return [first, last];
+    if (!this.nonMonotonic) {
+      let first = null;
+      for (let i = start; i <= end && first === null; i++) first = this.mapIndex(i);
+      if (first === null) return null;
+      let last = null;
+      for (let i = end; i >= start && last === null; i--) last = this.mapIndex(i);
+      return [first, last];
+    }
+    const mapped = [];
+    for (let i = start; i <= end; i++) {
+      const index = this.mapIndex(i);
+      if (index !== null) mapped.push(index);
+    }
+    if (!mapped.length) return null;
+    let min = mapped[0];
+    let max = mapped[0];
+    for (let i = 1; i < mapped.length; i++) {
+      const index = mapped[i];
+      min = Math.min(min, index);
+      max = Math.max(max, index);
+    }
+    return [min, max];
   }
 }
 
@@ -2197,6 +2218,14 @@ function lineSignatures(cells, axis, count, loose) {
   return lines.map((line) => JSON.stringify(line.sort((x, y) => x[0] - y[0])));
 }
 
+function uniqueLines(lines) {
+  const counts = new Map();
+  lines.forEach((line) => counts.set(line, (counts.get(line) || 0) + 1));
+  return new Map(lines.flatMap((line, index) => (
+    line !== "[]" && counts.get(line) === 1 ? [[line, index + 1]] : []
+  )));
+}
+
 function lcsOpcodes(old, now) {
   const width = now.length + 1;
   const scores = new Uint32Array((old.length + 1) * width);
@@ -2254,9 +2283,21 @@ const maxAxis = (cells, axis) => {
 function axisMap(oldGrid, newGrid, axis) {
   const oldCount = maxAxis(oldGrid, axis);
   const newCount = maxAxis(newGrid, axis);
+  const oldLoose = lineSignatures(oldGrid, axis, oldCount, true);
+  const newLoose = lineSignatures(newGrid, axis, newCount, true);
   const mapping = matchLines(
     lineSignatures(oldGrid, axis, oldCount, false), lineSignatures(newGrid, axis, newCount, false),
-    lineSignatures(oldGrid, axis, oldCount, true), lineSignatures(newGrid, axis, newCount, true));
+    oldLoose, newLoose);
+  if (axis === 0) {
+    const old = uniqueLines(oldLoose);
+    const now = uniqueLines(newLoose);
+    const anchors = new Map([...old].filter(([line]) => now.has(line))
+      .map(([line, index]) => [index, now.get(line)]));
+    const anchoredNew = new Set(anchors.values());
+    const kept = [...mapping].filter(([i, j]) => !anchors.has(i) && !anchoredNew.has(j));
+    mapping.clear();
+    for (const [i, j] of [...kept, ...anchors]) mapping.set(i, j);
+  }
   return new AxisMap(mapping, oldCount, newCount);
 }
 
