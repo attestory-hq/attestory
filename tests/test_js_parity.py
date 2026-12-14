@@ -923,6 +923,15 @@ def _inserted_line_cases() -> list[tuple]:
     base_elsewhere = {**base, "Summary": {**base["Summary"], "A2": "First two",
                                           "B2": "=SUM(Revenue!B2:B3)"}}
     cache_elsewhere = {**base_cache, "Summary": {**base_cache["Summary"], "B2": 412000}}
+    plan_before = {"Inputs": {"B3": 0.15}, "Plan": {
+        "A1": "Month", "D1": "Amount", **{f"D{r}": 1000 for r in range(2, 14)},
+        "A14": "Total", "D14": "=SUM(D2:D13)", "E14": "=D14*(1+Inputs!$B$3)",
+    }}
+    plan_after = {"Inputs": {"B3": 0.15}, "Plan": {
+        "A1": "Month", "D1": "Amount", **{f"D{r}": 500 if r == 5 else 1000 for r in range(2, 15)},
+        "A5": "New line", "A15": "Total", "D15": "=SUM(D2:D14)",
+        "E15": "=D15*(1+Inputs!$B$3)",
+    }}
     return [
         ("inserted_total_missed", book(base, base_cache), book(missed, missed_cache), None),
         ("inserted_range_elsewhere", book(base_elsewhere, cache_elsewhere),
@@ -930,6 +939,9 @@ def _inserted_line_cases() -> list[tuple]:
         ("inserted_beside_row_totals",
          book(layouts.ROW_TOTALS_BEFORE, layouts.ROW_TOTALS_BEFORE_CACHE),
          book(layouts.ROW_TOTALS_AFTER, layouts.ROW_TOTALS_AFTER_CACHE), None),
+        ("inserted_moved_and_expanded_formulas",
+         book(plan_before, {"Plan": {"D14": 12000, "E14": 13800}}),
+         book(plan_after, {"Plan": {"D15": 12500, "E15": 14375}}), None),
     ]
 
 
