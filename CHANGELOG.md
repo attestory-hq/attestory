@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Comparing a workbook whose columns were reordered in Excel no longer
+  reports its moved formulas as removed or changed (#261). Columns are
+  matched by content that occurs once on each side: the whole column, its
+  typed values, then its labels.
+- Formulas that moved with inserted or deleted rows are no longer reported
+  at their old addresses (#262).
+- A `VLOOKUP` or `INDEX` that reads columns by position fails with
+  `lookup_columns_reordered` when columns inside its range were moved past
+  each other. Its formula is unchanged, but it matches on or returns another
+  column.
+- The version benchmark's Excel column reorder writes ranges as Excel saves
+  them. Its new `lookup_columns_reordered_by_excel` regression swaps columns a
+  lookup reads; the `columns_reordered_by_excel` control no longer does.
 - CI runs the version benchmark on every pull request, with the base branch's code and with the
   change, and fails when a regression is newly missed or a legitimate edit newly fails
   (`scripts/compare_benchmarks.py`). It is a required check before merging.

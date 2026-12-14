@@ -368,7 +368,7 @@ Fails the check (`blocking`) unless noted. Each one is explained in
 | `formula_replaced`, `formula_removed` | A formula replaced by a typed value, or deleted. |
 | `number_stored_as_text` | A number replaced by text that looks like one, or such text typed into an empty cell that formulas use, in a column of numbers. |
 | `input_rescaled` (review when the numbers next to it changed by the same factor) | A typed number that formulas use changed by x1000, /1000, or x100 and /100 for a rate. |
-| `constant_added`, `reference_replaced`, `limit_added`, `range_narrowed`, `references_not_updated`, `total_misses_inserted`, `reads_empty_cells`, `lookup_key_changed` | A formula's inputs changed. |
+| `constant_added`, `reference_replaced`, `limit_added`, `range_narrowed`, `references_not_updated`, `lookup_columns_reordered`, `total_misses_inserted`, `reads_empty_cells`, `lookup_key_changed` | A formula's inputs changed. |
 | `error_hidden`, `lookup_made_approximate` | Errors hidden or lookups made approximate. |
 | `new_error`, `existing_error` (info) | Excel errors. |
 | `missing_sheet`, `existing_missing_sheet` (info) | Formulas that refer to a sheet that doesn't exist. |

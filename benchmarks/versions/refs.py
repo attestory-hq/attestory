@@ -73,18 +73,38 @@ def shift_rows(formula: str, own_sheet: str, sheet: str, at: int, count: int) ->
 
 def swap_columns(formula: str, own_sheet: str, sheet: str, a: int, b: int) -> str:
     """References to column ``a`` on ``sheet`` pointed at ``b`` and back:
-    two columns moved past each other, references following their cells."""
+    two columns moved past each other, references following their cells.
+
+    A range covers its cells' new places, first column first, as Excel
+    writes it: one holding both columns keeps its extent (A2:B7 stays A2:B7,
+    though its columns' order changed), and one holding only one of them
+    grows or shrinks to where that column went."""
+
+    def moved(index: int) -> int:
+        return b if index == a else a if index == b else index
 
     def col(letters: str) -> str:
-        index = column_index_from_string(letters.upper())
-        return get_column_letter(b if index == a else a if index == b else index)
+        return get_column_letter(moved(column_index_from_string(letters.upper())))
+
+    def span(first: str, last: str) -> tuple[str, str]:
+        start, end = column_index_from_string(first.upper()), column_index_from_string(last.upper())
+        cols = [moved(i) for i in range(min(start, end), max(start, end) + 1)]
+        return get_column_letter(min(cols)), get_column_letter(max(cols))
 
     def change(ref: str):
         parts = ref.split(":")
         if all(_CELL.fullmatch(p) for p in parts):
-            return ":".join(_CELL.sub(lambda m: m[1] + col(m[2]) + m[3] + m[4], p) for p in parts)
+            if len(parts) == 1:
+                return _CELL.sub(lambda m: m[1] + col(m[2]) + m[3] + m[4], ref)
+            first, last = (_CELL.fullmatch(p) for p in parts)
+            lo, hi = span(first[2], last[2])
+            return f"{first[1]}{lo}{first[3]}{first[4]}:{last[1]}{hi}{last[3]}{last[4]}"
         if all(_COLS.fullmatch(p) for p in parts):
-            return ":".join(_COLS.sub(lambda m: m[1] + col(m[2]), p) for p in parts)
+            if len(parts) == 1:
+                return _COLS.sub(lambda m: m[1] + col(m[2]), ref)
+            first, last = (_COLS.fullmatch(p) for p in parts)
+            lo, hi = span(first[2], last[2])
+            return f"{first[1]}{lo}:{last[1]}{hi}"
         return None
 
     return _rewrite(formula, own_sheet, sheet, change)

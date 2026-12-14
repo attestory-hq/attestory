@@ -308,3 +308,85 @@ def test_translate_formula_follows_excel_reference_rules():
     deleted = {"S": _alignment({1: 1, 2: 2, 4: 3}, 4, 3)}
     assert translate_formula("B3", "S", deleted) == "#REF!"
     assert translate_formula("SUM(B2:B4)", "S", deleted) == "SUM(B2:B3)"
+
+
+def _lookup_book(swap: tuple[str, str] | None = None) -> dict:
+    """A rate table (threshold, rate, a note and a code) read by VLOOKUP;
+    ``swap`` trades two of its columns' places. Excel keeps a range that
+    holds both columns as it was, so the formula's text stays the same
+    whether Excel or a script moved them."""
+    columns = {"A": "Threshold", "B": "Rate", "C": "Note", "D": "Code"}
+    rows = [(0, 0.01, "low", "L"), (1000, 0.02, "mid", "M"), (5000, 0.03, "high", "H")]
+    if swap:
+        first, second = swap
+        columns[first], columns[second] = columns[second], columns[first]
+    position = {name: col for col, name in columns.items()}
+    table = {f"{col}1": name for col, name in columns.items()}
+    for row, values in enumerate(rows, start=2):
+        for name, value in zip(("Threshold", "Rate", "Note", "Code"), values, strict=True):
+            table[f"{position[name]}{row}"] = value
+    return {
+        "Rates": table,
+        "Model": {"A1": "Sales", "B1": 2400, "A2": "Rate", "B2": "=VLOOKUP(B1,Rates!$A$2:$D$4,2)"},
+    }
+
+
+def test_lookup_columns_moved_past_each_other_fail(tmp_path: Path):
+    # The table's first two columns trade places: VLOOKUP now matches on the
+    # rates and returns the thresholds, with the same formula.
+    report = _audit(tmp_path, _lookup_book(), _lookup_book(("A", "B")))
+
+    assert report["outcome"] == "FAIL"
+    [reordered] = _findings(report, "lookup_columns_reordered")
+    assert reordered["location"] == "Model!B2"
+    assert reordered["severity"] == "blocking"
+
+
+def test_lookup_columns_it_does_not_read_moved_pass(tmp_path: Path):
+    # The note and the code trade places: the key and the rate stay put.
+    report = _audit(tmp_path, _lookup_book(), _lookup_book(("C", "D")))
+
+    assert report["outcome"] != "FAIL"
+    assert not _findings(report, {"lookup_columns_reordered", "references_not_updated", "formula_removed"})
+
+
+def test_label_and_value_columns_swapped_by_excel_pass(tmp_path: Path):
+    report = _audit(tmp_path, *_label_value_books())
+
+    assert report["outcome"] != "FAIL"
+    assert not _findings(report, {"formula_removed", "formula_replaced"})
+
+
+def _year_book(swapped: bool) -> dict:
+    """Five year columns; ``swapped`` trades the first two places, as Excel
+    moves them. A block of formulas sits in the first year's column only and
+    reads the last year (column F), which stays: once moved they read one
+    column nearer, so the column no longer matches as a whole."""
+    order = ["C", "B", "D", "E", "F"] if swapped else ["B", "C", "D", "E", "F"]
+    cells = {"A1": "Year", "A2": "Revenue", "A3": "Costs", "A4": "Profit"}
+    for col, year in zip(order, range(2026, 2031), strict=True):
+        revenue = 100 + 10 * (year - 2026)
+        cells.update({f"{col}1": year, f"{col}2": revenue, f"{col}3": revenue // 2,
+                      f"{col}4": f"={col}2-{col}3"})
+    first = order[0]
+    cells.update({"A6": "Terminal profit", f"{first}6": "=F4*1.02",
+                  "A7": "Terminal margin", f"{first}7": f"={first}6/F2",
+                  "A8": "Check", f"{first}8": f"={first}6-F4"})
+    return {"P": cells}
+
+
+def _label_value_books() -> tuple[dict, dict]:
+    """A column of labels and a column of numbers and formulas, then the two
+    swapped as Excel does: the numbers have no labels of their own."""
+    before = {"S": {"A1": "Sales", "B1": 100, "A2": "Units", "B2": 50, "A3": "Price", "B3": "=B1/B2"}}
+    after = {"S": {"B1": "Sales", "A1": 100, "B2": "Units", "A2": 50, "B3": "Price", "A3": "=A1/A2"}}
+    return before, after
+
+
+def test_year_columns_swapped_by_excel_pass(tmp_path: Path):
+    # The moved column matches only by its typed values.
+    report = _audit(tmp_path, _year_book(False), _year_book(True))
+
+    # Not a deleted and an inserted column, with their formulas gone and new.
+    assert report["outcome"] != "FAIL"
+    assert not _findings(report, LAYOUT | {"formula_added", "formula_deleted", "formula_removed", "formula_replaced"})

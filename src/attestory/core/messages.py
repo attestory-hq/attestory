@@ -213,6 +213,21 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
                 "in Excel, which adjusts formulas when cells move."
             ),
         )
+    if kind == "lookup_columns_reordered":
+        return (
+            "Lookup reads columns that moved",
+            (
+                f"{_upper_first(where)} looks up {data.get('range')} by column position, "
+                f"with the formula {after.get('formula')}. Columns inside that range were "
+                "moved past each other, so the column it matches on or the one it returns "
+                "now holds other data. Excel keeps the formula as it was after such a move, "
+                "so its result is wrong without any error."
+            ),
+            (
+                "Put the columns back in their order, or change the column number in the "
+                "formula to the column it should return."
+            ),
+        )
     if kind == "range_narrowed":
         return (
             "Range narrowed",
