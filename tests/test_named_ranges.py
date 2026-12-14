@@ -177,6 +177,33 @@ def test_names_that_follow_their_cells_are_unchanged(before, after):
     assert not [f for f in report.findings if f.kind.startswith("name_")]
 
 
+def test_column_swap_moves_formulas_and_names():
+    def snapshot(swapped):
+        return _book(
+            {
+                "A1": "Input",
+                "B1": "Other" if swapped else "TaxRate",
+                "C1": "TaxRate" if swapped else "Other",
+                "B2": 0.2 if swapped else 0.3,
+                "C2": 0.3 if swapped else 0.2,
+                **({"C3": "=C2*2"} if swapped else {"B3": "=B2*2"}),
+                "D2": "=TaxRate*100",
+                "D3": "=SUM(B1:C2)",
+            },
+            {"D2": 30},
+            {
+                "TaxRate": "S!$C$2" if swapped else "S!$B$2",
+                "Block": "S!$B$1:$C$2",
+            },
+        )
+
+    report = audit_files(snapshot(False), snapshot(True))
+
+    assert report.outcome == "PASS"
+    assert not [f for f in report.findings if f.kind.startswith("name_")]
+    assert not [f for f in report.findings if f.kind in {"formula_changed", "reference_repointed"}]
+
+
 def test_a_range_name_that_doesnt_grow_with_an_inserted_row_fails():
     """Excel grows the name over the inserted row; one that still stops at the
     old last row now leaves a row out of the total."""

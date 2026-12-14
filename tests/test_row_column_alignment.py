@@ -8,6 +8,7 @@ number and the audit failed with a hardcode override that didn't exist.
 from pathlib import Path
 
 import openpyxl
+import pytest
 
 from attestory import compare_workbooks
 from attestory.core.align import AxisMap, SheetAlignment, translate_formula
@@ -101,6 +102,64 @@ def test_hardcoded_total_after_an_inserted_row_still_fails_at_the_right_cell(
     assert hardcode["location"] == "Revenue!B5"
     assert hardcode["moved_from"] == "Revenue!B4"
     assert hardcode["before"]["formula"] == "=SUM(B2:B3)"
+
+
+@pytest.mark.parametrize(
+    ("moved_to", "layout_location", "layout_kind"),
+    [(4, "Model!3:3", "rows_inserted"), (2, "Model!2:2", "rows_deleted")],
+)
+def test_formula_moves_with_an_excel_row_change(
+    tmp_path: Path, moved_to: int, layout_location: str, layout_kind: str
+):
+    before = {
+        "Inputs": {"B3": 0.15},
+        "Model": {"D3": 100, "E3": "=D3*(1+Inputs!$B$3)"},
+    }
+    after = {
+        "Inputs": {"B3": 0.15},
+        "Model": {
+            f"D{moved_to}": 100,
+            f"E{moved_to}": f"=D{moved_to}*(1+Inputs!$B$3)",
+        },
+    }
+
+    report = _audit(tmp_path, before, after)
+
+    assert report["outcome"] != "FAIL"
+    assert not _findings(report, {"formula_removed", "formula_replaced"})
+    assert [(f["location"], f["kind"]) for f in _findings(report, LAYOUT)] == [
+        (layout_location, layout_kind)
+    ]
+
+
+def test_expanded_total_formula_moves_after_inserted_detail_line(tmp_path: Path):
+    before = {
+        "Plan": {
+            "A1": "Month",
+            "D1": "Amount",
+            **{f"D{row}": 1000 for row in range(2, 14)},
+            "A14": "Total",
+            "D14": "=SUM(D2:D13)",
+        }
+    }
+    after = {
+        "Plan": {
+            "A1": "Month",
+            "D1": "Amount",
+            **{f"D{row}": 500 if row == 5 else 1000 for row in range(2, 15)},
+            "A5": "New line",
+            "A15": "Total",
+            "D15": "=SUM(D2:D14)",
+        }
+    }
+
+    report = _audit(tmp_path, before, after)
+
+    assert report["outcome"] != "FAIL"
+    assert not _findings(report, {"formula_removed", "formula_replaced"})
+    assert [(f["location"], f["kind"]) for f in _findings(report, LAYOUT)] == [
+        ("Plan!5:5", "rows_inserted")
+    ]
 
 
 def test_total_that_skips_the_inserted_row_fails(tmp_path: Path):

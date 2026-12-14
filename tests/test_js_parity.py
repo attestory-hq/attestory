@@ -802,6 +802,7 @@ def _cases(tmp_path: Path) -> list[dict]:
     cases.extend(_rewrite_cases())
     cases.extend(_resaved_cases())
     cases.extend(_inserted_line_cases())
+    cases.extend(_column_reorder_cases())
     cases.extend(_layout_cases())
     cases.extend(_input_cases())
     cases.extend(_replacement_cases())
@@ -923,6 +924,15 @@ def _inserted_line_cases() -> list[tuple]:
     base_elsewhere = {**base, "Summary": {**base["Summary"], "A2": "First two",
                                           "B2": "=SUM(Revenue!B2:B3)"}}
     cache_elsewhere = {**base_cache, "Summary": {**base_cache["Summary"], "B2": 412000}}
+    plan_before = {"Inputs": {"B3": 0.15}, "Plan": {
+        "A1": "Month", "D1": "Amount", **{f"D{r}": 1000 for r in range(2, 14)},
+        "A14": "Total", "D14": "=SUM(D2:D13)", "E14": "=D14*(1+Inputs!$B$3)",
+    }}
+    plan_after = {"Inputs": {"B3": 0.15}, "Plan": {
+        "A1": "Month", "D1": "Amount", **{f"D{r}": 500 if r == 5 else 1000 for r in range(2, 15)},
+        "A5": "New line", "A15": "Total", "D15": "=SUM(D2:D14)",
+        "E15": "=D15*(1+Inputs!$B$3)",
+    }}
     return [
         ("inserted_total_missed", book(base, base_cache), book(missed, missed_cache), None),
         ("inserted_range_elsewhere", book(base_elsewhere, cache_elsewhere),
@@ -930,7 +940,34 @@ def _inserted_line_cases() -> list[tuple]:
         ("inserted_beside_row_totals",
          book(layouts.ROW_TOTALS_BEFORE, layouts.ROW_TOTALS_BEFORE_CACHE),
          book(layouts.ROW_TOTALS_AFTER, layouts.ROW_TOTALS_AFTER_CACHE), None),
+        ("inserted_moved_and_expanded_formulas",
+         book(plan_before, {"Plan": {"D14": 12000, "E14": 13800}}),
+         book(plan_after, {"Plan": {"D15": 12500, "E15": 14375}}), None),
     ]
+
+
+def _column_reorder_cases() -> list[tuple]:
+    def book(swapped):
+        workbook = openpyxl.Workbook()
+        sheet = workbook.active
+        sheet.title = "S"
+        for ref, value in {
+            "A1": "Input",
+            "B1": "Other" if swapped else "TaxRate",
+            "C1": "TaxRate" if swapped else "Other",
+            "B2": 0.2 if swapped else 0.3,
+            "C2": 0.3 if swapped else 0.2,
+            **({"C3": "=C2*2"} if swapped else {"B3": "=B2*2"}),
+            "D2": "=C2*100" if swapped else "=B2*100",
+            "E2": "=B2*2" if swapped else "=C2*2",
+            "F2": "=TaxRate*100",
+        }.items():
+            sheet[ref] = value
+        rate = "$C$2" if swapped else "$B$2"
+        workbook.defined_names["TaxRate"] = DefinedName("TaxRate", attr_text=f"S!{rate}")
+        return _save(workbook)
+
+    return [("excel_columns_swapped", book(False), book(True), None)]
 
 
 def _masking_cases() -> list[tuple]:
