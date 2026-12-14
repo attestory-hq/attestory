@@ -21,6 +21,7 @@ import test_errors_and_lookups as masking
 import test_formula_rewrites as rewrites
 import test_lint as lint_cases
 import test_resaved_workbooks as resaved
+import test_row_column_alignment as alignment
 import test_subtotals as subtotals
 from openpyxl.chart import BarChart, Reference
 from openpyxl.styles import Font
@@ -802,6 +803,7 @@ def _cases(tmp_path: Path) -> list[dict]:
     cases.extend(_rewrite_cases())
     cases.extend(_resaved_cases())
     cases.extend(_inserted_line_cases())
+    cases.extend(_column_reorder_cases())
     cases.extend(_layout_cases())
     cases.extend(_input_cases())
     cases.extend(_replacement_cases())
@@ -942,6 +944,50 @@ def _inserted_line_cases() -> list[tuple]:
         ("inserted_moved_and_expanded_formulas",
          book(plan_before, {"Plan": {"D14": 12000, "E14": 13800}}),
          book(plan_after, {"Plan": {"D15": 12500, "E15": 14375}}), None),
+    ]
+
+
+def _column_reorder_cases() -> list[tuple]:
+    def book(swapped):
+        workbook = openpyxl.Workbook()
+        sheet = workbook.active
+        sheet.title = "S"
+        for ref, value in {
+            "A1": "Input",
+            "B1": "Other" if swapped else "TaxRate",
+            "C1": "TaxRate" if swapped else "Other",
+            "B2": 0.2 if swapped else 0.3,
+            "C2": 0.3 if swapped else 0.2,
+            **({"C3": "=C2*2"} if swapped else {"B3": "=B2*2"}),
+            "D2": "=C2*100" if swapped else "=B2*100",
+            "E2": "=B2*2" if swapped else "=C2*2",
+            "F2": "=TaxRate*100",
+        }.items():
+            sheet[ref] = value
+        rate = "$C$2" if swapped else "$B$2"
+        workbook.defined_names["TaxRate"] = DefinedName("TaxRate", attr_text=f"S!{rate}")
+        return _save(workbook)
+
+    def sheets(cells: dict) -> bytes:
+        workbook = openpyxl.Workbook()
+        workbook.remove(workbook.active)
+        for name, values in cells.items():
+            sheet = workbook.create_sheet(name)
+            for ref, value in values.items():
+                sheet[ref] = value
+        return _save(workbook)
+
+    label_value = alignment._label_value_books()
+    return [
+        ("excel_columns_swapped", book(False), book(True), None),
+        # A lookup table's key and returned columns moved past each other
+        # (lookup_columns_reordered), and two columns it doesn't read.
+        ("lookup_columns_reordered", sheets(alignment._lookup_book()),
+         sheets(alignment._lookup_book(("A", "B"))), None),
+        ("lookup_other_columns_reordered", sheets(alignment._lookup_book()),
+         sheets(alignment._lookup_book(("C", "D"))), None),
+        ("label_and_value_columns_swapped", sheets(label_value[0]), sheets(label_value[1]), None),
+        ("year_columns_swapped", sheets(alignment._year_book(False)), sheets(alignment._year_book(True)), None),
     ]
 
 

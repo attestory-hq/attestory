@@ -1251,6 +1251,10 @@ function describe(kind, location, data) {
       return ["Formula not updated after cells moved",
         `${upperFirst(where)} still has the formula ${get(after, "formula")}, but the cells it referred to have moved. Excel would have changed it to ${pyStr(data.expected)}. As written, it now calculates from different cells, so its result is wrong. This happens when a file is edited by a script that moves cells without adjusting formulas.`,
         `Change the formula to ${pyStr(data.expected)}, or make the edit again in Excel, which adjusts formulas when cells move.`];
+    case "lookup_columns_reordered":
+      return ["Lookup reads columns that moved",
+        `${upperFirst(where)} looks up ${pyStr(data.range)} by column position, with the formula ${get(after, "formula")}. Columns inside that range were moved past each other, so the column it matches on or the one it returns now holds other data. Excel keeps the formula as it was after such a move, so its result is wrong without any error.`,
+        "Put the columns back in their order, or change the column number in the formula to the column it should return."];
     case "range_narrowed":
       return ["Range narrowed",
         `${upperFirst(where)} changed from ${get(before, "formula")} to ${get(after, "formula")}. It now uses ${pyStr(data.narrowed_to)} instead of ${pyStr(data.range)}, so it leaves out cells it used to include. A total that quietly drops cells is a common way to change a result.`,
@@ -1927,6 +1931,9 @@ class AxisMap {
     this.oldCount = oldCount;
     this.newCount = newCount;
     this.lastOld = mapping.size ? maxOf(mapping.keys()) : 0;
+    const ordered = [...mapping].sort(([a], [b]) => a - b);
+    this.nonMonotonic = ordered.some(
+      ([, now], index) => index > 0 && ordered[index - 1][1] > now);
     const lastNew = mapping.size ? maxOf(mapping.values()) : 0;
     const image = new Set(mapping.values());
     this.deleted = [];
@@ -1935,7 +1942,10 @@ class AxisMap {
     for (let j = 1; j <= lastNew; j++) if (!image.has(j)) this.inserted.push(j);
   }
 
-  get isIdentity() { return !this.deleted.length && !this.inserted.length; }
+  get isIdentity() {
+    return !this.deleted.length && !this.inserted.length
+      && [...this.mapping].every(([old, now]) => old === now);
+  }
 
   mapIndex(index) {
     if (this.mapping.has(index)) return this.mapping.get(index);
@@ -1944,8 +1954,21 @@ class AxisMap {
     return null;
   }
 
+  // Port of AxisMap.map_span: the span's first and last lines that weren't
+  // deleted, looked for from each end; where lines inside it were reordered,
+  // its surviving lines' new places, first to last.
   mapSpan(start, end) {
-    // The first and last lines that weren't deleted, looked for from each end.
+    if (this.nonMonotonic) {
+      let min = null;
+      let max = null;
+      for (let i = start; i <= end; i++) {
+        const index = this.mapIndex(i);
+        if (index === null) continue;
+        min = min === null ? index : Math.min(min, index);
+        max = max === null ? index : Math.max(max, index);
+      }
+      return min === null ? null : [min, max];
+    }
     let first = null;
     for (let i = start; i <= end && first === null; i++) first = this.mapIndex(i);
     if (first === null) return null;
@@ -2197,6 +2220,28 @@ function lineSignatures(cells, axis, count, loose) {
   return lines.map((line) => JSON.stringify(line.sort((x, y) => x[0] - y[0])));
 }
 
+function uniqueLines(lines, taken) {
+  const counts = new Map();
+  lines.forEach((line) => counts.set(line, (counts.get(line) || 0) + 1));
+  return new Map(lines.flatMap((line, index) => (
+    line !== "[]" && counts.get(line) === 1 && !taken.has(index + 1) ? [[line, index + 1]] : []
+  )));
+}
+
+// Port of align._unique_matches: old line -> new line for lines that occur
+// once on each side, leaving out lines already matched; by old line.
+function uniqueMatches(oldLines, newLines, takenOld, takenNew) {
+  const old = uniqueLines(oldLines, takenOld);
+  const now = uniqueLines(newLines, takenNew);
+  return [...old].filter(([line]) => now.has(line))
+    .map(([line, index]) => [index, now.get(line)]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+}
+
+// Port of align._typed: the grid's typed values, without its formulas.
+function typedCells(cells) {
+  return new Map([...cells].filter(([, cell]) => cell.sig[0] !== "="));
+}
+
 function lcsOpcodes(old, now) {
   const width = now.length + 1;
   const scores = new Uint32Array((old.length + 1) * width);
@@ -2254,9 +2299,26 @@ const maxAxis = (cells, axis) => {
 function axisMap(oldGrid, newGrid, axis) {
   const oldCount = maxAxis(oldGrid, axis);
   const newCount = maxAxis(newGrid, axis);
-  const mapping = matchLines(
-    lineSignatures(oldGrid, axis, oldCount, false), lineSignatures(newGrid, axis, newCount, false),
-    lineSignatures(oldGrid, axis, oldCount, true), lineSignatures(newGrid, axis, newCount, true));
+  const oldExact = lineSignatures(oldGrid, axis, oldCount, false);
+  const newExact = lineSignatures(newGrid, axis, newCount, false);
+  const oldLoose = lineSignatures(oldGrid, axis, oldCount, true);
+  const newLoose = lineSignatures(newGrid, axis, newCount, true);
+  const mapping = matchLines(oldExact, newExact, oldLoose, newLoose);
+  if (axis === 0) {
+    // Port of align._axis_map's column anchors: whole column, then typed
+    // values alone, then text labels, each occurring once on each side.
+    const oldValues = lineSignatures(typedCells(oldGrid), axis, oldCount, false);
+    const newValues = lineSignatures(typedCells(newGrid), axis, newCount, false);
+    const anchors = new Map();
+    for (const [oldLines, newLines] of [[oldExact, newExact], [oldValues, newValues], [oldLoose, newLoose]]) {
+      const found = uniqueMatches(oldLines, newLines, new Set(anchors.keys()), new Set(anchors.values()));
+      for (const [i, j] of found) anchors.set(i, j);
+    }
+    const anchoredNew = new Set(anchors.values());
+    const kept = [...mapping].filter(([i, j]) => !anchors.has(i) && !anchoredNew.has(j));
+    mapping.clear();
+    for (const [i, j] of [...kept, ...anchors]) mapping.set(i, j);
+  }
   return new AxisMap(mapping, oldCount, newCount);
 }
 
@@ -3521,7 +3583,7 @@ function nameChanges(layout, candidate) {
 const alters = (f) => FORMULA_INPUT_KINDS.has(f.kind)
   || (["name_redirected", "name_removed", "inconsistent_with_neighbours"].includes(f.kind) && f.severity === BLOCKING);
 
-const FORMULA_INPUT_KINDS = new Set(["references_not_updated", "constant_added", "limit_added", "reference_replaced", "range_narrowed", "reads_empty_cells", "lookup_key_changed"]);
+const FORMULA_INPUT_KINDS = new Set(["references_not_updated", "lookup_columns_reordered", "constant_added", "limit_added", "reference_replaced", "range_narrowed", "reads_empty_cells", "lookup_key_changed"]);
 
 // Port of attestory.core.audit._as_written.
 function asWritten(references, formula) {
@@ -3529,6 +3591,42 @@ function asWritten(references, formula) {
   const written = new Map();
   for (const t of tokens || []) if (t.type === T.OPERAND && t.subtype === T.RANGE) written.set(t.value.toUpperCase(), t.value);
   return references.map((reference) => written.get(reference) ?? reference);
+}
+
+const positiveInteger = (text) => (/^[0-9]+$/.test(text) && Number(text) > 0 ? Number(text) : null);
+
+// Port of attestory.core.audit._reordered_lookup: the table of a lookup that
+// reads columns by position where the columns inside it were reordered.
+function reorderedLookup(layout, location, formula) {
+  if (!layout.alignments || !layout.alignments.size) return null;
+  const own = location.slice(0, location.lastIndexOf("!")).toUpperCase();
+  for (const [name, args] of callsOf(formula) || []) {
+    let table;
+    let offsets;
+    if (name === "VLOOKUP" && args.length >= 3) {
+      table = args[1];
+      const index = positiveInteger(args[2]);
+      offsets = index === null ? null : [...new Set([0, index - 1])].sort((a, b) => a - b);
+    } else if (name === "INDEX" && args.length >= 3 && args[2]) {
+      table = args[0];
+      const index = positiveInteger(args[2]);
+      offsets = index === null ? null : [index - 1];
+    } else continue;
+    const split = splitOperand(table);
+    if (split === null) continue;
+    const alignment = layout.alignments.get(split[0] || own);
+    const parsed = parseReference(split[1]);
+    const span = box(parsed);
+    if (!alignment || span === null || alignment.cols.isIdentity) continue;
+    const cameFrom = new Map([...alignment.cols.mapping].map(([old, now]) => [now, old]));
+    const olds = [];
+    for (let col = span[0]; col <= span[2]; col++) olds.push(cameFrom.has(col) ? cameFrom.get(col) : null);
+    if (olds.includes(null) || olds.every((value, i) => i === 0 || olds[i - 1] <= value)) continue;
+    const first = Math.min(...olds);
+    const positions = offsets === null ? olds.map((_, i) => i) : offsets;
+    if (positions.some((p) => p < olds.length && olds[p] !== first + p)) return table;
+  }
+  return null;
 }
 
 function formulaChange(layout, location, expected, actual, where, candidate) {
@@ -3878,6 +3976,11 @@ function compare(layout, candidate) {
       const actual = now.normalized_formula || now.formula;
       if (expected !== actual) {
         findings.push(formulaChange(layout, location, expected, actual, where, candidate));
+        continue;
+      }
+      const reordered = reorderedLookup(layout, location, actual);
+      if (reordered) {
+        findings.push(finding("lookup_columns_reordered", location, BLOCKING, {...where, range: reordered}));
         continue;
       }
     } else if (isFormula(now)) {

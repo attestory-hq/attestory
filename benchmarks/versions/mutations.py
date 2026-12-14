@@ -622,15 +622,97 @@ def sheet_renamed_by_excel(base: bytes, rng):
     return Pair(base, book.save(), set())
 
 
+def _positional_reads(book: Book):
+    """(lookup cell, its table's sheet, first and last column, column
+    offsets read or None for all) of each VLOOKUP (key and returned column)
+    and INDEX with a column number in the book's formulas."""
+    pattern = re.compile(
+        r"(VLOOKUP|INDEX)\(([^,()]*),\s*([^,()]+),\s*([^,()]+)", re.IGNORECASE
+    )
+    for ws, cell in book.formulas():
+        for m in pattern.finditer(cell.value):
+            name = m.group(1).upper()
+            table, third = (m.group(3), m.group(4)) if name == "VLOOKUP" else (m.group(2), None)
+            if name == "INDEX":
+                rest = cell.value[m.end():]
+                column = re.match(r"\s*,\s*([0-9]+)\s*\)", rest)
+                if not column:
+                    continue
+                offsets = {int(column.group(1)) - 1}
+            else:
+                index = third.strip()
+                offsets = {0, int(index) - 1} if index.isdigit() and int(index) > 0 else None
+            sheet, ref = refs.split_sheet(table.strip())
+            box = _BOX.fullmatch(ref.replace("$", ""))
+            if not box or not box.group(3):
+                continue
+            c1, c2 = column_index_from_string(box.group(1)), column_index_from_string(box.group(3))
+            yield _loc(ws, cell), sheet or ws.title, c1, c2, offsets
+
+
+def _lookups_broken(book: Book, ws, a: int, b: int) -> set[str]:
+    """Lookups whose key or returned column another column takes the place
+    of when Excel swaps columns ``a`` and ``b`` on ``ws``. Excel keeps a range
+    that holds both where it was, so its formula doesn't change, but the
+    column at the position it reads does: a regression, not a reorder."""
+    broken = set()
+    for location, sheet, c1, c2, offsets in _positional_reads(book):
+        if sheet.lower() != ws.title.lower():
+            continue
+        def swap(col: int) -> int:
+            return b if col == a else a if col == b else col
+
+        # Excel's range afterwards covers the columns' new places, first to
+        # last (refs.swap_columns); swapping again says where each came from.
+        moved = [swap(c) for c in range(c1, c2 + 1)]
+        olds = [swap(col) for col in range(min(moved), max(moved) + 1)]
+        positions = range(len(olds)) if offsets is None else offsets
+        if any(p < len(olds) and olds[p] != c1 + p for p in positions):
+            broken.add(location)
+    return broken
+
+
+def _column_swaps(book: Book):
+    """(sheet, a, b) for each two neighbouring filled columns of a sheet
+    whose formulas or others' read it, in the order _two_columns picks from."""
+    for ws in book.wb.worksheets:
+        cols = sorted({c.column for row in ws.iter_rows() for c in row if c.value is not None})
+        if len(cols) >= 2 and any(refs.refers_to(c.value, w.title, ws.title) for w, c in book.formulas()):
+            for a, b in itertools.pairwise(cols):
+                yield ws, a, b
+
+
 def columns_reordered_by_excel(base: bytes, rng):
+    """Two columns swapped as Excel moves them. Not two that a lookup reads
+    by position (lookup_columns_reordered_by_excel is that regression):
+    where the usual pick would be, another pair is taken."""
     book = Book(base)
     choice = _two_columns(book, rng)
     if not choice:
         return None
+    if _lookups_broken(book, *choice):
+        choice = _pick(rng, [s for s in _column_swaps(book) if not _lookups_broken(book, *s)])
+        if not choice:
+            return None
     ws, a, b = choice
     _swap_cells(ws, a, b)
     _adjusted(book, lambda f, own: refs.swap_columns(f, own, ws.title, a, b))
     return Pair(base, book.save(), set())
+
+
+def lookup_columns_reordered_by_excel(base: bytes, rng):
+    """Two columns inside a lookup's table swapped as Excel moves them: the
+    range keeps its extent and the formula its text, but the key or the
+    returned column is now another one."""
+    book = Book(base)
+    options = [(s, broken) for s in _column_swaps(book) if (broken := _lookups_broken(book, *s))]
+    choice = _pick(rng, options)
+    if not choice:
+        return None
+    (ws, a, b), broken = choice
+    _swap_cells(ws, a, b)
+    _adjusted(book, lambda f, own: refs.swap_columns(f, own, ws.title, a, b))
+    return Pair(base, book.save(), broken)
 
 
 def formula_corrected(base: bytes, rng):
@@ -691,6 +773,7 @@ MUTATIONS = [
     Mutation("rows_deleted_by_script", "Inserted and deleted rows", "regression", "fail", "A row deleted without moving references.", rows_deleted_by_script),
     Mutation("sheet_renamed_by_script", "Renamed worksheets", "regression", "fail", "A sheet renamed without updating references.", sheet_renamed_by_script),
     Mutation("columns_reordered_by_script", "Reordered columns", "regression", "unknown", "Two columns swapped without moving references.", columns_reordered_by_script),
+    Mutation("lookup_columns_reordered_by_excel", "Reordered columns", "regression", "fail", "Two columns inside a lookup's table swapped by Excel: the key or returned column changes.", lookup_columns_reordered_by_excel),
     Mutation("circular_reference_added", "Newly introduced circular references", "regression", "unknown", "A SUM range extended to include its own cell.", circular_reference_added),
     Mutation("several_mistakes_in_one_formula", "Multiple violations within a single formula", "regression", "fail", "A SUMIFS shifted a row with a typed number added.", several_mistakes_in_one_formula),
     Mutation("results_not_saved", "Missing calculated results", "unverifiable", "incomplete", "A formula changed and the file saved without results.", results_not_saved),
