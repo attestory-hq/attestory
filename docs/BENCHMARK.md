@@ -55,7 +55,12 @@ They aren't a claim about workbooks in general.
 python scripts/benchmark_versions.py --out docs/benchmark               # the committed baseline
 python scripts/benchmark_versions.py --seeds 0:10 --suites synthetic --out /tmp/bench
 python scripts/benchmark_versions.py --memory --out /tmp/bench           # also peak memory per case
+python scripts/benchmark_versions.py --engine ../main --out /tmp/base    # these cases, another checkout's code
+python scripts/compare_benchmarks.py /tmp/base/results.json /tmp/bench/results.json   # exit 1 if worse
 ```
+
+CI runs the last two on every pull request and fails it when a case got
+worse than on the base branch ([required check](CI.md#version-benchmark-required-before-merging)).
 
 It needs LibreOffice (`soffice`) to save formula results (below). Each run
 writes `results.json` (every case, every measure and the configuration),

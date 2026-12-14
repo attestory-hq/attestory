@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- CI runs the version benchmark on every pull request, with the base branch's code and with the
+  change, and fails when a regression is newly missed or a legitimate edit newly fails
+  (`scripts/compare_benchmarks.py`). It is a required check before merging.
+
 ## 0.5.1 - 2026-12-13
 
 - [Optional recalculation](docs/INTEGRATIONS.md#unattended-recalculation)
