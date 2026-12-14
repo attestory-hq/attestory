@@ -17,6 +17,36 @@ Download the `workbook-regressions` artifact within 14 days of a run.
 Extract the whole archive and open `consistency-report/index.html` or
 `lint/SCORECARD.md`. The workflow uploads available results even on failure.
 
+## Version benchmark (required before merging)
+
+The `version-benchmark` job runs the [version-pair benchmark](BENCHMARK.md#version-pair-benchmark)
+twice on every pull request into `main` and every push to `main`: once with
+the base branch's code and once with the change, on the same cases and the
+same LibreOffice. `scripts/compare_benchmarks.py` then fails the job when any
+case got worse:
+
+* a regression the base caught now passes (a mistake compare would miss),
+* a legitimate edit the base passed now fails (a new false alarm),
+* or compare crashes on a case it handled.
+
+Cases that got better, and new cases, are listed in the job summary but don't
+fail it. A change to `align.py` or `audit.py` can pass every unit test and
+still miss regressions elsewhere, which is why this job is a required check:
+in the repository's branch protection for `main`, `version-benchmark` must be
+listed under required status checks, with bypassing turned off.
+
+Run it locally before pushing (LibreOffice needed):
+
+```bash
+git worktree add ../attestory-base origin/main
+python scripts/benchmark_versions.py --engine ../attestory-base --out /tmp/bench-base
+python scripts/benchmark_versions.py --out /tmp/bench-head
+python scripts/compare_benchmarks.py /tmp/bench-base/results.json /tmp/bench-head/results.json
+```
+
+Download the `version-benchmark` artifact within 14 days of a run for both
+runs' `results.json`, `SCORECARD.md` and `MISSED.md`.
+
 ## Desktop validation
 
 Pull requests run a small set of validation jobs selected from the changed
