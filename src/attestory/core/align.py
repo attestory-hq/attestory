@@ -26,6 +26,7 @@ from attestory.core.formulas import tokenize
 
 # Sheets larger than this are compared by address only.
 MAX_ALIGNED_CELLS = 200_000
+MAX_LCS_CELLS = 250_000
 
 _CELL_PART = re.compile(r"^(\$?)([A-Z]{1,3})(\$?)([0-9]+)$")
 _COL_PART = re.compile(r"^(\$?)([A-Z]{1,3})$")
@@ -465,7 +466,10 @@ def _grid(rows: list[dict]) -> dict[tuple[int, int], tuple[str, str]]:
             continue
         col, row = position
         if record.get("is_formula"):
-            grid[position] = ("=", relative_form(record.get("norm_formula") or "", col, row))
+            grid[position] = (
+                "=",
+                relative_form(record.get("norm_formula") or "", col, row, absolute=True),
+            )
         elif record.get("val_str"):
             grid[position] = ("v", record["val_str"])
     return grid
@@ -494,6 +498,41 @@ def _line_signatures(grid, axis: int, count: int, loose: bool) -> list[tuple]:
     return [tuple(sorted(line)) for line in lines]
 
 
+def _lcs_opcodes(old: list, new: list) -> list[tuple[str, int, int, int, int]]:
+    width = len(new) + 1
+    scores = [[0] * width for _ in range(len(old) + 1)]
+    for i in range(len(old) - 1, -1, -1):
+        for j in range(len(new) - 1, -1, -1):
+            scores[i][j] = (
+                scores[i + 1][j + 1] + 1
+                if old[i] == new[j]
+                else max(scores[i + 1][j], scores[i][j + 1])
+            )
+
+    matches = []
+    i = j = 0
+    while i < len(old) and j < len(new):
+        if old[i] == new[j]:
+            matches.append((i, j))
+            i += 1
+            j += 1
+        elif scores[i + 1][j] > scores[i][j + 1]:
+            i += 1
+        else:
+            j += 1
+
+    result = []
+    i1 = j1 = 0
+    for i, j in [*matches, (len(old), len(new))]:
+        if i > i1 or j > j1:
+            tag = "replace" if i > i1 and j > j1 else "delete" if i > i1 else "insert"
+            result.append((tag, i1, i, j1, j))
+        if i < len(old):
+            result.append(("equal", i, i + 1, j, j + 1))
+        i1, j1 = i + 1, j + 1
+    return result
+
+
 def _match(old: list, new: list, old_loose: list, new_loose: list) -> dict[int, int]:
     """Monotonic 1-based mapping of old lines to new lines."""
     mapping: dict[int, int] = {}
@@ -502,7 +541,12 @@ def _match(old: list, new: list, old_loose: list, new_loose: list) -> dict[int, 
         for offset in range(length):
             mapping[i1 + offset + 1] = j1 + offset + 1
 
-    for tag, i1, i2, j1, j2 in SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
+    opcodes = (
+        _lcs_opcodes(old, new)
+        if old and new and len(old) * len(new) <= MAX_LCS_CELLS
+        else SequenceMatcher(None, old, new, autojunk=False).get_opcodes()
+    )
+    for tag, i1, i2, j1, j2 in opcodes:
         if tag == "equal" or (tag == "replace" and i2 - i1 == j2 - j1):
             pair(i1, j1, i2 - i1)
         elif tag == "replace":

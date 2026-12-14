@@ -1884,6 +1884,7 @@ function opcodes(a, b) {
 // and deleted rows and columns.
 
 const MAX_ALIGNED_CELLS = 200000;
+const MAX_LCS_CELLS = 250000;
 const CELL_PART = /^(\$?)([A-Z]{1,3})(\$?)([0-9]+)$/;
 const COL_PART = /^(\$?)([A-Z]{1,3})$/;
 const ROW_PART = /^(\$?)([0-9]+)$/;
@@ -2170,7 +2171,9 @@ function grid(rows) {
     const position = splitCellId(record.cell_id || "");
     if (position === null) continue;
     const [col, row] = position;
-    if (record.is_formula) cells.set(`${col},${row}`, {col, row, sig: ["=", relativeForm(record.norm_formula || "", col, row)]});
+    if (record.is_formula) cells.set(`${col},${row}`, {
+      col, row, sig: ["=", relativeForm(record.norm_formula || "", col, row, true)],
+    });
     else if (record.val_str) cells.set(`${col},${row}`, {col, row, sig: ["v", record.val_str]});
   }
   return cells;
@@ -2194,10 +2197,44 @@ function lineSignatures(cells, axis, count, loose) {
   return lines.map((line) => JSON.stringify(line.sort((x, y) => x[0] - y[0])));
 }
 
+function lcsOpcodes(old, now) {
+  const width = now.length + 1;
+  const scores = new Uint32Array((old.length + 1) * width);
+  for (let i = old.length - 1; i >= 0; i--) {
+    for (let j = now.length - 1; j >= 0; j--) {
+      scores[i * width + j] = old[i] === now[j]
+        ? scores[(i + 1) * width + j + 1] + 1
+        : Math.max(scores[(i + 1) * width + j], scores[i * width + j + 1]);
+    }
+  }
+  const matches = [];
+  let i = 0;
+  let j = 0;
+  while (i < old.length && j < now.length) {
+    if (old[i] === now[j]) matches.push([i++, j++]);
+    else if (scores[(i + 1) * width + j] > scores[i * width + j + 1]) i++;
+    else j++;
+  }
+  const result = [];
+  let i1 = 0;
+  let j1 = 0;
+  for (const [i, j] of [...matches, [old.length, now.length]]) {
+    if (i > i1 || j > j1) {
+      result.push([i > i1 ? (j > j1 ? "replace" : "delete") : "insert", i1, i, j1, j]);
+    }
+    if (i < old.length) result.push(["equal", i, i + 1, j, j + 1]);
+    i1 = i + 1;
+    j1 = j + 1;
+  }
+  return result;
+}
+
 function matchLines(old, now, oldLoose, nowLoose) {
   const mapping = new Map();
   const pair = (i1, j1, length) => { for (let o = 0; o < length; o++) mapping.set(i1 + o + 1, j1 + o + 1); };
-  for (const [tag, i1, i2, j1, j2] of opcodes(old, now)) {
+  const changes = old.length && now.length && old.length * now.length <= MAX_LCS_CELLS
+    ? lcsOpcodes(old, now) : opcodes(old, now);
+  for (const [tag, i1, i2, j1, j2] of changes) {
     if (tag === "equal" || (tag === "replace" && i2 - i1 === j2 - j1)) pair(i1, j1, i2 - i1);
     else if (tag === "replace") {
       for (const [inner, a1, a2, b1, b2] of opcodes(oldLoose.slice(i1, i2), nowLoose.slice(j1, j2))) {
