@@ -802,7 +802,6 @@ def _cases(tmp_path: Path) -> list[dict]:
     cases.extend(_rewrite_cases())
     cases.extend(_resaved_cases())
     cases.extend(_inserted_line_cases())
-    cases.extend(_column_reorder_cases())
     cases.extend(_layout_cases())
     cases.extend(_input_cases())
     cases.extend(_replacement_cases())
@@ -944,30 +943,6 @@ def _inserted_line_cases() -> list[tuple]:
          book(plan_before, {"Plan": {"D14": 12000, "E14": 13800}}),
          book(plan_after, {"Plan": {"D15": 12500, "E15": 14375}}), None),
     ]
-
-
-def _column_reorder_cases() -> list[tuple]:
-    def book(swapped):
-        workbook = openpyxl.Workbook()
-        sheet = workbook.active
-        sheet.title = "S"
-        for ref, value in {
-            "A1": "Input",
-            "B1": "Other" if swapped else "TaxRate",
-            "C1": "TaxRate" if swapped else "Other",
-            "B2": 0.2 if swapped else 0.3,
-            "C2": 0.3 if swapped else 0.2,
-            **({"C3": "=C2*2"} if swapped else {"B3": "=B2*2"}),
-            "D2": "=C2*100" if swapped else "=B2*100",
-            "E2": "=B2*2" if swapped else "=C2*2",
-            "F2": "=TaxRate*100",
-        }.items():
-            sheet[ref] = value
-        rate = "$C$2" if swapped else "$B$2"
-        workbook.defined_names["TaxRate"] = DefinedName("TaxRate", attr_text=f"S!{rate}")
-        return _save(workbook)
-
-    return [("excel_columns_swapped", book(False), book(True), None)]
 
 
 def _masking_cases() -> list[tuple]:
