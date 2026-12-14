@@ -4,6 +4,7 @@ legitimate edits. See docs/BENCHMARK.md.
     python scripts/benchmark_versions.py --out docs/benchmark
     python scripts/benchmark_versions.py --seeds 0:10 --suites synthetic --out /tmp/bench
     python scripts/benchmark_versions.py --real pairs.jsonl --out /private/folder   # never commit
+    python scripts/benchmark_versions.py --engine ../main --out /tmp/base   # these cases, another checkout's code
 
 Writes results.json (every case, every measure, the configuration),
 SCORECARD.md, MISSED.md and BACKLOG.md.
@@ -20,7 +21,22 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
+
+
+def _engine_argument() -> Path:
+    """The checkout whose attestory is measured (--engine), read before
+    attestory is imported: the cases always come from this checkout's
+    benchmarks/, so two checkouts' code is measured on the same pairs."""
+    for index, arg in enumerate(sys.argv):
+        if arg == "--engine" and index + 1 < len(sys.argv):
+            return Path(sys.argv[index + 1]).resolve()
+        if arg.startswith("--engine="):
+            return Path(arg.split("=", 1)[1]).resolve()
+    return ROOT
+
+
+ENGINE = _engine_argument()
+sys.path[:0] = [str(ENGINE / "src"), str(ROOT)]
 
 from attestory import __version__
 from attestory.core.audit import AUDIT_LINT_RULES
@@ -29,7 +45,7 @@ from benchmarks.versions.run import run_all
 
 
 def _git(*args) -> str:
-    run = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, check=False)
+    run = subprocess.run(["git", *args], cwd=ENGINE, capture_output=True, text=True, check=False)
     return run.stdout.strip()
 
 
@@ -40,7 +56,13 @@ def main() -> int:
     parser.add_argument("--real", type=Path, help="JSON-lines file of confirmed real pairs (private)")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--memory", action="store_true", help="trace peak memory per case (slower)")
+    parser.add_argument("--engine", type=Path, default=ROOT,
+                        help="checkout whose attestory is measured, on this checkout's cases (default: this one)")
     args = parser.parse_args()
+    import attestory
+    if Path(attestory.__file__).resolve().parents[1] != (ENGINE / "src").resolve():
+        print(f"attestory was imported from {attestory.__file__}, not {ENGINE / 'src'}", file=sys.stderr)
+        return 2
 
     if not recalc.available():
         print("LibreOffice (soffice) is needed to save formula results: see docs/BENCHMARK.md.", file=sys.stderr)
@@ -69,6 +91,7 @@ def main() -> int:
     results = {
         "meta": {
             "attestory_version": __version__, "commit": _git("rev-parse", "--short", "HEAD"),
+            "cases_from": "this checkout" if ENGINE == ROOT else str(ROOT.name),
             "dirty": bool(_git("status", "--porcelain", "--untracked-files=no")),
             "python": f"Python {platform.python_version()} on {platform.system()}",
             "libreoffice": recalc.version(), "compare_lint_rules": list(AUDIT_LINT_RULES),

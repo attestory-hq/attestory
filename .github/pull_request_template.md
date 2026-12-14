@@ -16,3 +16,5 @@
 - [ ] **Docs:** `docs/LINT.md` / `docs/EXCEL_AUDIT.md`, `docs/JSON.md` for a new finding kind or field, README table for a new rule.
 - [ ] **CHANGELOG:** a line under "Unreleased".
 - [ ] `pytest` and `ruff check .` pass.
+- [ ] **Version benchmark:** the `version-benchmark` check passes (no regression missed, no new false alarm
+  against `main`). For a change to compare (`align.py`, `audit.py`), run it locally first: [how](../docs/CI.md#version-benchmark-required-before-merging).
