@@ -1141,6 +1141,18 @@ function resolve(reference, sheets, definedNames) {
 // ---------------------------------------------------------------- messages
 
 const upperFirst = (text) => text.slice(0, 1).toUpperCase() + text.slice(1);
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August",
+  "September", "October", "November", "December"];
+
+// Port of messages._date_readings: a date typed as text, read month first
+// (United States) and day first. Two-digit years as Excel reads them.
+function dateReadings(text) {
+  const [first, second, typedYear] = text.split(/[/.-]/);
+  let year = Number(typedYear);
+  if (typedYear.length === 2) year += year < 30 ? 2000 : 1900;
+  return [`${Number(second)} ${MONTHS[Number(first) - 1]} ${year}`, `${Number(first)} ${MONTHS[Number(second) - 1]} ${year}`];
+}
 // Port of attestory.core.messages._first_few: "B5", "B5 and B9", "B5, B9 and
 // B12", or the first three "and 4 more".
 function firstFew(items) {
@@ -1573,6 +1585,29 @@ function describe(kind, location, data) {
       return ["Functions older Excel doesn't have",
         `${who}, which ${needs}. In older versions of Excel ${n !== 1 ? "these formulas show" : "this formula shows"} #NAME? instead of a result.`,
         "Check everyone who opens the workbook has a recent Excel, or use older functions."];
+    }
+    case "date_typed_as_text": {
+      const cells = (data.locations || [location]).map((item) => splitSheet(item)[1]);
+      const n = cells.length;
+      const dates = data.references || [];
+      const [us, other] = dateReadings(dates[0]);
+      let shown;
+      let reading;
+      if (n === 1 && dates.length === 1) {
+        shown = `${upperFirst(where)} has the formula ${get(after, "formula")}, with the date typed as text "${dates[0]}"`;
+        reading = `it is ${us} in the United States and ${other} in most other countries`;
+      } else {
+        const listed = cells.slice(0, 5).join(", ") + (n > 5 ? ` and ${n - 5} more` : "");
+        const quoted = dates.map((d) => `"${d}"`);
+        const typed = quoted.slice(0, 2).join(", ") + (quoted.length > 2 ? ` and ${quoted.length - 2} more` : "");
+        shown = n === 1
+          ? `${upperFirst(where)} has the formula ${get(after, "formula")}, with dates typed as text: ${typed}`
+          : `${n} formulas on the ${pyStr(data.sheet)} sheet (${listed}) have dates typed as text: ${typed}`;
+        reading = `"${dates[0]}" is ${us} in the United States and ${other} in most other countries`;
+      }
+      return [n === 1 ? "Date typed as text" : `${n} formulas with dates typed as text`,
+        `${shown}. Excel reads such text by the computer's regional settings: ${reading}, so the result depends on who opens the workbook.`,
+        "Use DATE(year, month, day), or a cell holding the date, instead."];
     }
     case "sheet_name_in_text": {
       const cells = (data.locations || [location]).map((item) => splitSheet(item)[1]);
@@ -5732,6 +5767,7 @@ export const LINT_RULES = [
   {code: "ERR006", label: "No cells show Excel errors", category: "correctness", severities: ["blocking", "review"], required: true, default: true, maturity: "stable"},
   {code: "ERR007", label: "No circular references", category: "correctness", severities: ["blocking", "review"], required: true, default: true, maturity: "stable"},
   {code: "ERR008", label: "No formulas refer to deleted cells behind a result", category: "correctness", severities: ["blocking"], required: true, default: false, maturity: "experimental"},
+  {code: "ERR009", label: "Dates in formulas aren't typed as text", category: "correctness", severities: ["review"], required: true, default: true, maturity: "stable"},
   {code: "STR001", label: "Formulas follow the pattern of their row or column", category: "structure", severities: ["review"], required: false, default: true, maturity: "stable"},
   {code: "STR002", label: "Columns of numbers hold no numbers stored as text", category: "structure", severities: ["review"], required: false, default: false, maturity: "experimental"},
   {code: "STR003", label: "Column totals include the numbers right above them", category: "structure", severities: ["review", "info"], required: false, default: false, maturity: "experimental"},
@@ -6478,6 +6514,42 @@ function sheetsInText(snapshot, parsed) {
     {after: state(snapshot.cells[locations[0]]), locations, references: named, sheet}));
 }
 
+// ERR009 (port of attestory.core.lint._dates_as_text): dates typed as text
+// inside formulas, read by the computer's regional settings. One finding per sheet.
+const DATE_TEXT = /^[ \t]*((\d{1,2})([/.-])(\d{1,2})\3(\d{4}|\d{2}))[ \t]*$/;
+const DATE_COMPARISON = /^(<=|>=|<>|<|>|=)/;
+
+function ambiguousDate(text) {
+  const match = DATE_TEXT.exec(text.replace(DATE_COMPARISON, ""));
+  if (match === null) return null;
+  const first = Number(match[2]);
+  const second = Number(match[4]);
+  if (!(first >= 1 && first <= 12 && second >= 1 && second <= 12) || first === second) return null;
+  return match[1];
+}
+
+function datesAsText(snapshot, parsed) {
+  const bySheet = new Map();
+  for (const [location, sheet, cell] of formulaCells(snapshot)) {
+    if (!cell.formula.includes('"')) continue;
+    const tokens = parsed.tokens(cell.formula);
+    if (tokens.length === 1) continue;
+    const dates = [];
+    for (const token of tokens) {
+      if (token.type !== T.OPERAND || token.subtype !== T.TEXT) continue;
+      const date = ambiguousDate(token.value.slice(1, -1).replaceAll('""', '"'));
+      if (date !== null && !dates.includes(date)) dates.push(date);
+    }
+    if (!dates.length) continue;
+    if (!bySheet.has(sheet)) bySheet.set(sheet, [[], []]);
+    const [locations, found] = bySheet.get(sheet);
+    locations.push(location);
+    for (const d of dates) if (!found.includes(d)) found.push(d);
+  }
+  return [...bySheet].map(([sheet, [locations, dates]]) => finding("date_typed_as_text", locations[0], REVIEW,
+    {after: state(snapshot.cells[locations[0]]), locations, references: dates, sheet}));
+}
+
 // PERF002 (port of attestory.core.lint._whole_lines): SUMPRODUCT and array
 // formulas over whole columns or rows, one finding per sheet.
 // Port of attestory.core.lint._WHOLE_LINES_FINE: functions that handle a
@@ -7207,6 +7279,7 @@ function lintSnapshot(snapshot, select = null, ignore = null, timeLimit = null, 
     PERF001: () => volatileFunctions(snapshot, parsed),
     ERR007: () => circularFindings(snapshot),
     ERR008: () => hiddenDeletedReferences(snapshot, parsed),
+    ERR009: () => datesAsText(snapshot, parsed),
     REF001: () => sheetsInText(snapshot, parsed),
     CALC001: () => notSaved(snapshot),
     PERF002: () => wholeLines(snapshot, parsed),

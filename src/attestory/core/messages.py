@@ -6,12 +6,28 @@ it matters, and what to do next.
 
 from __future__ import annotations
 
+import re
+
 from attestory.core.formulas import formula_terms
 from attestory.core.locations import split_sheet
 
 
 def _upper_first(text: str) -> str:
     return text[:1].upper() + text[1:]
+
+_MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August",
+           "September", "October", "November", "December")
+
+
+def _date_readings(text: str) -> tuple[str, str]:
+    """A date typed as text, read month first (United States) and day first.
+    Two-digit years as Excel reads them: 00-29 are 2000-2029, 30-99 1930-1999."""
+    first, second, typed_year = re.split(r"[/.-]", text)
+    year = int(typed_year)
+    if len(typed_year) == 2:
+        year += 2000 if year < 30 else 1900
+    return (f"{int(second)} {_MONTHS[int(first) - 1]} {year}", f"{int(first)} {_MONTHS[int(second) - 1]} {year}")
+
 
 
 def _first_few(items: list[str]) -> str:
@@ -1055,6 +1071,34 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
                 f"{'these formulas show' if count != 1 else 'this formula shows'} #NAME? instead of a result."
             ),
             "Check everyone who opens the workbook has a recent Excel, or use older functions.",
+        )
+    if kind == "date_typed_as_text":
+        cells = [split_sheet(item)[1] for item in data.get("locations") or [location]]
+        count = len(cells)
+        dates = data.get("references") or []
+        us, other = _date_readings(dates[0])
+        if count == 1 and len(dates) == 1:
+            shown = (
+                f"{_upper_first(where)} has the formula {after.get('formula')}, with the date typed "
+                f'as text "{dates[0]}"'
+            )
+            reading = f"it is {us} in the United States and {other} in most other countries"
+        else:
+            listed = ", ".join(cells[:5]) + (f" and {count - 5} more" if count > 5 else "")
+            quoted = [f'"{d}"' for d in dates]
+            typed = ", ".join(quoted[:2]) + (f" and {len(quoted) - 2} more" if len(quoted) > 2 else "")
+            if count == 1:
+                shown = f"{_upper_first(where)} has the formula {after.get('formula')}, with dates typed as text: {typed}"
+            else:
+                shown = f"{count} formulas on the {data.get('sheet')} sheet ({listed}) have dates typed as text: {typed}"
+            reading = f'"{dates[0]}" is {us} in the United States and {other} in most other countries'
+        return (
+            "Date typed as text" if count == 1 else f"{count} formulas with dates typed as text",
+            (
+                f"{shown}. Excel reads such text by the computer's regional settings: {reading}, "
+                "so the result depends on who opens the workbook."
+            ),
+            "Use DATE(year, month, day), or a cell holding the date, instead.",
         )
     if kind == "sheet_name_in_text":
         cells = [split_sheet(item)[1] for item in data.get("locations") or [location]]

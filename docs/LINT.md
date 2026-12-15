@@ -128,6 +128,7 @@ Each rule has four properties, independent of each other:
 | `ERR006` | No cells show Excel errors | correctness | on | stable | blocking, review | yes |
 | `ERR007` | No circular references | correctness | on | stable | blocking, review | yes |
 | `ERR008` | No formulas refer to deleted cells behind a result | correctness | off | experimental | blocking | yes |
+| `ERR009` | Dates in formulas aren't typed as text | correctness | on | stable | review | yes |
 | `STR001` | Formulas follow the pattern of their row or column | structure | on | stable | review | no |
 | `STR002` | Columns of numbers hold no numbers stored as text | structure | off | experimental | review | no |
 | `STR003` | Column totals include the numbers right above them | structure | off | experimental | review, info | no |
@@ -373,6 +374,27 @@ Formulas without a saved result aren't checked (CALC001 reports them).
 Copies of one formula on a sheet are one finding. It fails the workbook when
 selected: a reference to deleted cells is never what a formula is meant to
 compute. Off by default while it's measured on more workbooks.
+
+### ERR009: a date typed as text in a formula
+
+Excel turns text such as `"03/01/2026"` into a date by the computer's
+regional settings: 1 March 2026 in the United States, 3 January 2026 in most
+other countries. A formula that does sums with such text gives a different
+result depending on who opens the workbook: `="03/01/2026"-"02/01/2026"` is
+28 days in one, 1 day in the other. One finding per sheet, a warning: the
+formula works where it was written.
+
+    =B2-"01/02/2026"                       flagged: 2 January or 1 February
+    =SUMIFS(C:C,A:A,">=03/04/2026")        flagged: inside a criterion too
+    =B2-"2026-02-01"                       not flagged: ISO dates have one reading
+    =B2-"13/02/2026"                       not flagged: 13 can't be a month
+    =B2-"05/05/2026"                       not flagged: the same day either way
+    ="Due 01/02/2026"                      not flagged: text with a date in it
+    =B2-DATE(2026,2,1)                     not flagged
+
+Dates may be written with `/`, `-` or `.` and a two- or four-digit year. A
+formula that is only the text (`="01/02/2026"`) shows it as typed, so it
+isn't reported.
 
 ### STR001: a formula that breaks its row's pattern
 
