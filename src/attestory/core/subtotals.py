@@ -666,3 +666,111 @@ def double_count_data(pairs) -> dict:
     if any(rounded for _, rounded in first.values()):
         data["detail"] = "rounded"
     return data
+
+
+# A formula that may only add: no operator but + (and a leading sign), no text.
+_PLAIN_ADDITION = re.compile(r'=[+-]?[^*/^&<>=%"{}]*[+,:][^*/^&<>=%"{}]*')
+
+
+def _added_terms(formula: str, own_sheet: str) -> list[tuple[str, str, _Box]] | None:
+    """The references a formula adds, as (text as written, upper-case sheet,
+    box), when it does nothing else: references joined by "+", SUM, commas
+    inside SUM, parentheses, and a leading sign. Otherwise None."""
+    if not _PLAIN_ADDITION.fullmatch(formula):
+        return None
+    tokens = plain_tokens(formula)
+    if not tokens:
+        return None
+    terms, depth = [], 0
+    for index, token in enumerate(tokens):
+        if token.type == "OPERAND" and token.subtype == "RANGE":
+            area = _area(token.value, own_sheet)
+            if area is None:
+                return None
+            terms.append((token.value, *area))
+        elif token.type == "FUNC" and token.subtype == "OPEN":
+            if _function(token) != "SUM(":
+                return None
+            depth += 1
+        elif token.type == "FUNC" and token.subtype == "CLOSE":
+            depth -= 1
+        elif token.type == "SEP" and token.subtype == "ARG":
+            if depth == 0:
+                return None
+        elif token.type == "OPERATOR-INFIX":
+            if token.value != "+":
+                return None
+        elif token.type == "OPERATOR-PREFIX":
+            if index != 0:
+                return None
+        elif token.type != "PAREN":
+            return None
+    return terms
+
+
+def _intersection(a: _Box, b: _Box) -> _Box | None:
+    box = (max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3]))
+    return box if box[0] <= box[2] and box[1] <= box[3] else None
+
+
+def added_twice(
+    formulas: dict[str, str], skip: frozenset[str] | set[str] = frozenset()
+) -> dict[str, tuple[str | None, list[tuple[str, _Box, str]]]]:
+    """Sums that add some cells twice, for formulas that only add (see
+    _added_terms) and aren't in ``skip``: one cell or range given in two
+    terms (=C2+C3+C4+C3, =SUM(C2:C4,C3)), or a subtotal (as double_counted
+    takes one) given with some of the cells it adds up (=B6+B3+B4 where B6 is
+    =SUM(B2:B5)).
+
+    Returns {location: (subtotal location or None, [(upper-case sheet, box,
+    text) of the cells counted twice])}. A sum of one cell with itself
+    (=B4+B4) isn't listed: doubling a cell that way is often meant.
+    """
+    located: dict[tuple[str, int, int], str] | None = None
+    result = {}
+    for location, formula in formulas.items():
+        tick()
+        if location in skip:
+            continue
+        sheet = location.rpartition("!")[0]
+        terms = _added_terms(formula, sheet)
+        if not terms or len(terms) < 2:
+            continue
+        if len({(s, b) for _, s, b in terms}) == 1 and terms[0][2][:2] == terms[0][2][2:]:
+            continue  # =B4+B4
+        twice = []
+        for i, (text, s1, b1) in enumerate(terms):
+            for _, s2, b2 in terms[i + 1:]:
+                box = _intersection(b1, b2) if s1 == s2 else None
+                if box:
+                    twice.append((s1, box, _overlap_text(text, box)))
+        if twice:
+            result[location] = (None, twice)
+            continue
+        for i, (_text, term_sheet, box) in enumerate(terms):
+            if box[:2] != box[2:]:
+                continue
+            if located is None:
+                located = {}
+                for loc in formulas:
+                    point = split_cell_id(loc.rpartition("!")[2])
+                    if point:
+                        located[(loc.rpartition("!")[0].upper(), *point)] = loc
+            inner = located.get((term_sheet, box[0], box[1]))
+            if inner is None:
+                continue
+            inner_sheet = inner.rpartition("!")[0]
+            found = subtotal_of(formulas[inner], inner_sheet) or additive_subtotal(
+                formulas[inner], inner_sheet, split_cell_id(inner.rpartition("!")[2])
+            )
+            if found is None:
+                continue
+            _, details_sheet, details, _ = found
+            for j, (other_text, other_sheet, other) in enumerate(terms):
+                overlap = _intersection(details, other) if j != i and other_sheet == details_sheet else None
+                if overlap:
+                    twice.append((other_sheet, overlap, _overlap_text(other_text, overlap)))
+            if twice:
+                result[location] = (inner, twice)
+                break
+    return result
