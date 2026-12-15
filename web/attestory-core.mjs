@@ -6713,6 +6713,83 @@ function alternates(cells, cache, position, neighbours, own) {
   }));
 }
 
+// The unit step along the line the neighbours set the pattern on.
+function axisStep(position, neighbours) {
+  return neighbours[0][0] === position[0] ? [0, 1] : [1, 0];
+}
+
+// Whether pos comes after position along step.
+function ahead(position, pos, step) {
+  return (pos[0] - position[0]) * step[0] + (pos[1] - position[1]) * step[1] > 0;
+}
+
+// Port of lint._reads_previous: the form reads the cell just before it on
+// the line, on its own sheet and on its own, not as a corner of a range.
+function readsPrevious(form, step) {
+  const previous = `R[${-step[1]}]C[${-step[0]}]`.replace(/[[\]-]/g, "\\$&");
+  return new RegExp(`(?<![!\\]\\w:])${previous}(?![\\w:])`).test(form);
+}
+
+// Port of lint._seeds_a_series: the cell starts a series whose formulas
+// read the cell before them; the neighbours all follow it, and the cell
+// before it is not part of the series.
+function seedsASeries(cells, cache, position, neighbours, pattern) {
+  const step = axisStep(position, neighbours);
+  if (!neighbours.every((pos) => ahead(position, pos, step)) || !readsPrevious(pattern, step)) return false;
+  const before = [position[0] - step[0], position[1] - step[1]];
+  return !(cells.has(at(...before)) && plainSpelling(formAt(cells, before, cache)) === plainSpelling(pattern));
+}
+
+// A typed number in a position-independent form: not part of R[-1]C[0] or R3C2.
+const SERIES_NUMBER = /(?<![\w[.-])\d+(?:\.\d+)?(?![\w\].])/g;
+
+// Port of lint._date_step: a date in a series of dates (each reads the date
+// before it) that steps by another number of days; the formulas differ only
+// in their typed numbers.
+function dateStep(cell, own, pattern, position, neighbours) {
+  if (cell.value_type !== "date") return false;
+  const step = axisStep(position, neighbours);
+  if (!(readsPrevious(own, step) && readsPrevious(pattern, step))) return false;
+  return plainSpelling(own).replace(SERIES_NUMBER, "#") === plainSpelling(pattern).replace(SERIES_NUMBER, "#");
+}
+
+// Port of lint._follows_past_gap: on the side away from the neighbours, the
+// next formula past one blank cell has the cell's form.
+function followsPastGap(snapshot, sheet, cells, cache, position, neighbours, own) {
+  const step = axisStep(position, neighbours);
+  const sides = new Set(neighbours.map((pos) => ahead(position, pos, step)));
+  if (sides.size !== 1) return false;
+  const away = [...sides][0] ? -1 : 1;
+  const gap = [position[0] + away * step[0], position[1] + away * step[1]];
+  if (cells.has(at(...gap)) || Math.min(...gap) < 1
+    || Object.hasOwn(snapshot.cells, `${sheet}!${columnLetter(gap[0])}${gap[1]}`)) return false;
+  const pos = [gap[0] + away * step[0], gap[1] + away * step[1]];
+  return cells.has(at(...pos)) && formAt(cells, pos, cache) === own;
+}
+
+// Port of lint._line_breaks_too: the next formula across (past one blank
+// spacer) breaks the pattern of the cells across from the cell's own
+// neighbours, and isn't excused there: the whole line differs.
+function lineBreaksToo(snapshot, sheet, cells, cache, position, [dc, dr], neighbours) {
+  let pos = [position[0] + dc, position[1] + dr];
+  if (!cells.has(at(...pos))) {
+    if (Math.min(...pos) < 1 || Object.hasOwn(snapshot.cells, `${sheet}!${columnLetter(pos[0])}${pos[1]}`)) return false;
+    pos = [pos[0] + dc, pos[1] + dr];
+  }
+  if (!cells.has(at(...pos))) return false;
+  const theirs = inconsistency(cells, sheet, pos, cells.get(at(...pos)), cache);
+  if (theirs === null) return false;
+  const other = formAt(cells, pos, cache);
+  if (startsARun(cells, cache, pos, theirs[1], other, theirs[0]) || alternates(cells, cache, pos, theirs[1], other)) {
+    return false;
+  }
+  const shift = [pos[0] - position[0], pos[1] - position[1]];
+  const order = (a, b) => a[0] - b[0] || a[1] - b[1];
+  const mine = neighbours.map((n) => [n[0] + shift[0], n[1] + shift[1]]).sort(order);
+  const theirsSorted = [...theirs[1]].sort(order);
+  return mine.length === theirsSorted.length && mine.every((n, i) => n[0] === theirsSorted[i][0] && n[1] === theirsSorted[i][1]);
+}
+
 function brokenPatterns(snapshot) {
   const grid = formulaGrid(snapshot.cells);
   const forms = new Map();
@@ -6742,6 +6819,10 @@ function brokenPatterns(snapshot) {
     })) continue;
     if (startsARun(cells, cache, position, neighbours, own, pattern)) continue;
     if (alternates(cells, cache, position, neighbours, own)) continue;
+    if (seedsASeries(cells, cache, position, neighbours, pattern)) continue;
+    if (dateStep(cell, own, pattern, position, neighbours)) continue;
+    if (followsPastGap(snapshot, sheet, cells, cache, position, neighbours, own)) continue;
+    if (across.some((step) => lineBreaksToo(snapshot, sheet, cells, cache, position, step, neighbours))) continue;
     const distance = (pos) => Math.abs(pos[0] - position[0]) + Math.abs(pos[1] - position[1]);
     const nearest = neighbours.reduce((best, pos) => (distance(pos) < distance(best) ? pos : best));
     const origin = `${columnLetter(nearest[0])}${nearest[1]}`;

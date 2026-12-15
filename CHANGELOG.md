@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `STR001` reports fewer deliberate exceptions: the first cell of a series
+  that reads the cell before it, a date series that skips days, a cell in line
+  with the next block past a blank cell, and a whole row or column that differs
+  from the lines beside it the same way. On a corpus of 3,161 real workbooks
+  this removes 46% of its findings and none that the workbook's author later
+  fixed.
 - Comparing a workbook whose columns were reordered in Excel no longer
   reports its moved formulas as removed or changed (#261). Columns are
   matched by content that occurs once on each side: the whole column, its

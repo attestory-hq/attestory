@@ -1291,6 +1291,72 @@ def test_str001_quiet_where_a_run_of_a_new_formula_starts():
     ]
 
 
+def test_str001_quiet_on_the_first_cell_of_a_series():
+    def build(book, s):
+        # Row 3: a cost carried forward from its first year; the first year
+        # comes from the inputs, so it can't read the cell before it (a total).
+        s["B3"], s["C3"] = "=SUM(D3:H3)", "=$K$1*$K$2"
+        for col in "DEFGH":
+            s[f"{col}3"] = f"=+{chr(ord(col) - 1)}3"
+        # Row 5: a running total starting from an opening balance in B5.
+        s["B5"], s["C5"] = "=$K$3", "=B5+C4"
+        for col in "DEFG":
+            s[f"{col}5"] = f"={chr(ord(col) - 1)}5+{col}4"
+        # Row 7: the series reads the cell before it, but the slip is inside
+        # the series, not at its start: still reported.
+        for col in "CDEFG":
+            s[f"{col}7"] = f"={chr(ord(col) - 1)}7*1.1"
+        s["E7"] = "=C7*1.1"
+
+    assert _found(build, "STR001") == [("STR001", "inconsistent_with_neighbours", "Model!E7")]
+
+
+def test_str001_quiet_on_dates_that_skip_days():
+    def build(book, s):
+        # Trading days: each date is the one before plus one, plus three
+        # over a weekend.
+        s["A2"] = 37000
+        for row in range(3, 12):
+            s[f"A{row}"] = f"=+A{row - 1}+{3 if row == 6 else 1}"
+        # The same steps on amounts, not dates: still reported.
+        s["D2"] = 100
+        for row in range(3, 12):
+            s[f"D{row}"] = f"=+D{row - 1}+{3 if row == 6 else 1}"
+        for row in range(2, 12):
+            s[f"A{row}"].number_format = "yyyy-mm-dd"
+        book.results = {f"Model!{col}{row}": 37000 + row for col in "AD" for row in range(3, 12)}
+
+    assert _found(build, "STR001") == [("STR001", "inconsistent_with_neighbours", "Model!D6")]
+
+
+def test_str001_quiet_on_a_cell_in_line_with_the_block_past_a_gap():
+    def build(book, s):
+        # Totals of two blocks a blank column apart: E and F sum one row
+        # more than G and I, which agree with each other.
+        s["E10"], s["F10"], s["G10"], s["I10"] = "=SUM(E2:E9)", "=SUM(F2:F9)", "=SUM(G2:G8)", "=SUM(I2:I8)"
+        # Without the second block past the gap: still reported.
+        s["E14"], s["F14"], s["G14"] = "=SUM(E12:E13)", "=SUM(F12:F13)", "=SUM(G12:G12)"
+
+    assert _found(build, "STR001") == [("STR001", "inconsistent_with_neighbours", "Model!G14")]
+
+
+def test_str001_quiet_on_a_whole_line_that_differs_the_same_way():
+    def build(book, s):
+        # Rows 3-4 scale by the factors in row 1, row 5 by those in row 2:
+        # a different kind of row, in every column.
+        for col in "CDEF":
+            for row in (3, 4):
+                s[f"{col}{row}"] = f"=$B{row}*{col}$1"
+            s[f"{col}5"] = f"=$B5*{col}$2"
+        # The same block where only one cell of row 9 reads row 2: a slip.
+        for col in "CDEF":
+            for row in (7, 8, 9):
+                s[f"{col}{row}"] = f"=$B{row}*{col}$1"
+        s["E9"] = "=$B9*E$2"
+
+    assert _found(build, "STR001") == [("STR001", "inconsistent_with_neighbours", "Model!E9")]
+
+
 # ------------------------------------------------------------------ STR002
 
 
