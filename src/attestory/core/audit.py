@@ -172,6 +172,11 @@ class Finding:
     key_type: str | None = None
     # Subtotals whose inputs are also included in the total at location.
     subtotal_locations: list[str] | None = None
+    # error_shown: how many of its cells got their error from a cell they use
+    # ("carried"), from a reference to deleted cells ("lost_reference") or
+    # hold it with no formula ("pasted"). Cells whose error arises in them
+    # aren't counted.
+    causes: dict[str, int] | None = None
 
 
 @dataclass
@@ -296,6 +301,7 @@ def make_finding(kind: str, location: str, severity: str, **data) -> Finding:
         through_if=data.get("through_if") if kind == "circular_reference" else None,
         iterative=data.get("iterative") if kind == "circular_reference" else None,
         key_type=data.get("key_type") if kind == "lookup_on_unsorted_data" else None,
+        causes=data.get("causes") if kind == "error_shown" else None,
     )
 
 

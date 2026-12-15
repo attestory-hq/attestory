@@ -786,6 +786,64 @@ def test_err004_spill_and_err006_other_errors_are_separate():
     assert grouped.explanation.startswith("4 cells on the Model sheet show #DIV/0! (A1, A4, A5, A6)")
 
 
+def _error_causes_book():
+    def build(book, s):
+        s["A1"] = "=C3*2"  # uses C3, where the error starts
+        s["B1"] = "=A1+1"
+        s["C3"] = "=1/D3"  # D3 is empty
+        s["A5"] = "=B5+#REF!"  # refers to deleted cells
+        s["B6"] = "=A5*2"
+        s["A6"] = "#REF!"  # typed or pasted, no formula
+        other = book.create_sheet("Other")
+        other["A1"] = "=Model!C3"
+        book.results = {"Model!A1": "#DIV/0!", "Model!B1": "#DIV/0!", "Model!C3": "#DIV/0!",
+                        "Model!A5": "#REF!", "Model!B6": "#REF!", "Other!A1": "#DIV/0!"}
+
+    return _snapshot(build)
+
+
+def test_err006_points_at_the_cell_where_the_error_starts():
+    report = lint(_error_causes_book(), select=["ERR006"])
+    found = {(f.location, f.title): f for f in report.findings}
+    assert sorted(found) == [
+        ("Model!A5", "3 #REF! errors"), ("Model!C3", "3 #DIV/0! errors"), ("Other!A1", "#DIV/0! error"),
+    ]
+    div = found[("Model!C3", "3 #DIV/0! errors")]
+    assert div.locations == ["Model!A1", "Model!B1", "Model!C3"]  # every cell, in sheet order
+    assert div.causes == {"carried": 2}
+    assert "2 of them use cells that show an error" in div.explanation
+    assert div.next_step == "Start with C3, then the cells that use it."
+    ref = found[("Model!A5", "3 #REF! errors")]
+    assert ref.causes == {"carried": 1, "lost_reference": 1, "pasted": 1}
+    assert ("1 of them use cells that show an error; 1 refer to deleted cells; "
+            "1 hold the error as a typed or pasted value, with no formula") in ref.explanation
+    carried = found[("Other!A1", "#DIV/0! error")]  # the error starts on another sheet
+    assert carried.causes == {"carried": 1}
+    assert "it uses a cell that shows an error" in carried.explanation
+    assert carried.next_step == "Fix the formula or the cells it refers to."
+
+
+def test_err006_says_when_an_error_was_pasted_as_a_value():
+    def build(book, s):
+        s["A1"] = "#VALUE!"
+
+    [finding] = lint(_snapshot(build), select=["ERR006"]).findings
+    assert finding.causes == {"pasted": 1}
+    assert finding.explanation.startswith(
+        "Cell A1 on the Model sheet holds #VALUE! as a typed or pasted value, with no formula")
+    assert finding.next_step == "Put back the formula or the value this cell should hold."
+
+
+def test_err006_a_cell_that_only_uses_the_size_of_an_error_range_starts_its_own_error():
+    def build(book, s):
+        s["A1"] = "=1/B1"
+        s["C1"] = "=1/(ROWS(A1:A1)-1)"  # ROWS reads A1's position, not its error
+        book.results = {"Model!A1": "#DIV/0!", "Model!C1": "#DIV/0!"}
+
+    [finding] = lint(_snapshot(build), select=["ERR006"]).findings
+    assert finding.causes is None and finding.location == "Model!A1"
+
+
 # ------------------------------------------------------------------ ERR005
 
 
