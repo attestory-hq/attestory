@@ -82,15 +82,15 @@ def _column(sheet, col, values, start=2):
 
 def test_default_rules_leave_out_the_noisy_ones():
     assert selected_rules() == [
-        "ERR001", "ERR002", "ERR004", "ERR005", "ERR006", "ERR007", "STR001", "REF001", "CALC001",
+        "ERR001", "ERR002", "ERR004", "ERR005", "ERR006", "ERR007", "ERR009", "STR001", "REF001", "CALC001",
     ]
     assert selected_rules(select=["ALL"]) == list(RULE_CODES)
     assert "STR002" in selected_rules(select=["STR002"])  # experimental: on when asked for
     assert selected_rules(select=["ERR"], ignore=["ERR003", "err006"]) == [
-        "ERR001", "ERR002", "ERR004", "ERR005", "ERR007", "ERR008"
+        "ERR001", "ERR002", "ERR004", "ERR005", "ERR007", "ERR008", "ERR009"
     ]
     assert selected_rules(ignore=["STR"]) == [
-        "ERR001", "ERR002", "ERR004", "ERR005", "ERR006", "ERR007", "REF001", "CALC001"
+        "ERR001", "ERR002", "ERR004", "ERR005", "ERR006", "ERR007", "ERR009", "REF001", "CALC001"
     ]
     with pytest.raises(UnknownRuleError):
         selected_rules(select=["XYZ9"])
@@ -114,7 +114,7 @@ def test_a_sound_workbook_passes_every_rule():
     assert report.findings == []
     assert report.outcome == "PASS"
     assert report.headline == (
-        "No finding reached the failure threshold across the 15 rules that ran; "
+        "No finding reached the failure threshold across the 16 rules that ran; "
         "warnings or advisories may still appear."
     )
     assert report.baseline_sha256 is None
@@ -2494,6 +2494,48 @@ def test_functions_older_excel_lacks_are_reported_off_by_default():
             "which needs Excel 2021 or Microsoft 365"
         )),
     ]
+
+
+# ------------------------------------------------------------------ ERR009
+
+
+def test_err009_dates_typed_as_text_depend_on_regional_settings():
+    def build(book, s):
+        s["A1"] = 100
+        s["B1"] = '="03/01/2026"-"02/01/2026"'  # 1 Mar - 1 Feb, or 3 Jan - 2 Jan
+        s["B2"] = '=A1-"1-2-26"'
+        s["B3"] = '=SUMIFS(A1:A9,A1:A9,">=04/05/2026")'  # inside a criterion
+        s["B4"] = '=A1-"2026-02-01"'  # ISO: one reading
+        s["B5"] = '=A1-"13/02/2026"'  # 13 can't be a month: one reading
+        s["B6"] = '=A1-"05/05/2026"'  # the same day either way
+        s["B7"] = '=A1-DATE(2026,2,1)'
+        s["B8"] = '="Due 01/02/2026"'  # text with a date in it, not a date
+        s["B9"] = '="01/02/2026"'  # shown as typed: nothing reads it as a date
+        other = book.create_sheet("Other")
+        other["C2"] = '=YEAR("7/4/09")'
+
+    report = lint(_snapshot(build), select=["ERR009"])
+    found = {f.location: f for f in report.findings}
+    assert sorted(found) == ["Model!B1", "Other!C2"]
+    model = found["Model!B1"]
+    assert (model.severity, model.locations, model.references) == (
+        "review", ["Model!B1", "Model!B2", "Model!B3"], ["03/01/2026", "02/01/2026", "1-2-26", "04/05/2026"]
+    )
+    assert model.title == "3 formulas with dates typed as text"
+    assert model.explanation.startswith(
+        '3 formulas on the Model sheet (B1, B2, B3) have dates typed as text: "03/01/2026", "02/01/2026" '
+        'and 2 more. Excel reads such text by the computer\'s regional settings: "03/01/2026" is '
+        "1 March 2026 in the United States and 3 January 2026 in most other countries"
+    )
+    assert model.next_step == "Use DATE(year, month, day), or a cell holding the date, instead."
+    single = found["Other!C2"]
+    assert single.title == "Date typed as text"
+    assert single.explanation.startswith(
+        'Cell C2 on the Other sheet has the formula =YEAR("7/4/09"), with the date typed as text "7/4/09". '
+        "Excel reads such text by the computer's regional settings: it is 4 July 2009 in the United States "
+        "and 7 April 2009 in most other countries"
+    )
+    assert report.outcome == "PASS"  # worth a look: it works where it was written
 
 
 # ------------------------------------------------------------------ STR001 look-alikes

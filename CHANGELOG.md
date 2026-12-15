@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **ERR009**: a date typed as text in a formula (`=B2-"01/02/2026"`), which Excel
+  reads by the computer's regional settings, so the result depends on who
+  opens the workbook. A warning, on by default.
 - `ERR006` findings point at the cell where an error starts, not at the first
   cell that shows it, and say how many of their cells use a cell showing an
   error, refer to deleted cells or hold the error as a pasted value. The JSON
