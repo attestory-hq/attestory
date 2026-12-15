@@ -63,7 +63,7 @@ def lint_command(
     ERR003 typed numbers in formulas (off by default), ERR004 #SPILL!, ERR005
     approximate lookups on unsorted data, ERR006 Excel errors, ERR007 circular
     references, ERR008 formulas referring to deleted cells behind a result (off by
-    default, experimental), STR001 formulas that break their row's pattern, STR002 numbers
+    default, experimental), ERR009 dates typed as text in formulas, STR001 formulas that break their row's pattern, STR002 numbers
     stored as text, STR003 totals that leave out the numbers right above them and
     STR004 a number typed into many formulas (all three off by default,
     experimental), PERF001 volatile functions

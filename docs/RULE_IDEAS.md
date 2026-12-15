@@ -18,7 +18,7 @@ Difficulty:
 |---|---|---|---|
 | 1 | [A chained comparison](#1-a-chained-comparison) | ERR009 | Good first issue |
 | 2 | [IF with the same result both ways](#2-if-with-the-same-result-both-ways) | STR005 | Good first issue |
-| 3 | [A date typed as text in a formula](#3-a-date-typed-as-text-in-a-formula) | ERR010 | Good first issue |
+| 3 | [A date typed as text in a formula](#3-a-date-typed-as-text-in-a-formula) | built: ERR009 | — |
 | 4 | [COUNT over a range with no numbers](#4-count-over-a-range-with-no-numbers) | ERR011 | Good first issue |
 | 5 | [A typed criterion that matches nothing](#5-a-typed-criterion-that-matches-nothing) | ERR012 | Medium |
 | 6 | [A total that stops short of the numbers above it](#6-a-total-that-stops-short-of-the-numbers-above-it) | built: STR003 | — |
@@ -75,6 +75,8 @@ spacing and case clean-up. Leave out `IF` with fewer than three arguments.
 `REVIEW`, on by default.
 
 ## 3. A date typed as text in a formula
+
+**Built** as [ERR009](LINT.md#err009-a-date-typed-as-text-in-a-formula).
 
 **The mistake.** Excel turns text such as `"01/02/2026"` into a date using
 the computer's regional settings: 2 January in the United States, 1 February
