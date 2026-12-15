@@ -121,7 +121,7 @@ Each rule has four properties, independent of each other:
 | Code | Checks | Category | On by default | Maturity | Findings can be | Decides the outcome |
 |---|---|---|---|---|---|---|
 | `ERR001` | Ranges in conditional sums and lookups line up | correctness | on | stable | blocking | yes |
-| `ERR002` | Totals don't count a subtotal twice | correctness | on | stable | blocking | yes |
+| `ERR002` | Totals don't count a subtotal twice | correctness | on | stable | blocking, review | yes |
 | `ERR003` | No typed numbers next to cell references in formulas | correctness | off | stable | info | yes |
 | `ERR004` | Dynamic arrays aren't blocked (#SPILL!) | correctness | on | stable | blocking | yes |
 | `ERR005` | Approximate lookups use sorted data | correctness | on | stable | blocking, review | yes |
@@ -235,6 +235,22 @@ use the subtotal and whose other branch doesn't add it up, and `MAX` or `MIN`
     =SUM(B2:B5)-IF(A1,B5,0)      flagged: B5 is taken out only sometimes
     =(SUM(B2:B5)-B5)/C1          flagged: divided by a cell, not a typed number
     =SUM(B2:B5)-B5*0.5           flagged: half of B5 is still counted twice
+
+A sum that only adds (cells, ranges and `SUM` joined by `+`, with a leading
+sign at most) and adds some cells twice is a warning (`cell_counted_twice`):
+one cell or range given in two terms, or a subtotal given with some of the
+cells it already adds up. One of the cells counted twice must hold a number
+other than 0. With `B6 = SUM(B2:B5)`:
+
+    =C2+C3+C4+C3                 warning: C3 twice
+    =SUM(C2:C4,C3)               warning: C3 is in the range too
+    =B6+B3+B4                    warning: B3 and B4 are in B6
+    =C2+C2                       not flagged: doubling one cell is often meant
+    =B6+B7                       not flagged: B7 isn't in B6
+    =D10+$C$2                    not flagged: a running series adds a step
+
+It's a warning, not an error, since a cell is sometimes meant to count
+double; write `2*C2` to say so.
 
 ### ERR003: a typed number in a formula (off by default)
 

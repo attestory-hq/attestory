@@ -292,6 +292,30 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
             explanation + " The total is off by those amounts: higher if they add up to more than 0, lower if less.",
             "Leave the subtotal rows out of the range, or add up only the subtotals.",
         )
+    if kind == "cell_counted_twice":
+        cells = list(dict.fromkeys(data.get("references") or []))
+        one = len(cells) == 1 and ":" not in cells[0]
+        subtotals = data.get("subtotal_locations") or []
+        shown = f"{_upper_first(where)} has the formula {after.get('formula')}"
+        if subtotals:
+            subtotal = split_sheet(subtotals[0])[1]
+            return (
+                "Subtotal and its cells both added",
+                (
+                    f"{shown}. It adds {subtotal} and also {_first_few(cells)}, which {subtotal} "
+                    f"already adds up, so the result counts {'that amount' if one else 'those amounts'} twice."
+                ),
+                f"Add either {subtotal} or the cells it adds up, not both.",
+            )
+        return (
+            "Cell counted twice",
+            (
+                f"{shown}. It adds {_first_few(cells)} twice, so the result is off by "
+                f"{'that amount' if one else 'those amounts'}, unless {'it is' if one else 'they are'} "
+                "meant to count double."
+            ),
+            "Add each cell once, or write the doubling out (2*cell) if it's meant.",
+        )
     if kind == "total_misses_inserted":
         return (
             "Total leaves out inserted lines",
