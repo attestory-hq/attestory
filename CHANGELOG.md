@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `ERR001` leaves distant layout blocks and ranges on different sheets alone:
+  separate `SUMIFS`, `AVERAGEIFS`, `COUNTIFS`, and `INDEX/MATCH` ranges no
+  longer become false positives (#267, #268, #269, #270, #271).
 - `ERR006` findings point at the cell where an error starts, not at the first
   cell that shows it, and say how many of their cells use a cell showing an
   error, refer to deleted cells or hold the error as a pasted value. The JSON

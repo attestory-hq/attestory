@@ -338,24 +338,34 @@ def _misalignments(areas) -> list:
     Ranges of different sizes that start together still pair the right cells
     (SUMIF resizes its sum range; MATCH's positions still match INDEX's), so
     only an offset is reported.
+
+    Ranges in distant layout blocks, or on different sheets, aren't enough
+    evidence to prove an offset is a mistake. ERR001 reports offsets in nearby
+    ranges on the same sheet; the author can still make that pairing intentional.
     """
-    (first_text, (_, first)), rest = areas[0], areas[1:]
+    (first_text, (first_sheet, first)), rest = areas[0], areas[1:]
     shape = _orientation(first)
     if shape is None:
         return []
     found = []
     for text, area in rest:
-        box = area[1]
+        other_sheet, box = area
+        if other_sheet.upper() != first_sheet.upper():
+            continue
         if _orientation(box) != shape:
             continue
         if shape in {"column", "block"} and box[1] != first[1]:
             offset = box[1] - first[1]
             rows = abs(offset)
+            if rows > 3:
+                continue
             how = f"start {rows} row{'s' if rows != 1 else ''} apart"
             found.append((first_text, text, how, rows, "below" if offset > 0 else "above", area))
         elif shape == "row" and box[0] != first[0]:
             offset = box[0] - first[0]
             cols = abs(offset)
+            if cols > 3:
+                continue
             how = f"start {cols} column{'s' if cols != 1 else ''} apart"
             found.append((first_text, text, how, cols, "right" if offset > 0 else "left", area))
     return found

@@ -321,6 +321,28 @@ def test_err001_conditional_sum_ranges_that_start_on_different_rows():
     assert "B3:B5 with A2:A4" in first.explanation and report.outcome == "FAIL"
 
 
+def test_err001_doesnt_report_distant_layout_blocks():
+    def build(book, s):
+        _column(s, "A", ["North", "South", "East"], start=2)
+        _column(s, "B", [100, 250, 300], start=20)
+        s["Z1"] = '=SUMIFS(B20:B22,A2:A4,"North")'
+        s["Z2"] = '=AVERAGEIFS(B20:B22,A2:A4,"North")'
+        s["Z3"] = '=COUNTIFS(A2:A4,"North",B20:B22,">0")'
+        s["Z4"] = '=INDEX(B20:B22,MATCH("North",A2:A4,0))'
+
+    assert _found(build, "ERR001") == []
+
+
+def test_err001_doesnt_report_cross_sheet_range_offsets():
+    def build(book, s):
+        s["A2"], s["A3"], s["A4"] = "North", "South", "East"
+        values = book.create_sheet("Values")
+        values["B10"], values["B11"], values["B12"] = 100, 250, 300
+        s["D2"] = '=SUMIFS(Values!B10:B12,A2:A4,"North")'
+
+    assert _found(build, "ERR001") == []
+
+
 def test_err001_index_match_over_ranges_that_dont_line_up():
     def build(book, s):
         _column(s, "A", ["a", "b", "c"])

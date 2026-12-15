@@ -5920,20 +5920,23 @@ function orientation(b) {
 // Port of attestory.core.lint._misalignments: each range out of line with the
 // first, as [first, other, how, count, direction, other's area].
 function misalignments(areas) {
-  const [firstText, [, first]] = areas[0];
+  const [firstText, [firstSheet, first]] = areas[0];
   const shape = orientation(first);
   if (shape === null) return [];
   const found = [];
   for (const [text, area] of areas.slice(1)) {
-    const b = area[1];
+    const [otherSheet, b] = area;
+    if (otherSheet.toUpperCase() !== firstSheet.toUpperCase()) continue;
     if (orientation(b) !== shape) continue;
     if ((shape === "column" || shape === "block") && b[1] !== first[1]) {
       const offset = b[1] - first[1];
       const rows = Math.abs(offset);
+      if (rows > 3) continue;
       found.push([firstText, text, `start ${rows} row${rows !== 1 ? "s" : ""} apart`, rows, offset > 0 ? "below" : "above", area]);
     } else if (shape === "row" && b[0] !== first[0]) {
       const offset = b[0] - first[0];
       const cols = Math.abs(offset);
+      if (cols > 3) continue;
       found.push([firstText, text, `start ${cols} column${cols !== 1 ? "s" : ""} apart`, cols, offset > 0 ? "right" : "left", area]);
     }
   }
