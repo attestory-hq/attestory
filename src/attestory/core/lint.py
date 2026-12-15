@@ -122,6 +122,8 @@ RULES = (
     Rule("ERR007", "No circular references", "correctness", (_B, _R), True),
     Rule("ERR008", "No formulas refer to deleted cells behind a result", "correctness", (_B,), True,
          default=False, maturity="experimental"),
+    # Works where it was written; wrong only where the other reading applies.
+    Rule("ERR009", "Dates in formulas aren't typed as text", "correctness", (_R,), True),
     Rule("STR001", "Formulas follow the pattern of their row or column", "structure", (_R,), False),
     # Years, codes and footnote markers typed in headings read as amounts.
     Rule("STR002", "Columns of numbers hold no numbers stored as text", "structure", (_R,), False,
@@ -1628,6 +1630,61 @@ def _sheets_in_text(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Finding
     ]
 
 
+# ------------------------------------------------------------------ ERR009
+
+# Text that is wholly a date written d/m/y, d-m-y or d.m.y (or m/d/y): which
+# part is the month depends on the computer's regional settings.
+_DATE_TEXT = re.compile(r"^[ \t]*((\d{1,2})([/.-])(\d{1,2})\3(\d{4}|\d{2}))[ \t]*$", re.ASCII)
+_COMPARISON = re.compile(r"^(<=|>=|<>|<|>|=)", re.ASCII)
+
+
+def _ambiguous_date(text: str) -> str | None:
+    """The date as typed when either of its first two parts could be the
+    month and the two readings are different days, else None."""
+    match = _DATE_TEXT.match(_COMPARISON.sub("", text, count=1))
+    if match is None:
+        return None
+    first, second = int(match.group(2)), int(match.group(4))
+    if not (1 <= first <= 12 and 1 <= second <= 12) or first == second:
+        return None
+    return match.group(1)
+
+
+def _dates_as_text(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Finding]:
+    """Dates typed as text inside formulas ("03/01/2026"): Excel turns such
+    text into a date by the computer's regional settings, so the result
+    depends on who opens the workbook. One finding per sheet.
+
+    Not reported: ISO dates (2026-03-01), dates whose first two parts can't
+    both be months or are equal (one reading), text with more than a date
+    in it, and a formula that is only the text (shown as typed)."""
+    by_sheet: dict[str, tuple[list[str], list[str]]] = {}
+    for location, sheet, cell in _formulas(snapshot):
+        if '"' not in cell.formula:
+            continue
+        tokens = parsed.tokens(cell.formula)
+        if len(tokens) == 1:
+            continue
+        dates = []
+        for token in tokens:
+            if token.type == "OPERAND" and token.subtype == "TEXT":
+                date = _ambiguous_date(token.value[1:-1].replace('""', '"'))
+                if date is not None and date not in dates:
+                    dates.append(date)
+        if dates:
+            locations, found = by_sheet.setdefault(sheet, ([], []))
+            locations.append(location)
+            found += [d for d in dates if d not in found]
+    return [
+        make_finding(
+            "date_typed_as_text", locations[0], REVIEW,
+            after=cell_state(snapshot.cells[locations[0]]), locations=locations, references=dates,
+            sheet=sheet,
+        )
+        for sheet, (locations, dates) in by_sheet.items()
+    ]
+
+
 # ------------------------------------------------------------------ lint
 
 
@@ -1702,6 +1759,7 @@ def lint(
         "PERF001": lambda: _volatile(snapshot, parsed),
         "ERR007": lambda: _circular(snapshot),
         "ERR008": lambda: _hidden_deleted_references(snapshot, parsed),
+        "ERR009": lambda: _dates_as_text(snapshot, parsed),
         "REF001": lambda: _sheets_in_text(snapshot, parsed),
         "CALC001": lambda: _not_saved(snapshot),
         "PERF002": lambda: _whole_lines(snapshot, parsed),
