@@ -807,13 +807,37 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
         cells = [split_sheet(item)[1] for item in data.get("locations") or [location]]
         count = len(cells)
         listed = ", ".join(cells[:5]) + (f" and {count - 5} more" if count > 5 else "")
+        causes = data.get("causes") or {}
+        start = split_sheet(location)[1]
         if count == 1:
-            shown = (
-                f"{_upper_first(where)} shows {error}"
-                + (f" (formula {after.get('formula')})" if after.get("formula") else "")
-            )
+            if causes.get("pasted"):
+                shown = f"{_upper_first(where)} holds {error} as a typed or pasted value, with no formula"
+            else:
+                shown = (
+                    f"{_upper_first(where)} shows {error}"
+                    + (f" (formula {after.get('formula')})" if after.get("formula") else "")
+                    + (": it refers to deleted cells" if causes.get("lost_reference") else "")
+                    + (": it uses a cell that shows an error" if causes.get("carried") else "")
+                )
         else:
             shown = f"{count} cells on the {data.get('sheet')} sheet show {error} ({listed})"
+            parts = []
+            if causes.get("carried"):
+                n = causes["carried"]
+                parts.append("all of them use cells that show an error" if n == count
+                             else f"{n} of them use cells that show an error")
+            if causes.get("lost_reference"):
+                parts.append(f"{causes['lost_reference']} refer to deleted cells")
+            if causes.get("pasted"):
+                parts.append(f"{causes['pasted']} hold the error as a typed or pasted value, with no formula")
+            if parts:
+                shown += ". " + _upper_first("; ".join(parts))
+        if count > 1 and causes.get("carried") and causes["carried"] < count:
+            fix = f"Start with {start}, then the cells that use it."
+        elif causes.get("pasted") == count:
+            fix = "Put back the formula or the value " + ("this cell" if count == 1 else "these cells") + " should hold."
+        else:
+            fix = None
         if error == "#N/A":
             return (
                 f"{error} error" if count == 1 else f"{count} {error} errors",
@@ -821,7 +845,7 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
                     f"{shown}. #N/A usually means a lookup found nothing: fine when that's "
                     "expected, but formulas that use these cells show #N/A too."
                 ),
-                "Check the lookups should find nothing here, or wrap them in IFNA with a clear value.",
+                fix or "Check the lookups should find nothing here, or wrap them in IFNA with a clear value.",
             )
         return (
             f"{error} error" if count == 1 else f"{count} {error} errors",
@@ -829,7 +853,7 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
                 f"{shown}. Formulas that use {'this cell' if count == 1 else 'these cells'} "
                 "show an error too, or skip them."
             ),
-            "Fix the formula or the cells it refers to.",
+            fix or "Fix the formula or the cells it refers to.",
         )
     if kind == "number_typed_in_many_formulas":
         cells = [split_sheet(item)[1] for item in data.get("locations") or [location]]

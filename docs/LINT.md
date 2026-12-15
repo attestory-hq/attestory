@@ -306,6 +306,15 @@ Cells showing `#REF!`, `#DIV/0!`, `#VALUE!`, `#NAME?`, `#NUM!`, `#NULL!` or
 `#N/A`, one finding per sheet and error. `#N/A` usually means a lookup found
 nothing, which can be intended, so it is worth a look rather than a problem.
 
+An error spreads to every formula that uses the cell, so most cells showing
+one only pass it on. The finding says how many of its cells use a cell that
+shows an error, how many refer to deleted cells (`=B5+#REF!`) and how many
+hold the error as a typed or pasted value, with no formula to fix. It points
+at the first cell that doesn't only pass an error on, where fixing starts:
+`=1/D3` rather than the `=C3*2` above it that uses it. A cell that reads an
+error range only for its size or position (`ROWS`, `COLUMN`) doesn't count as
+using it.
+
 ### ERR007: circular references
 
 Formulas whose result depends on itself, directly (`=SUM(B2:B10)` in B10) or
