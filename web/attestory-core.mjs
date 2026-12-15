@@ -1295,6 +1295,21 @@ function describe(kind, location, data) {
       return ["Subtotal counted twice", `${explanation} The total is off by those amounts: higher if they add up to more than 0, lower if less.`,
         "Leave the subtotal rows out of the range, or add up only the subtotals."];
     }
+    case "cell_counted_twice": {
+      const cells = [...new Set(data.references || [])];
+      const one = cells.length === 1 && !cells[0].includes(":");
+      const subtotals = data.subtotal_locations || [];
+      const shown = `${upperFirst(where)} has the formula ${get(after, "formula")}`;
+      if (subtotals.length) {
+        const subtotal = splitSheet(subtotals[0])[1];
+        return ["Subtotal and its cells both added",
+          `${shown}. It adds ${subtotal} and also ${firstFew(cells)}, which ${subtotal} already adds up, so the result counts ${one ? "that amount" : "those amounts"} twice.`,
+          `Add either ${subtotal} or the cells it adds up, not both.`];
+      }
+      return ["Cell counted twice",
+        `${shown}. It adds ${firstFew(cells)} twice, so the result is off by ${one ? "that amount" : "those amounts"}, unless ${one ? "it is" : "they are"} meant to count double.`,
+        "Add each cell once, or write the doubling out (2*cell) if it's meant."];
+    }
     case "total_misses_inserted":
       return ["Total leaves out inserted lines",
         `${upperFirst(where)} uses ${pyStr(data.range)}, but the cells inserted at ${pyStr(data.inserted)}, between that range and the formula, hold values it doesn't include. A line added to a list without extending its total quietly drops out of the total.`,
@@ -5760,7 +5775,7 @@ export async function auditFiles(original, edited, rules = null, options = {}) {
 // tests/test_rule_metadata.py checks it matches the Python list exactly.
 export const LINT_RULES = [
   {code: "ERR001", label: "Ranges in conditional sums and lookups line up", category: "correctness", severities: ["blocking"], required: true, default: true, maturity: "stable"},
-  {code: "ERR002", label: "Totals don't count a subtotal twice", category: "correctness", severities: ["blocking"], required: true, default: true, maturity: "stable"},
+  {code: "ERR002", label: "Totals don't count a subtotal twice", category: "correctness", severities: ["blocking", "review"], required: true, default: true, maturity: "stable"},
   {code: "ERR003", label: "No typed numbers next to cell references in formulas", category: "correctness", severities: ["info"], required: true, default: false, maturity: "stable"},
   {code: "ERR004", label: "Dynamic arrays aren't blocked (#SPILL!)", category: "correctness", severities: ["blocking"], required: true, default: true, maturity: "stable"},
   {code: "ERR005", label: "Approximate lookups use sorted data", category: "correctness", severities: ["blocking", "review"], required: true, default: true, maturity: "stable"},
@@ -6083,13 +6098,130 @@ function misalignedRanges(snapshot, parsed) {
   });
 }
 
+// Port of subtotals._added_terms: the references a formula adds, as
+// [text, upper-case sheet, box], when it does nothing else, or null.
+const PLAIN_ADDITION = /^=[+-]?[^*/^&<>=%"{}]*[+,:][^*/^&<>=%"{}]*$/;
+
+function addedTerms(formula, ownSheet) {
+  if (!PLAIN_ADDITION.test(formula)) return null;
+  const tokens = plainTokens(formula);
+  if (!tokens || !tokens.length) return null;
+  const terms = [];
+  let depth = 0;
+  for (const [index, token] of tokens.entries()) {
+    if (token.type === T.OPERAND && token.subtype === T.RANGE) {
+      const area = summedArea(token.value, ownSheet);
+      if (area === null) return null;
+      terms.push([token.value, area[0], area[1]]);
+    } else if (token.type === T.FUNC && token.subtype === T.OPEN) {
+      if (functionName(token) !== "SUM(") return null;
+      depth += 1;
+    } else if (token.type === T.FUNC && token.subtype === T.CLOSE) {
+      depth -= 1;
+    } else if (token.type === T.SEP && token.subtype === T.ARG) {
+      if (depth === 0) return null;
+    } else if (token.type === T.OP_IN) {
+      if (token.value !== "+") return null;
+    } else if (token.type === T.OP_PRE) {
+      if (index !== 0) return null;
+    } else if (token.type !== T.PAREN) {
+      return null;
+    }
+  }
+  return terms;
+}
+
+function intersection(a, b) {
+  const box = [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])];
+  return box[0] <= box[2] && box[1] <= box[3] ? box : null;
+}
+
+const sameBox = (a, b) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2] && a[3] === b[3];
+
+// Port of subtotals.added_twice: location -> [subtotal location or null,
+// [[upper-case sheet, box, text], ...] of the cells counted twice].
+function addedTwice(formulas, skip = new Set()) {
+  let located = null;
+  const result = new Map();
+  for (const [location, formula] of Object.entries(formulas)) {
+    tick();
+    if (skip.has(location)) continue;
+    const sheet = location.slice(0, location.lastIndexOf("!"));
+    const terms = addedTerms(formula, sheet);
+    if (!terms || terms.length < 2) continue;
+    const single = (box) => box[0] === box[2] && box[1] === box[3];
+    if (terms.every(([, s, b]) => s === terms[0][1] && sameBox(b, terms[0][2])) && single(terms[0][2])) continue;
+    const twice = [];
+    for (let i = 0; i < terms.length; i++) {
+      const [text, s1, b1] = terms[i];
+      for (const [, s2, b2] of terms.slice(i + 1)) {
+        const box = s1 === s2 ? intersection(b1, b2) : null;
+        if (box) twice.push([s1, box, overlapText(text, box)]);
+      }
+    }
+    if (twice.length) { result.set(location, [null, twice]); continue; }
+    for (let i = 0; i < terms.length; i++) {
+      const [, termSheet, box] = terms[i];
+      if (!single(box)) continue;
+      if (located === null) {
+        located = new Map();
+        for (const loc of Object.keys(formulas)) {
+          const at = loc.lastIndexOf("!");
+          const point = splitCellId(loc.slice(at + 1));
+          if (point) located.set(`${loc.slice(0, at).toUpperCase()}\u0000${point[0]}\u0000${point[1]}`, loc);
+        }
+      }
+      const inner = located.get(`${termSheet}\u0000${box[0]}\u0000${box[1]}`);
+      if (inner === undefined) continue;
+      const at = inner.lastIndexOf("!");
+      const innerSheet = inner.slice(0, at);
+      const found = subtotalOf(formulas[inner], innerSheet)
+        ?? additiveSubtotal(formulas[inner], innerSheet, splitCellId(inner.slice(at + 1)));
+      if (found === null) continue;
+      const [, detailsSheet, details] = found;
+      for (let j = 0; j < terms.length; j++) {
+        const [otherText, otherSheet, other] = terms[j];
+        const overlap = j !== i && otherSheet === detailsSheet ? intersection(details, other) : null;
+        if (overlap) twice.push([otherSheet, overlap, overlapText(otherText, overlap)]);
+      }
+      if (twice.length) { result.set(location, [inner, twice]); break; }
+    }
+  }
+  return result;
+}
+
 // ERR002
 function subtotalsCountedTwice(snapshot) {
   const formulas = {};
   for (const [location, , cell] of formulaCells(snapshot)) formulas[location] = cell.formula;
-  return [...doubleCounted(formulas)].map(([location, pairs]) => finding("subtotal_counted_twice", location, BLOCKING, {
+  const counted = doubleCounted(formulas);
+  const findings = [...counted].map(([location, pairs]) => finding("subtotal_counted_twice", location, BLOCKING, {
     after: state(snapshot.cells[location]), range: pairs[0][0], ...doubleCountData(pairs),
   }));
+  // Sums that only add, and add some cells twice: a warning, since one
+  // such cell may be meant to count double.
+  const sheets = new Map(snapshot.sheets.map((name) => [name.toUpperCase(), name]));
+  for (const [location, [subtotal, twice]] of addedTwice(formulas, new Set(counted.keys()))) {
+    if (!twice.some(([sheet, box]) => holdsANumber(snapshot, sheets.get(sheet), box))) continue;
+    findings.push(finding("cell_counted_twice", location, REVIEW, {
+      after: state(snapshot.cells[location]),
+      subtotal_locations: subtotal ? [subtotal] : null, references: twice.map(([, , text]) => text),
+    }));
+  }
+  return findings;
+}
+
+// Whether a cell of the box holds a number other than 0 (looking at 1000 cells at most).
+function holdsANumber(snapshot, sheet, [c1, r1, c2, r2]) {
+  if (sheet === undefined) return false;
+  for (let col = c1; col <= c2; col++) {
+    for (let row = r1; row <= r2; row++) {
+      if ((col - c1) * (r2 - r1 + 1) + row - r1 >= 1000) return true;
+      const cell = snapshot.cells[`${sheet}!${columnLetter(col)}${row}`];
+      if (cell !== undefined && cell.value_type === "number" && cell.value !== 0 && cell.value !== null) return true;
+    }
+  }
+  return false;
 }
 
 // ERR003

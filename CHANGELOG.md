@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `ERR002` also warns about a sum that adds some cells twice (`=C2+C3+C4+C3`,
+  or `=B6+B3+B4` where B6 already adds up B3 and B4), a new finding kind
+  `cell_counted_twice`.
 - **ERR009**: a date typed as text in a formula (`=B2-"01/02/2026"`), which Excel
   reads by the computer's regional settings, so the result depends on who
   opens the workbook. A warning, on by default.
