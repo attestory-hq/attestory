@@ -928,9 +928,16 @@ def _broken_patterns(snapshot: WorkbookSnapshot) -> list[Finding]:
     its place; one that starts or ends a run of its own formula, which the
     pattern doesn't come back after (a change of structure, such as an extra
     term from one month on, not a lone slip); one in a line that alternates
-    two formulas (the cell two away has its formula); and one that, like its
+    two formulas (the cell two away has its formula); one that, like its
     neighbours, reads no cell (=24000/4 beside =0/4): numbers typed as
-    formulas, with no pattern to copy.
+    formulas, with no pattern to copy; one that seeds a series whose
+    formulas read the cell before them (=+D10 then =+E10 after a first
+    value the series can't compute from itself); a date in a series of
+    dates that steps by another number of days (+3 over a weekend); one
+    that the next formula past a blank cell on the far side follows (two
+    blocks of one line, the cell in line with the second); and one whose
+    line across breaks the same neighbours the same way (a whole row that
+    reads its own column, where the rows above and below read another).
     """
     grid = formula_grid(snapshot.cells)
     forms: dict[str, dict] = defaultdict(dict)
@@ -951,6 +958,14 @@ def _broken_patterns(snapshot: WorkbookSnapshot) -> list[Finding]:
         if _starts_a_run(cells, cache, position, neighbours, own, pattern):
             continue
         if _alternates(cells, cache, position, neighbours, own):
+            continue
+        if _seeds_a_series(cells, cache, position, neighbours, pattern):
+            continue
+        if _date_step(cell, own, pattern, position, neighbours):
+            continue
+        if _follows_past_gap(snapshot, sheet, cells, cache, position, neighbours, own):
+            continue
+        if any(_line_breaks_too(snapshot, sheet, cells, cache, position, step, neighbours) for step in across):
             continue
         nearest = min(neighbours, key=lambda at: abs(at[0] - position[0]) + abs(at[1] - position[1]))
         source = snapshot.cells[_location(sheet, nearest)]
@@ -1011,6 +1026,97 @@ def _starts_a_run(cells, cache, position, neighbours, own, pattern) -> bool:
     while at in cells and form_at(cells, at, cache) == own:
         at = (at[0] + step[0], at[1] + step[1])
     return not (at in cells and _plain_spelling(form_at(cells, at, cache)) == _plain_spelling(pattern))
+
+
+def _axis_step(position, neighbours) -> tuple[int, int]:
+    """The unit step along the line the neighbours set the pattern on."""
+    return (0, 1) if neighbours[0][0] == position[0] else (1, 0)
+
+
+def _ahead(position, at, step) -> bool:
+    """Whether ``at`` comes after ``position`` along ``step``."""
+    return (at[0] - position[0]) * step[0] + (at[1] - position[1]) * step[1] > 0
+
+
+def _reads_previous(form: str, step: tuple[int, int]) -> bool:
+    """Whether a position-independent form reads the cell just before it on
+    the line (R[0]C[-1] along a row, R[-1]C[0] down a column), on its own
+    sheet and on its own, not as a corner of a range."""
+    previous = f"R[{-step[1]}]C[{-step[0]}]"
+    return re.search(r"(?<![!\]\w:])" + re.escape(previous) + r"(?![\w:])", form, re.ASCII) is not None
+
+
+def _seeds_a_series(cells, cache, position, neighbours, pattern) -> bool:
+    """Whether the cell starts a series whose formulas read the cell before
+    them (=+D10, =+E10 after it; =+C16+D14 after =+C10+C14): the neighbours
+    that set the pattern all follow it, and the cell before it is not part of
+    the series, so the pattern there would read a different block."""
+    step = _axis_step(position, neighbours)
+    if not all(_ahead(position, at, step) for at in neighbours) or not _reads_previous(pattern, step):
+        return False
+    before = (position[0] - step[0], position[1] - step[1])
+    return not (
+        before in cells and _plain_spelling(form_at(cells, before, cache)) == _plain_spelling(pattern)
+    )
+
+
+# A typed number in a position-independent form: not part of R[-1]C[0] or R3C2.
+_NUMBER = re.compile(r"(?<![\w\[.\-])\d+(?:\.\d+)?(?![\w\].])", re.ASCII)
+
+
+def _date_step(cell, own, pattern, position, neighbours) -> bool:
+    """Whether the cell is a date in a series of dates (each reads the date
+    before it) that steps by another number of days: =+A9+3 among =+A8+1
+    skips a weekend. The formulas differ only in their typed numbers."""
+    if cell.value_type != "date":
+        return False
+    step = _axis_step(position, neighbours)
+    if not (_reads_previous(own, step) and _reads_previous(pattern, step)):
+        return False
+    return _NUMBER.sub("#", _plain_spelling(own)) == _NUMBER.sub("#", _plain_spelling(pattern))
+
+
+def _follows_past_gap(snapshot, sheet, cells, cache, position, neighbours, own) -> bool:
+    """Whether, on the side away from the neighbours that set the pattern,
+    the next formula past one blank cell has the cell's form: the line is two
+    blocks, and the cell is in line with the second (=SUM(G7:G32) beside
+    =SUM(I7:I32) past a blank column, where E and F sum one row more)."""
+    step = _axis_step(position, neighbours)
+    sides = {_ahead(position, at, step) for at in neighbours}
+    if len(sides) != 1:
+        return False
+    away = -1 if sides.pop() else 1
+    gap = (position[0] + away * step[0], position[1] + away * step[1])
+    if gap in cells or min(gap) < 1 or _location(sheet, gap) in snapshot.cells:
+        return False
+    at = (gap[0] + away * step[0], gap[1] + away * step[1])
+    return at in cells and form_at(cells, at, cache) == own
+
+
+def _line_breaks_too(snapshot, sheet, cells, cache, position, step, neighbours) -> bool:
+    """Whether the next formula across (past one blank spacer) breaks the
+    pattern of the cells across from the cell's own neighbours: the whole
+    line across differs from the lines beside it, a different kind of row
+    (or column), not a lone slip."""
+    at = (position[0] + step[0], position[1] + step[1])
+    if at not in cells:
+        if min(at) < 1 or _location(sheet, at) in snapshot.cells:
+            return False
+        at = (at[0] + step[0], at[1] + step[1])
+    if at not in cells:
+        return False
+    theirs = inconsistency(cells, sheet, at, cells[at], cache)
+    if theirs is None:
+        return False
+    # Only a line that breaks the pattern there too, not one excused there
+    # (alternating formulas, a run that starts).
+    other = form_at(cells, at, cache)
+    if _starts_a_run(cells, cache, at, theirs[1], other, theirs[0]) or _alternates(
+        cells, cache, at, theirs[1], other
+    ):
+        return False
+    shift = (at[0] - position[0], at[1] - position[1])
+    return sorted(theirs[1]) == sorted((n[0] + shift[0], n[1] + shift[1]) for n in neighbours)
 
 
 def _alternates(cells, cache, position, neighbours, own) -> bool:

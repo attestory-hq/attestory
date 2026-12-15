@@ -384,7 +384,13 @@ neighbours have `=A1`), and cells that match their neighbours the other way
 spacer row or column (two blocks of line items with the same layout), and
 cells that start or end a run of their own formula after which the pattern
 doesn't come back (an extra term from one month on is a change of
-structure, not a slip). One or two cells that differ, with the pattern
+structure, not a slip), the first cell of a series whose formulas read the
+cell before them (`=+D10`, `=+E10` after a first value they can't compute),
+a date in a series of dates that steps by another number of days (`+3` over a
+weekend among `+1`), a cell in line with the next block past one blank cell
+(two blocks of one line whose totals cover different rows), and a whole line
+that differs from the lines beside it the same way (a row that reads its own
+column of factors, where the rows around it read another). One or two cells that differ, with the pattern
 coming back after them, are still reported. A line that alternates two
 formulas (amount, change, amount, change) isn't a pattern broken at every
 other cell either: a cell two or four away with the same formula shows it. Cells on one sheet that
