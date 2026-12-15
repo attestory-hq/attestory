@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from dataclasses import dataclass
 
@@ -74,6 +75,7 @@ from attestory.core.formulas import (
     replaced_references,
     tokens_of,
 )
+from attestory.core.reach import formula_inputs, names_by_key, split_location
 from attestory.core.subtotals import (
     double_count_data,
     double_counted,
@@ -545,19 +547,84 @@ def _errors(snapshot: WorkbookSnapshot) -> list[Finding]:
     """Cells showing an Excel error, one finding per sheet and error.
 
     #N/A is often a deliberate "not found", so it is worth a look rather than
-    a problem; any other error is a problem.
+    a problem; any other error is a problem. Each cell is put down to how it
+    got its error, where that is certain from its own contents: a formula
+    that uses a cell showing an error ("carried"), one that refers to deleted
+    cells ("lost_reference") or no formula at all, the error typed or pasted
+    as a value ("pasted"). The finding points at the first cell that doesn't
+    only carry an error, where fixing starts.
     """
     by_error: dict[tuple[str, str], list[str]] = defaultdict(list)
     for location, cell in snapshot.cells.items():
         if cell.value_type == "error" and cell.value != "#SPILL!":
             by_error[(location.rpartition("!")[0], str(cell.value))].append(location)
-    return [
-        make_finding(
-            "error_shown", locations[0], REVIEW if error == "#N/A" else BLOCKING,
-            after=cell_state(snapshot.cells[locations[0]]), locations=locations, sheet=sheet,
+    causes = _error_causes(snapshot, [loc for locations in by_error.values() for loc in locations])
+    findings = []
+    for (sheet, error), locations in by_error.items():
+        counts = defaultdict(int)
+        for location in locations:
+            if causes[location]:
+                counts[causes[location]] += 1
+        start = next((loc for loc in locations if causes[loc] != "carried"), locations[0])
+        findings.append(
+            make_finding(
+                "error_shown", start, REVIEW if error == "#N/A" else BLOCKING,
+                after=cell_state(snapshot.cells[start]), locations=locations, sheet=sheet,
+                **({"causes": dict(sorted(counts.items()))} if counts else {}),
+            )
         )
-        for (sheet, error), locations in by_error.items()
-    ]
+    return findings
+
+
+def _error_causes(snapshot: WorkbookSnapshot, locations: list[str]) -> dict[str, str | None]:
+    """For each error cell: "pasted", "lost_reference", "carried" or None
+    (the error arises in the cell, or where it comes from can't be told)."""
+    rows_by_column: dict[tuple[str, int], list[int]] = defaultdict(list)
+    for location in locations:
+        point = split_location(location)
+        if point is not None:
+            rows_by_column[(point[0], point[1])].append(point[2])
+    columns: dict[str, list[int]] = defaultdict(list)
+    for sheet, col in sorted(rows_by_column):
+        rows_by_column[(sheet, col)].sort()
+        columns[sheet].append(col)
+
+    def shows_error(sheet: str, box, own) -> bool:
+        c1, r1, c2, r2 = box
+        present = columns.get(sheet, [])
+        for col in present[bisect_left(present, c1) : bisect_right(present, c2)]:
+            rows = rows_by_column[(sheet, col)]
+            found = rows[bisect_left(rows, r1) : bisect_right(rows, r2)]
+            if any((sheet, col, row) != own for row in found):
+                return True
+        return False
+
+    sheets = {name.upper() for name in snapshot.sheets}
+    names = names_by_key(snapshot)
+    boxes: dict = {}
+    causes: dict[str, str | None] = {}
+    # No tick(): like the errors themselves, their causes are read from the
+    # cells alone, so ERR006 finishes even when other rules run out of time.
+    for location in locations:
+        cell = snapshot.cells[location]
+        if not cell.formula:
+            causes[location] = "pasted"
+            continue
+        try:
+            tokens = tokens_of(cell.formula)
+        except TokenizerError:
+            causes[location] = None
+            continue
+        if any(_deleted_reference(token) for token in tokens):
+            causes[location] = "lost_reference"
+            continue
+        point = split_location(location)
+        inputs = None if point is None else formula_inputs(
+            point[0], cell.formula, sheets, names, set(), boxes, POSITION_ONLY
+        )
+        carried = any(shows_error(sheet, box, point) for sheet, box in inputs or ())
+        causes[location] = "carried" if carried else None
+    return causes
 
 
 # ------------------------------------------------------------------ ERR008
