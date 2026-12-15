@@ -579,7 +579,10 @@ def test_contiguous_sum_arguments_and_zero_adjustments():
             s[f"{column}6"] = "=" + formula
             s[f"{column}7"] = f"=SUM({column}2:{column}6)"
 
-    assert _found(build, "ERR002") == [("ERR002", "subtotal_counted_twice", f"Model!{c}7") for c in "BCDE"]
+    assert _found(build, "ERR002") == [
+        *[("ERR002", "subtotal_counted_twice", f"Model!{c}7") for c in "BCDE"],
+        ("ERR002", "cell_counted_twice", "Model!G6"),  # G4 is in both ranges
+    ]
 
 
 def test_half_weight_requires_exactly_two_copies():
@@ -706,6 +709,54 @@ def test_err002_examples(name):
     )
     if expected:
         assert (findings[0].references, findings[0].detail) == expected
+
+
+def test_err002_sums_that_add_a_cell_twice():
+    def build(book, s):
+        _column(s, "B", [10, 20, 30, 40, "=SUM(B2:B5)"])  # B6 a subtotal of B2:B5
+        _column(s, "C", [5, 6, 7])
+        s["D2"] = "=C2+C3+C4+C3"  # C3 twice
+        s["D3"] = "=SUM(C2:C4,C3)"  # C3 in the range and again
+        s["D4"] = "=B6+B3+B4"  # B3 and B4 are in the subtotal B6 too
+        s["D5"] = "=-SUM(B2,B6)"  # B2 is in B6
+        s["D6"] = "=B6+B7"  # fine: B7 is outside the subtotal
+        s["D7"] = "=C2+C2"  # fine: doubling one cell is often meant
+        s["D8"] = "=SUM(C2:C4)*2+C2"  # fine: more than an addition
+        s["D9"] = "=B6+B2-B2"  # fine: takes it back out
+        s["D10"] = "=E2+E3+E2"  # fine: E2 is empty
+        s["D11"] = "=D10+$C$2"  # fine: a running series adds a step
+        s["D12"] = "=D11+$C$2"
+        s["D13"] = "=SUM(B2:B6)"  # a subtotal inside the range: already a blocking finding
+
+    report = lint(_snapshot(build), select=["ERR002"])
+    found = [(f.kind, f.severity, f.location, f.references, f.subtotal_locations) for f in report.findings]
+    assert found == [
+        ("subtotal_counted_twice", "blocking", "Model!D13", ["B2:B5"], ["Model!B6"]),
+        ("cell_counted_twice", "review", "Model!D2", ["C3"], None),
+        ("cell_counted_twice", "review", "Model!D3", ["C3"], None),
+        ("cell_counted_twice", "review", "Model!D4", ["B3", "B4"], ["Model!B6"]),
+        ("cell_counted_twice", "review", "Model!D5", ["B2"], ["Model!B6"]),
+    ]
+    by_location = {f.location: f for f in report.findings}
+    assert by_location["Model!D2"].explanation == (
+        "Cell D2 on the Model sheet has the formula =C2+C3+C4+C3. It adds C3 twice, so the result "
+        "is off by that amount, unless it is meant to count double."
+    )
+    assert by_location["Model!D4"].explanation == (
+        "Cell D4 on the Model sheet has the formula =B6+B3+B4. It adds B6 and also B3 and B4, which "
+        "B6 already adds up, so the result counts those amounts twice."
+    )
+    assert by_location["Model!D4"].next_step == "Add either B6 or the cells it adds up, not both."
+
+
+def test_err002_a_cell_added_twice_from_another_sheet():
+    def build(book, s):
+        other = book.create_sheet("Inputs")
+        _column(other, "A", [1, 2, 3])
+        s["B2"] = "=Inputs!A2+Inputs!A3+'Inputs'!A2"
+
+    report = lint(_snapshot(build), select=["ERR002"])
+    assert [(f.kind, f.references) for f in report.findings] == [("cell_counted_twice", ["Inputs!A2"])]
 
 
 def test_err002_says_which_cells_are_counted_twice():

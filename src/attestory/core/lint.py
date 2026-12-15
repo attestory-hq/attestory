@@ -77,6 +77,7 @@ from attestory.core.formulas import (
 )
 from attestory.core.reach import formula_inputs, names_by_key, split_location
 from attestory.core.subtotals import (
+    added_twice,
     double_count_data,
     double_counted,
     plain_tokens,
@@ -111,7 +112,7 @@ class Rule:
 _B, _R, _I = BLOCKING, REVIEW, INFO
 RULES = (
     Rule("ERR001", "Ranges in conditional sums and lookups line up", "correctness", (_B,), True),
-    Rule("ERR002", "Totals don't count a subtotal twice", "correctness", (_B,), True),
+    Rule("ERR002", "Totals don't count a subtotal twice", "correctness", (_B, _R), True),
     Rule("ERR003", "No typed numbers next to cell references in formulas", "correctness", (_I,), True, default=False),
     Rule("ERR004", "Dynamic arrays aren't blocked (#SPILL!)", "correctness", (_B,), True),
     # Only a heading out of order above sorted keys: review.
@@ -492,14 +493,41 @@ def _misaligned_ranges(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Find
 
 
 def _subtotals_counted_twice(snapshot: WorkbookSnapshot) -> list[Finding]:
-    counted = double_counted({loc: cell.formula for loc, _, cell in _formulas(snapshot)})
-    return [
+    formulas = {loc: cell.formula for loc, _, cell in _formulas(snapshot)}
+    counted = double_counted(formulas)
+    findings = [
         make_finding(
             "subtotal_counted_twice", location, BLOCKING,
             after=cell_state(snapshot.cells[location]), range=pairs[0][0], **double_count_data(pairs),
         )
         for location, pairs in counted.items()
     ]
+    # Sums that only add, and add some cells twice: a warning, since one
+    # such cell may be meant to count double.
+    sheets = {name.upper(): name for name in snapshot.sheets}
+    for location, (subtotal, twice) in added_twice(formulas, set(counted)).items():
+        if not any(_holds_a_number(snapshot, sheets.get(sheet), box) for sheet, box, _ in twice):
+            continue  # empty or text cells: nothing is counted twice yet
+        findings.append(make_finding(
+            "cell_counted_twice", location, REVIEW, after=cell_state(snapshot.cells[location]),
+            subtotal_locations=[subtotal] if subtotal else None, references=[text for _, _, text in twice],
+        ))
+    return findings
+
+
+def _holds_a_number(snapshot: WorkbookSnapshot, sheet: str | None, box) -> bool:
+    """Whether a cell of the box holds a number other than 0 (looking at 1000 cells at most)."""
+    if sheet is None:
+        return False
+    c1, r1, c2, r2 = box
+    for col in range(c1, c2 + 1):
+        for row in range(r1, r2 + 1):
+            if (col - c1) * (r2 - r1 + 1) + row - r1 >= 1000:
+                return True  # a large range: assume it holds numbers
+            cell = snapshot.cells.get(f"{sheet}!{get_column_letter(col)}{row}")
+            if cell is not None and cell.value_type == "number" and cell.value not in (0, None):
+                return True
+    return False
 
 
 # ------------------------------------------------------------------ ERR003

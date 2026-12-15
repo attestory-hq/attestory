@@ -16,7 +16,7 @@ Difficulty:
 
 | # | Idea | Suggested code | Difficulty |
 |---|---|---|---|
-| 1 | [A chained comparison](#1-a-chained-comparison) | ERR009 | Good first issue |
+| 1 | [A chained comparison](#1-a-chained-comparison) | ERR010 | Good first issue |
 | 2 | [IF with the same result both ways](#2-if-with-the-same-result-both-ways) | STR005 | Good first issue |
 | 3 | [A date typed as text in a formula](#3-a-date-typed-as-text-in-a-formula) | built: ERR009 | — |
 | 4 | [COUNT over a range with no numbers](#4-count-over-a-range-with-no-numbers) | ERR011 | Good first issue |
