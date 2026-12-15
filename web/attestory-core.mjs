@@ -1605,18 +1605,38 @@ function describe(kind, location, data) {
       const cells = (data.locations || [location]).map((item) => splitSheet(item)[1]);
       const n = cells.length;
       const listed = cells.slice(0, 5).join(", ") + (n > 5 ? ` and ${n - 5} more` : "");
-      const shown = n === 1
-        ? `${upperFirst(where)} shows ${error}` + (after.formula ? ` (formula ${get(after, "formula")})` : "")
-        : `${n} cells on the ${pyStr(data.sheet)} sheet show ${error} (${listed})`;
+      const causes = data.causes || {};
+      const start = splitSheet(location)[1];
+      let shown;
+      if (n === 1) {
+        shown = causes.pasted
+          ? `${upperFirst(where)} holds ${error} as a typed or pasted value, with no formula`
+          : `${upperFirst(where)} shows ${error}` + (after.formula ? ` (formula ${get(after, "formula")})` : "")
+            + (causes.lost_reference ? ": it refers to deleted cells" : "")
+            + (causes.carried ? ": it uses a cell that shows an error" : "");
+      } else {
+        shown = `${n} cells on the ${pyStr(data.sheet)} sheet show ${error} (${listed})`;
+        const parts = [];
+        if (causes.carried) {
+          parts.push(causes.carried === n ? "all of them use cells that show an error"
+            : `${causes.carried} of them use cells that show an error`);
+        }
+        if (causes.lost_reference) parts.push(`${causes.lost_reference} refer to deleted cells`);
+        if (causes.pasted) parts.push(`${causes.pasted} hold the error as a typed or pasted value, with no formula`);
+        if (parts.length) shown += ". " + upperFirst(parts.join("; "));
+      }
+      let fix = null;
+      if (n > 1 && causes.carried && causes.carried < n) fix = `Start with ${start}, then the cells that use it.`;
+      else if (causes.pasted === n) fix = `Put back the formula or the value ${n === 1 ? "this cell" : "these cells"} should hold.`;
       const title = n === 1 ? `${error} error` : `${n} ${error} errors`;
       if (error === "#N/A") {
         return [title,
           `${shown}. #N/A usually means a lookup found nothing: fine when that's expected, but formulas that use these cells show #N/A too.`,
-          "Check the lookups should find nothing here, or wrap them in IFNA with a clear value."];
+          fix || "Check the lookups should find nothing here, or wrap them in IFNA with a clear value."];
       }
       return [title,
         `${shown}. Formulas that use ${n === 1 ? "this cell" : "these cells"} show an error too, or skip them.`,
-        "Fix the formula or the cells it refers to."];
+        fix || "Fix the formula or the cells it refers to."];
     }
     case "number_typed_in_many_formulas": {
       const cells = (data.locations || [location]).map((item) => splitSheet(item)[1]);
@@ -3347,6 +3367,7 @@ function finding(kind, location, severity, data = {}) {
     if (data.iterative !== undefined && data.iterative !== null) f.iterative = data.iterative;
   }
   if (kind === "lookup_on_unsorted_data" && data.key_type) f.key_type = data.key_type;
+  if (kind === "error_shown" && data.causes) f.causes = data.causes;
   return f;
 }
 
@@ -6063,6 +6084,8 @@ function spills(snapshot) {
     .map(([location, cell]) => finding("spill_blocked", location, BLOCKING, {after: state(cell)}));
 }
 
+// ERR006 (port of attestory.core.lint._errors): one finding per sheet and
+// error, pointing at the first cell that doesn't only carry an error.
 function errorCells(snapshot) {
   const byError = new Map();
   for (const [location, cell] of Object.entries(snapshot.cells)) {
@@ -6072,8 +6095,76 @@ function errorCells(snapshot) {
     if (!byError.has(key)) byError.set(key, [sheet, String(cell.value), []]);
     byError.get(key)[2].push(location);
   }
-  return [...byError.values()].map(([sheet, error, locations]) => finding("error_shown", locations[0],
-    error === "#N/A" ? REVIEW : BLOCKING, {after: state(snapshot.cells[locations[0]]), locations, sheet}));
+  const causes = errorCauses(snapshot, [...byError.values()].flatMap(([, , locations]) => locations));
+  return [...byError.values()].map(([sheet, error, locations]) => {
+    const counts = {};
+    for (const location of locations) {
+      const cause = causes.get(location);
+      if (cause) counts[cause] = (counts[cause] || 0) + 1;
+    }
+    const start = locations.find((location) => causes.get(location) !== "carried") ?? locations[0];
+    const sorted = Object.fromEntries(Object.keys(counts).sort().map((k) => [k, counts[k]]));
+    const data = {after: state(snapshot.cells[start]), locations, sheet};
+    if (Object.keys(sorted).length) data.causes = sorted;
+    return finding("error_shown", start, error === "#N/A" ? REVIEW : BLOCKING, data);
+  });
+}
+
+// For each error cell: "pasted", "lost_reference", "carried" or null (the
+// error arises in the cell, or where it comes from can't be told).
+function errorCauses(snapshot, locations) {
+  const rowsByColumn = new Map();
+  const columns = new Map();
+  for (const location of locations) {
+    const point = splitLocation(location);
+    if (point === null) continue;
+    const key = `${point[0]}\u0000${point[1]}`;
+    if (!rowsByColumn.has(key)) {
+      rowsByColumn.set(key, []);
+      if (!columns.has(point[0])) columns.set(point[0], []);
+      columns.get(point[0]).push(point[1]);
+    }
+    rowsByColumn.get(key).push(point[2]);
+  }
+  for (const rows of rowsByColumn.values()) rows.sort((a, b) => a - b);
+  for (const cols of columns.values()) cols.sort((a, b) => a - b);
+  const showsError = (sheet, [c1, r1, c2, r2], own) => {
+    const present = columns.get(sheet) || [];
+    for (const col of present.slice(bisectLeft(present, c1), bisectRight(present, c2))) {
+      const rows = rowsByColumn.get(`${sheet}\u0000${col}`);
+      for (const row of rows.slice(bisectLeft(rows, r1), bisectRight(rows, r2))) {
+        if (own === null || sheet !== own[0] || col !== own[1] || row !== own[2]) return true;
+      }
+    }
+    return false;
+  };
+  const sheets = new Set(snapshot.sheets.map((name) => name.toUpperCase()));
+  const names = upperNames(snapshot);
+  const boxes = new Map();
+  const causes = new Map();
+  // No tick(): ERR006 finishes even when other rules run out of time.
+  for (const location of locations) {
+    const cell = snapshot.cells[location];
+    if (!cell.formula) {
+      causes.set(location, "pasted");
+      continue;
+    }
+    let tokens;
+    try { tokens = tokenize(cell.formula); } catch (error) {
+      if (!(error instanceof TokenizerError)) throw error;
+      causes.set(location, null);
+      continue;
+    }
+    if (tokens.some(deletedReference)) {
+      causes.set(location, "lost_reference");
+      continue;
+    }
+    const point = splitLocation(location);
+    const inputs = point === null ? null : formulaInputs(point[0], cell.formula, sheets, names, new Set(), boxes, POSITION_ONLY);
+    const carried = (inputs || []).some(([sheet, box]) => showsError(sheet, box, point));
+    causes.set(location, carried ? "carried" : null);
+  }
+  return causes;
 }
 
 // ERR007

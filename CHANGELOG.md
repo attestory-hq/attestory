@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `ERR006` findings point at the cell where an error starts, not at the first
+  cell that shows it, and say how many of their cells use a cell showing an
+  error, refer to deleted cells or hold the error as a pasted value. The JSON
+  gives the counts as `causes`.
 - `STR001` reports fewer deliberate exceptions: the first cell of a series
   that reads the cell before it, a date series that skips days, a cell in line
   with the next block past a blank cell, and a whole row or column that differs
