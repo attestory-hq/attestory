@@ -374,7 +374,7 @@ Fails the check (`blocking`) unless noted. Each one is explained in
 | `new_error`, `existing_error` (info) | Excel errors. |
 | `missing_sheet`, `existing_missing_sheet` (info) | Formulas that refer to a sheet that doesn't exist. |
 | `subtotal_counted_twice`, `existing_subtotal_counted_twice` (info) | Totals that count the same subtotal details twice, including across separate terms. |
-| `cell_counted_twice` (review) | `ERR002`: a sum that only adds, and adds some cells twice: in two terms, or both directly and through a subtotal it also adds. `subtotal_locations` names that subtotal, if any. |
+| `cell_counted_twice` | A sum that only adds, and adds some cells twice: in two terms, or both directly and through a subtotal it also adds. `subtotal_locations` names that subtotal, if any. Blocking in `compare` when the edit made the sum do this; a review finding of lint's `ERR002`. |
 | `name_redirected`, `name_removed` (info when no formula uses the name), `name_added` (info) | Defined names. |
 | `inconsistent_with_neighbours` (in `compare`, review unless the edit put a typed number where its neighbours use a cell; always review in `lint`), `partially_applied` (review) | Formulas that break their neighbours' pattern; a change applied to only some of the cells. |
 | `result_out_of_date` | A saved result that doesn't match its inputs. |
