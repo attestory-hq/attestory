@@ -55,6 +55,7 @@ def page(pool: list[dict]) -> str:
         logo=logo, favicon=favicon, key=KEY, size=len(ROUND), origin=ORIGIN,
         css=(ROOT / "web" / "game.css").read_text(encoding="utf-8"),
         highlight=(ROOT / "web" / "highlight.js").read_text(encoding="utf-8"),
+        verdict=(ROOT / "web" / "verdict.js").read_text(encoding="utf-8"),
         game=json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c"),
     )
 

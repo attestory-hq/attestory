@@ -75,3 +75,20 @@ def test_game_pages_carry_the_brand_of_the_homepage():
     logo = (ROOT / "desktop" / "ui" / "attestory.svg").read_text(encoding="utf-8")
     html = page(QUESTIONS)
     assert logo in html and 'class="band mast"' in html and 'class="band hero"' in html
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node")
+def test_every_score_gets_a_verdict_and_only_a_perfect_one_the_title(tmp_path):
+    probe = tmp_path / "verdict.js"
+    probe.write_text((ROOT / "web" / "verdict.js").read_text(encoding="utf-8") + (
+        "const out = [];\n"
+        "for (const total of [3, 5]) for (let score = 0; score <= total; score++)\n"
+        "  out.push([score, total, verdict(score, total, 52)]);\n"
+        "console.log(JSON.stringify(out));\n"), encoding="utf-8")
+    out = json.loads(subprocess.run(["node", str(probe)], capture_output=True, text=True, check=True).stdout)
+    for score, total, v in out:
+        assert all(v[k] for k in ("badge", "title", "line", "cta"))
+        assert ("Excel master" in v["badge"]) == (score == total)
+        assert "Attestory" in v["line"]
+    perfect = next(v for score, total, v in out if score == total == 5)
+    assert "saved you about 0:51" in perfect["line"] and "0:52" in perfect["cta"]

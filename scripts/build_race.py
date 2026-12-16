@@ -136,6 +136,7 @@ def page(race: dict) -> str:
         logo=logo, favicon=favicon, count=len(race["mistakes"]), key=KEY, origin=ORIGIN,
         css=(ROOT / "web" / "game.css").read_text(encoding="utf-8"),
         highlight=(ROOT / "web" / "highlight.js").read_text(encoding="utf-8"),
+        verdict=(ROOT / "web" / "verdict.js").read_text(encoding="utf-8"),
         head=head, rows="".join(body), xlsx=base64.b64encode(workbook(race)).decode(),
         game=json.dumps(game, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c"),
     )

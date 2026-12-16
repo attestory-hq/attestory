@@ -17,6 +17,8 @@
 $favicon
 <style>
 $css
+.badge{display:inline-block;background:var(--ink);color:var(--lime);font:bold 14px/1.4 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em;padding:6px 10px;border-radius:6px;margin:0 0 12px}
+#line{font-size:18px;margin:10px 0 0;max-width:60ch}
 .status{position:sticky;top:0;z-index:2;background:var(--bg);padding:12px 0;margin-bottom:14px;border-bottom:1px solid var(--line)}
 .status b{font:bold 20px ui-monospace,monospace;font-variant-numeric:tabular-nums}
 .hearts{font-size:20px;letter-spacing:2px;color:var(--fail)}
@@ -84,7 +86,9 @@ textarea{width:100%;font:14px/1.5 ui-monospace,monospace;border:1px solid var(--
 <section id="result" hidden aria-live="polite"><div class="demo">
 <div class="bar"><span>Your result</span><span>Attestory</span></div>
 <div class="pad">
+<p class="badge" id="badge"></p>
 <h2 id="headline"></h2>
+<p id="line"></p>
 <div class="score">
 <div><span class="eyebrow">You</span><b id="you"></b><span id="youtime"></span></div>
 <div><span class="eyebrow">Attestory</span><b>$count / $count</b><span>in under a second</span></div>
@@ -94,7 +98,7 @@ textarea{width:100%;font:14px/1.5 ui-monospace,monospace;border:1px solid var(--
 <h3 style="margin-top:26px">Challenge someone</h3>
 <textarea id="share" rows="4" readonly aria-label="Your result to share"></textarea>
 <div class="actions"><button class="lime" id="copy">Copy my result</button>
-<a class="btn primary" href="../">Check your own workbook →</a>
+<a class="btn primary" id="cta" href="../">Check your own workbook →</a>
 <button id="again">Play again</button></div>
 <small>Attestory doesn’t catch everything. This sheet uses mistakes it is known to catch; <a href="../challenges/">see the cases it gets wrong</a>.</small>
 </div></div></section>
@@ -126,6 +130,7 @@ const buttons = new Map([...document.querySelectorAll("td button")].map(b => [b.
 const cells = new Map([...document.querySelectorAll("td[data-ref]")].map(td => [td.dataset.ref, td]));
 
 $highlight
+$verdict
 const marks = highlighter(ref => cells.get(ref), el("formula"));
 const show = marks.show, unmark = marks.clear;
 let state, timer, selected;
@@ -214,8 +219,11 @@ function finish() {
   const mistakes = Object.keys(reveal);
   const n = state.found.size;
   mistakes.forEach(ref => buttons.get(ref).classList.add(state.found.has(ref) ? "mistake" : "missed"));
-  el("headline").textContent = n === total ? "You found them all. So did Attestory." :
-    "You found " + n + " of " + total + ". Attestory found all " + total + ".";
+  const v = verdict(n, total, state.seconds);
+  el("badge").textContent = v.badge;
+  el("headline").textContent = v.title;
+  el("line").textContent = v.line;
+  el("cta").textContent = v.cta;
   el("you").textContent = n + " / " + total;
   el("youtime").textContent = "in " + time(state.seconds);
   const list = el("answers");
@@ -238,10 +246,10 @@ function finish() {
     list.append(li);
   }
   const url = location.origin + location.pathname;
-  el("share").value = "Race Attestory · I found " + n + "/" + total + " Excel mistakes in " + time(state.seconds) + "\n" +
+  el("share").value = v.badge + " · I found " + n + "/" + total + " Excel mistakes in " + time(state.seconds) + "\n" +
     mistakes.map(ref => state.found.has(ref) ? "🟩" : "🟥").join("") + "\n" +
     "Attestory: " + total + "/" + total + " in under a second\n" +
-    "Can you beat it? " + url;
+    "Do you need Attestory? " + url;
   el("result").hidden = false;
   el("result").scrollIntoView({behavior: "smooth", block: "start"});
 }

@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
-<title>Attestory · Right or wrong? 60 seconds of Excel formulas</title>
+<title>Attestory · Do you need Attestory? 60 seconds of Excel formulas</title>
 <meta name="description" content="$size quick Excel formulas. Right or wrong? See if you can match Attestory.">
-<meta property="og:title" content="Attestory · Right or wrong? $size Excel formulas in 60 seconds">
-<meta property="og:description" content="Spot the Excel formulas that are quietly wrong, then see how Attestory did.">
+<meta property="og:title" content="Do you need Attestory? $size Excel formulas, 60 seconds">
+<meta property="og:description" content="Get all $size right and you’re an Excel master. Probably.">
 <meta property="og:type" content="website">
 <meta property="og:image" content="$origin/social-preview.png">
 <meta property="og:image:width" content="1200">
@@ -18,6 +18,8 @@ $favicon
 <style>
 $css
 .narrow{max-width:760px}
+.badge{display:inline-block;background:var(--ink);color:var(--lime);font:bold 14px/1.4 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em;padding:6px 10px;border-radius:6px;margin:0 0 12px}
+#line{font-size:18px;margin:10px 0 0;max-width:60ch}
 .top{margin-bottom:16px}
 .top b{font:bold 20px ui-monospace,monospace;font-variant-numeric:tabular-nums}
 .dots{display:flex;gap:6px}
@@ -50,9 +52,9 @@ textarea{width:100%;font:14px/1.5 ui-monospace,monospace;border:1px solid var(--
 <div class="navlinks"><a href="../">Check a workbook</a><a href="../challenges/">Challenges</a></div>
 </div></nav>
 <header class="band hero" id="intro"><div class="wrap">
-<div class="eyebrow">60 seconds against Attestory</div>
-<h1>Right or wrong? $size Excel formulas.</h1>
-<p class="lede">Each formula’s ranges are outlined for you, as Excel does. Decide whether it gives the right answer, one tap each. Then see how Attestory did.</p>
+<div class="eyebrow">60 seconds · $size Excel formulas</div>
+<h1>Do you need Attestory?</h1>
+<p class="lede">Five formulas, right or wrong, one tap each. Their ranges are outlined for you, as Excel does. Get all five and you’re a true Excel master who doesn’t need us. Probably.</p>
 <div class="actions"><button class="primary" id="start">Start</button></div>
 </div></header>
 
@@ -77,14 +79,16 @@ textarea{width:100%;font:14px/1.5 ui-monospace,monospace;border:1px solid var(--
 <div class="demo">
 <div class="bar"><span>Your result</span><span>Attestory</span></div>
 <div class="pad">
+<p class="badge" id="badge"></p>
 <h2 id="headline"></h2>
+<p id="line"></p>
 <div class="score">
 <div><span class="eyebrow">You</span><b id="you"></b><span id="youtime"></span></div>
 <div><span class="eyebrow">Attestory</span><b>$size / $size</b><span>in under a second</span></div>
 </div>
 <textarea id="share" rows="4" readonly aria-label="Your result to share"></textarea>
 <div class="actions"><button class="lime" id="copy">Copy my result</button>
-<a class="btn primary" href="../">Check your own workbook →</a><button id="again">Another round</button></div>
+<a class="btn primary" id="cta" href="../">Check your own workbook →</a><button id="again">Another round</button></div>
 <small>Every answer was calculated in Microsoft Excel and LibreOffice. Rounds use mistakes Attestory is known to catch; <a href="../challenges/">see the cases it gets wrong</a>. Nothing you do here leaves your browser.</small>
 </div>
 </div>
@@ -104,6 +108,7 @@ function unscramble(b64) {
   return JSON.parse(new TextDecoder().decode(bytes(b64).map((b, i) => b ^ key[i % key.length])));
 }
 $highlight
+$verdict
 const marks = highlighter(ref => document.querySelector('#sheet td[data-ref="' + ref + '"]'), el("formula"));
 
 // The day's round is the same for everyone (?d=2026-12-15 replays a day);
@@ -207,15 +212,18 @@ function next() {
   clearInterval(timer);
   const took = seconds(), score = results.filter(Boolean).length, total = round.length;
   el("play").hidden = true; el("result").hidden = false;
-  el("headline").textContent = score === total ? "Perfect. You matched Attestory." :
-    "You got " + score + " of " + total + ". Attestory got all " + total + ".";
+  const v = verdict(score, total, took);
+  el("badge").textContent = v.badge;
+  el("headline").textContent = v.title;
+  el("line").textContent = v.line;
+  el("cta").textContent = v.cta;
   el("you").textContent = score + " / " + total;
   el("youtime").textContent = "in " + time(took);
   const url = location.origin + location.pathname + (daily ? "?d=" + day : "");
-  el("share").value = "Attestory 60 seconds" + (daily ? " · " + day : "") + " · I got " + score + "/" + total + " in " + time(took) + "\n" +
+  el("share").value = v.badge + " · I got " + score + "/" + total + " in " + time(took) + (daily ? " · " + day : "") + "\n" +
     results.map(r => r ? "🟩" : "🟥").join("") + "\n" +
     "Attestory: " + total + "/" + total + " in under a second\n" +
-    "Can you beat me? " + url;
+    "Do you need Attestory? " + url;
   el("copy").focus({preventScroll: true});
 }
 
