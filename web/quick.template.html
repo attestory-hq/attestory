@@ -18,6 +18,10 @@ $favicon
 <style>
 $css
 .narrow{max-width:760px}
+.hero .wrap{display:grid;grid-template-columns:1fr 1.08fr;gap:6%;align-items:center}
+#preview .ask{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}
+#preview h2{font-size:22px;margin:0}
+@media(max-width:940px){.hero .wrap{grid-template-columns:1fr;max-width:620px;gap:28px}}
 .badge{display:inline-block;background:var(--ink);color:var(--lime);font:bold 14px/1.4 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em;padding:6px 10px;border-radius:6px;margin:0 0 12px}
 #line{font-size:18px;margin:10px 0 0;max-width:60ch}
 .top{margin-bottom:16px}
@@ -53,10 +57,18 @@ textarea{width:100%;font:14px/1.5 ui-monospace,monospace;border:1px solid var(--
 <div class="navlinks"><a href="../">Check a workbook</a><a href="../challenges/">Challenges</a></div>
 </div></nav>
 <header class="band hero" id="intro"><div class="wrap">
+<div>
 <div class="eyebrow">60 seconds · $size Excel formulas</div>
 <h1>Do you need Attestory?</h1>
 <p class="lede">Five formulas, right or wrong, one tap each. Their ranges are outlined for you, as Excel does. Get all five and you’re a true Excel master who doesn’t need us. Probably.</p>
 <div class="actions"><button class="primary" id="start">Start</button></div>
+</div>
+<aside class="demo" id="preview" aria-label="A sample question">
+<div class="bar"><span>Sales.xlsx</span><span>Sample question</span></div>
+<div class="formula"><b class="ref">E2</b><code id="pformula"></code></div>
+<div class="sheetwrap"><table class="grid" aria-label="Sample Sales sheet"><thead><tr><th></th><th>A</th><th>B</th><th>C</th><th>D</th><th>E</th></tr></thead><tbody id="psheet"></tbody></table></div>
+<div class="ask"><h2>Does E2 return North’s sale?</h2><button class="lime" id="try">Play $size like this →</button></div>
+</aside>
 </div></header>
 
 <main class="band"><div class="wrap narrow">
@@ -162,14 +174,11 @@ function start(seed, isDaily) {
   ask();
 }
 
-function ask() {
-  const q = round[at];
-  el("count").textContent = "Question " + (at + 1) + " of " + round.length + " · " + ["Easy", "Medium", "Hard"][q.level - 1];
-  el("question").textContent = q.question;
-  [...el("dots").children].forEach((d, i) => d.className = i < at ? (results[i] ? "ok" : "no") : i === at ? "now" : "");
+// The Sales sheet, E2 hidden, with the total in B6 when there is one.
+function draw(body, total) {
   const cells = {...game.sheet, E2: "?"};
-  if (q.total) Object.assign(cells, {A6: "Total", B6: game.total});
-  el("sheet").innerHTML = "";
+  if (total) Object.assign(cells, {A6: "Total", B6: game.total});
+  body.innerHTML = "";
   for (let row = 1; row <= 6; row++) {
     const tr = document.createElement("tr");
     tr.innerHTML = "<th>" + row + "</th>";
@@ -182,8 +191,16 @@ function ask() {
       if (col + row === "E2") td.classList.add("sel");
       tr.append(td);
     }
-    el("sheet").append(tr);
+    body.append(tr);
   }
+}
+
+function ask() {
+  const q = round[at];
+  el("count").textContent = "Question " + (at + 1) + " of " + round.length + " · " + ["Easy", "Medium", "Hard"][q.level - 1];
+  el("question").textContent = q.question;
+  [...el("dots").children].forEach((d, i) => d.className = i < at ? (results[i] ? "ok" : "no") : i === at ? "now" : "");
+  draw(el("sheet"), q.total);
   marks.show(q.formula);
   el("note").textContent = q.total ? "B6 holds the total: " + q.total : "Row 1 holds the headings.";
   el("feedback").hidden = true;
@@ -232,7 +249,11 @@ function next() {
 let share = "Share my result";
 const copy = () => shareResult(el("share").value, el("copy"), share);
 
-el("start").onclick = () => start(day, true);
+el("start").onclick = el("try").onclick = () => start(day, true);
+// The start screen's sample: a fixed formula, never one of the day's.
+draw(el("psheet"));
+highlighter(ref => document.querySelector('#psheet td[data-ref="' + ref + '"]'), el("pformula"))
+  .show(game.sample);
 el("again").onclick = () => start(String(Math.random()), false);
 el("yes").onclick = () => answer("yes");
 el("no").onclick = () => answer("no");

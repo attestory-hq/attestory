@@ -41,6 +41,10 @@ def _scramble(text: str) -> str:
     return base64.b64encode(data).decode()
 
 
+# The start screen's sample question: the classic slip, amounts a row off.
+SAMPLE = '=SUMIFS(B3:B6,A2:A5,"North")'
+
+
 # What a rule found, in the words the page uses after "Attestory flagged it:".
 RULES = {
     "ERR001": "its ranges don’t line up",
@@ -71,7 +75,7 @@ def page(pool: list[dict]) -> str:
     favicon = next(line for line in (ROOT / "web/index.template.html").read_text(encoding="utf-8").splitlines()
                    if line.startswith('<link rel="icon"'))
     data = {"sheet": sheet, "total": sum(v for r, v in sheet.items() if r[0] == "B" and isinstance(v, int)),
-            "round": ROUND, "questions": questions, "rules": RULES}
+            "round": ROUND, "questions": questions, "rules": RULES, "sample": SAMPLE}
     return Template(TEMPLATE.read_text(encoding="utf-8")).substitute(
         logo=logo, favicon=favicon, key=KEY, size=len(ROUND), origin=ORIGIN,
         css=(ROOT / "web" / "game.css").read_text(encoding="utf-8"),
