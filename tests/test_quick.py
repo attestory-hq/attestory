@@ -99,3 +99,19 @@ def test_every_rule_attestory_reports_is_explained_in_plain_words():
     from scripts.build_quick import RULES
     codes = {code for q in eligible(QUESTIONS) for code in q["attestory"]}
     assert codes <= set(RULES), codes - set(RULES)
+
+
+def test_link_previews_show_the_games_own_image(tmp_path, monkeypatch):
+    """Re-render with scripts/render_quick_preview.py after changing the brand."""
+    import struct
+
+    from scripts.build_quick import PREVIEW, main
+
+    assert PREVIEW.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+    assert struct.unpack(">II", PREVIEW.read_bytes()[16:24]) == (1200, 630)
+    html = page(QUESTIONS)
+    assert '<meta property="og:image" content="https://getattestory.com/quick/preview.png">' in html
+    out = tmp_path / "quick" / "index.html"
+    monkeypatch.setattr(sys, "argv", ["build_quick.py", "--out", str(out)])
+    assert main() == 0
+    assert (out.parent / "preview.png").read_bytes() == PREVIEW.read_bytes()

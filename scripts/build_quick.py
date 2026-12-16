@@ -11,6 +11,7 @@ every round; the page says so and links to the cases it gets wrong.
 import argparse
 import base64
 import json
+import shutil
 import sys
 from pathlib import Path
 from string import Template
@@ -22,6 +23,7 @@ from game.generate import sales
 
 POOL = ROOT / "game" / "pool.json"
 TEMPLATE = ROOT / "web" / "quick.template.html"
+PREVIEW = ROOT / "web" / "quick-preview.png"
 # A round: two at level 1, two at level 2, one at level 3.
 ROUND = (1, 1, 2, 2, 3)
 # Where link previews (Slack, LinkedIn) fetch the brand image from.
@@ -92,6 +94,8 @@ def main() -> int:
     pool = json.loads(POOL.read_text(encoding="utf-8"))["questions"]
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(page(pool), encoding="utf-8")
+    # The link preview, rendered by scripts/render_quick_preview.py.
+    shutil.copyfile(PREVIEW, args.out.parent / "preview.png")
     print(f"Wrote {args.out}")
     return 0
 
