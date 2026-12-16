@@ -109,10 +109,10 @@ def page(race: dict) -> str:
             ref = f"{col}{row}"
             cell = cells.get(ref)
             if cell is None:
-                tds.append("<td></td>")
+                tds.append(f'<td data-ref="{ref}"></td>')
                 continue
             kind = "n" if isinstance(cell["value"], (int, float)) else "t"
-            tds.append(f'<td class="{kind}"><button data-ref="{ref}">{html.escape(_shown(cell["value"], ref))}</button></td>')
+            tds.append(f'<td class="{kind}" data-ref="{ref}"><button data-ref="{ref}">{html.escape(_shown(cell["value"], ref))}</button></td>')
         body.append(f"<tr><th>{row}</th>{''.join(tds)}</tr>")
     logo = (ROOT / "desktop/ui/attestory.svg").read_text(encoding="utf-8")
     favicon = next(line for line in (ROOT / "web/index.template.html").read_text(encoding="utf-8").splitlines()

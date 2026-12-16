@@ -85,3 +85,23 @@ def test_page_script_checks_and_reveals_the_same_answers(tmp_path):
     out = json.loads(subprocess.run(["node", str(probe)], capture_output=True, text=True, check=True).stdout)
     assert out == {"mistakes": sorted(SAVED["mistakes"]), "affected": sorted(SAVED["affected"]),
                    "reveal": sorted(SAVED["mistakes"])}
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node")
+def test_selecting_a_formula_outlines_the_ranges_it_uses(tmp_path):
+    """As Excel does: each reference, with $ signs, and never text in quotes."""
+    script = re.search(r"<script>(.*?)</script>", page(SAVED), re.DOTALL).group(1)
+    parser = script[script.index("const COLORS"):script.index("function unmark")]
+    formulas = ["=SUMIFS($F$3:$F$21,$A$2:$A$20,H4)", "=SUM(E7:E10,E9)", '=SUMIFS(F2:F5,A2:A5,"B12")']
+    probe = tmp_path / "refs.js"
+    probe.write_text(
+        parser + f"\nconsole.log(JSON.stringify({json.dumps(formulas)}.map(f => references(f).map("
+        "r => [r.text, letters(r.left) + r.top, letters(r.right) + r.bottom]))));\n",
+        encoding="utf-8",
+    )
+    out = json.loads(subprocess.run(["node", str(probe)], capture_output=True, text=True, check=True).stdout)
+    assert out == [
+        [["$F$3:$F$21", "F3", "F21"], ["$A$2:$A$20", "A2", "A20"], ["H4", "H4", "H4"]],
+        [["E7:E10", "E7", "E10"], ["E9", "E9", "E9"]],
+        [["F2:F5", "F2", "F5"], ["A2:A5", "A2", "A5"]],
+    ]
