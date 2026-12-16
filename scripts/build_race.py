@@ -132,6 +132,7 @@ def page(race: dict) -> str:
     }
     return Template(TEMPLATE.read_text(encoding="utf-8")).substitute(
         logo=logo, favicon=favicon, count=len(race["mistakes"]), key=KEY,
+        highlight=(ROOT / "web" / "highlight.js").read_text(encoding="utf-8"),
         head=head, rows="".join(body), xlsx=base64.b64encode(workbook(race)).decode(),
         game=json.dumps(game, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c"),
     )
