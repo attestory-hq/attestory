@@ -5043,14 +5043,13 @@ function doubleCountsOf(layout, candidate) {
   const formulas = {};
   for (const [location, cell] of Object.entries(candidate.cells)) if (cell.formula) formulas[location] = cell.formula;
   const current = doubleCounted(formulas);
-  if (!current.size) return [];
   const old = {};
   if (layout) {
     for (const [location, cell] of Object.entries(layout.cells)) {
       if (isFormula(cell) && cell.normalized_formula) old[location] = `=${cell.normalized_formula}`;
     }
   }
-  const earlier = layout ? doubleCounted(old) : new Map();
+  const earlier = layout && current.size ? doubleCounted(old) : new Map();
   const out = [];
   for (const [location, pairs] of current) {
     const before = new Set((earlier.get(location) ?? []).map(([, subtotal]) => subtotal));
@@ -5063,6 +5062,21 @@ function doubleCountsOf(layout, candidate) {
       out.push(finding(kind, location, severity,
         {after: state(candidate.cells[location]), range: items[0][0], ...doubleCountData(items)}));
     }
+  }
+  // Port of the cell_counted_twice part of audit._double_counts: sums the edit
+  // made add some cells twice; ones the original already had are left to lint.
+  const twiceNow = addedTwice(formulas, new Set(current.keys()));
+  if (!twiceNow.size) return out;
+  const twiceBefore = layout ? addedTwice(old, new Set(doubleCounted(old).keys())) : new Map();
+  const sheets = new Map(candidate.sheets.map((name) => [name.toUpperCase(), name]));
+  for (const [location, [subtotal, twice]] of twiceNow) {
+    if (!twice.some(([sheet, box]) => holdsANumber(candidate, sheets.get(sheet), box))) continue;
+    const before = new Set((twiceBefore.get(location)?.[1] ?? []).map(([, , text]) => text));
+    if (twice.every(([, , text]) => before.has(text))) continue;
+    out.push(finding("cell_counted_twice", location, BLOCKING, {
+      after: state(candidate.cells[location]),
+      subtotal_locations: subtotal ? [subtotal] : null, references: twice.map(([, , text]) => text),
+    }));
   }
   return out;
 }
@@ -5704,9 +5718,12 @@ function auditSnapshots(baseline, candidate, rules = null, {artifact = null, cha
   const doubled = doubleCountsOf(layout, candidate);
   pushAll(findings, doubled);
   const countedTwice = doubled.filter((f) => f.kind === "subtotal_counted_twice").length;
-  checks.push({id: "totals_count_once", label: "Totals don't count subtotals twice", status: countedTwice ? "failed" : "passed",
-    required: true, detail: countedTwice
-      ? `${count(countedTwice, "total adds", "totals add")} up a subtotal and the cells it already adds up.` : ""});
+  const cellsTwice = doubled.filter((f) => f.kind === "cell_counted_twice").length;
+  const twiceParts = [];
+  if (countedTwice) twiceParts.push(`${count(countedTwice, "total adds", "totals add")} up a subtotal and the cells it already adds up.`);
+  if (cellsTwice) twiceParts.push(`${count(cellsTwice, "sum adds", "sums add")} some cells twice.`);
+  checks.push({id: "totals_count_once", label: "Totals don't count subtotals twice", status: twiceParts.length ? "failed" : "passed",
+    required: true, detail: twiceParts.join(" ")});
   const mistakes = lintFindings(layout, candidate, findings);
   pushAll(findings, mistakes);
   const newMistakes = mistakes.filter((f) => f.severity === BLOCKING).length;
