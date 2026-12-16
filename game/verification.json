@@ -1,0 +1,1412 @@
+{
+ "applications": {
+  "LibreOffice": "26.2.7.3",
+  "Excel": "16.16.27"
+ },
+ "results": {
+  "0f41c956ac": {
+   "LibreOffice": 100,
+   "Excel": 100
+  },
+  "03639374b1": {
+   "LibreOffice": 100,
+   "Excel": 100
+  },
+  "820b815fcd": {
+   "LibreOffice": 100,
+   "Excel": 100
+  },
+  "e816c5bde5": {
+   "LibreOffice": 100,
+   "Excel": 100
+  },
+  "9028ae7058": {
+   "LibreOffice": 100,
+   "Excel": 100
+  },
+  "177cf161a3": {
+   "LibreOffice": 100,
+   "Excel": 100
+  },
+  "d4927055c2": {
+   "LibreOffice": 100,
+   "Excel": null
+  },
+  "09e45b3d95": {
+   "LibreOffice": 100,
+   "Excel": null
+  },
+  "c295d78c50": {
+   "LibreOffice": 100,
+   "Excel": 100
+  },
+  "11a44e9151": {
+   "LibreOffice": 100,
+   "Excel": 100
+  },
+  "008154e273": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "adbb314993": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "5896e891fa": {
+   "LibreOffice": 100,
+   "Excel": 100
+  },
+  "9053c9b214": {
+   "LibreOffice": 100,
+   "Excel": 100
+  },
+  "ea296c6702": {
+   "LibreOffice": 100,
+   "Excel": 100
+  },
+  "76a15a7f2b": {
+   "LibreOffice": 100,
+   "Excel": 100
+  },
+  "1e9a4eef27": {
+   "LibreOffice": 100,
+   "Excel": null
+  },
+  "4525698b66": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "b88e896c31": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "7c80a663fa": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "f9cc033f16": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "23704bc110": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "1a4f8ae3e2": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "ab85bcbaa0": {
+   "LibreOffice": 250,
+   "Excel": null
+  },
+  "f2df619593": {
+   "LibreOffice": 250,
+   "Excel": null
+  },
+  "284b933466": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "5edc21352b": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "5d588942b9": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "18ca6b36ee": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "7e9e39af1a": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "1d0d5a2db1": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "e1ef860226": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "5d14a2757a": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "ab43b18e63": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "12657d2f3c": {
+   "LibreOffice": 250,
+   "Excel": null
+  },
+  "b24169e36e": {
+   "LibreOffice": 0,
+   "Excel": 0
+  },
+  "d63889148e": {
+   "LibreOffice": 0,
+   "Excel": 0
+  },
+  "14160a9c0c": {
+   "LibreOffice": 0,
+   "Excel": 0
+  },
+  "2b9b3028ef": {
+   "LibreOffice": 0,
+   "Excel": 0
+  },
+  "f0484cdc0d": {
+   "LibreOffice": "Amount",
+   "Excel": "Amount"
+  },
+  "434c7a9af0": {
+   "LibreOffice": "Amount",
+   "Excel": "Amount"
+  },
+  "badd8b5dda": {
+   "LibreOffice": "Amount",
+   "Excel": null
+  },
+  "334c420230": {
+   "LibreOffice": "Amount",
+   "Excel": null
+  },
+  "34695cca47": {
+   "LibreOffice": 0,
+   "Excel": 0
+  },
+  "b84cf96193": {
+   "LibreOffice": 0,
+   "Excel": 0
+  },
+  "bdcfdecdb9": {
+   "LibreOffice": 0,
+   "Excel": 0
+  },
+  "2b7720f87d": {
+   "LibreOffice": 100,
+   "Excel": 100
+  },
+  "5dfd844db8": {
+   "LibreOffice": 100,
+   "Excel": 100
+  },
+  "b061ff9814": {
+   "LibreOffice": 100,
+   "Excel": 100
+  },
+  "56769fdf6e": {
+   "LibreOffice": 0,
+   "Excel": 0
+  },
+  "f06197d580": {
+   "LibreOffice": 0,
+   "Excel": 0
+  },
+  "6aeafb3475": {
+   "LibreOffice": 0,
+   "Excel": 0
+  },
+  "b2565f7380": {
+   "LibreOffice": "Amount",
+   "Excel": "Amount"
+  },
+  "00f4200eda": {
+   "LibreOffice": "Amount",
+   "Excel": null
+  },
+  "05d9f41655": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "81106cd7b7": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "ab60bdb677": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "4a1277f4d2": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "6b8726866e": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "2b24d7d333": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "e0a6cf1920": {
+   "LibreOffice": 250,
+   "Excel": null
+  },
+  "c72320f9cd": {
+   "LibreOffice": 250,
+   "Excel": null
+  },
+  "a148d517e1": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "95372cd215": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "c80c7615ba": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "0d5b20b8dd": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "d517a8b24d": {
+   "LibreOffice": 100,
+   "Excel": 100
+  },
+  "5e8d10f111": {
+   "LibreOffice": 100,
+   "Excel": 100
+  },
+  "176cebcb76": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "29f90eeb37": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "23008f41f4": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "4bc77a7bc6": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "f9c9a6847e": {
+   "LibreOffice": 250,
+   "Excel": null
+  },
+  "bec993d9e8": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "20fd3b5a61": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "1e354489b6": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "c79d540c03": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "04fa2edace": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "38a925652c": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "504ab8ff4d": {
+   "LibreOffice": 300,
+   "Excel": null
+  },
+  "df55884bf1": {
+   "LibreOffice": 300,
+   "Excel": null
+  },
+  "992a7de898": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "e94a2b5b67": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "6186ac6fc6": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "c211b836bf": {
+   "LibreOffice": 400,
+   "Excel": 400
+  },
+  "02aefd8580": {
+   "LibreOffice": 400,
+   "Excel": 400
+  },
+  "875d118d9f": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "58a69a5eca": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "5208d4561b": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "66951bd637": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "6d156f032d": {
+   "LibreOffice": 300,
+   "Excel": null
+  },
+  "bdbfb7b644": {
+   "LibreOffice": 100,
+   "Excel": 100
+  },
+  "be7a36888b": {
+   "LibreOffice": 100,
+   "Excel": 100
+  },
+  "e6751e0fcf": {
+   "LibreOffice": 100,
+   "Excel": 100
+  },
+  "05bdc66a62": {
+   "LibreOffice": 100,
+   "Excel": 100
+  },
+  "ac30618dc6": {
+   "LibreOffice": 100,
+   "Excel": 100
+  },
+  "d739397530": {
+   "LibreOffice": 100,
+   "Excel": 100
+  },
+  "ff0e864f03": {
+   "LibreOffice": 100,
+   "Excel": null
+  },
+  "39dc24a865": {
+   "LibreOffice": 100,
+   "Excel": null
+  },
+  "b45c03960a": {
+   "LibreOffice": 100,
+   "Excel": 100
+  },
+  "21f1be078c": {
+   "LibreOffice": 100,
+   "Excel": 100
+  },
+  "7e7adda6cd": {
+   "LibreOffice": 100,
+   "Excel": 100
+  },
+  "6f7c5fdc99": {
+   "LibreOffice": "Amount",
+   "Excel": "Amount"
+  },
+  "271d8f2b87": {
+   "LibreOffice": "#VALUE!",
+   "Excel": "#VALUE!"
+  },
+  "67b7ac3390": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "ab5e178c5d": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "b6393f322d": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "c99dbc6539": {
+   "LibreOffice": 100,
+   "Excel": 100
+  },
+  "de19ad37b1": {
+   "LibreOffice": 100,
+   "Excel": 100
+  },
+  "24492e133e": {
+   "LibreOffice": 100,
+   "Excel": 100
+  },
+  "07c4f861dc": {
+   "LibreOffice": 100,
+   "Excel": 100
+  },
+  "9c2456d344": {
+   "LibreOffice": 100,
+   "Excel": null
+  },
+  "9df6cafca9": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "eab14141f8": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "3fcd04d0d5": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "1c4dba6f6b": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "8de95400c1": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "722ea7d33f": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "202f1dfffd": {
+   "LibreOffice": 300,
+   "Excel": null
+  },
+  "5446b22676": {
+   "LibreOffice": 300,
+   "Excel": null
+  },
+  "35f2c0cab8": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "5a6383e0dc": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "d9fa434b71": {
+   "LibreOffice": 400,
+   "Excel": 400
+  },
+  "23a4c61a59": {
+   "LibreOffice": 400,
+   "Excel": 400
+  },
+  "1716c83423": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "0212bf412d": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "af08029a48": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "64809c10b2": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "681992ed07": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "fbae6b30d1": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "1acc4821c2": {
+   "LibreOffice": 300,
+   "Excel": null
+  },
+  "e83cb2ecdf": {
+   "LibreOffice": 400,
+   "Excel": 400
+  },
+  "e4a545a73d": {
+   "LibreOffice": 400,
+   "Excel": 400
+  },
+  "10115a8009": {
+   "LibreOffice": 400,
+   "Excel": 400
+  },
+  "a7ff64baf9": {
+   "LibreOffice": 400,
+   "Excel": 400
+  },
+  "a9611f6270": {
+   "LibreOffice": 400,
+   "Excel": 400
+  },
+  "4212fed9dd": {
+   "LibreOffice": 400,
+   "Excel": 400
+  },
+  "ca75f1960b": {
+   "LibreOffice": 400,
+   "Excel": null
+  },
+  "d3a0fc1bb2": {
+   "LibreOffice": 400,
+   "Excel": null
+  },
+  "aff243b0f9": {
+   "LibreOffice": 400,
+   "Excel": 400
+  },
+  "351579f7e4": {
+   "LibreOffice": 400,
+   "Excel": 400
+  },
+  "ae76ee9971": {
+   "LibreOffice": 400,
+   "Excel": 400
+  },
+  "8c7c70fa1a": {
+   "LibreOffice": 0,
+   "Excel": 0
+  },
+  "e809c4e4a7": {
+   "LibreOffice": 0,
+   "Excel": 0
+  },
+  "ddd955db13": {
+   "LibreOffice": 400,
+   "Excel": 400
+  },
+  "218a2fd193": {
+   "LibreOffice": 400,
+   "Excel": 400
+  },
+  "ebaaf6ac28": {
+   "LibreOffice": 400,
+   "Excel": 400
+  },
+  "8b805b44be": {
+   "LibreOffice": 400,
+   "Excel": 400
+  },
+  "23cd46f16c": {
+   "LibreOffice": 400,
+   "Excel": null
+  },
+  "a2d0492e9a": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "e072f6a6e9": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "66be0ae0e0": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "28e497002a": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "fa870f9205": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "6d3ea622cd": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "23b21e916a": {
+   "LibreOffice": 250,
+   "Excel": null
+  },
+  "3789370ea0": {
+   "LibreOffice": 250,
+   "Excel": null
+  },
+  "ba213069e9": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "cfb7bc5ee3": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "ffe2bc60d4": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "4b88169a43": {
+   "LibreOffice": 100,
+   "Excel": 100
+  },
+  "ac53ab9da8": {
+   "LibreOffice": 100,
+   "Excel": 100
+  },
+  "326f8f01aa": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "abc669b5b1": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "fd5167703a": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "ce85e963d9": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "9c0a5a2a45": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "4bd7729bf0": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "ef77c4b41d": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "3298407834": {
+   "LibreOffice": 250,
+   "Excel": null
+  },
+  "4f7c352446": {
+   "LibreOffice": 400,
+   "Excel": 400
+  },
+  "64fcad7741": {
+   "LibreOffice": 400,
+   "Excel": 400
+  },
+  "d05ce45c92": {
+   "LibreOffice": 400,
+   "Excel": 400
+  },
+  "582638b7dc": {
+   "LibreOffice": 400,
+   "Excel": 400
+  },
+  "d9cef397c3": {
+   "LibreOffice": 400,
+   "Excel": 400
+  },
+  "f25b8fab2f": {
+   "LibreOffice": 400,
+   "Excel": 400
+  },
+  "10f7887733": {
+   "LibreOffice": 400,
+   "Excel": null
+  },
+  "c2830d4325": {
+   "LibreOffice": 400,
+   "Excel": null
+  },
+  "5c26943c1b": {
+   "LibreOffice": 400,
+   "Excel": 400
+  },
+  "cf4324e4ba": {
+   "LibreOffice": 400,
+   "Excel": 400
+  },
+  "5009a78318": {
+   "LibreOffice": 0,
+   "Excel": 0
+  },
+  "49c4d91277": {
+   "LibreOffice": "#REF!",
+   "Excel": "#REF!"
+  },
+  "fa1d3cce08": {
+   "LibreOffice": "#REF!",
+   "Excel": "#REF!"
+  },
+  "e3c4c5b3ea": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "04ec591198": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "af3c13ac1e": {
+   "LibreOffice": 400,
+   "Excel": 400
+  },
+  "7570ab5e81": {
+   "LibreOffice": 400,
+   "Excel": 400
+  },
+  "dac7f969a7": {
+   "LibreOffice": 400,
+   "Excel": 400
+  },
+  "51c517ed57": {
+   "LibreOffice": 400,
+   "Excel": 400
+  },
+  "4a1a92a2f8": {
+   "LibreOffice": 400,
+   "Excel": null
+  },
+  "1ac26bbe14": {
+   "LibreOffice": 0,
+   "Excel": 0
+  },
+  "cba45c84a5": {
+   "LibreOffice": 0,
+   "Excel": 0
+  },
+  "cda18d7a55": {
+   "LibreOffice": 0,
+   "Excel": 0
+  },
+  "7ac989545f": {
+   "LibreOffice": 0,
+   "Excel": 0
+  },
+  "cd12240cde": {
+   "LibreOffice": 0,
+   "Excel": 0
+  },
+  "adab843465": {
+   "LibreOffice": 0,
+   "Excel": 0
+  },
+  "dd8d4a2712": {
+   "LibreOffice": 0,
+   "Excel": null
+  },
+  "6d12023bdd": {
+   "LibreOffice": 0,
+   "Excel": null
+  },
+  "a81e8ea5d2": {
+   "LibreOffice": 0,
+   "Excel": 0
+  },
+  "7f39871896": {
+   "LibreOffice": 0,
+   "Excel": 0
+  },
+  "0b4b7e17f2": {
+   "LibreOffice": 0,
+   "Excel": 0
+  },
+  "138217e62e": {
+   "LibreOffice": "#REF!",
+   "Excel": "#REF!"
+  },
+  "3868a5fb85": {
+   "LibreOffice": "#REF!",
+   "Excel": "#REF!"
+  },
+  "217f3d0bfd": {
+   "LibreOffice": 0,
+   "Excel": 0
+  },
+  "234e96effc": {
+   "LibreOffice": 0,
+   "Excel": 0
+  },
+  "5da549bfa3": {
+   "LibreOffice": 0,
+   "Excel": 0
+  },
+  "13e2287d5a": {
+   "LibreOffice": 0,
+   "Excel": 0
+  },
+  "0a67d9870c": {
+   "LibreOffice": 0,
+   "Excel": null
+  },
+  "aeaf815c95": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "48cfed86d0": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "782a046e30": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "a609631f65": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "47e0f4839d": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "d9e8481c93": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "47ee9f21e8": {
+   "LibreOffice": 300,
+   "Excel": null
+  },
+  "9eab2bddbe": {
+   "LibreOffice": 300,
+   "Excel": null
+  },
+  "6f52f8cc40": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "a37ce831b5": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "1417175081": {
+   "LibreOffice": 0,
+   "Excel": 0
+  },
+  "b6c834b106": {
+   "LibreOffice": "#REF!",
+   "Excel": "#REF!"
+  },
+  "7a822f7036": {
+   "LibreOffice": "#REF!",
+   "Excel": "#REF!"
+  },
+  "4b836312b5": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "f20c28b73c": {
+   "LibreOffice": 250,
+   "Excel": 250
+  },
+  "9f8b8530c6": {
+   "LibreOffice": 400,
+   "Excel": 400
+  },
+  "ce4bec011b": {
+   "LibreOffice": 400,
+   "Excel": 400
+  },
+  "b172479eff": {
+   "LibreOffice": 400,
+   "Excel": 400
+  },
+  "3987c55d78": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "3896834717": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "379c0b0e23": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "c917d0cbe4": {
+   "LibreOffice": 300,
+   "Excel": 300
+  },
+  "6271688b81": {
+   "LibreOffice": 300,
+   "Excel": null
+  },
+  "a3833629cc": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "190a15926e": {
+   "LibreOffice": 2100,
+   "Excel": 2100
+  },
+  "00c681b60d": {
+   "LibreOffice": 2100,
+   "Excel": 2100
+  },
+  "978037c87e": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "7b42f082f1": {
+   "LibreOffice": 2100,
+   "Excel": 2100
+  },
+  "0b0b13dfa8": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "9b2499b184": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "7a4f8a1174": {
+   "LibreOffice": 2100,
+   "Excel": 2100
+  },
+  "98b2b436ad": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "b78619f571": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "95c7b15399": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "3116755e16": {
+   "LibreOffice": 2100,
+   "Excel": 2100
+  },
+  "a7c63c0a39": {
+   "LibreOffice": 1700,
+   "Excel": 1700
+  },
+  "7e5cb29e32": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "7141706280": {
+   "LibreOffice": 2100,
+   "Excel": 2100
+  },
+  "6825687e16": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "7a3b155e20": {
+   "LibreOffice": 2100,
+   "Excel": 2100
+  },
+  "883e08cffd": {
+   "LibreOffice": 2000,
+   "Excel": 2000
+  },
+  "dd0cea8f82": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "f4d6b6eb57": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "ff706ed57e": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "628c78d3dc": {
+   "LibreOffice": 1700,
+   "Excel": 1700
+  },
+  "db7acf3d69": {
+   "LibreOffice": 3150,
+   "Excel": 3150
+  },
+  "a5249be9eb": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "67955c6e86": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "688915082b": {
+   "LibreOffice": 2100,
+   "Excel": 2100
+  },
+  "0a5428617e": {
+   "LibreOffice": 2100,
+   "Excel": 2100
+  },
+  "3092c6042a": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "8d7cbb0067": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "517ee224e4": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "be81825e2b": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "900aada3be": {
+   "LibreOffice": 2100,
+   "Excel": 2100
+  },
+  "be87b1d61f": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "1a0978226b": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "cbf624db20": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "7e40e331ce": {
+   "LibreOffice": 2100,
+   "Excel": 2100
+  },
+  "6de8737f5d": {
+   "LibreOffice": 1700,
+   "Excel": 1700
+  },
+  "dd0ac77bef": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "9e8211cbbc": {
+   "LibreOffice": 2100,
+   "Excel": 2100
+  },
+  "eab3d18984": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "2b60af3db8": {
+   "LibreOffice": 2100,
+   "Excel": 2100
+  },
+  "245111691b": {
+   "LibreOffice": 2000,
+   "Excel": 2000
+  },
+  "0fcaa33d85": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "10d4615e83": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "5d1370d804": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "0e33b6e0e7": {
+   "LibreOffice": 1700,
+   "Excel": 1700
+  },
+  "f1b1af45c2": {
+   "LibreOffice": 3150,
+   "Excel": 3150
+  },
+  "e22a4e78ea": {
+   "LibreOffice": 0,
+   "Excel": 0
+  },
+  "39096795dc": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "977399a731": {
+   "LibreOffice": 2100,
+   "Excel": 2100
+  },
+  "a2eb6267c5": {
+   "LibreOffice": 2100,
+   "Excel": 2100
+  },
+  "c721b17834": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "54fc48c7f6": {
+   "LibreOffice": 2100,
+   "Excel": 2100
+  },
+  "dc018520f9": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "7892f02c15": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "e17dd44933": {
+   "LibreOffice": 2100,
+   "Excel": 2100
+  },
+  "007c3390dc": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "8ba65d5321": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "96e87fc283": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "31a6db4fc8": {
+   "LibreOffice": 2100,
+   "Excel": 2100
+  },
+  "8657b9b96b": {
+   "LibreOffice": 1700,
+   "Excel": 1700
+  },
+  "fe2e8d693f": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "19e7bb6155": {
+   "LibreOffice": 2100,
+   "Excel": 2100
+  },
+  "a94678d893": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "4fb207274b": {
+   "LibreOffice": 2100,
+   "Excel": 2100
+  },
+  "219eeaa813": {
+   "LibreOffice": 2000,
+   "Excel": 2000
+  },
+  "80ab76d276": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "a681d3160d": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "3cc81162a7": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "29bfb9c472": {
+   "LibreOffice": 1700,
+   "Excel": 1700
+  },
+  "02b9fddf01": {
+   "LibreOffice": 3150,
+   "Excel": 3150
+  },
+  "3732fa65ec": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "4c69a604d0": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "2eca77fb62": {
+   "LibreOffice": 2100,
+   "Excel": 2100
+  },
+  "79f690a81f": {
+   "LibreOffice": 2100,
+   "Excel": 2100
+  },
+  "3897d928d9": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "5540838140": {
+   "LibreOffice": 2100,
+   "Excel": 2100
+  },
+  "8df9bcbbd3": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "4bb20b6cf1": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "4473a4fce6": {
+   "LibreOffice": 2100,
+   "Excel": 2100
+  },
+  "70ec4f7a77": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "69d135299b": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "5df84a351d": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "b6295550e2": {
+   "LibreOffice": 2100,
+   "Excel": 2100
+  },
+  "8168fdeaa8": {
+   "LibreOffice": 1700,
+   "Excel": 1700
+  },
+  "8aad09676b": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "43c2facee0": {
+   "LibreOffice": 2100,
+   "Excel": 2100
+  },
+  "23b3db9c27": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "2c6436b3e1": {
+   "LibreOffice": 2100,
+   "Excel": 2100
+  },
+  "1af326ea38": {
+   "LibreOffice": 2000,
+   "Excel": 2000
+  },
+  "b247e95773": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "af9cc2cb14": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "868b51fb73": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "2c38607e8b": {
+   "LibreOffice": 1700,
+   "Excel": 1700
+  },
+  "e66296c514": {
+   "LibreOffice": 3150,
+   "Excel": 3150
+  },
+  "e07db71d77": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "ccbab72823": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "50be299975": {
+   "LibreOffice": 2100,
+   "Excel": 2100
+  },
+  "6446ad3162": {
+   "LibreOffice": 2100,
+   "Excel": 2100
+  },
+  "e1e9247495": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "e27a9d8bfb": {
+   "LibreOffice": 2100,
+   "Excel": 2100
+  },
+  "5270dd363b": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "bd192c8846": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "80ebb40779": {
+   "LibreOffice": 2100,
+   "Excel": 2100
+  },
+  "cddfc3bfd1": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "c2f41d7905": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "570629b889": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "c72cdc715f": {
+   "LibreOffice": 2100,
+   "Excel": 2100
+  },
+  "22464ac9e4": {
+   "LibreOffice": 1700,
+   "Excel": 1700
+  },
+  "a1f8e5a175": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "48d712acb4": {
+   "LibreOffice": 2100,
+   "Excel": 2100
+  },
+  "b85bbf6a95": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "03e11b1948": {
+   "LibreOffice": 2100,
+   "Excel": 2100
+  },
+  "1cd3f728bc": {
+   "LibreOffice": 2000,
+   "Excel": 2000
+  },
+  "99d7831887": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "5aad76dff3": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "33ba231984": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  },
+  "731b0b58d1": {
+   "LibreOffice": 1700,
+   "Excel": 1700
+  },
+  "f9232f690f": {
+   "LibreOffice": 3150,
+   "Excel": 3150
+  },
+  "734578798c": {
+   "LibreOffice": 1050,
+   "Excel": 1050
+  }
+ }
+}
