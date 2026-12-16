@@ -56,7 +56,7 @@ def test_every_round_has_the_levels_distinct_patterns_and_both_answers(tmp_path)
         encoding="utf-8",
     )
     rounds, first, again = json.loads(
-        subprocess.run(["node", str(probe)], capture_output=True, text=True, check=True).stdout)
+        subprocess.run(["node", str(probe)], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
     assert first == again  # the same day gives everyone the same round
     for r in rounds:
         assert [level for level, _, _, _ in r] == list(ROUND)
@@ -86,7 +86,7 @@ def test_every_score_gets_a_verdict_and_only_a_perfect_one_the_title(tmp_path):
         "for (const total of [3, 5]) for (let score = 0; score <= total; score++)\n"
         "  out.push([score, total, verdict(score, total, 52)]);\n"
         "console.log(JSON.stringify(out));\n"), encoding="utf-8")
-    out = json.loads(subprocess.run(["node", str(probe)], capture_output=True, text=True, check=True).stdout)
+    out = json.loads(subprocess.run(["node", str(probe)], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
     for score, total, v in out:
         assert all(v[k] for k in ("badge", "title", "line", "cta"))
         assert ("Excel master" in v["badge"]) == (score == total)
