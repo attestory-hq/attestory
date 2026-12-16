@@ -42,7 +42,7 @@ def page(pool: list[dict]) -> str:
     for q in eligible(pool):
         secret = {"answer": q["answer"], "value": _shown(q["value"]), "why": q["why"], "attestory": q["attestory"]}
         questions.append({
-            "id": q["id"], "level": q["level"], "pattern": q["pattern"], "question": q["question"],
+            "id": q["id"], "level": q["level"], "complexity": q["complexity"], "pattern": q["pattern"], "question": q["question"],
             "formula": q["formula"], "total": q.get("total"), "secret": _scramble(json.dumps(secret, ensure_ascii=False)),
         })
     sheet = {ref: v for ref, v in sales("=SUM(B2:B5)").items() if ref != "B6"}

@@ -50,7 +50,7 @@ def test_every_round_has_the_levels_distinct_patterns_and_both_answers(tmp_path)
         "const out = [];\n"
         "for (let d = 0; d < 400; d++) {\n"
         "  const r = pick('2027-01-' + d);\n"
-        "  out.push(r.map(q => [q.level, q.pattern, answers.get(q.id).answer]));\n"
+        "  out.push(r.map(q => [q.level, q.pattern, answers.get(q.id).answer, q.complexity]));\n"
         "}\n"
         "console.log(JSON.stringify([out, pick('2027-01-01').map(q => q.id), pick('2027-01-01').map(q => q.id)]));\n",
         encoding="utf-8",
@@ -59,10 +59,11 @@ def test_every_round_has_the_levels_distinct_patterns_and_both_answers(tmp_path)
         subprocess.run(["node", str(probe)], capture_output=True, text=True, check=True).stdout)
     assert first == again  # the same day gives everyone the same round
     for r in rounds:
-        assert [level for level, _, _ in r] == list(ROUND)
-        assert len({pattern for _, pattern, _ in r}) == len(r)
-        assert sum(answer == "no" for _, _, answer in r) in (2, 3)
-    assert len({tuple(p for _, p, _ in r) for r in rounds}) > 350  # rounds differ from day to day
+        assert [level for level, _, _, _ in r] == list(ROUND)
+        assert [(level, score) for level, _, _, score in r] == sorted((level, score) for level, _, _, score in r)
+        assert len({pattern for _, pattern, _, _ in r}) == len(r)
+        assert sum(answer == "no" for _, _, answer, _ in r) in (2, 3)
+    assert len({tuple(p for _, p, _, _ in r) for r in rounds}) > 350  # rounds differ from day to day
 
 
 def test_game_pages_carry_the_brand_of_the_homepage():
