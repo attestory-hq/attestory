@@ -1,0 +1,65 @@
+"""The 60-second round: verified questions Attestory answers right, picked fairly."""
+
+import json
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from scripts.build_quick import POOL, ROUND, eligible, page
+
+QUESTIONS = json.loads(POOL.read_text(encoding="utf-8"))["questions"]
+
+
+def test_only_questions_attestory_answers_right_take_part():
+    chosen = eligible(QUESTIONS)
+    assert len(chosen) >= 250
+    for q in chosen:
+        assert bool(q["attestory"]) == (q["answer"] == "no")
+    for level in set(ROUND):
+        answers = {q["answer"] for q in chosen if q["level"] == level}
+        assert answers == {"yes", "no"}, level
+
+
+def test_page_makes_no_request_and_hides_the_answers():
+    html = page(QUESTIONS)
+    policy = re.search(r'http-equiv="Content-Security-Policy" content="([^"]+)"', html).group(1)
+    assert "default-src 'none'" in policy and "connect-src" not in policy
+    assert not re.search(r"<script[^>]*\bsrc=|fetch\(|XMLHttpRequest|sendBeacon", html)
+    assert not re.search(r"\$[a-z]+", html)
+    game = re.search(r'<script id="game" type="application/json">(.*?)</script>', html, re.DOTALL).group(1)
+    assert '"answer"' not in game and "E2 returns" not in game and '"attestory"' not in game
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node")
+def test_every_round_has_the_levels_distinct_patterns_and_both_answers(tmp_path):
+    script = re.search(r"<script>(.*?)</script>", page(QUESTIONS), re.DOTALL).group(1)
+    game = re.search(r'<script id="game" type="application/json">(.*?)</script>', page(QUESTIONS), re.DOTALL).group(1)
+    logic = script[script.index("const KEY"):script.index("$highlight") if "$highlight" in script
+                   else script.index("const COLORS")]
+    logic += script[script.index("function seeded"):script.index("const day =")]
+    probe = tmp_path / "pick.js"
+    probe.write_text(
+        f"const game = {game};\n{logic}\n"
+        "const out = [];\n"
+        "for (let d = 0; d < 400; d++) {\n"
+        "  const r = pick('2027-01-' + d);\n"
+        "  out.push(r.map(q => [q.level, q.pattern, answers.get(q.id).answer]));\n"
+        "}\n"
+        "console.log(JSON.stringify([out, pick('2027-01-01').map(q => q.id), pick('2027-01-01').map(q => q.id)]));\n",
+        encoding="utf-8",
+    )
+    rounds, first, again = json.loads(
+        subprocess.run(["node", str(probe)], capture_output=True, text=True, check=True).stdout)
+    assert first == again  # the same day gives everyone the same round
+    for r in rounds:
+        assert [level for level, _, _ in r] == list(ROUND)
+        assert len({pattern for _, pattern, _ in r}) == len(r)
+        assert sum(answer == "no" for _, _, answer in r) in (2, 3)
+    assert len({tuple(p for _, p, _ in r) for r in rounds}) > 350  # rounds differ from day to day

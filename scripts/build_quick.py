@@ -1,0 +1,71 @@
+"""Build the 60-second round from game/pool.json.
+
+    python scripts/build_quick.py --out site/quick/index.html
+
+Five quick questions on the small Sales sheet, the formula's ranges already
+outlined, one tap each; then the player's score next to Attestory's. Only
+questions Attestory answers right take part, so "Attestory: 5/5" is true of
+every round; the page says so and links to the cases it gets wrong.
+"""
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from string import Template
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
+
+from game.generate import sales
+from scripts.build_race import KEY, _scramble
+
+POOL = ROOT / "game" / "pool.json"
+TEMPLATE = ROOT / "web" / "quick.template.html"
+# A round: two at level 1, two at level 2, one at level 3.
+ROUND = (1, 1, 2, 2, 3)
+
+
+def eligible(pool: list[dict]) -> list[dict]:
+    """Questions Attestory gets right: it flags E2 exactly when the answer is No."""
+    return [q for q in pool if bool(q["attestory"]) == (q["answer"] == "no")]
+
+
+def _shown(value) -> str:
+    return f"{value:,}" if isinstance(value, (int, float)) else str(value)
+
+
+def page(pool: list[dict]) -> str:
+    questions = []
+    for q in eligible(pool):
+        secret = {"answer": q["answer"], "value": _shown(q["value"]), "why": q["why"], "attestory": q["attestory"]}
+        questions.append({
+            "id": q["id"], "level": q["level"], "pattern": q["pattern"], "question": q["question"],
+            "formula": q["formula"], "total": q.get("total"), "secret": _scramble(json.dumps(secret, ensure_ascii=False)),
+        })
+    sheet = {ref: v for ref, v in sales("=SUM(B2:B5)").items() if ref != "B6"}
+    logo = (ROOT / "desktop/ui/attestory.svg").read_text(encoding="utf-8")
+    favicon = next(line for line in (ROOT / "web/index.template.html").read_text(encoding="utf-8").splitlines()
+                   if line.startswith('<link rel="icon"'))
+    data = {"sheet": sheet, "total": sum(v for r, v in sheet.items() if r[0] == "B" and isinstance(v, int)),
+            "round": ROUND, "questions": questions}
+    return Template(TEMPLATE.read_text(encoding="utf-8")).substitute(
+        logo=logo, favicon=favicon, key=KEY, size=len(ROUND),
+        highlight=(ROOT / "web" / "highlight.js").read_text(encoding="utf-8"),
+        game=json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c"),
+    )
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--out", type=Path, default=ROOT / "site" / "quick" / "index.html")
+    args = parser.parse_args()
+    pool = json.loads(POOL.read_text(encoding="utf-8"))["questions"]
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(page(pool), encoding="utf-8")
+    print(f"Wrote {args.out}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

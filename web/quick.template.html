@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>60 seconds against Attestory · Spot the Excel mistake</title>
+<meta name="description" content="$size quick Excel formulas. Right or wrong? See if you can match Attestory.">
+$favicon
+<style>
+*{box-sizing:border-box;min-width:0}
+:root{--ink:#121410;--lime:#e5fa39;--paper:#f6f6ef;--line:#cecec6;--muted:#54574e;--red:#ae310d;--pink:#ffdfd0}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 Arial,Helvetica,sans-serif}
+h1,h2,p{margin:0}h1,h2{line-height:1.02;letter-spacing:-.047em;text-wrap:balance}
+h1{font-size:clamp(38px,5vw,60px)}h2{font-size:clamp(24px,3vw,34px)}
+a{color:inherit;font-weight:bold;text-underline-offset:4px}
+.wrap{width:min(760px,92%);margin:auto}
+nav,.row,.actions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+nav{padding:18px 0;border-bottom:1px solid #1115}nav svg{width:160px;display:block}
+header{background:var(--lime);border-bottom:1px solid}
+.hero{padding:34px 0 38px}.hero p{margin:14px 0 20px;font-size:18px;max-width:50ch}
+.mono{font:bold 12px/1.4 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em}
+.actions{justify-content:flex-start;gap:10px}
+button,.btn{display:inline-block;background:transparent;color:inherit;font:bold 16px/1.3 Arial,sans-serif;cursor:pointer;text-decoration:none;border:1px solid var(--ink);padding:13px 18px;border-radius:8px}
+.primary{background:var(--ink);color:white}button:enabled:hover,.btn:hover{background:#35382c;color:white}
+:focus-visible{outline:3px solid #3342ab;outline-offset:2px}
+button:disabled{cursor:default;opacity:.55}[hidden]{display:none!important}
+main{padding:24px 0 44px}
+.top{padding-bottom:12px;border-bottom:1px solid var(--line);margin-bottom:18px}
+.top b{font-size:20px;font-variant-numeric:tabular-nums}
+.dots{display:flex;gap:6px}.dots i{width:22px;height:8px;border-radius:4px;background:var(--line)}
+.dots i.now{background:var(--ink)}.dots i.ok{background:#9bc400}.dots i.no{background:var(--red)}
+#question{font-size:clamp(22px,3vw,28px);margin:6px 0 14px}
+.bar{display:flex;gap:10px;align-items:center;background:white;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:16px/1.4 ui-monospace,monospace;margin-bottom:10px}
+.bar b{min-width:2.2em}.bar code{overflow-wrap:anywhere}.bar code span{font-weight:bold}
+table{border-collapse:collapse;background:white;font-variant-numeric:tabular-nums;width:100%;border:2px solid;box-shadow:5px 5px 0 var(--ink)}
+th,td{border:1px solid var(--line);padding:6px 10px;height:34px}
+th{background:#eeefe7;font:bold 12px ui-monospace,monospace;color:var(--muted);width:2.5em}
+td.n{text-align:right}td.sel{outline:2px solid #3342ab;outline-offset:-2px;font-weight:bold}
+#note{color:var(--muted);font-size:14px;margin-top:10px}
+.answer{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:20px 0 0}
+.answer button{font-size:20px;padding:16px}
+#feedback{margin-top:18px;padding:16px;border-radius:10px;border:2px solid}
+#feedback.ok{background:#f3fbd0}#feedback.bad{background:var(--pink)}
+#feedback p{margin-top:6px}
+.score{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:18px 0}
+.score div{border:2px solid;border-radius:12px;padding:16px;background:white}
+.score b{display:block;font-size:46px;line-height:1;letter-spacing:-.05em;margin:6px 0}
+textarea{width:100%;font:14px/1.5 ui-monospace,monospace;border:1px solid var(--line);border-radius:8px;padding:10px;margin:14px 0 10px;resize:none;background:#fbfbf7}
+small{display:block;color:var(--muted);font-size:14px;margin-top:12px}
+footer{padding:22px 0 40px;border-top:1px solid var(--line)}
+@media(max-width:600px){.score{grid-template-columns:1fr}th,td{padding:5px 6px}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+<nav><a aria-label="Attestory home" href="../">$logo</a><a href="../">Check a workbook ↗</a></nav>
+<div class="hero" id="intro">
+<div class="mono">60 seconds against Attestory</div>
+<h1>Right or wrong? $size Excel formulas.</h1>
+<p>Each formula’s ranges are outlined for you, as Excel does. Decide whether it gives the right answer, one tap each. Then see how Attestory did.</p>
+<div class="actions"><button class="primary" id="start">Start</button></div>
+</div>
+</div></header>
+
+<main class="wrap">
+<section id="play" hidden>
+<div class="top row"><div class="dots" id="dots"></div><b id="clock">0:00</b></div>
+<p class="mono" id="count"></p>
+<h2 id="question"></h2>
+<div class="bar"><b>E2</b><code id="formula"></code></div>
+<table aria-label="Sales sheet"><thead><tr><th></th><th>A</th><th>B</th><th>C</th><th>D</th><th>E</th></tr></thead><tbody id="sheet"></tbody></table>
+<p id="note"></p>
+<div class="answer"><button class="primary" id="yes">Yes</button><button class="primary" id="no">No</button></div>
+<div id="feedback" hidden aria-live="polite"><b id="verdict"></b><p id="why"></p><p id="bot"></p>
+<div class="actions" style="margin-top:12px"><button class="primary" id="next">Next →</button></div></div>
+</section>
+
+<section id="result" hidden aria-live="polite">
+<div class="mono">Your result</div>
+<h2 id="headline"></h2>
+<div class="score">
+<div><span class="mono">You</span><b id="you"></b><span id="youtime"></span></div>
+<div><span class="mono">Attestory</span><b>$size / $size</b><span>in under a second</span></div>
+</div>
+<textarea id="share" rows="4" readonly aria-label="Your result to share"></textarea>
+<div class="actions"><button class="primary" id="copy">Copy my result</button>
+<a class="btn" href="../">Check your own workbook →</a><button id="again">Another round</button></div>
+<small>Every answer was calculated in Microsoft Excel and LibreOffice. Rounds use mistakes Attestory is known to catch; <a href="../challenges/">see the cases it gets wrong</a>. Nothing you do here leaves your browser.</small>
+</section>
+</main>
+<footer class="wrap row"><b>attestory</b><a href="../">Back to the checker ↑</a></footer>
+<script id="game" type="application/json">$game</script>
+<script>
+const game = JSON.parse(document.getElementById("game").textContent);
+const el = id => document.getElementById(id);
+const KEY = "$key";
+const bytes = b64 => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+function unscramble(b64) {
+  const key = new TextEncoder().encode(KEY);
+  return JSON.parse(new TextDecoder().decode(bytes(b64).map((b, i) => b ^ key[i % key.length])));
+}
+$highlight
+const marks = highlighter(ref => document.querySelector('#sheet td[data-ref="' + ref + '"]'), el("formula"));
+
+// The day's round is the same for everyone (?d=2026-12-15 replays a day);
+// "Another round" draws a new one.
+function seeded(text) {
+  let h = 0x811c9dc5;
+  for (const byte of new TextEncoder().encode(text)) h = Math.imul(h ^ byte, 0x01000193) >>> 0;
+  return () => {  // mulberry32
+    h = (h + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(h ^ (h >>> 15), 1 | h);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const answers = new Map(game.questions.map(q => [q.id, unscramble(q.secret)]));
+// Five questions, levels as in game.round, never the same pattern twice,
+// and two or three of them wrong, so neither answer is a safe bet.
+function pick(seed) {
+  for (let attempt = 0; ; attempt++) {
+    const random = seeded(seed + "#" + attempt);
+    const order = game.questions.map(q => [random(), q]).sort((a, b) => a[0] - b[0]).map(p => p[1]);
+    const chosen = [], patterns = new Set();
+    for (const level of game.round) {
+      const q = order.find(q => q.level === level && !patterns.has(q.pattern) && !chosen.includes(q));
+      chosen.push(q); patterns.add(q.pattern);
+    }
+    const wrong = chosen.filter(q => answers.get(q.id).answer === "no").length;
+    if (wrong === 2 || wrong === 3 || attempt >= 50) return chosen;
+  }
+}
+const day = (() => {
+  const asked = new URLSearchParams(location.search).get("d");
+  return /^\d{4}-\d{2}-\d{2}$$/.test(asked || "") ? asked : new Date().toISOString().slice(0, 10);
+})();
+
+let round, at, results, started, timer, daily;
+const time = s => Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+const seconds = () => Math.floor((Date.now() - started) / 1000);
+const shown = v => typeof v === "number" ? v.toLocaleString("en-US") : v;
+
+function start(seed, isDaily) {
+  round = pick(seed); daily = isDaily; at = 0; results = [];
+  el("intro").hidden = true; el("result").hidden = true; el("play").hidden = false;
+  el("dots").innerHTML = round.map(() => "<i></i>").join("");
+  started = Date.now();
+  clearInterval(timer);
+  timer = setInterval(() => el("clock").textContent = time(seconds()), 250);
+  ask();
+}
+
+function ask() {
+  const q = round[at];
+  el("count").textContent = "Question " + (at + 1) + " of " + round.length;
+  el("question").textContent = q.question;
+  [...el("dots").children].forEach((d, i) => d.className = i < at ? (results[i] ? "ok" : "no") : i === at ? "now" : "");
+  const cells = {...game.sheet, E2: "?"};
+  if (q.total) Object.assign(cells, {A6: "Total", B6: game.total});
+  el("sheet").innerHTML = "";
+  for (let row = 1; row <= 6; row++) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = "<th>" + row + "</th>";
+    for (const col of "ABCDE") {
+      const td = document.createElement("td");
+      const value = cells[col + row];
+      td.dataset.ref = col + row;
+      td.textContent = value === undefined ? "" : shown(value);
+      if (typeof value === "number" || col + row === "E2") td.className = "n";
+      if (col + row === "E2") td.classList.add("sel");
+      tr.append(td);
+    }
+    el("sheet").append(tr);
+  }
+  marks.show(q.formula);
+  el("note").textContent = q.total ? "B6 holds the total: " + q.total : "Row 1 holds the headings.";
+  el("feedback").hidden = true;
+  el("yes").disabled = el("no").disabled = false;
+  el("yes").focus({preventScroll: true});
+}
+
+function answer(choice) {
+  const q = round[at], a = answers.get(q.id);
+  if (el("yes").disabled) return;
+  const right = choice === a.answer;
+  results.push(right);
+  el("yes").disabled = el("no").disabled = true;
+  document.querySelector('#sheet td[data-ref="E2"]').textContent = a.value;
+  el("verdict").textContent = right ? "✓ Right." : "✗ Not quite.";
+  el("why").textContent = a.why;
+  el("bot").textContent = a.attestory.length
+    ? "Attestory flagged E2 (" + a.attestory.join(", ") + ")."
+    : "Attestory found nothing wrong with E2.";
+  el("feedback").className = right ? "ok" : "bad";
+  el("feedback").hidden = false;
+  el("next").textContent = at + 1 < round.length ? "Next →" : "See the result";
+  el("next").focus({preventScroll: true});
+}
+
+function next() {
+  at += 1;
+  if (at < round.length) return ask();
+  clearInterval(timer);
+  const took = seconds(), score = results.filter(Boolean).length, total = round.length;
+  el("play").hidden = true; el("result").hidden = false;
+  el("headline").textContent = score === total ? "Perfect. You matched Attestory." :
+    "You got " + score + " of " + total + ". Attestory got all " + total + ".";
+  el("you").textContent = score + " / " + total;
+  el("youtime").textContent = "in " + time(took);
+  const url = location.origin + location.pathname + (daily ? "?d=" + day : "");
+  el("share").value = "Attestory 60 seconds" + (daily ? " · " + day : "") + " · I got " + score + "/" + total + " in " + time(took) + "\n" +
+    results.map(r => r ? "🟩" : "🟥").join("") + "\n" +
+    "Attestory: " + total + "/" + total + " in under a second\n" +
+    "Can you beat me? " + url;
+  el("copy").focus({preventScroll: true});
+}
+
+async function copy() {
+  try { await navigator.clipboard.writeText(el("share").value); }
+  catch { el("share").select(); document.execCommand("copy"); }
+  el("copy").textContent = "Copied";
+  setTimeout(() => el("copy").textContent = "Copy my result", 2000);
+}
+
+el("start").onclick = () => start(day, true);
+el("again").onclick = () => start(String(Math.random()), false);
+el("yes").onclick = () => answer("yes");
+el("no").onclick = () => answer("no");
+el("next").onclick = next;
+el("copy").onclick = copy;
+document.addEventListener("keydown", e => {
+  if (el("play").hidden || e.target.tagName === "TEXTAREA") return;
+  if (e.key === "y" || e.key === "Y") answer("yes");
+  if (e.key === "n" || e.key === "N") answer("no");
+});
+</script>
+</body>
+</html>

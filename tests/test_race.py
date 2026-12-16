@@ -91,7 +91,7 @@ def test_page_script_checks_and_reveals_the_same_answers(tmp_path):
 def test_selecting_a_formula_outlines_the_ranges_it_uses(tmp_path):
     """As Excel does: each reference, with $ signs, and never text in quotes."""
     script = re.search(r"<script>(.*?)</script>", page(SAVED), re.DOTALL).group(1)
-    parser = script[script.index("const COLORS"):script.index("function unmark")]
+    parser = script[script.index("const COLORS"):script.index("function highlighter")]
     formulas = ["=SUMIFS($F$3:$F$21,$A$2:$A$20,H4)", "=SUM(E7:E10,E9)", '=SUMIFS(F2:F5,A2:A5,"B12")']
     probe = tmp_path / "refs.js"
     probe.write_text(
