@@ -63,3 +63,15 @@ def test_every_round_has_the_levels_distinct_patterns_and_both_answers(tmp_path)
         assert len({pattern for _, pattern, _ in r}) == len(r)
         assert sum(answer == "no" for _, _, answer in r) in (2, 3)
     assert len({tuple(p for _, p, _ in r) for r in rounds}) > 350  # rounds differ from day to day
+
+
+def test_game_pages_carry_the_brand_of_the_homepage():
+    """game.css repeats the homepage's colours; it must not drift from them."""
+    def colours(css):
+        return dict(re.findall(r"(--[a-z]+):(#[0-9a-f]{6})", re.search(r":root\{([^}]*)\}", css).group(1)))
+    home = colours((ROOT / "web" / "index.template.html").read_text(encoding="utf-8"))
+    games = colours((ROOT / "web" / "game.css").read_text(encoding="utf-8"))
+    assert {k: games.get(k) for k in home} == home
+    logo = (ROOT / "desktop" / "ui" / "attestory.svg").read_text(encoding="utf-8")
+    html = page(QUESTIONS)
+    assert logo in html and 'class="band mast"' in html and 'class="band hero"' in html

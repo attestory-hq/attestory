@@ -24,6 +24,8 @@ POOL = ROOT / "game" / "pool.json"
 TEMPLATE = ROOT / "web" / "quick.template.html"
 # A round: two at level 1, two at level 2, one at level 3.
 ROUND = (1, 1, 2, 2, 3)
+# Where link previews (Slack, LinkedIn) fetch the brand image from.
+ORIGIN = "https://getattestory.com"
 
 
 def eligible(pool: list[dict]) -> list[dict]:
@@ -50,7 +52,8 @@ def page(pool: list[dict]) -> str:
     data = {"sheet": sheet, "total": sum(v for r, v in sheet.items() if r[0] == "B" and isinstance(v, int)),
             "round": ROUND, "questions": questions}
     return Template(TEMPLATE.read_text(encoding="utf-8")).substitute(
-        logo=logo, favicon=favicon, key=KEY, size=len(ROUND),
+        logo=logo, favicon=favicon, key=KEY, size=len(ROUND), origin=ORIGIN,
+        css=(ROOT / "web" / "game.css").read_text(encoding="utf-8"),
         highlight=(ROOT / "web" / "highlight.js").read_text(encoding="utf-8"),
         game=json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c"),
     )

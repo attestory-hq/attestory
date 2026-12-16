@@ -26,6 +26,8 @@ sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests"), str(ROOT)]
 DATA = ROOT / "game" / "race.json"
 VERIFICATION = ROOT / "game" / "verification.json"
 TEMPLATE = ROOT / "web" / "race.template.html"
+# Where link previews (Slack, LinkedIn) fetch the brand image from.
+ORIGIN = "https://getattestory.com"
 
 
 def _model(cells):
@@ -131,7 +133,8 @@ def page(race: dict) -> str:
         "reveal": _scramble(json.dumps(reveal, ensure_ascii=False)),
     }
     return Template(TEMPLATE.read_text(encoding="utf-8")).substitute(
-        logo=logo, favicon=favicon, count=len(race["mistakes"]), key=KEY,
+        logo=logo, favicon=favicon, count=len(race["mistakes"]), key=KEY, origin=ORIGIN,
+        css=(ROOT / "web" / "game.css").read_text(encoding="utf-8"),
         highlight=(ROOT / "web" / "highlight.js").read_text(encoding="utf-8"),
         head=head, rows="".join(body), xlsx=base64.b64encode(workbook(race)).decode(),
         game=json.dumps(game, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c"),
