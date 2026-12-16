@@ -1,4 +1,4 @@
-"""Recalculate every game question, and the race sheet, in LibreOffice and Excel.
+"""Recalculate every game question in LibreOffice and Microsoft Excel.
 
 The game's answers come from game/evaluate.py. Before a question can ship,
 real spreadsheet applications must calculate the same value for it. This
@@ -28,8 +28,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
 
 from game.generate import questions, sales
-from game.race import sheets as race_sheets
-from game.race import values as race_values
 
 OUT = ROOT / "game" / "verification.json"
 LIBREOFFICE = Path("/Applications/LibreOffice.app")
@@ -38,7 +36,6 @@ EXCEL = Path("/Applications/Microsoft Excel.app")
 EXCEL_FOLDER = Path.home() / "Library/Containers/com.microsoft.Excel/Data/Documents/attestory-verify"
 # Functions newer than Excel 2016 must be saved with this prefix, as Excel does.
 NEW_FUNCTIONS = ("XLOOKUP(",)
-RACE = ("race-clean", "race-planted")
 
 
 def version(app: Path) -> str:
@@ -64,10 +61,6 @@ def workbook(pool: list[dict], path: Path) -> None:
         sheet = book.create_sheet(q["id"])
         for ref, value in sales(q.get("total"), stored(q["formula"])).items():
             sheet[ref] = value
-    for name, cells in zip(RACE, race_sheets(), strict=True):
-        sheet = book.create_sheet(name)
-        for ref, value in cells.items():
-            sheet[ref] = value
     book.calculation.fullCalcOnLoad = True
     book.save(path)
 
@@ -89,19 +82,6 @@ def results(path: Path, pool: list[dict]) -> dict[str, object]:
             value = int(value)
         out[q["id"]] = value
     return out
-
-
-def _number(value):
-    return int(value) if isinstance(value, float) and value.is_integer() else value
-
-
-def race_results(path: Path) -> dict[str, dict[str, object]]:
-    """Every formula cell of the race sheet, clean and with its mistakes."""
-    book = openpyxl.load_workbook(path, data_only=True)
-    return {
-        name: {ref: _number(book[name][ref].value) for ref, v in cells.items() if str(v).startswith("=")}
-        for name, cells in zip(RACE, race_sheets(), strict=True)
-    }
 
 
 def libreoffice(source: Path, folder: Path) -> Path:
@@ -147,14 +127,9 @@ def main() -> int:
         workbook(pool, source)
         saved = {"LibreOffice": libreoffice(source, folder), "Excel": excel(source)}
         found = {app: results(path, pool) for app, path in saved.items()}
-        race = {app: race_results(path) for app, path in saved.items()}
     data = {
         "applications": {"LibreOffice": version(LIBREOFFICE), "Excel": version(EXCEL)},
         "results": {q["id"]: {app: found[app][q["id"]] for app in found} for q in pool},
-        "race": {
-            name: {ref: {app: race[app][name][ref] for app in race} for ref in race["Excel"][name]}
-            for name in RACE
-        },
     }
     OUT.write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     disagreements, skipped = 0, {}
@@ -165,13 +140,6 @@ def main() -> int:
             elif value != q["value"]:
                 disagreements += 1
                 print(f"{app} {value!r} != {q['value']!r}: {q['formula']} {q.get('total', '')}")
-    for name, cells in zip(RACE, race_sheets(), strict=True):
-        expected = race_values(cells)
-        for ref, apps in data["race"][name].items():
-            for app, value in apps.items():
-                if value != expected[ref]:
-                    disagreements += 1
-                    print(f"{app} {value!r} != {expected[ref]!r}: {name} {ref} {cells[ref]}")
     gaps = ", ".join(f"{app} couldn't calculate {n}" for app, n in skipped.items()) or "none skipped"
     print(f"Wrote {OUT.relative_to(ROOT)}: {len(pool)} questions, {disagreements} disagreements, {gaps}")
     return 0

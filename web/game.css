@@ -1,5 +1,5 @@
 /* The brand, as web/index.template.html sets it: shared by the game pages
-   (inlined by scripts/build_race.py and build_quick.py) so they read as
+   (inlined by scripts/build_quick.py) so they read as
    Attestory at a glance. Change it there first, then here. */
 :root{--bg:#f6f6ef;--paper:#fff;--ink:#121410;--muted:#54574e;--line:#cecec6;--tray:#eef0e7;--fail:#ae310d;--lime:#e5fa39;--warm:#fff1df}
 *{box-sizing:border-box;min-width:0}
@@ -51,9 +51,18 @@ button:disabled{opacity:.5;cursor:default}
 small{display:block;color:var(--muted);font-size:14px;margin-top:10px}
 footer{color:var(--muted);font-size:14px}
 footer p{max-width:80ch}
+.sheetwrap{overflow-x:auto}
+.hero small{color:var(--muted)}
+/* As the homepage in dark mode: the page goes dark, the cards stay white. */
+@media(prefers-color-scheme:dark){
+  body{background:#191b16;color:#e4e5da}
+  footer,small{color:#c9cbbf}
+  .mast,.hero,.demo{color:var(--ink)}
+  .demo small{color:var(--muted)}
+  .demo{box-shadow:7px 7px 0 #000}
+}
+@media(max-width:440px){.navlinks{font-size:13px;gap:10px}.mast .wordmark,.brand svg{width:clamp(106px,34vw,132px)}}
 @media(max-width:560px){
-  .mast .wordmark,.brand svg{width:166px}
-  .navlinks{font-size:13px;gap:10px}
   .hero{padding-block:26px}
   .demo{box-shadow:4px 4px 0}
   .grid{font-size:12px}.grid td{padding:5px 6px}

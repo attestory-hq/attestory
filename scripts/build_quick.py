@@ -9,6 +9,7 @@ every round; the page says so and links to the cases it gets wrong.
 """
 
 import argparse
+import base64
 import json
 import sys
 from pathlib import Path
@@ -18,7 +19,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
 
 from game.generate import sales
-from scripts.build_race import KEY, _scramble
 
 POOL = ROOT / "game" / "pool.json"
 TEMPLATE = ROOT / "web" / "quick.template.html"
@@ -26,6 +26,27 @@ TEMPLATE = ROOT / "web" / "quick.template.html"
 ROUND = (1, 1, 2, 2, 3)
 # Where link previews (Slack, LinkedIn) fetch the brand image from.
 ORIGIN = "https://getattestory.com"
+
+
+# The answers are in the page, but not readable at a glance: a player who
+# hands the page to an AI shouldn't get them from its source. Each answer
+# is decoded when the question is answered. This hides them from a quick
+# read, not from someone set on finding them.
+KEY = "attestory-race"
+
+
+def _scramble(text: str) -> str:
+    key = KEY.encode()
+    data = bytes(b ^ key[i % len(key)] for i, b in enumerate(text.encode()))
+    return base64.b64encode(data).decode()
+
+
+# What a rule found, in the words the page uses after "Attestory flagged it:".
+RULES = {
+    "ERR001": "its ranges don’t line up",
+    "ERR002": "it counts some cells twice",
+    "ERR006": "it shows an Excel error",
+}
 
 
 def eligible(pool: list[dict]) -> list[dict]:
@@ -45,12 +66,12 @@ def page(pool: list[dict]) -> str:
             "id": q["id"], "level": q["level"], "complexity": q["complexity"], "pattern": q["pattern"], "question": q["question"],
             "formula": q["formula"], "total": q.get("total"), "secret": _scramble(json.dumps(secret, ensure_ascii=False)),
         })
-    sheet = {ref: v for ref, v in sales("=SUM(B2:B5)").items() if ref != "B6"}
+    sheet = sales()
     logo = (ROOT / "desktop/ui/attestory.svg").read_text(encoding="utf-8")
     favicon = next(line for line in (ROOT / "web/index.template.html").read_text(encoding="utf-8").splitlines()
                    if line.startswith('<link rel="icon"'))
     data = {"sheet": sheet, "total": sum(v for r, v in sheet.items() if r[0] == "B" and isinstance(v, int)),
-            "round": ROUND, "questions": questions}
+            "round": ROUND, "questions": questions, "rules": RULES}
     return Template(TEMPLATE.read_text(encoding="utf-8")).substitute(
         logo=logo, favicon=favicon, key=KEY, size=len(ROUND), origin=ORIGIN,
         css=(ROOT / "web" / "game.css").read_text(encoding="utf-8"),

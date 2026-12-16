@@ -93,3 +93,9 @@ def test_every_score_gets_a_verdict_and_only_a_perfect_one_the_title(tmp_path):
         assert "Attestory" in v["line"]
     perfect = next(v for score, total, v in out if score == total == 5)
     assert "saved you about 0:51" in perfect["line"] and "0:52" in perfect["cta"]
+
+
+def test_every_rule_attestory_reports_is_explained_in_plain_words():
+    from scripts.build_quick import RULES
+    codes = {code for q in eligible(QUESTIONS) for code in q["attestory"]}
+    assert codes <= set(RULES), codes - set(RULES)
