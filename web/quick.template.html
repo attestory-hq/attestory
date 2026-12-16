@@ -136,6 +136,8 @@ function pick(seed) {
       chosen.push(q); patterns.add(q.pattern);
     }
     const wrong = chosen.filter(q => answers.get(q.id).answer === "no").length;
+    // Easy to hard: by level, then by how complex the formula is.
+    chosen.sort((a, b) => a.level - b.level || a.complexity - b.complexity);
     if (wrong === 2 || wrong === 3 || attempt >= 50) return chosen;
   }
 }
@@ -161,7 +163,7 @@ function start(seed, isDaily) {
 
 function ask() {
   const q = round[at];
-  el("count").textContent = "Question " + (at + 1) + " of " + round.length;
+  el("count").textContent = "Question " + (at + 1) + " of " + round.length + " · " + ["Easy", "Medium", "Hard"][q.level - 1];
   el("question").textContent = q.question;
   [...el("dots").children].forEach((d, i) => d.className = i < at ? (results[i] ? "ok" : "no") : i === at ? "now" : "");
   const cells = {...game.sheet, E2: "?"};
