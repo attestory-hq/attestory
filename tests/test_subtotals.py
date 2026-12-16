@@ -119,6 +119,45 @@ def test_totals_that_count_each_line_once_pass(total):
     assert report.outcome == "PASS"
 
 
+def added_twice_in(report) -> list[tuple[str, str, list[str], list[str] | None]]:
+    return [
+        (f.severity, f.location, f.references, f.subtotal_locations)
+        for f in report.findings
+        if f.kind == "cell_counted_twice"
+    ]
+
+
+@pytest.mark.parametrize(
+    "total, references, subtotals",
+    [
+        ("=B2+B3+B4+B3", ["B3"], None),  # B3 twice
+        ("=SUM(B6:B7,B7)", ["B7"], None),  # B7 in the range and again
+        ("=B5+B3+B4", ["B3", "B4"], ["Costs!B5"]),  # B3 and B4 are in the subtotal B5 too
+    ],
+)
+def test_an_edit_that_adds_a_cell_twice_fails(total, references, subtotals):
+    report = audit_files(workbook(COSTS), workbook({**COSTS, "D10": total}))
+    assert report.outcome == "FAIL"
+    assert added_twice_in(report) == [("blocking", "Costs!D10", references, subtotals)]
+    check = next(c for c in report.checks if c.id == "totals_count_once")
+    assert (check.status, check.detail) == ("failed", "1 sum adds some cells twice.")
+
+
+def test_a_sum_that_already_added_a_cell_twice_is_left_to_lint():
+    original = {**COSTS, "D10": "=B2+B3+B4+B3"}
+    report = audit_files(workbook(original), workbook({**original, "B2": 120}))
+    assert added_twice_in(report) == []
+    assert report.outcome == "PASS"
+
+
+@pytest.mark.parametrize("total", ["=B2+B2", "=B5+B6", "=B9+B9+B2"])
+def test_sums_that_dont_add_a_cell_twice_pass(total):
+    # A cell doubled on its own is often meant; B9 is empty.
+    report = audit_files(workbook(COSTS), workbook({**COSTS, "D10": total}))
+    assert added_twice_in(report) == []
+    assert report.outcome == "PASS"
+
+
 def test_subtotal_over_subtotals_is_not_double_counting():
     # SUBTOTAL skips other SUBTOTAL results.
     cells = {
