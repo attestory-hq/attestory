@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Race Attestory · Find the Excel mistakes</title>
+<meta name="description" content="A Q3 sales report with $count mistakes in it. Find them against the clock, then see what Attestory found.">
+$favicon
+<style>
+*{box-sizing:border-box;min-width:0}
+:root{--ink:#121410;--lime:#e5fa39;--paper:#f6f6ef;--line:#cecec6;--muted:#54574e;--red:#ae310d;--pink:#ffdfd0}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 Arial,Helvetica,sans-serif}
+h1,h2,h3,p{margin:0}h1,h2,h3{line-height:1.02;letter-spacing:-.047em;text-wrap:balance}
+h1{font-size:clamp(40px,5vw,64px)}h2{font-size:clamp(28px,3.4vw,42px)}h3{font-size:20px;letter-spacing:-.02em}
+a{color:inherit;font-weight:bold;text-underline-offset:4px}
+.wrap{width:min(1100px,92%);margin:auto}
+nav,.row,.actions{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+nav{padding:20px 0;border-bottom:1px solid #1115}nav svg{width:186px;display:block}
+header{background:var(--lime);border-bottom:1px solid}
+.hero{padding:40px 0 44px}.hero p{margin:16px 0 22px;font-size:19px;max-width:56ch}
+.kicker,.mono{font:bold 12px/1.4 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em}
+.kicker{margin-bottom:12px}
+.actions{justify-content:flex-start;gap:10px}
+button.act,.btn{display:inline-block;background:transparent;color:inherit;font:bold 15px/1.3 Arial,sans-serif;cursor:pointer;text-decoration:none;border:1px solid var(--ink);padding:12px 16px;border-radius:8px}
+.primary{background:var(--ink);color:white}button.act:enabled:hover,.btn:hover{background:#35382c;color:white}
+:focus-visible{outline:3px solid #3342ab;outline-offset:2px}
+button:disabled{cursor:default;opacity:.6}[hidden]{display:none!important}
+main{padding:28px 0 50px}
+.status{position:sticky;top:0;z-index:2;background:var(--paper);padding:12px 0;border-bottom:1px solid var(--line)}
+.status b{font-size:22px;font-variant-numeric:tabular-nums}
+.hearts{font-size:20px;letter-spacing:2px;color:var(--red)}
+.bar{display:flex;gap:10px;align-items:center;margin:14px 0;background:white;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:15px/1.4 ui-monospace,monospace;flex-wrap:wrap}
+.bar .ref{font-weight:bold;min-width:3.5em}.bar code{flex:1;overflow-wrap:anywhere}
+#feedback{min-height:1.5em;font-weight:bold;margin:6px 0 12px}
+.sheet{overflow:auto;border:2px solid;border-radius:10px;background:white;box-shadow:6px 6px 0 var(--ink)}
+.sheet.locked table{filter:blur(6px);pointer-events:none;user-select:none}
+table{border-collapse:collapse;font-variant-numeric:tabular-nums;width:100%;font-size:14px}
+th,td{border:1px solid var(--line);padding:0;white-space:nowrap}
+th{background:#eeefe7;font:bold 12px ui-monospace,monospace;color:var(--muted);padding:4px 8px}
+td button{all:unset;display:block;box-sizing:border-box;width:100%;min-height:28px;padding:4px 8px;cursor:pointer}
+td.n button{text-align:right}
+td button:hover{background:#f1f3e0}
+td button.sel{outline:2px solid #3342ab;outline-offset:-2px}
+td button.found,td button.mistake{background:var(--lime);font-weight:bold}
+td button.wrong{background:var(--pink);color:var(--red);text-decoration:line-through}
+td button.off{background:#fff7d6}
+td button.missed{background:var(--pink);font-weight:bold;outline:2px dashed var(--red);outline-offset:-2px}
+.panel{border:2px solid;border-radius:14px;background:white;box-shadow:6px 6px 0 var(--ink);padding:24px;margin:30px 0}
+.score{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin:18px 0}
+.score div{border:1px solid var(--line);border-radius:10px;padding:16px}
+.score b{display:block;font-size:44px;line-height:1;letter-spacing:-.05em;margin:6px 0}
+.list{list-style:none;padding:0;margin:18px 0 0}
+.list li{border-top:1px solid var(--line);padding:16px 0}
+.list code{display:inline-block;background:#eeefe7;padding:2px 6px;border-radius:4px;font:bold 14px ui-monospace,monospace;overflow-wrap:anywhere}
+.tag{display:inline-block;padding:3px 7px;border-radius:4px;margin-right:8px}.got{background:var(--lime)}.miss{background:var(--pink);color:var(--red)}
+.list p{margin:8px 0 0;max-width:80ch}
+textarea{width:100%;font:14px/1.5 ui-monospace,monospace;border:1px solid var(--line);border-radius:8px;padding:10px;margin:14px 0 10px;resize:none;background:#fbfbf7}
+small{display:block;color:var(--muted);font-size:14px;margin-top:10px}
+footer{padding:24px 0 44px;border-top:1px solid var(--line)}
+@media(max-width:700px){.score{grid-template-columns:1fr}.hero p{font-size:17px}nav svg{width:145px}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+<nav><a aria-label="Attestory home" href="../">$logo</a><a href="../">Check a workbook ↗</a></nav>
+<div class="hero">
+<div class="kicker">Race Attestory</div>
+<h1>This sales report has $count mistakes. Can you find them?</h1>
+<p>Click a cell to see its formula, then flag the ones you think are wrong. You have 3 wrong flags. Download the sheet and use any tool you like, AI included: the clock keeps running. When you’re done, see how Attestory did on the same sheet.</p>
+<div class="actions"><button class="act primary" id="start">Start the clock</button>
+<button class="act" id="download" disabled>Download the sheet (.xlsx)</button></div>
+<small id="downloadnote">The download unlocks when the clock starts.</small>
+</div></div></header>
+<main class="wrap">
+<div class="status row" aria-live="polite">
+<span class="mono">Q3 sales · Sales sheet</span>
+<span><b id="found">0 / $count</b> found</span>
+<span class="hearts" id="hearts" aria-label="3 wrong flags left">♥♥♥</span>
+<span><b id="clock">0:00</b></span>
+<button class="act" id="done" disabled>I’m done</button>
+</div>
+<div class="bar"><span class="ref" id="ref">–</span><code id="formula">Start the clock, then click any cell.</code>
+<button class="act primary" id="flag" disabled>Flag as a mistake</button></div>
+<p id="feedback" aria-live="polite"></p>
+<div class="sheet locked" id="sheet"><table aria-label="Sales sheet"><thead><tr><th></th>$head</tr></thead><tbody>$rows</tbody></table></div>
+<small>Every number on this sheet was calculated in Microsoft Excel and LibreOffice. Nothing you do here leaves your browser.</small>
+
+<section class="panel" id="result" hidden aria-live="polite">
+<div class="kicker">Result</div>
+<h2 id="headline"></h2>
+<div class="score">
+<div><span class="mono">You</span><b id="you"></b><span id="youtime"></span></div>
+<div><span class="mono">Attestory</span><b>$count / $count</b><span>in under a second</span></div>
+</div>
+<h3>The $count mistakes</h3>
+<ul class="list" id="answers"></ul>
+<h3 style="margin-top:26px">Challenge someone</h3>
+<textarea id="share" rows="4" readonly aria-label="Your result to share"></textarea>
+<div class="actions"><button class="act primary" id="copy">Copy my result</button>
+<a class="btn" href="../">Check your own workbook →</a>
+<button class="act" id="again">Play again</button></div>
+<small>Attestory doesn’t catch everything. This sheet uses mistakes it is known to catch; <a href="../challenges/">see the cases it gets wrong</a>.</small>
+</section>
+</main>
+<footer class="wrap row"><b>attestory</b><a href="../">Back to the checker ↑</a></footer>
+<script id="game" type="application/json">$game</script>
+<script id="xlsx" type="text/plain">$xlsx</script>
+<script>
+const game = JSON.parse(document.getElementById("game").textContent);
+const el = id => document.getElementById(id);
+const KEY = "$key";
+// FNV-1a of the cell, as scripts/build_race.py computes it.
+function hash(ref) {
+  let h = 0x811c9dc5;
+  for (const byte of new TextEncoder().encode(KEY + ":" + ref)) h = Math.imul(h ^ byte, 0x01000193) >>> 0;
+  return h.toString(16).padStart(8, "0");
+}
+const bytes = b64 => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+function unscramble(b64) {
+  const key = new TextEncoder().encode(KEY);
+  return JSON.parse(new TextDecoder().decode(bytes(b64).map((b, i) => b ^ key[i % key.length])));
+}
+const isMistake = ref => game.mistakes.includes(hash(ref));
+const isAffected = ref => game.affected.includes(hash(ref));
+const total = game.mistakes.length;
+const buttons = new Map([...document.querySelectorAll("td button")].map(b => [b.dataset.ref, b]));
+let state, timer, selected;
+
+function reset() {
+  state = {found: new Set(), wrong: new Set(), hearts: 3, started: 0, seconds: 0, over: false};
+  buttons.forEach(b => b.className = "");
+  selected = null;
+  el("found").textContent = "0 / " + total;
+  el("hearts").textContent = "♥♥♥";
+  el("hearts").setAttribute("aria-label", "3 wrong flags left");
+  el("clock").textContent = "0:00";
+  el("ref").textContent = "–";
+  el("formula").textContent = "Click any cell.";
+  el("feedback").textContent = "";
+  el("result").hidden = true;
+  el("flag").disabled = true;
+}
+const time = s => Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+
+function start() {
+  reset();
+  el("sheet").classList.remove("locked");
+  el("start").disabled = true;
+  el("done").disabled = false;
+  el("download").disabled = false;
+  el("downloadnote").textContent = "The clock is running.";
+  state.started = Date.now();
+  timer = setInterval(() => {
+    state.seconds = Math.floor((Date.now() - state.started) / 1000);
+    el("clock").textContent = time(state.seconds);
+  }, 250);
+  buttons.get("A1").focus();
+}
+
+function select(ref) {
+  if (state.over || !state.started) return;
+  if (selected) buttons.get(selected).classList.remove("sel");
+  selected = ref;
+  buttons.get(ref).classList.add("sel");
+  const cell = game.cells[ref];
+  el("ref").textContent = ref;
+  el("formula").textContent = cell.formula || cell.value;
+  const done = state.found.has(ref) || state.wrong.has(ref) || !cell.formula;
+  el("flag").disabled = done;
+  el("flag").textContent = cell.formula ? "Flag " + ref + " as a mistake" : "Only formulas can be flagged";
+}
+
+function flag() {
+  const ref = selected;
+  if (!ref || state.over) return;
+  const button = buttons.get(ref);
+  if (isMistake(ref)) {
+    state.found.add(ref);
+    button.classList.add("found");
+    el("found").textContent = state.found.size + " / " + total;
+    el("feedback").textContent = "Yes, " + ref + " is a mistake.";
+    if (state.found.size === total) return finish();
+  } else if (isAffected(ref)) {
+    button.classList.add("off");
+    el("feedback").textContent = ref + " shows a wrong number, but its own formula is fine: it uses a cell with a mistake. Look at what it adds up. No flag lost.";
+  } else {
+    state.wrong.add(ref);
+    state.hearts -= 1;
+    button.classList.add("wrong");
+    el("hearts").textContent = "♥".repeat(state.hearts) + "♡".repeat(3 - state.hearts);
+    el("hearts").setAttribute("aria-label", state.hearts + " wrong flags left");
+    el("feedback").textContent = ref + " is correct. " + (state.hearts ? state.hearts + " wrong flag" + (state.hearts > 1 ? "s" : "") + " left." : "No flags left.");
+    if (!state.hearts) return finish();
+  }
+  el("flag").disabled = true;
+}
+
+function finish() {
+  clearInterval(timer);
+  state.seconds = Math.floor((Date.now() - state.started) / 1000);
+  state.over = true;
+  el("clock").textContent = time(state.seconds);
+  el("done").disabled = el("flag").disabled = true;
+  el("start").disabled = false;
+  el("start").textContent = "Play again";
+  const reveal = unscramble(game.reveal);
+  const mistakes = Object.keys(reveal);
+  const n = state.found.size;
+  mistakes.forEach(ref => buttons.get(ref).classList.add(state.found.has(ref) ? "mistake" : "missed"));
+  el("headline").textContent = n === total ? "You found them all. So did Attestory." :
+    "You found " + n + " of " + total + ". Attestory found all " + total + ".";
+  el("you").textContent = n + " / " + total;
+  el("youtime").textContent = "in " + time(state.seconds);
+  const list = el("answers");
+  list.textContent = "";
+  for (const ref of mistakes) {
+    const m = reveal[ref];
+    const li = document.createElement("li");
+    const tag = document.createElement("span");
+    tag.className = "tag mono " + (state.found.has(ref) ? "got" : "miss");
+    tag.textContent = state.found.has(ref) ? "You found it" : "You missed it";
+    const head = document.createElement("b");
+    head.textContent = ref + " · " + m.attestory.title;
+    const formula = document.createElement("p");
+    formula.innerHTML = "<code></code> shows <b></b>; it should be <b></b>, as <code></code> gives.";
+    const [c1, v, right, c2] = formula.querySelectorAll("code, b");
+    c1.textContent = m.formula; v.textContent = m.value; right.textContent = m.correct; c2.textContent = m.clean;
+    const why = document.createElement("p");
+    why.textContent = "Attestory: " + m.attestory.explanation;
+    li.append(tag, head, formula, why);
+    list.append(li);
+  }
+  const url = location.origin + location.pathname;
+  el("share").value = "Race Attestory · I found " + n + "/" + total + " Excel mistakes in " + time(state.seconds) + "\n" +
+    mistakes.map(ref => state.found.has(ref) ? "🟩" : "🟥").join("") + "\n" +
+    "Attestory: " + total + "/" + total + " in under a second\n" +
+    "Can you beat it? " + url;
+  el("result").hidden = false;
+  el("result").scrollIntoView({behavior: "smooth", block: "start"});
+}
+
+async function copy() {
+  const text = el("share").value;
+  try { await navigator.clipboard.writeText(text); el("copy").textContent = "Copied"; }
+  catch { el("share").select(); document.execCommand("copy"); el("copy").textContent = "Copied"; }
+  setTimeout(() => el("copy").textContent = "Copy my result", 2000);
+}
+
+buttons.forEach((b, ref) => b.addEventListener("click", () => select(ref)));
+el("start").onclick = start;
+el("again").onclick = () => { start(); window.scrollTo({top: 0}); };
+el("flag").onclick = flag;
+el("done").onclick = finish;
+el("copy").onclick = copy;
+el("download").onclick = () => {
+  const blob = new Blob([bytes(document.getElementById("xlsx").textContent.trim())],
+    {type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = "Q3-sales.xlsx";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+};
+reset();
+</script>
+</body>
+</html>
