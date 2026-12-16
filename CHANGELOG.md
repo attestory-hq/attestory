@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `compare` fails an edit that makes a sum add some cells twice
+  (`cell_counted_twice`, the double count `ERR002` warns about), such as
+  `=B2+B3+B4+B3` or a subtotal added with cells it already adds up.
 - `ERR002` also warns about a sum that adds some cells twice (`=C2+C3+C4+C3`,
   or `=B6+B3+B4` where B6 already adds up B3 and B4), a new finding kind
   `cell_counted_twice`.
