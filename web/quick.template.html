@@ -43,7 +43,8 @@ $css
 .score div:last-child{background:var(--lime)}
 .score b{display:block;font-size:48px;line-height:1;letter-spacing:-.06em;margin:6px 0;font-weight:850}
 textarea{width:100%;font:14px/1.5 ui-monospace,monospace;border:1px solid var(--line);border-radius:8px;padding:10px;margin:6px 0 12px;resize:none;background:var(--bg)}
-@media(max-width:600px){.score{grid-template-columns:1fr}.ask{padding:14px}}
+@media(prefers-color-scheme:dark){.dots i{border-color:#e4e5da;background:transparent}.dots i.now{background:#e4e5da}}
+@media(max-width:600px){.score{grid-template-columns:1fr}.ask{padding:14px}.grid th,.grid td{padding:4px 5px}.grid{font-size:12px}#question{font-size:20px}}
 </style>
 </head>
 <body>
@@ -64,7 +65,7 @@ textarea{width:100%;font:14px/1.5 ui-monospace,monospace;border:1px solid var(--
 <div class="demo">
 <div class="bar"><span>Sales.xlsx</span><span id="count"></span></div>
 <div class="formula"><b class="ref">E2</b><code id="formula"></code></div>
-<table class="grid" aria-label="Sales sheet"><thead><tr><th></th><th>A</th><th>B</th><th>C</th><th>D</th><th>E</th></tr></thead><tbody id="sheet"></tbody></table>
+<div class="sheetwrap"><table class="grid" aria-label="Sales sheet"><thead><tr><th></th><th>A</th><th>B</th><th>C</th><th>D</th><th>E</th></tr></thead><tbody id="sheet"></tbody></table></div>
 <div class="ask">
 <h2 id="question"></h2>
 <p id="note"></p>
@@ -87,7 +88,7 @@ textarea{width:100%;font:14px/1.5 ui-monospace,monospace;border:1px solid var(--
 <div><span class="eyebrow">Attestory</span><b>$size / $size</b><span>in under a second</span></div>
 </div>
 <textarea id="share" rows="4" readonly aria-label="Your result to share"></textarea>
-<div class="actions"><button class="lime" id="copy">Copy my result</button>
+<div class="actions"><button class="lime" id="copy">Share my result</button>
 <a class="btn primary" id="cta" href="../">Check your own workbook →</a><button id="again">Another round</button></div>
 <small>Every answer was calculated in Microsoft Excel and LibreOffice. Rounds use mistakes Attestory is known to catch; <a href="../challenges/">see the cases it gets wrong</a>. Nothing you do here leaves your browser.</small>
 </div>
@@ -197,11 +198,11 @@ function answer(choice) {
   results.push(right);
   el("yes").disabled = el("no").disabled = true;
   document.querySelector('#sheet td[data-ref="E2"]').textContent = a.value;
-  el("verdict").textContent = right ? "✓ Right." : "✗ Not quite.";
-  el("why").textContent = a.why;
+  el("verdict").textContent = (right ? "✓ Right: " : "✗ Not quite: ") + (a.answer === "no" ? "it doesn’t." : "it does.");
+  el("why").textContent = a.why.replace(/^(Yes|No)\. /, "");
   el("bot").textContent = a.attestory.length
-    ? "Attestory flagged E2 (" + a.attestory.join(", ") + ")."
-    : "Attestory found nothing wrong with E2.";
+    ? "Attestory flagged it: " + a.attestory.map(code => game.rules[code]).join("; ") + "."
+    : "Attestory found nothing wrong, rightly.";
   el("feedback").className = right ? "ok" : "bad";
   el("feedback").hidden = false;
   el("next").textContent = at + 1 < round.length ? "Next →" : "See the result";
@@ -222,19 +223,14 @@ function next() {
   el("you").textContent = score + " / " + total;
   el("youtime").textContent = "in " + time(took);
   const url = location.origin + location.pathname + (daily ? "?d=" + day : "");
-  el("share").value = v.badge + " · I got " + score + "/" + total + " in " + time(took) + (daily ? " · " + day : "") + "\n" +
-    results.map(r => r ? "🟩" : "🟥").join("") + "\n" +
-    "Attestory: " + total + "/" + total + " in under a second\n" +
-    "Do you need Attestory? " + url;
+  el("share").value = v.brag(results.map(r => r ? "🟩" : "🟥").join(""), url, daily ? day : "");
+  el("copy").textContent = v.button;
+  share = v.button;
   el("copy").focus({preventScroll: true});
 }
 
-async function copy() {
-  try { await navigator.clipboard.writeText(el("share").value); }
-  catch { el("share").select(); document.execCommand("copy"); }
-  el("copy").textContent = "Copied";
-  setTimeout(() => el("copy").textContent = "Copy my result", 2000);
-}
+let share = "Share my result";
+const copy = () => shareResult(el("share").value, el("copy"), share);
 
 el("start").onclick = () => start(day, true);
 el("again").onclick = () => start(String(Math.random()), false);

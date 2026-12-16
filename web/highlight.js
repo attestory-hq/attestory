@@ -1,6 +1,6 @@
 // As in Excel: each reference in a selected formula gets a colour, a border
 // round its range on the sheet, and that colour in the formula bar.
-// Inlined into the game pages by scripts/build_race.py and build_quick.py.
+// Inlined into the game pages by scripts/build_quick.py.
 // The brand's range colours (web/index.template.html): blue, orange, green,
 // then two more in the same weight. line: the border; fill: the tint;
 // text: the reference in the formula bar, on the tint.
