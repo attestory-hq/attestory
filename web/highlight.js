@@ -1,7 +1,16 @@
 // As in Excel: each reference in a selected formula gets a colour, a border
 // round its range on the sheet, and that colour in the formula bar.
 // Inlined into the game pages by scripts/build_race.py and build_quick.py.
-const COLORS = ["#2f6fde", "#d8342c", "#8a3fd1", "#1e8a3c", "#c56a00", "#0a8f9a", "#c2378f"];
+// The brand's range colours (web/index.template.html): blue, orange, green,
+// then two more in the same weight. line: the border; fill: the tint;
+// text: the reference in the formula bar, on the tint.
+const COLORS = [
+  {line: "#315abe", fill: "#e5edff", text: "#203f88"},
+  {line: "#dd5400", fill: "#ffebda", text: "#8d3400"},
+  {line: "#157549", fill: "#ddf7e9", text: "#145c39"},
+  {line: "#7a3fb0", fill: "#f1e6fb", text: "#5a2a86"},
+  {line: "#0a7f8a", fill: "#dcf3f5", text: "#075f67"},
+];
 const REF = /"[^"]*"|(\$?([A-Z]{1,3})\$?(\d+)(?::\$?([A-Z]{1,3})\$?(\d+))?)(?![A-Za-z0-9(])/g;
 const column = s => [...s].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
 function letters(n) {
@@ -31,7 +40,7 @@ function highlighter(cells, bar) {
     const refs = references(formula), colour = new Map(), edges = new Map();
     for (const r of refs) if (!colour.has(r.text)) colour.set(r.text, COLORS[colour.size % COLORS.length]);
     for (const r of refs) {
-      const c = colour.get(r.text);
+      const {line: c, fill} = colour.get(r.text);
       for (let row = r.top; row <= r.bottom; row++) {
         for (let col = r.left; col <= r.right; col++) {
           const td = cells(letters(col) + row);
@@ -42,7 +51,7 @@ function highlighter(cells, bar) {
           if (row === r.bottom) list.push("inset 0 -2px 0 " + c);
           if (col === r.left) list.push("inset 2px 0 0 " + c);
           if (col === r.right) list.push("inset -2px 0 0 " + c);
-          node.style.backgroundColor = c + "1f";
+          node.style.backgroundColor = fill;
           edges.set(node, list);
         }
       }
@@ -54,7 +63,8 @@ function highlighter(cells, bar) {
       bar.append(formula.slice(last, r.index));
       const span = document.createElement("span");
       span.textContent = r.text;
-      span.style.color = colour.get(r.text);
+      span.style.color = colour.get(r.text).text;
+      span.style.backgroundColor = colour.get(r.text).fill;
       bar.append(span);
       last = r.index + r.text.length;
     }

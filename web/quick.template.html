@@ -4,92 +4,95 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
-<title>60 seconds against Attestory · Spot the Excel mistake</title>
+<title>Attestory · Right or wrong? 60 seconds of Excel formulas</title>
 <meta name="description" content="$size quick Excel formulas. Right or wrong? See if you can match Attestory.">
+<meta property="og:title" content="Attestory · Right or wrong? $size Excel formulas in 60 seconds">
+<meta property="og:description" content="Spot the Excel formulas that are quietly wrong, then see how Attestory did.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="$origin/social-preview.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="$origin/social-preview.png">
 $favicon
 <style>
-*{box-sizing:border-box;min-width:0}
-:root{--ink:#121410;--lime:#e5fa39;--paper:#f6f6ef;--line:#cecec6;--muted:#54574e;--red:#ae310d;--pink:#ffdfd0}
-body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 Arial,Helvetica,sans-serif}
-h1,h2,p{margin:0}h1,h2{line-height:1.02;letter-spacing:-.047em;text-wrap:balance}
-h1{font-size:clamp(38px,5vw,60px)}h2{font-size:clamp(24px,3vw,34px)}
-a{color:inherit;font-weight:bold;text-underline-offset:4px}
-.wrap{width:min(760px,92%);margin:auto}
-nav,.row,.actions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
-nav{padding:18px 0;border-bottom:1px solid #1115}nav svg{width:160px;display:block}
-header{background:var(--lime);border-bottom:1px solid}
-.hero{padding:34px 0 38px}.hero p{margin:14px 0 20px;font-size:18px;max-width:50ch}
-.mono{font:bold 12px/1.4 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em}
-.actions{justify-content:flex-start;gap:10px}
-button,.btn{display:inline-block;background:transparent;color:inherit;font:bold 16px/1.3 Arial,sans-serif;cursor:pointer;text-decoration:none;border:1px solid var(--ink);padding:13px 18px;border-radius:8px}
-.primary{background:var(--ink);color:white}button:enabled:hover,.btn:hover{background:#35382c;color:white}
-:focus-visible{outline:3px solid #3342ab;outline-offset:2px}
-button:disabled{cursor:default;opacity:.55}[hidden]{display:none!important}
-main{padding:24px 0 44px}
-.top{padding-bottom:12px;border-bottom:1px solid var(--line);margin-bottom:18px}
-.top b{font-size:20px;font-variant-numeric:tabular-nums}
-.dots{display:flex;gap:6px}.dots i{width:22px;height:8px;border-radius:4px;background:var(--line)}
-.dots i.now{background:var(--ink)}.dots i.ok{background:#9bc400}.dots i.no{background:var(--red)}
-#question{font-size:clamp(22px,3vw,28px);margin:6px 0 14px}
-.bar{display:flex;gap:10px;align-items:center;background:white;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:16px/1.4 ui-monospace,monospace;margin-bottom:10px}
-.bar b{min-width:2.2em}.bar code{overflow-wrap:anywhere}.bar code span{font-weight:bold}
-table{border-collapse:collapse;background:white;font-variant-numeric:tabular-nums;width:100%;border:2px solid;box-shadow:5px 5px 0 var(--ink)}
-th,td{border:1px solid var(--line);padding:6px 10px;height:34px}
-th{background:#eeefe7;font:bold 12px ui-monospace,monospace;color:var(--muted);width:2.5em}
-td.n{text-align:right}td.sel{outline:2px solid #3342ab;outline-offset:-2px;font-weight:bold}
-#note{color:var(--muted);font-size:14px;margin-top:10px}
-.answer{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:20px 0 0}
-.answer button{font-size:20px;padding:16px}
-#feedback{margin-top:18px;padding:16px;border-radius:10px;border:2px solid}
-#feedback.ok{background:#f3fbd0}#feedback.bad{background:var(--pink)}
-#feedback p{margin-top:6px}
+$css
+.narrow{max-width:760px}
+.top{margin-bottom:16px}
+.top b{font:bold 20px ui-monospace,monospace;font-variant-numeric:tabular-nums}
+.dots{display:flex;gap:6px}
+.dots i{width:28px;height:10px;border-radius:5px;border:1px solid var(--ink);background:white}
+.dots i.now{background:var(--ink)}.dots i.ok{background:var(--lime)}.dots i.no{background:var(--fail);border-color:var(--fail)}
+.grid td.sel{outline:2px solid var(--ink);outline-offset:-2px;font-weight:bold}
+.ask{padding:18px;border-top:1px solid var(--line)}
+#question{font-size:clamp(22px,2.6vw,28px);margin:0 0 6px}
+#note{color:var(--muted);font-size:14px;margin:0}
+.answer{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:16px}
+.answer button{font-size:19px;min-height:54px}
+#feedback{margin-top:16px;padding:14px 16px;border-radius:8px;border:2px solid var(--ink)}
+#feedback.ok{background:var(--lime)}
+#feedback.bad{background:var(--warm);border-color:var(--fail)}
+#feedback.bad #verdict{color:var(--fail)}
+#verdict{font-size:20px;letter-spacing:-.02em}
+#feedback p{margin:6px 0 0}
+#result .pad{padding:22px}
 .score{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:18px 0}
-.score div{border:2px solid;border-radius:12px;padding:16px;background:white}
-.score b{display:block;font-size:46px;line-height:1;letter-spacing:-.05em;margin:6px 0}
-textarea{width:100%;font:14px/1.5 ui-monospace,monospace;border:1px solid var(--line);border-radius:8px;padding:10px;margin:14px 0 10px;resize:none;background:#fbfbf7}
-small{display:block;color:var(--muted);font-size:14px;margin-top:12px}
-footer{padding:22px 0 40px;border-top:1px solid var(--line)}
-@media(max-width:600px){.score{grid-template-columns:1fr}th,td{padding:5px 6px}}
+.score div{border:2px solid;border-radius:12px;padding:16px}
+.score div:last-child{background:var(--lime)}
+.score b{display:block;font-size:48px;line-height:1;letter-spacing:-.06em;margin:6px 0;font-weight:850}
+textarea{width:100%;font:14px/1.5 ui-monospace,monospace;border:1px solid var(--line);border-radius:8px;padding:10px;margin:6px 0 12px;resize:none;background:var(--bg)}
+@media(max-width:600px){.score{grid-template-columns:1fr}.ask{padding:14px}}
 </style>
 </head>
 <body>
-<header><div class="wrap">
-<nav><a aria-label="Attestory home" href="../">$logo</a><a href="../">Check a workbook ↗</a></nav>
-<div class="hero" id="intro">
-<div class="mono">60 seconds against Attestory</div>
+<nav class="band mast"><div class="wrap">
+<a class="brand" href="../" aria-label="Attestory home">$logo</a>
+<div class="navlinks"><a href="../">Check a workbook</a><a href="../challenges/">Challenges</a></div>
+</div></nav>
+<header class="band hero" id="intro"><div class="wrap">
+<div class="eyebrow">60 seconds against Attestory</div>
 <h1>Right or wrong? $size Excel formulas.</h1>
-<p>Each formula’s ranges are outlined for you, as Excel does. Decide whether it gives the right answer, one tap each. Then see how Attestory did.</p>
+<p class="lede">Each formula’s ranges are outlined for you, as Excel does. Decide whether it gives the right answer, one tap each. Then see how Attestory did.</p>
 <div class="actions"><button class="primary" id="start">Start</button></div>
-</div>
 </div></header>
 
-<main class="wrap">
+<main class="band"><div class="wrap narrow">
 <section id="play" hidden>
-<div class="top row"><div class="dots" id="dots"></div><b id="clock">0:00</b></div>
-<p class="mono" id="count"></p>
+<div class="top row"><div class="dots" id="dots" aria-hidden="true"></div><b id="clock">0:00</b></div>
+<div class="demo">
+<div class="bar"><span>Sales.xlsx</span><span id="count"></span></div>
+<div class="formula"><b class="ref">E2</b><code id="formula"></code></div>
+<table class="grid" aria-label="Sales sheet"><thead><tr><th></th><th>A</th><th>B</th><th>C</th><th>D</th><th>E</th></tr></thead><tbody id="sheet"></tbody></table>
+<div class="ask">
 <h2 id="question"></h2>
-<div class="bar"><b>E2</b><code id="formula"></code></div>
-<table aria-label="Sales sheet"><thead><tr><th></th><th>A</th><th>B</th><th>C</th><th>D</th><th>E</th></tr></thead><tbody id="sheet"></tbody></table>
 <p id="note"></p>
 <div class="answer"><button class="primary" id="yes">Yes</button><button class="primary" id="no">No</button></div>
 <div id="feedback" hidden aria-live="polite"><b id="verdict"></b><p id="why"></p><p id="bot"></p>
 <div class="actions" style="margin-top:12px"><button class="primary" id="next">Next →</button></div></div>
+</div>
+</div>
 </section>
 
 <section id="result" hidden aria-live="polite">
-<div class="mono">Your result</div>
+<div class="demo">
+<div class="bar"><span>Your result</span><span>Attestory</span></div>
+<div class="pad">
 <h2 id="headline"></h2>
 <div class="score">
-<div><span class="mono">You</span><b id="you"></b><span id="youtime"></span></div>
-<div><span class="mono">Attestory</span><b>$size / $size</b><span>in under a second</span></div>
+<div><span class="eyebrow">You</span><b id="you"></b><span id="youtime"></span></div>
+<div><span class="eyebrow">Attestory</span><b>$size / $size</b><span>in under a second</span></div>
 </div>
 <textarea id="share" rows="4" readonly aria-label="Your result to share"></textarea>
-<div class="actions"><button class="primary" id="copy">Copy my result</button>
-<a class="btn" href="../">Check your own workbook →</a><button id="again">Another round</button></div>
+<div class="actions"><button class="lime" id="copy">Copy my result</button>
+<a class="btn primary" href="../">Check your own workbook →</a><button id="again">Another round</button></div>
 <small>Every answer was calculated in Microsoft Excel and LibreOffice. Rounds use mistakes Attestory is known to catch; <a href="../challenges/">see the cases it gets wrong</a>. Nothing you do here leaves your browser.</small>
+</div>
+</div>
 </section>
-</main>
-<footer class="wrap row"><b>attestory</b><a href="../">Back to the checker ↑</a></footer>
+</div></main>
+<footer class="band" style="padding-top:0"><div class="wrap narrow">
+<p>Attestory checks Excel workbooks for formulas that are quietly wrong, locally in your browser. <a href="../">Try it on your own workbook</a>.</p>
+</div></footer>
 <script id="game" type="application/json">$game</script>
 <script>
 const game = JSON.parse(document.getElementById("game").textContent);

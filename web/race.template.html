@@ -4,106 +4,104 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
-<title>Race Attestory · Find the Excel mistakes</title>
+<title>Attestory · Race: find the Excel mistakes</title>
 <meta name="description" content="A Q3 sales report with $count mistakes in it. Find them against the clock, then see what Attestory found.">
+<meta property="og:title" content="Attestory · This sales report has $count mistakes. Can you find them?">
+<meta property="og:description" content="Race the clock to find the Excel mistakes, then see what Attestory found in under a second.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="$origin/social-preview.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="$origin/social-preview.png">
 $favicon
 <style>
-*{box-sizing:border-box;min-width:0}
-:root{--ink:#121410;--lime:#e5fa39;--paper:#f6f6ef;--line:#cecec6;--muted:#54574e;--red:#ae310d;--pink:#ffdfd0}
-body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 Arial,Helvetica,sans-serif}
-h1,h2,h3,p{margin:0}h1,h2,h3{line-height:1.02;letter-spacing:-.047em;text-wrap:balance}
-h1{font-size:clamp(40px,5vw,64px)}h2{font-size:clamp(28px,3.4vw,42px)}h3{font-size:20px;letter-spacing:-.02em}
-a{color:inherit;font-weight:bold;text-underline-offset:4px}
-.wrap{width:min(1100px,92%);margin:auto}
-nav,.row,.actions{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
-nav{padding:20px 0;border-bottom:1px solid #1115}nav svg{width:186px;display:block}
-header{background:var(--lime);border-bottom:1px solid}
-.hero{padding:40px 0 44px}.hero p{margin:16px 0 22px;font-size:19px;max-width:56ch}
-.kicker,.mono{font:bold 12px/1.4 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em}
-.kicker{margin-bottom:12px}
-.actions{justify-content:flex-start;gap:10px}
-button.act,.btn{display:inline-block;background:transparent;color:inherit;font:bold 15px/1.3 Arial,sans-serif;cursor:pointer;text-decoration:none;border:1px solid var(--ink);padding:12px 16px;border-radius:8px}
-.primary{background:var(--ink);color:white}button.act:enabled:hover,.btn:hover{background:#35382c;color:white}
-:focus-visible{outline:3px solid #3342ab;outline-offset:2px}
-button:disabled{cursor:default;opacity:.6}[hidden]{display:none!important}
-main{padding:28px 0 50px}
-.status{position:sticky;top:0;z-index:2;background:var(--paper);padding:12px 0;border-bottom:1px solid var(--line)}
-.status b{font-size:22px;font-variant-numeric:tabular-nums}
-.hearts{font-size:20px;letter-spacing:2px;color:var(--red)}
-.bar{display:flex;gap:10px;align-items:center;margin:14px 0;background:white;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:15px/1.4 ui-monospace,monospace;flex-wrap:wrap}
-.bar .ref{font-weight:bold;min-width:3.5em}.bar code{flex:1;overflow-wrap:anywhere}.bar code span{font-weight:bold}
-#feedback{min-height:1.5em;font-weight:bold;margin:6px 0 12px}
-.sheet{overflow:auto;border:2px solid;border-radius:10px;background:white;box-shadow:6px 6px 0 var(--ink)}
-.sheet.locked table{filter:blur(6px);pointer-events:none;user-select:none}
-table{border-collapse:collapse;font-variant-numeric:tabular-nums;width:100%;font-size:14px}
-th,td{border:1px solid var(--line);padding:0;white-space:nowrap}
-th{background:#eeefe7;font:bold 12px ui-monospace,monospace;color:var(--muted);padding:4px 8px}
-td button{all:unset;display:block;box-sizing:border-box;width:100%;min-height:28px;padding:4px 8px;cursor:pointer}
-td.n button{text-align:right}
-td button:hover{background:#f1f3e0}
-td button.sel{outline:2px solid #3342ab;outline-offset:-2px}
-td button.found,td button.mistake{background:var(--lime);font-weight:bold}
-td button.wrong{background:var(--pink);color:var(--red);text-decoration:line-through}
-td button.off{background:#fff7d6}
-td button.missed{background:var(--pink);font-weight:bold;outline:2px dashed var(--red);outline-offset:-2px}
-.panel{border:2px solid;border-radius:14px;background:white;box-shadow:6px 6px 0 var(--ink);padding:24px;margin:30px 0}
-.score{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin:18px 0}
-.score div{border:1px solid var(--line);border-radius:10px;padding:16px}
-.score b{display:block;font-size:44px;line-height:1;letter-spacing:-.05em;margin:6px 0}
-.list{list-style:none;padding:0;margin:18px 0 0}
+$css
+.status{position:sticky;top:0;z-index:2;background:var(--bg);padding:12px 0;margin-bottom:14px;border-bottom:1px solid var(--line)}
+.status b{font:bold 20px ui-monospace,monospace;font-variant-numeric:tabular-nums}
+.hearts{font-size:20px;letter-spacing:2px;color:var(--fail)}
+.formula .grow{flex:1}
+#flag{margin-left:auto;font-family:Arial,Helvetica,sans-serif;text-transform:none;letter-spacing:0}
+#feedback{min-height:1.5em;font-weight:bold;margin:0;padding:10px 16px;border-bottom:1px solid var(--line)}
+#feedback:empty{display:none}
+.sheetwrap{overflow:auto}
+.locked .grid{filter:blur(6px);pointer-events:none;user-select:none}
+.grid td{padding:0}
+.grid td button{all:unset;display:block;box-sizing:border-box;width:100%;min-height:28px;padding:4px 10px;cursor:pointer}
+.grid td.n button{text-align:right}
+.grid td button:hover{background:#f4f4ee}
+.grid td button.sel{outline:2px solid var(--ink);outline-offset:-2px}
+.grid td button.found,.grid td button.mistake{background:var(--lime)!important;font-weight:bold}
+.grid td button.wrong{background:var(--warm)!important;color:var(--fail);text-decoration:line-through}
+.grid td button.off{background:var(--tray)!important}
+.grid td button.missed{background:var(--warm)!important;font-weight:bold;outline:2px dashed var(--fail);outline-offset:-2px}
+#result{margin-top:34px}
+#result .pad{padding:24px}
+.score{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:18px 0}
+.score div{border:2px solid;border-radius:12px;padding:16px}
+.score div:last-child{background:var(--lime)}
+.score b{display:block;font-size:48px;line-height:1;letter-spacing:-.06em;margin:6px 0;font-weight:850}
+.list{list-style:none;padding:0;margin:14px 0 0}
 .list li{border-top:1px solid var(--line);padding:16px 0}
-.list code{display:inline-block;background:#eeefe7;padding:2px 6px;border-radius:4px;font:bold 14px ui-monospace,monospace;overflow-wrap:anywhere}
-.tag{display:inline-block;padding:3px 7px;border-radius:4px;margin-right:8px}.got{background:var(--lime)}.miss{background:var(--pink);color:var(--red)}
+.list code{display:inline-block;background:var(--tray);padding:2px 6px;border-radius:4px;font:bold 14px ui-monospace,monospace;overflow-wrap:anywhere}
+.tag{display:inline-block;padding:3px 7px;border-radius:4px;margin-right:8px;border:1px solid}
+.got{background:var(--lime)}.miss{background:var(--warm);color:var(--fail)}
 .list p{margin:8px 0 0;max-width:80ch}
-textarea{width:100%;font:14px/1.5 ui-monospace,monospace;border:1px solid var(--line);border-radius:8px;padding:10px;margin:14px 0 10px;resize:none;background:#fbfbf7}
-small{display:block;color:var(--muted);font-size:14px;margin-top:10px}
-footer{padding:24px 0 44px;border-top:1px solid var(--line)}
-@media(max-width:700px){.score{grid-template-columns:1fr}.hero p{font-size:17px}nav svg{width:145px}}
+textarea{width:100%;font:14px/1.5 ui-monospace,monospace;border:1px solid var(--line);border-radius:8px;padding:10px;margin:6px 0 12px;resize:none;background:var(--bg)}
+@media(max-width:700px){.score{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
-<header><div class="wrap">
-<nav><a aria-label="Attestory home" href="../">$logo</a><a href="../">Check a workbook ↗</a></nav>
-<div class="hero">
-<div class="kicker">Race Attestory</div>
+<nav class="band mast"><div class="wrap">
+<a class="brand" href="../" aria-label="Attestory home">$logo</a>
+<div class="navlinks"><a href="../">Check a workbook</a><a href="../challenges/">Challenges</a></div>
+</div></nav>
+<header class="band hero"><div class="wrap">
+<div class="eyebrow">Race Attestory</div>
 <h1>This sales report has $count mistakes. Can you find them?</h1>
-<p>Click a cell to see its formula, then flag the ones you think are wrong. You have 3 wrong flags. Download the sheet and use any tool you like, AI included: the clock keeps running. When you’re done, see how Attestory did on the same sheet.</p>
-<div class="actions"><button class="act primary" id="start">Start the clock</button>
-<button class="act" id="download" disabled>Download the sheet (.xlsx)</button></div>
+<p class="lede">Click a cell to see its formula, then flag the ones you think are wrong. You have 3 wrong flags. Download the sheet and use any tool you like, AI included: the clock keeps running. When you’re done, see how Attestory did on the same sheet.</p>
+<div class="actions"><button class="primary" id="start">Start the clock</button>
+<button id="download" disabled>Download the sheet (.xlsx)</button></div>
 <small id="downloadnote">The download unlocks when the clock starts.</small>
-</div></div></header>
-<main class="wrap">
+</div></header>
+<main class="band"><div class="wrap">
 <div class="status row" aria-live="polite">
-<span class="mono">Q3 sales · Sales sheet</span>
+<span class="eyebrow" style="margin:0">Q3 sales</span>
 <span><b id="found">0 / $count</b> found</span>
 <span class="hearts" id="hearts" aria-label="3 wrong flags left">♥♥♥</span>
-<span><b id="clock">0:00</b></span>
-<button class="act" id="done" disabled>I’m done</button>
+<b id="clock">0:00</b>
+<button id="done" disabled>I’m done</button>
 </div>
-<div class="bar"><span class="ref" id="ref">–</span><code id="formula">Start the clock, then click any cell.</code>
-<button class="act primary" id="flag" disabled>Flag as a mistake</button></div>
+<div class="demo">
+<div class="bar"><span>Q3-sales.xlsx</span><span>Find $count mistakes</span></div>
+<div class="formula"><b class="ref" id="ref">–</b><code class="grow" id="formula">Start the clock, then click any cell.</code>
+<button class="primary" id="flag" disabled>Flag as a mistake</button></div>
 <p id="feedback" aria-live="polite"></p>
-<div class="sheet locked" id="sheet"><table aria-label="Sales sheet"><thead><tr><th></th>$head</tr></thead><tbody>$rows</tbody></table></div>
+<div class="sheetwrap locked" id="sheet"><table class="grid" aria-label="Sales sheet"><thead><tr><th></th>$head</tr></thead><tbody>$rows</tbody></table></div>
+</div>
 <small>Every number on this sheet was calculated in Microsoft Excel and LibreOffice. Nothing you do here leaves your browser.</small>
 
-<section class="panel" id="result" hidden aria-live="polite">
-<div class="kicker">Result</div>
+<section id="result" hidden aria-live="polite"><div class="demo">
+<div class="bar"><span>Your result</span><span>Attestory</span></div>
+<div class="pad">
 <h2 id="headline"></h2>
 <div class="score">
-<div><span class="mono">You</span><b id="you"></b><span id="youtime"></span></div>
-<div><span class="mono">Attestory</span><b>$count / $count</b><span>in under a second</span></div>
+<div><span class="eyebrow">You</span><b id="you"></b><span id="youtime"></span></div>
+<div><span class="eyebrow">Attestory</span><b>$count / $count</b><span>in under a second</span></div>
 </div>
 <h3>The $count mistakes</h3>
 <ul class="list" id="answers"></ul>
 <h3 style="margin-top:26px">Challenge someone</h3>
 <textarea id="share" rows="4" readonly aria-label="Your result to share"></textarea>
-<div class="actions"><button class="act primary" id="copy">Copy my result</button>
-<a class="btn" href="../">Check your own workbook →</a>
-<button class="act" id="again">Play again</button></div>
+<div class="actions"><button class="lime" id="copy">Copy my result</button>
+<a class="btn primary" href="../">Check your own workbook →</a>
+<button id="again">Play again</button></div>
 <small>Attestory doesn’t catch everything. This sheet uses mistakes it is known to catch; <a href="../challenges/">see the cases it gets wrong</a>.</small>
-</section>
-</main>
-<footer class="wrap row"><b>attestory</b><a href="../">Back to the checker ↑</a></footer>
+</div></div></section>
+</div></main>
+<footer class="band" style="padding-top:0"><div class="wrap">
+<p>Attestory checks Excel workbooks for formulas that are quietly wrong, locally in your browser. <a href="../">Try it on your own workbook</a>.</p>
+</div></footer>
 <script id="game" type="application/json">$game</script>
 <script id="xlsx" type="text/plain">$xlsx</script>
 <script>
