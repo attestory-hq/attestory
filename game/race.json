@@ -1,0 +1,529 @@
+{
+ "cells": {
+  "A1": {
+   "value": "Region"
+  },
+  "B1": {
+   "value": "Rep"
+  },
+  "F1": {
+   "value": "Q3"
+  },
+  "C1": {
+   "value": "Jul"
+  },
+  "D1": {
+   "value": "Aug"
+  },
+  "E1": {
+   "value": "Sep"
+  },
+  "A2": {
+   "value": "North"
+  },
+  "B2": {
+   "value": "Avery"
+  },
+  "F2": {
+   "value": 7500,
+   "formula": "=SUM(C2:E2)"
+  },
+  "C2": {
+   "value": 1500
+  },
+  "D2": {
+   "value": 2530
+  },
+  "E2": {
+   "value": 3470
+  },
+  "A3": {
+   "value": "North"
+  },
+  "B3": {
+   "value": "Jordan"
+  },
+  "F3": {
+   "value": 9150,
+   "formula": "=SUM(C3:E3)"
+  },
+  "C3": {
+   "value": 3520
+  },
+  "D3": {
+   "value": 4210
+  },
+  "E3": {
+   "value": 1420
+  },
+  "A4": {
+   "value": "North"
+  },
+  "B4": {
+   "value": "Priya"
+  },
+  "F4": {
+   "value": 10090,
+   "formula": "=SUM(C4:E4)"
+  },
+  "C4": {
+   "value": 2040
+  },
+  "D4": {
+   "value": 3970
+  },
+  "E4": {
+   "value": 4080
+  },
+  "A5": {
+   "value": "North"
+  },
+  "B5": {
+   "value": "Mateo"
+  },
+  "F5": {
+   "value": 10620,
+   "formula": "=SUM(C5:E5)"
+  },
+  "C5": {
+   "value": 3740
+  },
+  "D5": {
+   "value": 3050
+  },
+  "E5": {
+   "value": 3830
+  },
+  "A6": {
+   "value": "North total"
+  },
+  "C6": {
+   "value": 10800,
+   "formula": "=SUM(C2:C5)"
+  },
+  "D6": {
+   "value": 13760,
+   "formula": "=SUM(D2:D5)"
+  },
+  "E6": {
+   "value": 12800,
+   "formula": "=SUM(E2:E5)"
+  },
+  "F6": {
+   "value": 37360,
+   "formula": "=SUM(F2:F5)"
+  },
+  "A7": {
+   "value": "South"
+  },
+  "B7": {
+   "value": "Chen"
+  },
+  "F7": {
+   "value": 11750,
+   "formula": "=SUM(C7:E7)"
+  },
+  "C7": {
+   "value": 3700
+  },
+  "D7": {
+   "value": 4640
+  },
+  "E7": {
+   "value": 3410
+  },
+  "A8": {
+   "value": "South"
+  },
+  "B8": {
+   "value": "Fatima"
+  },
+  "F8": {
+   "value": 11790,
+   "formula": "=SUM(C8:E8)"
+  },
+  "C8": {
+   "value": 4740
+  },
+  "D8": {
+   "value": 3900
+  },
+  "E8": {
+   "value": 3150
+  },
+  "A9": {
+   "value": "South"
+  },
+  "B9": {
+   "value": "Lucas"
+  },
+  "F9": {
+   "value": 7070,
+   "formula": "=SUM(C9:E9)"
+  },
+  "C9": {
+   "value": 2120
+  },
+  "D9": {
+   "value": 910
+  },
+  "E9": {
+   "value": 4040
+  },
+  "A10": {
+   "value": "South"
+  },
+  "B10": {
+   "value": "Nora"
+  },
+  "F10": {
+   "value": 5140,
+   "formula": "=SUM(C10:E10)"
+  },
+  "C10": {
+   "value": 1310
+  },
+  "D10": {
+   "value": 1460
+  },
+  "E10": {
+   "value": 2370
+  },
+  "A11": {
+   "value": "South total"
+  },
+  "C11": {
+   "value": 11870,
+   "formula": "=SUM(C7:C10)"
+  },
+  "D11": {
+   "value": 10910,
+   "formula": "=SUM(D7:D10)"
+  },
+  "E11": {
+   "value": 17010,
+   "formula": "=SUM(E7:E10,E9)"
+  },
+  "F11": {
+   "value": 35750,
+   "formula": "=SUM(F7:F10)"
+  },
+  "A12": {
+   "value": "East"
+  },
+  "B12": {
+   "value": "Kofi"
+  },
+  "F12": {
+   "value": 5550,
+   "formula": "=SUM(C12:E12)"
+  },
+  "C12": {
+   "value": 1400
+  },
+  "D12": {
+   "value": 3200
+  },
+  "E12": {
+   "value": 950
+  },
+  "A13": {
+   "value": "East"
+  },
+  "B13": {
+   "value": "Sofia"
+  },
+  "F13": {
+   "value": 12180,
+   "formula": "=SUM(C13:E13)"
+  },
+  "C13": {
+   "value": 4400
+  },
+  "D13": {
+   "value": 3410
+  },
+  "E13": {
+   "value": 4370
+  },
+  "A14": {
+   "value": "East"
+  },
+  "B14": {
+   "value": "Hiro"
+  },
+  "F14": {
+   "value": 7400,
+   "formula": "=SUM(C14:E14)"
+  },
+  "C14": {
+   "value": 2500
+  },
+  "D14": {
+   "value": 1970
+  },
+  "E14": {
+   "value": 2930
+  },
+  "A15": {
+   "value": "East total"
+  },
+  "C15": {
+   "value": 8300,
+   "formula": "=SUM(C12:C14)"
+  },
+  "D15": {
+   "value": 8580,
+   "formula": "=SUM(D12:D14)"
+  },
+  "E15": {
+   "value": 8250,
+   "formula": "=SUM(E12:E14)"
+  },
+  "F15": {
+   "value": 25130,
+   "formula": "=SUM(F12:F14)"
+  },
+  "A16": {
+   "value": "West"
+  },
+  "B16": {
+   "value": "Elena"
+  },
+  "F16": {
+   "value": 7580,
+   "formula": "=SUM(C16:E16)"
+  },
+  "C16": {
+   "value": 2180
+  },
+  "D16": {
+   "value": 2680
+  },
+  "E16": {
+   "value": 2720
+  },
+  "A17": {
+   "value": "West"
+  },
+  "B17": {
+   "value": "Sam"
+  },
+  "F17": {
+   "value": 11050,
+   "formula": "=SUM(C17:E17)"
+  },
+  "C17": {
+   "value": 2820
+  },
+  "D17": {
+   "value": 4710
+  },
+  "E17": {
+   "value": 3520
+  },
+  "A18": {
+   "value": "West"
+  },
+  "B18": {
+   "value": "Amara"
+  },
+  "F18": {
+   "value": 10050,
+   "formula": "=SUM(C18:E18)"
+  },
+  "C18": {
+   "value": 4160
+  },
+  "D18": {
+   "value": 1290
+  },
+  "E18": {
+   "value": 4600
+  },
+  "A19": {
+   "value": "West"
+  },
+  "B19": {
+   "value": "Theo"
+  },
+  "F19": {
+   "value": 7740,
+   "formula": "=SUM(C19:E19)"
+  },
+  "C19": {
+   "value": 2640
+  },
+  "D19": {
+   "value": 1350
+  },
+  "E19": {
+   "value": 3750
+  },
+  "A20": {
+   "value": "West total"
+  },
+  "C20": {
+   "value": 11800,
+   "formula": "=SUM(C16:C19)"
+  },
+  "D20": {
+   "value": 10030,
+   "formula": "=SUM(D16:D19)"
+  },
+  "E20": {
+   "value": 14590,
+   "formula": "=SUM(E16:E19)"
+  },
+  "F20": {
+   "value": 36420,
+   "formula": "=SUM(F16:F19)"
+  },
+  "A21": {
+   "value": "Grand total"
+  },
+  "C21": {
+   "value": 42770,
+   "formula": "=C6+C11+C15+C20"
+  },
+  "D21": {
+   "value": 43280,
+   "formula": "=D6+D11+D15+D20"
+  },
+  "E21": {
+   "value": 52650,
+   "formula": "=E6+E11+E15+E20"
+  },
+  "F21": {
+   "value": 269320,
+   "formula": "=SUM(F2:F20)"
+  },
+  "H1": {
+   "value": "Region"
+  },
+  "I1": {
+   "value": "Q3"
+  },
+  "J1": {
+   "value": "Share %"
+  },
+  "H2": {
+   "value": "North"
+  },
+  "I2": {
+   "value": 37360,
+   "formula": "=SUMIFS($F$2:$F$20,$A$2:$A$20,H2)"
+  },
+  "J2": {
+   "value": 24.2,
+   "formula": "=ROUND(I2/$I$6*100,1)"
+  },
+  "H3": {
+   "value": "South"
+  },
+  "I3": {
+   "value": 35750,
+   "formula": "=SUMIFS($F$2:$F$20,$A$2:$A$20,H3)"
+  },
+  "J3": {
+   "value": 23.2,
+   "formula": "=ROUND(I3/$I$6*100,1)"
+  },
+  "H4": {
+   "value": "East"
+  },
+  "I4": {
+   "value": 44710,
+   "formula": "=SUMIFS($F$3:$F$21,$A$2:$A$20,H4)"
+  },
+  "J4": {
+   "value": 29,
+   "formula": "=ROUND(I4/$I$6*100,1)"
+  },
+  "H5": {
+   "value": "West"
+  },
+  "I5": {
+   "value": 36420,
+   "formula": "=SUMIFS($F$2:$F$20,$A$2:$A$20,H5)"
+  },
+  "J5": {
+   "value": 23.6,
+   "formula": "=ROUND(I5/$I$6*100,1)"
+  },
+  "H6": {
+   "value": "Total"
+  },
+  "I6": {
+   "value": 154240,
+   "formula": "=SUM(I2:I5)"
+  },
+  "J6": {
+   "value": 100,
+   "formula": "=SUM(J2:J5)"
+  },
+  "H8": {
+   "value": "Rep"
+  },
+  "I8": {
+   "value": "Q3"
+  },
+  "H9": {
+   "value": "Priya"
+  },
+  "I9": {
+   "value": 10090,
+   "formula": "=INDEX($F$2:$F$20,MATCH(H9,$B$2:$B$20,0))"
+  }
+ },
+ "mistakes": {
+  "F21": {
+   "formula": "=SUM(F2:F20)",
+   "what": "The grand total adds up the whole column, so it counts every rep twice: once on their own row and again in their region’s total.",
+   "value": 269320,
+   "correct": 134660,
+   "clean": "=F6+F11+F15+F20",
+   "attestory": {
+    "code": "ERR002",
+    "title": "Subtotal counted twice",
+    "explanation": "Cell F21 on the Sales sheet adds up F2:F20, which includes the subtotals in F6, F11, F15 and F20 as well as F2:F5, F7:F10, F12:F14 and F16:F19, which they add up too, so those amounts are counted twice. The total is off by those amounts: higher if they add up to more than 0, lower if less.",
+    "next_step": "Leave the subtotal rows out of the range, or add up only the subtotals."
+   }
+  },
+  "I4": {
+   "formula": "=SUMIFS($F$3:$F$21,$A$2:$A$20,H4)",
+   "what": "The amounts start one row below the regions (F3 against A2), so each East rep is matched with the amount on the next row.",
+   "value": 44710,
+   "correct": 25130,
+   "clean": "=SUMIFS($F$2:$F$20,$A$2:$A$20,H4)",
+   "attestory": {
+    "code": "ERR001",
+    "title": "SUMIFS ranges don't line up",
+    "explanation": "Cell I4 on the Sales sheet has the formula =SUMIFS($F$3:$F$21,$A$2:$A$20,H4). SUMIFS pairs $F$3:$F$21 with $A$2:$A$20 cell by cell, but the two start 1 row apart. Each value is matched with the Region one row above it. Check whether that offset is intentional.",
+    "next_step": "If it isn't intentional, make the ranges start and end on the same rows (or columns)."
+   }
+  },
+  "E11": {
+   "formula": "=SUM(E7:E10,E9)",
+   "what": "The South total for September adds E9 a second time.",
+   "value": 17010,
+   "correct": 12970,
+   "clean": "=SUM(E7:E10)",
+   "attestory": {
+    "code": "ERR002",
+    "title": "Cell counted twice",
+    "explanation": "Cell E11 on the Sales sheet has the formula =SUM(E7:E10,E9). It adds E9 twice, so the result is off by that amount, unless it is meant to count double.",
+    "next_step": "Add each cell once, or write the doubling out (2*cell) if it's meant."
+   }
+  }
+ },
+ "affected": [
+  "E21",
+  "I6",
+  "J2",
+  "J3",
+  "J4",
+  "J5",
+  "J6"
+ ]
+}
