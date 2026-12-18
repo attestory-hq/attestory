@@ -107,7 +107,7 @@ footer{color:var(--muted);font-size:14px}
 .demofoot button.primary{background:var(--lime);color:var(--ink)}
 .demofoot button.primary:hover{background:#d4e824}
 .status,.error{margin:0 0 16px;overflow-wrap:anywhere}
-.status:empty,.slip:empty{display:none}
+.status:empty,.slip:empty,.slip[hidden]{display:none}
 .slip{background:white;color:#151612;border-radius:16px;padding:clamp(16px,3vw,36px);overflow-wrap:anywhere;border:1px solid var(--line);scroll-margin-top:20px}
 .example{display:inline-block;padding:4px 12px;background:var(--lime);border-radius:6px;margin-bottom:16px;font-weight:700}
 .finding-lead{padding:16px;background:#fff1df;margin-bottom:16px}
@@ -121,7 +121,8 @@ a.btn.big{min-height:52px;padding:13px 22px;font-size:17px}
 .also{margin:16px 0 0;font-size:15px}
 #browser .picker{max-width:none}#browser .tray{padding:14px 46px 14px 16px}
 .proof{padding-top:8px}
-.catches{padding-top:8px}
+.catches{padding-top:56px}
+.report{padding-block:0}.report .slip{margin-top:44px}.report .status:not(:empty),.report .error{margin-top:24px}
 .catches h2{font-size:clamp(28px,3vw,40px);font-weight:850;line-height:1;letter-spacing:-.03em;margin:8px 0 24px}
 .catchgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
 .catch{background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:18px}
@@ -200,7 +201,7 @@ a.btn:hover{background:#34372d;color:#fff}a.btn.main{background:var(--ink);color
     <div>
       <div class="eyebrow">Excel formula checker · free and open source</div>
       <h1>Find the formulas that are quietly wrong.</h1>
-      <p class="lede">Catch Excel mistakes before they become expensive.</p>
+      <p class="lede">Catch Excel mistakes before they become expensive. Nothing leaves your device.</p>
       <div class="cta">
         <a class="btn main big" id="hero-get" href="__DESKTOP_MAC__">Download for Mac</a>
         <span class="pill" id="hero-pill">Preview</span>
@@ -236,7 +237,7 @@ a.btn:hover{background:#34372d;color:#fff}a.btn.main{background:var(--ink);color
   </div>
 </header>
 
-<main class="band">
+<main class="band report">
   <div class="wrap">
     <div class="status" id="status" role="status" aria-live="polite"></div>
     <div class="error" id="error" role="alert"></div>
@@ -254,10 +255,7 @@ a.btn:hover{background:#34372d;color:#fff}a.btn.main{background:var(--ink);color
       <div class="catch"><h3>Totals typed over</h3><code>=SUM(B2:B3) → 412000</code><p>An edit replaces a formula with its value, and the total stops updating.</p></div>
       <div class="catch"><h3>Errors, traced to where they start</h3><code>#DIV/0! → #DIV/0! → #DIV/0!</code><p>It points at the cell that causes the error, not every cell that shows it.</p></div>
       <div class="catch"><h3>A formula that breaks the pattern</h3><code>=B2*C2 · =B3*C3 · =B4*1.2</code><p>One cell in a row or column doesn’t do what its neighbours do.</p></div>
-      <div class="catch"><h3>Lookups on unsorted data</h3><code>=VLOOKUP(D2,A2:B9,2,TRUE)</code><p>An approximate lookup returns the wrong row when its data isn’t sorted.</p></div>
       <div class="catch"><h3>Dates typed as text</h3><code>=B2-"01/02/2026"</code><p>Excel reads it as 1 February or 2 January, depending on who opens the file.</p></div>
-      <div class="catch"><h3>Circular references</h3><code>B10 =SUM(B2:B10)</code><p>A total that includes itself.</p></div>
-      <div class="catch"><h3>Blocked dynamic arrays</h3><code>#SPILL!</code><p>A dynamic array that can’t fill its cells because something is in the way.</p></div>
     </div>
     <p class="allrules"><a href="https://github.com/attestory-hq/attestory/blob/main/docs/LINT.md">Every rule, with examples ↗</a></p>
   </div>
@@ -268,12 +266,9 @@ a.btn:hover{background:#34372d;color:#fff}a.btn.main{background:var(--ink);color
     <div class="eyebrow">Why Attestory</div>
     <h2 id="proof-title">An Excel check that shows its work, save after save.</h2>
     <div class="points">
-      <div><h3>Every sheet, every row</h3><p>It reads every sheet, hidden ones included, and every row with data, not just the part you’re looking at.</p></div>
-      <div><h3>It shows what it checked</h3><p>Each finding names the cell, the rule and the reason. The report lists what it didn’t check, and the exact file it read.</p></div>
-      <div><h3>Never a quiet pass</h3><p>If a workbook is too large to check fully, the report says “Not fully checked”. A pass means everything listed was checked.</p></div>
-      <div><h3>Same file, same result</h3><p>Fixed rules, not guesses. Check a workbook twice and you get the same answer, with the same reason.</p></div>
-      <div><h3>It keeps track of changes</h3><p>Compare a workbook with its earlier version to see which problems an edit added and which it fixed. The desktop app does it every time you save.</p></div>
-      <div><h3>Nothing leaves your device</h3><p>It runs in your browser or on your computer. Your workbook is never uploaded, and the code is open source.</p></div>
+      <div><h3>Every sheet, every row</h3><p>It reads every sheet, hidden ones included, and every row with data. If a workbook is too large to check fully, the report says so: never a quiet pass.</p></div>
+      <div><h3>It shows what it checked</h3><p>Each finding names the cell, the rule and the reason. The report lists what it didn’t check and the exact file it read. Same file, same result.</p></div>
+      <div><h3>Save after save</h3><p>Compare a workbook with its earlier version to see what an edit broke and what it fixed. The desktop app does it every time you save, on your device.</p></div>
     </div>
     <ul class="facts" aria-label="How Attestory is tested">
       <li><b>1,000+</b> automated tests on every change, on Windows, Mac and Linux</li>
@@ -455,6 +450,8 @@ function render(report, meta) {
         `After: ${esc(meta.edited)} · SHA-256 <code>${esc(report.candidate_sha256)}</code>`) +
       (meta.when ? `<br>Checked ${esc(meta.when)}` : "") + `</div>` +
     `<div class="slipactions">${actions.join("")}</div>`;
+  // The first visit's sample waits for "View report" or "See the fix": the example above shows the same mistake.
+  $("slip").hidden = !!meta.waiting;
   $("slip").querySelector(".pill").textContent = report.outcome;
   if (meta.example) foldDetails($("slip"));
   $("save").addEventListener("click", saveReport);
@@ -670,7 +667,7 @@ if (challengeId === PUBLIC_CHALLENGE_ID) {
   status("Challenge ready. Inspect Sales.xlsx, then view the report or see the fix.");
 } else {
   lintFile(sampleBytes(sample.lint.file))
-    .then((report) => { if (!current) render(report, {edited: sample.lint.name, alone: true, example: true, sample: "lint"}); })
+    .then((report) => { if (!current) render(report, {edited: sample.lint.name, alone: true, example: true, sample: "lint", waiting: true}); })
     .catch((error) => showError("The checker couldn't start in this browser.", `${navigator.userAgent}\n${error && (error.stack || error.message || error)}`));
 }
 }
