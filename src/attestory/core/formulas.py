@@ -643,8 +643,20 @@ def _by_name(calls: list[tuple[str, list[str]]], names: set[str]) -> dict[str, l
     return found
 
 
+_LOGICAL_CALL = re.compile(r"(TRUE|FALSE)\s*\(\s*\)")
+
+
+def logical_literal(argument: str) -> str:
+    """An argument upper-cased, with the functions TRUE() and FALSE() read as
+    the values TRUE and FALSE. LibreOffice Calc saves a typed TRUE as TRUE(),
+    and Excel accepts both, so a lookup's match type reads the same either way."""
+    text = argument.strip().upper()
+    match = _LOGICAL_CALL.fullmatch(text)
+    return match.group(1) if match else argument.upper()
+
+
 def argument_at(arguments: list[str], index: int) -> str:
-    return arguments[index].upper() if index < len(arguments) else ""
+    return logical_literal(arguments[index]) if index < len(arguments) else ""
 
 
 _ERROR_CATCHERS = {"IFERROR", "IFNA"}

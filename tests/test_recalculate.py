@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 
@@ -9,7 +10,7 @@ import pytest
 from test_calculated_results import script_saved
 from typer.testing import CliRunner
 
-from attestory import compare_workbooks
+from attestory import compare_workbooks, recalculate
 from attestory.cli import app
 from attestory.core import read_workbook
 from attestory.samples import _with_result
@@ -37,6 +38,7 @@ def invoke(pair, *args):
 
 def test_opt_in_missing_engine_and_original_hashes(pair, monkeypatch, tmp_path):
     monkeypatch.setenv("PATH", "")
+    monkeypatch.setattr(recalculate, "_install_places", list)
     before, after = pair
     data = [path.read_bytes() for path in pair]
     ordinary = compare_workbooks(*pair)
@@ -56,6 +58,24 @@ def test_opt_in_missing_engine_and_original_hashes(pair, monkeypatch, tmp_path):
         compare_workbooks(model(1, 10), model(2, 5), recalculate=True)["outcome"]
         == "INCOMPLETE"
     )
+
+
+def test_soffice_found_in_install_folder_when_not_on_path(monkeypatch, tmp_path):
+    # A Mac app or Windows install leaves soffice off PATH.
+    missing = tmp_path / "Missing/soffice"
+    installed = tmp_path / "LibreOffice.app/Contents/MacOS/soffice"
+    installed.parent.mkdir(parents=True)
+    installed.write_text("")
+    installed.chmod(0o755)
+    monkeypatch.setattr(shutil, "which", lambda _: None)
+    monkeypatch.setattr(recalculate, "_install_places", lambda: [missing, installed])
+    assert recalculate.find_soffice() == str(installed)
+    monkeypatch.setattr(shutil, "which", lambda _: "/on/path/soffice")
+    assert recalculate.find_soffice() == "/on/path/soffice"
+    if os.name != "nt":  # Windows has no execute permission to take away
+        installed.chmod(0o644)
+        monkeypatch.setattr(shutil, "which", lambda _: None)
+        assert recalculate.find_soffice() is None
 
 
 def test_isolation_rules_and_cleanup(pair, monkeypatch):
@@ -143,7 +163,7 @@ def test_html_cannot_replace_original(pair):
     assert pair[0].read_bytes() == before
 
 
-@pytest.mark.skipif(not shutil.which("soffice"), reason="LibreOffice Calc not on PATH")
+@pytest.mark.skipif(not recalculate.find_soffice(), reason="LibreOffice Calc not installed")
 @pytest.mark.parametrize("saved", [None, 99])
 def test_real_calc_finds_division_by_zero_and_accepts_safe_edit(pair, saved, tmp_path):
     before, after = pair
@@ -174,6 +194,7 @@ def test_real_calc_finds_division_by_zero_and_accepts_safe_edit(pair, saved, tmp
 
 def test_unavailable_preserves_structural_failure(monkeypatch):
     monkeypatch.setenv("PATH", "")
+    monkeypatch.setattr(recalculate, "_install_places", list)
     typed = script_saved({"A1": 1, "B1": 10})
     report = compare_workbooks(model(1, 10), typed, recalculate=True)
     assert report["outcome"] == "INCOMPLETE"

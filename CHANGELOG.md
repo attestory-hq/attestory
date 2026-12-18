@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `ERR005` and `compare` read `TRUE()` and `FALSE()`, as LibreOffice Calc
+  saves a typed `TRUE`, as the values. An approximate lookup on unsorted data
+  in a workbook last saved in Calc was missed.
+- `compare --recalculate` finds LibreOffice in its usual install folder when
+  `soffice` isn't on PATH: `/Applications/LibreOffice.app` on macOS,
+  `Program Files\LibreOffice` on Windows, `/opt/libreoffice*` on Linux.
 - `compare` fails an edit that makes a sum add some cells twice
   (`cell_counted_twice`, the double count `ERR002` warns about), such as
   `=B2+B3+B4+B3` or a subtotal added with cells it already adds up.

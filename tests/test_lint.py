@@ -926,6 +926,23 @@ def test_err005_approximate_lookup_only_flagged_on_unsorted_data():
     assert "F2 comes before F3" in report.findings[0].explanation
 
 
+def test_err005_reads_true_saved_as_a_function():
+    # LibreOffice Calc saves a typed TRUE as TRUE(); Excel accepts both.
+    def build(book, s):
+        _column(s, "F", ["West", "North", "South"])
+        _column(s, "G", [1, 2, 3])
+        _column(s, "H", [30, 10, 20])
+        _column(s, "I", [1, 2, 3])
+        s["D2"] = '=VLOOKUP("North",F2:G4,2,TRUE())'
+        s["D3"] = '=VLOOKUP("North",F2:G4,2,FALSE())'  # exact: fine
+        s["D4"] = "=VLOOKUP(10,H2:I4,2,true ( ))"
+
+    assert _found(build, "ERR005") == [
+        ("ERR005", "lookup_on_unsorted_data", "Model!D2"),
+        ("ERR005", "lookup_on_unsorted_data", "Model!D4"),
+    ]
+
+
 def test_err005_lookups_into_one_unsorted_table_are_one_finding():
     def build(book, s):
         _column(s, "F", ["West", "North", "South"])

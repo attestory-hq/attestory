@@ -35,7 +35,7 @@ def compare_command(
     ),
     recalculate: bool = typer.Option(
         False, "--recalculate",
-        help="Run LibreOffice Calc on temporary copies of trusted workbooks. Requires soffice on PATH.",
+        help="Run LibreOffice Calc on temporary copies of trusted workbooks. Requires LibreOffice: soffice on PATH or in its usual install folder.",
     ),
     rules: Path | None = typer.Option(
         None,
