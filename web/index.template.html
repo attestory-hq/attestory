@@ -121,6 +121,18 @@ a.btn.big{min-height:52px;padding:13px 22px;font-size:17px}
 .also{margin:16px 0 0;font-size:15px}
 #browser .picker{max-width:none}#browser .tray{padding:14px 46px 14px 16px}
 .proof{padding-top:8px}
+.catches{padding-top:8px}
+.catches h2{font-size:clamp(28px,3vw,40px);font-weight:850;line-height:1;letter-spacing:-.03em;margin:8px 0 24px}
+.catchgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.catch{background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:18px}
+.catch h3{margin:0 0 10px;font-size:17px}
+.catch code{display:block;background:var(--tray);border-radius:6px;padding:8px 10px;font:600 13px/1.4 ui-monospace,Consolas,monospace;overflow-wrap:anywhere}
+.catch p{margin:10px 0 0;font-size:14px;color:var(--muted)}
+.allrules{margin:16px 0 0}
+.facts{list-style:none;padding:0;margin:34px 0 0;display:grid;grid-template-columns:repeat(4,1fr);gap:0;border:1px solid var(--line);border-radius:12px;background:var(--paper);color:var(--ink)}
+.facts li{padding:16px 18px;font-size:14px;color:var(--muted);border-left:1px solid var(--line)}
+.facts li:first-child{border-left:0}
+.facts b{display:block;font-size:22px;color:var(--ink);letter-spacing:-.02em;margin-bottom:4px}
 .proof h2,.get h2{font-size:clamp(28px,3vw,40px);font-weight:850;line-height:1;letter-spacing:-.03em;margin:8px 0 24px}
 .points{display:grid;grid-template-columns:repeat(3,1fr);gap:28px 40px;border-top:2px solid var(--ink);padding-top:20px}
 .points h3{margin:0 0 8px;font-size:19px}.points p{margin:0;color:var(--muted)}
@@ -147,12 +159,14 @@ a.btn:hover{background:#34372d;color:#fff}a.btn.main{background:var(--ink);color
 @media(prefers-color-scheme:dark){
   body{background:#191b16}
   .get h2,.get .eyebrow,.proof h2,.proof .eyebrow,.points h3{color:#f6f6ef}
+  .catches h2,.catches .eyebrow{color:#f6f6ef}.allrules{color:#f6f6ef}
   .points p{color:#c9cbbf}.points{border-color:#f6f6ef}.game{border:1px solid #f6f6ef55}
   footer{color:#e4e5da}
 }
 @media(max-width:940px){
   .hero .wrap{grid-template-columns:1fr;max-width:620px;gap:28px}
-  .ways,.points{grid-template-columns:1fr}
+  .ways,.points,.catchgrid{grid-template-columns:1fr}
+  .facts{grid-template-columns:1fr 1fr}.facts li:nth-child(3){border-left:0}.facts li:nth-child(n+3){border-top:1px solid var(--line)}
   .points{gap:18px}
   h1{font-size:clamp(32px,8.8vw,60px)}
   .picker{max-width:none}
@@ -230,6 +244,25 @@ a.btn:hover{background:#34372d;color:#fff}a.btn.main{background:var(--ink);color
   </div>
 </main>
 
+<section class="band catches" aria-labelledby="catches-title">
+  <div class="wrap">
+    <div class="eyebrow">What it catches</div>
+    <h2 id="catches-title">The mistakes that look right.</h2>
+    <div class="catchgrid">
+      <div class="catch"><h3>Ranges that don’t line up</h3><code>=SUMIFS(B3:B10,A2:A9,"North")</code><p>Each amount is matched with the region one row above it.</p></div>
+      <div class="catch"><h3>Cells counted twice</h3><code>=SUM(B2:B6)</code><p>B6 is already the subtotal of B2:B5, so the total adds it again.</p></div>
+      <div class="catch"><h3>Totals typed over</h3><code>=SUM(B2:B3) → 412000</code><p>An edit replaces a formula with its value, and the total stops updating.</p></div>
+      <div class="catch"><h3>Errors, traced to where they start</h3><code>#DIV/0! → #DIV/0! → #DIV/0!</code><p>It points at the cell that causes the error, not every cell that shows it.</p></div>
+      <div class="catch"><h3>A formula that breaks the pattern</h3><code>=B2*C2 · =B3*C3 · =B4*1.2</code><p>One cell in a row or column doesn’t do what its neighbours do.</p></div>
+      <div class="catch"><h3>Lookups on unsorted data</h3><code>=VLOOKUP(D2,A2:B9,2,TRUE)</code><p>An approximate lookup returns the wrong row when its data isn’t sorted.</p></div>
+      <div class="catch"><h3>Dates typed as text</h3><code>=B2-"01/02/2026"</code><p>Excel reads it as 1 February or 2 January, depending on who opens the file.</p></div>
+      <div class="catch"><h3>Circular references</h3><code>B10 =SUM(B2:B10)</code><p>A total that includes itself.</p></div>
+      <div class="catch"><h3>Blocked dynamic arrays</h3><code>#SPILL!</code><p>A dynamic array that can’t fill its cells because something is in the way.</p></div>
+    </div>
+    <p class="allrules"><a href="https://github.com/attestory-hq/attestory/blob/main/docs/LINT.md">Every rule, with examples ↗</a></p>
+  </div>
+</section>
+
 <section class="band proof" aria-labelledby="proof-title">
   <div class="wrap">
     <div class="eyebrow">Why Attestory</div>
@@ -242,6 +275,12 @@ a.btn:hover{background:#34372d;color:#fff}a.btn.main{background:var(--ink);color
       <div><h3>It keeps track of changes</h3><p>Compare a workbook with its earlier version to see which problems an edit added and which it fixed. The desktop app does it every time you save.</p></div>
       <div><h3>Nothing leaves your device</h3><p>It runs in your browser or on your computer. Your workbook is never uploaded, and the code is open source.</p></div>
     </div>
+    <ul class="facts" aria-label="How Attestory is tested">
+      <li><b>1,000+</b> automated tests on every change, on Windows, Mac and Linux</li>
+      <li><b>2 engines</b>Python and the browser’s, checked against each other on every change</li>
+      <li><b>Every week</b>thousands of generated workbooks stress-test the rules</li>
+      <li><b>Open source</b> under the Apache 2.0 licence: read every line that checks your workbook</li>
+    </ul>
     <a class="game" href="./quick/">
       <span><b>Do you need Attestory?</b> Five formulas, 60 seconds. Get all five right and you’re an Excel master.</span>
       <span class="go">Test your Excel skills →</span>

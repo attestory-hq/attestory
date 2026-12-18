@@ -65,6 +65,7 @@ def test_page_is_complete_and_makes_no_network_request(page: str):
         "https://getattestory.com/social-preview.png",
         "https://github.com/attestory-hq/attestory#command-line-and-python",
         "https://pypi.org/project/attestory/",
+        "https://github.com/attestory-hq/attestory/blob/main/docs/LINT.md",
         build_web.DESKTOP_RELEASE,
         build_web.DESKTOP_MAC,
         build_web.DESKTOP_WINDOWS,
