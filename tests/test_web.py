@@ -61,8 +61,8 @@ def test_page_is_complete_and_makes_no_network_request(page: str):
     assert "https://github.com/attestory-hq/attestory" in addresses
     assert all(address in (
         "https://github.com/attestory-hq/attestory",
-        "https://attestory-hq.github.io/attestory/?challenge=sumifs-misaligned",
-        "https://attestory-hq.github.io/attestory/social-preview.png",
+        "https://getattestory.com/?challenge=sumifs-misaligned",
+        "https://getattestory.com/social-preview.png",
         "https://github.com/attestory-hq/attestory#command-line-and-python",
         "https://pypi.org/project/attestory/",
         build_web.DESKTOP_RELEASE,
@@ -128,8 +128,8 @@ def test_issue_228_browser_onboarding(page: str):
     assert '<meta name="description"' in page
     assert 'property="og:image"' in page
     assert "social-preview.png" in page
-    assert 'og:url" content="https://attestory-hq.github.io/attestory/?challenge=sumifs-misaligned"' in page
-    assert 'og:image" content="https://attestory-hq.github.io/attestory/social-preview.png"' in page
+    assert 'og:url" content="https://getattestory.com/?challenge=sumifs-misaligned"' in page
+    assert 'og:image" content="https://getattestory.com/social-preview.png"' in page
 
 
 def test_social_preview_is_published_as_a_1200_by_630_png():
