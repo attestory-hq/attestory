@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `attestory --version` shows the installed version.
 - `ERR005` and `compare` read `TRUE()` and `FALSE()`, as LibreOffice Calc
   saves a typed `TRUE`, as the values. An approximate lookup on unsorted data
   in a workbook last saved in Calc was missed.
