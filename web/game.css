@@ -18,7 +18,7 @@ h3{font-size:22px;letter-spacing:-.03em}
 .row{flex-wrap:wrap}
 .mast .wrap{padding-block:20px;border-bottom:1px solid #1115}
 .wordmark,.brand svg{display:block;width:204px;height:auto}
-.navlinks{display:flex;gap:18px;align-items:center}
+.navlinks{display:flex;gap:18px;align-items:center}.navlinks a{white-space:nowrap}
 .mast a{text-decoration:none}
 .mast a:hover{text-decoration:underline}
 .hero{padding-block:clamp(32px,4vw,60px);border-bottom:1px solid}
@@ -61,7 +61,7 @@ footer p{max-width:80ch}
   .demo small{color:var(--muted)}
   .demo{box-shadow:7px 7px 0 #000}
 }
-@media(max-width:440px){.navlinks{font-size:13px;gap:10px}.mast .wordmark,.brand svg{width:clamp(106px,34vw,132px)}}
+@media(max-width:440px){.navlinks{font-size:13px;gap:10px}.navlinks .gh{display:none}.mast .wordmark,.brand svg{width:clamp(106px,34vw,132px)}}
 @media(max-width:560px){
   .hero{padding-block:26px}
   .demo{box-shadow:4px 4px 0}
