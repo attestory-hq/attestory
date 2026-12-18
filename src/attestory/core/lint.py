@@ -81,6 +81,7 @@ from attestory.core.subtotals import (
     added_twice,
     double_count_data,
     double_counted,
+    holds_a_number,
     plain_tokens,
     summed_ranges,
 )
@@ -507,28 +508,13 @@ def _subtotals_counted_twice(snapshot: WorkbookSnapshot) -> list[Finding]:
     # such cell may be meant to count double.
     sheets = {name.upper(): name for name in snapshot.sheets}
     for location, (subtotal, twice) in added_twice(formulas, set(counted)).items():
-        if not any(_holds_a_number(snapshot, sheets.get(sheet), box) for sheet, box, _ in twice):
+        if not any(holds_a_number(snapshot.cells, sheets.get(sheet), box) for sheet, box, _ in twice):
             continue  # empty or text cells: nothing is counted twice yet
         findings.append(make_finding(
             "cell_counted_twice", location, REVIEW, after=cell_state(snapshot.cells[location]),
             subtotal_locations=[subtotal] if subtotal else None, references=[text for _, _, text in twice],
         ))
     return findings
-
-
-def _holds_a_number(snapshot: WorkbookSnapshot, sheet: str | None, box) -> bool:
-    """Whether a cell of the box holds a number other than 0 (looking at 1000 cells at most)."""
-    if sheet is None:
-        return False
-    c1, r1, c2, r2 = box
-    for col in range(c1, c2 + 1):
-        for row in range(r1, r2 + 1):
-            if (col - c1) * (r2 - r1 + 1) + row - r1 >= 1000:
-                return True  # a large range: assume it holds numbers
-            cell = snapshot.cells.get(f"{sheet}!{get_column_letter(col)}{row}")
-            if cell is not None and cell.value_type == "number" and cell.value not in (0, None):
-                return True
-    return False
 
 
 # ------------------------------------------------------------------ ERR003

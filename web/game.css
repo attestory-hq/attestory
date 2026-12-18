@@ -1,0 +1,70 @@
+/* The brand, as web/index.template.html sets it: shared by the game pages
+   (inlined by scripts/build_quick.py) so they read as
+   Attestory at a glance. Change it there first, then here. */
+:root{--bg:#f6f6ef;--paper:#fff;--ink:#121410;--muted:#54574e;--line:#cecec6;--tray:#eef0e7;--fail:#ae310d;--lime:#e5fa39;--warm:#fff1df}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Arial,Helvetica,sans-serif}
+.band{padding:44px max(5vw,16px)}
+.wrap{max-width:1160px;margin:auto}
+a{color:inherit;text-underline-offset:4px;font-weight:600}
+p{margin:0 0 10px}
+h1,h2,h3{margin:0;line-height:1;letter-spacing:-.055em}
+h1{text-wrap:balance;font-size:clamp(36px,4.4vw,56px);font-weight:850;line-height:.97}
+h2{font-size:clamp(28px,3vw,40px);text-wrap:balance}
+h3{font-size:22px;letter-spacing:-.03em}
+.mast,.hero{background:var(--lime)}
+.mast{padding-block:0}
+.mast .wrap,.brand,.bar,.row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.row{flex-wrap:wrap}
+.mast .wrap{padding-block:20px;border-bottom:1px solid #1115}
+.wordmark,.brand svg{display:block;width:204px;height:auto}
+.navlinks{display:flex;gap:18px;align-items:center}.navlinks a{white-space:nowrap}
+.mast a{text-decoration:none}
+.mast a:hover{text-decoration:underline}
+.hero{padding-block:clamp(32px,4vw,60px);border-bottom:1px solid}
+.eyebrow,.bar,.mono{font:bold 12px/1.4 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.075em}
+.eyebrow{margin-bottom:18px}
+.lede{text-wrap:balance;max-width:52ch;margin:20px 0 26px;font-size:clamp(17px,1.45vw,20px);line-height:1.45}
+.actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+button,.btn{display:inline-flex;align-items:center;justify-content:center;cursor:pointer;line-height:1.25;font-family:inherit;font-size:15px;font-weight:650;color:inherit;border:1px solid;border-radius:8px;min-height:44px;background:transparent;padding:10px 17px;text-decoration:none}
+button.primary,.btn.primary{background:var(--ink);color:#fff;border-color:var(--ink)}
+button.lime{background:var(--lime);color:var(--ink);border-color:var(--ink)}
+button:hover:enabled,.btn:hover{background:#34372d;color:white}
+button.lime:hover:enabled{background:#d4e824;color:var(--ink)}
+button:disabled{opacity:.5;cursor:default}
+[hidden]{display:none!important}
+:focus-visible{outline:3px solid #3342ab;outline-offset:3px}
+/* The card the homepage's live example sits in. */
+.demo{background:white;border:2px solid;border-radius:14px;box-shadow:7px 7px 0 #111;overflow:hidden}
+.bar{padding:13px 18px;background:#191b16;color:white}
+.bar span:last-child{color:var(--lime)}
+.formula{display:flex;gap:14px;align-items:baseline;padding:12px 16px;font:600 clamp(13px,1.15vw,16px)/1.5 ui-monospace,monospace;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.formula:before{content:"ƒx";color:var(--muted)}
+.formula .ref{font-weight:bold;min-width:2.4em}
+.formula code{font:inherit}
+.formula code span{border-radius:3px;padding:0 3px}
+.grid{width:100%;border-collapse:collapse;font:14px/1.4 ui-monospace,monospace;font-variant-numeric:tabular-nums;background:white}
+.grid th,.grid td{border-bottom:1px solid #ddd;border-right:1px solid #ddd;white-space:nowrap}
+.grid th{background:#f4f4ee;color:var(--muted);font-weight:normal;padding:4px 8px;text-align:center}
+.grid td{padding:5px 12px}
+.grid td.n{text-align:right}
+small{display:block;color:var(--muted);font-size:14px;margin-top:10px}
+footer{color:var(--muted);font-size:14px}
+footer p{max-width:80ch}
+.sheetwrap{overflow-x:auto}
+.hero small{color:var(--muted)}
+/* As the homepage in dark mode: the page goes dark, the cards stay white. */
+@media(prefers-color-scheme:dark){
+  body{background:#191b16;color:#e4e5da}
+  footer,small{color:#c9cbbf}
+  .mast,.hero,.demo{color:var(--ink)}
+  .demo small{color:var(--muted)}
+  .demo{box-shadow:7px 7px 0 #000}
+}
+@media(max-width:440px){.navlinks{font-size:13px;gap:10px}.navlinks .gh{display:none}.mast .wordmark,.brand svg{width:clamp(106px,34vw,132px)}}
+@media(max-width:560px){
+  .hero{padding-block:26px}
+  .demo{box-shadow:4px 4px 0}
+  .grid{font-size:12px}.grid td{padding:5px 6px}
+  .bar,.formula{padding:10px 12px}
+}

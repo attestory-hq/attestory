@@ -61,8 +61,14 @@ def test_page_is_complete_and_makes_no_network_request(page: str):
     assert "https://github.com/attestory-hq/attestory" in addresses
     assert all(address in (
         "https://github.com/attestory-hq/attestory",
-        "https://attestory-hq.github.io/attestory/?challenge=sumifs-misaligned",
-        "https://attestory-hq.github.io/attestory/social-preview.png",
+        "https://getattestory.com/?challenge=sumifs-misaligned",
+        "https://getattestory.com/social-preview.png",
+        "https://github.com/attestory-hq/attestory#command-line-and-python",
+        "https://pypi.org/project/attestory/",
+        "https://github.com/attestory-hq/attestory/blob/main/docs/LINT.md",
+        build_web.DESKTOP_RELEASE,
+        build_web.DESKTOP_MAC,
+        build_web.DESKTOP_WINDOWS,
         "http://www.w3.org/2000/svg",
         "http://www.w3.org/2000/svg%27",
     ) for address in addresses)
@@ -117,14 +123,14 @@ def test_issue_228_browser_onboarding(page: str):
     assert "Your workbook stays on this device" in page
     assert 'id="compare-toggle"' in page
     assert "Bundled Sales.xlsx SUMIFS puzzle" in page
-    assert 'id="challenge"' in page or "Challenge a colleague" in page
+    # The game is the way to challenge someone; links to the public example still open it.
+    assert "Challenge a colleague" not in page
     assert 'const PUBLIC_CHALLENGE_ID = "sumifs-misaligned"' in _module_script(page)
-    assert 'searchParams.set("challenge", PUBLIC_CHALLENGE_ID)' in _module_script(page)
     assert '<meta name="description"' in page
     assert 'property="og:image"' in page
     assert "social-preview.png" in page
-    assert 'og:url" content="https://attestory-hq.github.io/attestory/?challenge=sumifs-misaligned"' in page
-    assert 'og:image" content="https://attestory-hq.github.io/attestory/social-preview.png"' in page
+    assert 'og:url" content="https://getattestory.com/?challenge=sumifs-misaligned"' in page
+    assert 'og:image" content="https://getattestory.com/social-preview.png"' in page
 
 
 def test_social_preview_is_published_as_a_1200_by_630_png():
@@ -255,3 +261,12 @@ def test_one_workbook_alone_is_linted(page: str):
     assert "export function lint(" not in script and "function lint(" in script
     assert "alone ? await lintFile(editedBytes)" in script
     assert "Check this workbook" in script
+
+
+def test_homepage_offers_the_same_desktop_preview_as_the_readme(page: str):
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    for address in (build_web.DESKTOP_MAC, build_web.DESKTOP_WINDOWS, build_web.DESKTOP_RELEASE):
+        assert f'href="{address}"' in page
+        assert f"]({address})" in readme
+    for command in ("pip install attestory", "uv tool install attestory"):
+        assert f'data-copy="{command}"' in page

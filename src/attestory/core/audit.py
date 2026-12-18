@@ -76,7 +76,12 @@ from attestory.core.locations import (
 )
 from attestory.core.messages import describe, place
 from attestory.core.reach import reached
-from attestory.core.subtotals import double_count_data, double_counted
+from attestory.core.subtotals import (
+    added_twice,
+    double_count_data,
+    double_counted,
+    holds_a_number,
+)
 from attestory.core.values import looks_numeric
 from attestory.core.workbook import Cell, WorkbookSnapshot
 
@@ -1700,23 +1705,22 @@ def _double_counts(layout: _Layout | None, candidate: WorkbookSnapshot) -> list[
     ``subtotal_counted_twice`` (blocking) for each total and subtotal the
     edit brought together; ``existing_subtotal_counted_twice`` when the
     original's formula at that place already counted the same subtotal twice.
+    ``cell_counted_twice`` (blocking) for a sum that only adds and that the
+    edit made add some cells twice (lint's ERR002 warning, caused by the edit);
+    one the original already had is left to lint.
     """
-    current = double_counted(
-        {location: cell.formula for location, cell in candidate.cells.items() if cell.formula}
-    )
-    if not current:
-        return []
-    earlier = (
-        double_counted(
-            {
-                location: f"={cell.normalized_formula}"
-                for location, cell in layout.cells.items()
-                if cell.is_formula and cell.normalized_formula
-            }
-        )
+    formulas = {location: cell.formula for location, cell in candidate.cells.items() if cell.formula}
+    current = double_counted(formulas)
+    original = (
+        {
+            location: f"={cell.normalized_formula}"
+            for location, cell in layout.cells.items()
+            if cell.is_formula and cell.normalized_formula
+        }
         if layout
         else {}
     )
+    earlier = double_counted(original) if layout and current else {}
     findings = []
     for location, pairs in current.items():
         before = {pair[1] for pair in earlier.get(location, [])}
@@ -1738,6 +1742,27 @@ def _double_counts(layout: _Layout | None, candidate: WorkbookSnapshot) -> list[
                     **double_count_data(items),
                 )
             )
+    twice_now = added_twice(formulas, set(current))
+    if not twice_now:
+        return findings
+    twice_before = added_twice(original, set(double_counted(original))) if layout else {}
+    sheets = {name.upper(): name for name in candidate.sheets}
+    for location, (subtotal, twice) in twice_now.items():
+        if not any(holds_a_number(candidate.cells, sheets.get(sheet), box) for sheet, box, _ in twice):
+            continue
+        before = {text for _, _, text in twice_before.get(location, (None, []))[1]}
+        if all(text in before for _, _, text in twice):
+            continue  # the original already added these cells twice
+        findings.append(
+            make_finding(
+                "cell_counted_twice",
+                location,
+                BLOCKING,
+                after=cell_state(candidate.cells[location]),
+                subtotal_locations=[subtotal] if subtotal else None,
+                references=[text for _, _, text in twice],
+            )
+        )
     return findings
 
 
@@ -2159,17 +2184,21 @@ def audit(
     doubled = _double_counts(layout, candidate)
     findings.extend(doubled)
     counted_twice = [f for f in doubled if f.kind == "subtotal_counted_twice"]
+    cells_twice = [f for f in doubled if f.kind == "cell_counted_twice"]
+    parts = []
+    if counted_twice:
+        parts.append(
+            f"{_count(len(counted_twice), 'total adds', 'totals add')} up a subtotal "
+            "and the cells it already adds up."
+        )
+    if cells_twice:
+        parts.append(f"{_count(len(cells_twice), 'sum adds', 'sums add')} some cells twice.")
     checks.append(
         Check(
             "totals_count_once",
             "Totals don't count subtotals twice",
-            "failed" if counted_twice else "passed",
-            detail=(
-                f"{_count(len(counted_twice), 'total adds', 'totals add')} up a subtotal "
-                "and the cells it already adds up."
-                if counted_twice
-                else ""
-            ),
+            "failed" if parts else "passed",
+            detail=" ".join(parts),
         )
     )
     mistakes = _lint_findings(layout, candidate, findings)

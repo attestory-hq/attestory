@@ -11,7 +11,9 @@ on:
       - "src/attestory/__init__.py"
       - "src/attestory/core/**"
       - "scripts/build_web.py"
-      - "scripts/build_challenges.py"
+      - "scripts/build_score_badge.py"
+      - "scripts/build_quick.py"
+      - "game/**"
       - "scripts/benchmark_lint.py"
       - "benchmarks/*.json"
       - "benchmarks/lint.py"
@@ -42,10 +44,11 @@ jobs:
           # The package itself: the tests the page needs import the CLI too.
           pip install . pytest
           # The JavaScript engine must match the Python one before it ships.
-          python -m pytest -q tests/test_core.py tests/test_js_parity.py tests/test_web.py tests/test_challenges.py
+          python -m pytest -q tests/test_core.py tests/test_js_parity.py tests/test_web.py tests/test_score_badge.py tests/test_quick.py
           python scripts/build_web.py --out site/index.html
+          python scripts/build_quick.py --out site/quick/index.html
           python scripts/benchmark_lint.py --out site/challenges
-          python scripts/build_challenges.py
+          python scripts/build_score_badge.py
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
         with:
