@@ -20,10 +20,7 @@ Download the [Windows or Mac installer](https://github.com/attestory-hq/attestor
 These builds are unsigned. Windows may show an unknown publisher warning
 and macOS may block the first launch. If you cannot verify the download
 or your device requires signed software, use the
-[browser checker](https://attestory-hq.github.io/attestory/).
-
-The instructions below describe the source build. The downloadable preview
-predates automatic discovery.
+[browser checker](https://getattestory.com/).
 
 ## What it checks
 
