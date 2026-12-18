@@ -25,6 +25,7 @@ $css
 @media(max-width:940px){.hero .wrap{grid-template-columns:1fr;max-width:620px;gap:28px}}
 .badge{display:inline-block;background:var(--ink);color:var(--lime);font:bold 14px/1.4 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em;padding:6px 10px;border-radius:6px;margin:0 0 12px}
 #line{font-size:18px;margin:10px 0 0;max-width:60ch}
+#scale{font-size:18px;font-weight:700;margin:14px 0 0;max-width:60ch}
 .top{margin-bottom:16px}
 .top b{font:bold 20px ui-monospace,monospace;font-variant-numeric:tabular-nums}
 .dots{display:flex;gap:6px}
@@ -61,7 +62,7 @@ textarea{width:100%;font:14px/1.5 ui-monospace,monospace;border:1px solid var(--
 <div>
 <div class="eyebrow">60 seconds · $size Excel formulas</div>
 <h1>Do you need Attestory?</h1>
-<p class="lede">Five formulas, right or wrong, one tap each. Their ranges are outlined for you, as Excel does. Get all five and you’re a true Excel master who doesn’t need us. Probably.</p>
+<p class="lede">Five formulas, right or wrong, one tap each. Like in a real workbook, nothing is outlined until you’ve answered. Get all five and you’re a true Excel master who doesn’t need us. Probably.</p>
 <div class="actions"><button class="primary" id="start">Start</button></div>
 </div>
 <aside class="demo" id="preview" aria-label="A sample question">
@@ -96,6 +97,7 @@ textarea{width:100%;font:14px/1.5 ui-monospace,monospace;border:1px solid var(--
 <p class="badge" id="badge"></p>
 <h2 id="headline"></h2>
 <p id="line"></p>
+<p id="scale"></p>
 <div class="score">
 <div><span class="eyebrow">You</span><b id="you"></b><span id="youtime"></span></div>
 <div><span class="eyebrow">Attestory</span><b>$size / $size</b><span>in under a second</span></div>
@@ -202,7 +204,9 @@ function ask() {
   el("question").textContent = q.question;
   [...el("dots").children].forEach((d, i) => d.className = i < at ? (results[i] ? "ok" : "no") : i === at ? "now" : "");
   draw(el("sheet"), q.total);
-  marks.show(q.formula);
+  // As in Excel, ranges are outlined only once you look closely: here, after answering.
+  marks.clear();
+  el("formula").textContent = q.formula;
   el("note").textContent = q.total ? "B6 holds the total: " + q.total : "Row 1 holds the headings.";
   el("feedback").hidden = true;
   el("yes").disabled = el("no").disabled = false;
@@ -216,6 +220,7 @@ function answer(choice) {
   results.push(right);
   el("yes").disabled = el("no").disabled = true;
   document.querySelector('#sheet td[data-ref="E2"]').textContent = a.value;
+  marks.show(q.formula);
   el("verdict").textContent = (right ? "✓ Right: " : "✗ Not quite: ") + (a.answer === "no" ? "it doesn’t." : "it does.");
   el("why").textContent = a.why.replace(/^(Yes|No)\. /, "");
   el("bot").textContent = a.attestory.length
@@ -237,6 +242,7 @@ function next() {
   el("badge").textContent = v.badge;
   el("headline").textContent = v.title;
   el("line").textContent = v.line;
+  el("scale").textContent = atScale(took, total);
   el("cta").textContent = v.cta;
   el("you").textContent = score + " / " + total;
   el("youtime").textContent = "in " + time(took);
@@ -251,10 +257,9 @@ let share = "Share my result";
 const copy = () => shareResult(el("share").value, el("copy"), share);
 
 el("start").onclick = el("try").onclick = () => start(day, true);
-// The start screen's sample: a fixed formula, never one of the day's.
+// The start screen's sample: a fixed formula, never one of the day's, shown as the game shows it.
 draw(el("psheet"));
-highlighter(ref => document.querySelector('#psheet td[data-ref="' + ref + '"]'), el("pformula"))
-  .show(game.sample);
+el("pformula").textContent = game.sample;
 el("again").onclick = () => start(String(Math.random()), false);
 el("yes").onclick = () => answer("yes");
 el("no").onclick = () => answer("no");
