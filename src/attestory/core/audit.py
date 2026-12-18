@@ -1033,6 +1033,24 @@ def _reads(formula: str, sheet: str, position: tuple[int, int]) -> bool:
     )
 
 
+def _adds_up_line_before(formula: str, sheet: str, position: tuple[int, int], back: tuple[int, int]) -> bool:
+    """Whether a range of two or more cells in the formula lies on the cell's
+    own line (its column for ``back`` up, its row for ``back`` left), wholly
+    before it: =SUM(D2:D5) in D11, a subtotal of the rows above."""
+    axis = 0 if back[0] else 1
+    other = 1 - axis
+    for on, box, _ in _boxes(formula):
+        if on not in (None, sheet.upper()) or not box:
+            continue
+        first, last = box[:2], box[2:]
+        if (
+            first[other] == last[other] == position[other]
+            and first[axis] < last[axis] < position[axis]
+        ):
+            return True
+    return False
+
+
 def _neighbour_patterns(
     grid, sheet: str, position: tuple[int, int], formula: str, forms: dict | None = None
 ) -> list:
@@ -1045,8 +1063,11 @@ def _neighbour_patterns(
     pairing gives a different one. An axis is skipped where the cell starts
     the block (the first cell of a series uses the base input, not the cell
     before it), where its own range includes the cell before it (a total or
-    subtotal), or where it reads every neighbour that sets the pattern (a
-    variance or total of them, as =C5-B5 beside two totals).
+    subtotal), where it adds up a range of the line before it and the cells
+    after it don't carry on the pattern before it (a subtotal under its block,
+    as =SUM(D2:D5) below a column of =B*C: not a row formula gone wrong), or
+    where it reads every neighbour that sets the pattern (a variance or total
+    of them, as =C5-B5 beside two totals).
     """
     col, row = position
     found = []
@@ -1062,6 +1083,10 @@ def _neighbour_patterns(
 
         before, after = line(back), line(ahead)
         if not before or _covers(formula, sheet, before[0][0]):
+            continue
+        if _adds_up_line_before(formula, sheet, position, back) and not (
+            after and after[0][1] == before[0][1]
+        ):
             continue
         patterns: dict[str, list] = {}
         for pair in (before[:2], after[:2], before[:1] + after[:1]):

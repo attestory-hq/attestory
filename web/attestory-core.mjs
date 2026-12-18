@@ -4366,6 +4366,21 @@ function formAt(grid, pos, forms) {
   return form;
 }
 
+// Port of attestory.core.audit._adds_up_line_before: a range of two or more
+// cells on the cell's own line, wholly before it (a subtotal of the block above).
+function addsUpLineBefore(formula, sheet, position, back) {
+  const upper = sheet.toUpperCase();
+  const axis = back[0] ? 0 : 1;
+  const other = 1 - axis;
+  return boxes(formula).some(([on, b]) => {
+    if ((on !== null && on !== upper) || !b) return false;
+    const first = b.slice(0, 2);
+    const last = b.slice(2);
+    return first[other] === last[other] && last[other] === position[other]
+      && first[axis] < last[axis] && last[axis] < position[axis];
+  });
+}
+
 function neighbourPatterns(grid, sheet, [col, row], formula, forms = null) {
   const found = [];
   for (const [back, ahead] of AXES) {
@@ -4382,6 +4397,8 @@ function neighbourPatterns(grid, sheet, [col, row], formula, forms = null) {
     const before = line(back);
     const after = line(ahead);
     if (!before.length || covers(formula, sheet, before[0][0])) continue;
+    // A subtotal under its block, the cells after it not carrying on the pattern before it.
+    if (addsUpLineBefore(formula, sheet, [col, row], back) && !(after.length && after[0][1] === before[0][1])) continue;
     const patterns = new Map();
     for (const pair of [before.slice(0, 2), after.slice(0, 2), [...before.slice(0, 1), ...after.slice(0, 1)]]) {
       if (pair.length === 2 && pair[0][1] === pair[1][1]) {
