@@ -2,8 +2,9 @@
 
     python scripts/build_quick.py --out site/quick/index.html
 
-Five quick questions on the small Sales sheet, the formula's ranges already
-outlined, one tap each; then the player's score next to Attestory's. Only
+Five quick questions on the small Sales sheet, one tap each, the formula's
+ranges outlined only once answered; then the player's score next to
+Attestory's, and a reminder that real workbooks hold thousands. Only
 questions Attestory answers right take part, so "Attestory: 5/5" is true of
 every round; the page says so and links to the cases it gets wrong.
 """

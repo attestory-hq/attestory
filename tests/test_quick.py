@@ -95,6 +95,15 @@ def test_every_score_gets_a_verdict_and_only_a_perfect_one_the_title(tmp_path):
     assert "saved you about 0:51" in perfect["line"] and "0:52" in perfect["cta"]
 
 
+def test_the_ranges_are_outlined_only_after_answering():
+    html = (ROOT / "web" / "quick.template.html").read_text(encoding="utf-8")
+    ask = html[html.index("function ask("):html.index("function answer(")]
+    answer = html[html.index("function answer("):html.index("function next(")]
+    assert "marks.show" not in ask and "marks.clear()" in ask
+    assert "marks.show(q.formula)" in answer
+    assert 'el("scale").textContent = COVERAGE' in html
+
+
 def test_every_rule_attestory_reports_is_explained_in_plain_words():
     from scripts.build_quick import RULES
     codes = {code for q in eligible(QUESTIONS) for code in q["attestory"]}
