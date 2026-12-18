@@ -242,7 +242,7 @@ function next() {
   el("badge").textContent = v.badge;
   el("headline").textContent = v.title;
   el("line").textContent = v.line;
-  el("scale").textContent = atScale(took, total);
+  el("scale").textContent = COVERAGE;
   el("cta").textContent = v.cta;
   el("you").textContent = score + " / " + total;
   el("youtime").textContent = "in " + time(took);

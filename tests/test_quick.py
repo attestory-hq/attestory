@@ -95,26 +95,13 @@ def test_every_score_gets_a_verdict_and_only_a_perfect_one_the_title(tmp_path):
     assert "saved you about 0:51" in perfect["line"] and "0:52" in perfect["cta"]
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node")
-def test_the_result_scales_the_players_own_pace_to_a_real_workbook(tmp_path):
-    probe = tmp_path / "scale.js"
-    probe.write_text((ROOT / "web" / "verdict.js").read_text(encoding="utf-8") + (
-        "console.log(JSON.stringify([[41, 5], [0, 5], [3, 5], [5, 5], [1000, 5]].map(a => atScale(...a))));\n"), encoding="utf-8")
-    slow, instant, quick, hour, glacial = json.loads(
-        subprocess.run(["node", str(probe)], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
-    assert "5,000 formulas would take you about 11 hours" in slow
-    assert "about 17 minutes" in instant  # under a second counts as one
-    assert "about 50 minutes" in quick and "about an hour" in hour
-    assert "about 278 hours" in glacial
-    assert all(line.endswith("Attestory checks one that size in a few seconds.") for line in (slow, instant, hour))
-
-
 def test_the_ranges_are_outlined_only_after_answering():
     html = (ROOT / "web" / "quick.template.html").read_text(encoding="utf-8")
     ask = html[html.index("function ask("):html.index("function answer(")]
     answer = html[html.index("function answer("):html.index("function next(")]
     assert "marks.show" not in ask and "marks.clear()" in ask
     assert "marks.show(q.formula)" in answer
+    assert 'el("scale").textContent = COVERAGE' in html
 
 
 def test_every_rule_attestory_reports_is_explained_in_plain_words():
