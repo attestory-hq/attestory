@@ -7253,9 +7253,10 @@ function blocksWithNumbers(column) {
 
 // STR003 (port of attestory.core.lint._totals_short): column totals
 // =SUM(Xa:Xb) that stop one or two rows short of the total, where the rows
-// between hold typed numbers. Not: a neighbour total with the same formula
-// (the layout), formulas between (a subtotal or another kind of line), cells
-// another formula adds up, ranges under three rows.
+// between hold typed numbers, or formulas built like the last row it adds up.
+// Not: a neighbour total with the same formula (the layout), other formulas
+// between (a subtotal or another kind of line), cells another formula adds up,
+// ranges under three rows.
 const COLUMN_SUM = /^SUM\(\$?([A-Z]{1,3})\$?(\d+):\$?([A-Z]{1,3})\$?(\d+)\)$/;
 const numberText = (value) => String(Number(value));  // 480, not 480.0 (lint._number_text)
 
@@ -7281,7 +7282,14 @@ function totalsShort(snapshot, grid) {
     const gap = [];
     for (let r = last + 1; r < row; r++) gap.push([col, r]);
     if (![...gap, [col, last]].every(([c, r]) => cellAt(c, r) && cellAt(c, r).value_type === "number")) continue;
-    if (gap.some(([c, r]) => cellAt(c, r).formula)) continue;  // a subtotal or another kind of line
+    // Port of lint._lines_like: formulas between count when built like the last row summed.
+    const formOf = (c, r) => {
+      const found = cellAt(c, r);
+      return found && found.formula && found.normalized_formula ? relativeForm(found.normalized_formula, c, r, true) : null;
+    };
+    const lastForm = formOf(col, last);
+    const likeLast = lastForm !== null && gap.every(([c, r]) => formOf(c, r) === lastForm);
+    if (gap.some(([c, r]) => cellAt(c, r).formula) && !likeLast) continue;  // a subtotal or another kind of line
     const own = relativeForm(cell.normalized_formula, col, row, true);
     if ([-1, 1].some((step) => {
       const neighbour = cellAt(col + step, row);

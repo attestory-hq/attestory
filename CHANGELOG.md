@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- `STR001` no longer takes a subtotal under its block for a broken row
+  formula: `=SUM(D2:D5)` below a column of `=B*C` was reported with the
+  advice to change it to `=B11*C11`. `compare` gave the same advice for a
+  subtotal an edit added. A sum inside a run of the pattern is still reported.
+- `STR003` also reports a total that leaves out rows of formulas built like
+  the rows it adds up (`=SUM(D2:D9)` above `D10: =B10*C10`), not only typed
+  numbers.
 - `ERR005` and `compare` read `TRUE()` and `FALSE()`, as LibreOffice Calc
   saves a typed `TRUE`, as the values. An approximate lookup on unsorted data
   in a workbook last saved in Calc was missed.

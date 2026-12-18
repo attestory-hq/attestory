@@ -1322,17 +1322,35 @@ def _number_text(value) -> str:
     return str(int(number)) if number.is_integer() else repr(number)
 
 
+def _lines_like(cells, summed, gap) -> bool:
+    """Whether every cell of ``gap`` is a formula built like the one at
+    ``summed`` (the last cell a total adds up): rows of the same kind."""
+    last = cells[summed]
+    if not last.is_formula or not last.normalized_formula:
+        return False
+    form = relative_form(last.normalized_formula, *summed, absolute=True)
+    return all(
+        cells[p].is_formula and cells[p].normalized_formula
+        and relative_form(cells[p].normalized_formula, *p, absolute=True) == form
+        for p in gap
+    )
+
+
 def _totals_short(snapshot: WorkbookSnapshot, grid) -> list[Finding]:
     """Column totals =SUM(Xa:Xb) that stop one or two rows short of the total,
     where the rows between hold typed numbers. Excel doesn't extend a total's range to
     a row inserted (or filled in) right above the total, so those amounts are
     left out without an error.
 
+    Rows between that hold formulas count too when each is built like the
+    last row the total adds up (=B10*C10 under =B9*C9): the same kind of line,
+    added after the total was written.
+
     Not reported: a total whose neighbour on the left or right has the same
     formula (the whole row of totals stops there: a layout choice), cells
-    between that are formulas (a subtotal, or a line of another kind, which
-    the total leaves out as written), cells between that another formula adds
-    up (a separate subtotal), and ranges of fewer than three rows.
+    between that are other formulas (a subtotal, or a line of another kind,
+    which the total leaves out as written), cells between that another formula
+    adds up (a separate subtotal), and ranges of fewer than three rows.
     """
     summed: dict[str, list] = defaultdict(list)  # sheet -> boxes other formulas add up
     for location, sheet, cell in _formulas(snapshot):
@@ -1353,7 +1371,7 @@ def _totals_short(snapshot: WorkbookSnapshot, grid) -> list[Finding]:
         gap = [(col, r) for r in range(last + 1, row)]
         if not all(cells.get(p) is not None and cells[p].value_type == "number" for p in gap + [(col, last)]):
             continue
-        if any(cells[p].is_formula for p in gap):
+        if any(cells[p].is_formula for p in gap) and not _lines_like(cells, (col, last), gap):
             continue  # a subtotal or another kind of line: left out as written
         own = relative_form(cell.normalized_formula, col, row, absolute=True)
         if any(
