@@ -64,6 +64,12 @@ def build_sample() -> dict:
     }
 
 
+# The desktop preview the homepage offers. The README links the same release.
+DESKTOP_RELEASE = "https://github.com/attestory-hq/attestory/releases/tag/desktop-v0.2.0"
+DESKTOP_MAC = "https://github.com/attestory-hq/attestory/releases/download/desktop-v0.2.0/Attestory-macos-universal.dmg"
+DESKTOP_WINDOWS = "https://github.com/attestory-hq/attestory/releases/download/desktop-v0.2.0/attestory-windows-x64.exe"
+
+
 def _attestory_version() -> str:
     text = (ROOT / "src" / "attestory" / "__init__.py").read_text(encoding="utf-8")
     return re.search(r'^__version__ = "([^"]+)"', text, re.MULTILINE).group(1)
@@ -76,6 +82,9 @@ def build_page() -> str:
         "/*__ATTESTORY_CORE__*/": inline_core().replace("</script", "<\\/script"),
         "__ATTESTORY_SAMPLE__": sample,
         "__ATTESTORY_VERSION__": _attestory_version(),
+        "__DESKTOP_RELEASE__": DESKTOP_RELEASE,
+        "__DESKTOP_MAC__": DESKTOP_MAC,
+        "__DESKTOP_WINDOWS__": DESKTOP_WINDOWS,
     }
     for placeholder, value in replacements.items():
         if placeholder not in page:

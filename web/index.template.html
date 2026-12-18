@@ -114,12 +114,28 @@ footer{color:var(--muted);font-size:14px}
 .finding-lead strong{display:block;font-size:24px}
 summary{cursor:pointer}
 footer p{max-width:80ch}
+.get{padding-top:8px}
+.get h2{font-size:clamp(28px,3vw,40px);font-weight:850;line-height:1;letter-spacing:-.03em;margin:8px 0 24px}
+.ways{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.way{display:flex;flex-direction:column;gap:12px;background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:14px;padding:22px}
+.way h3{margin:0;font-size:20px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.way p{margin:0}.way small{color:var(--muted);font-size:13px;margin-top:auto}
+.pill{font:700 11px/1.4 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em;background:var(--lime);border-radius:4px;padding:3px 7px}
+.btns{display:flex;flex-wrap:wrap;gap:8px}
+a.btn{display:inline-flex;align-items:center;min-height:44px;padding:10px 16px;border:1px solid var(--ink);border-radius:8px;text-decoration:none;font-weight:650;font-size:15px}
+a.btn:hover{background:#34372d;color:#fff}a.btn.main{background:var(--ink);color:#fff}
+.cmd{display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--tray);border-radius:8px;padding:6px 6px 6px 12px}
+.cmd code{font:600 14px/1.4 ui-monospace,Consolas,monospace;overflow-wrap:anywhere}
+.cmd code:before{content:"$ ";color:var(--muted)}
+.cmd button{min-height:32px;padding:4px 10px;font-size:13px;background:var(--paper)}
 @media(prefers-color-scheme:dark){
   body{background:#191b16}
+  .get h2,.get .eyebrow{color:#f6f6ef}
   footer{color:#e4e5da}
 }
 @media(max-width:940px){
   .hero .wrap{grid-template-columns:1fr;max-width:620px;gap:28px}
+  .ways{grid-template-columns:1fr}
   h1{font-size:clamp(32px,8.8vw,60px)}
   .picker{max-width:none}
   .lede{max-width:52ch;margin:16px 0 22px}
@@ -207,6 +223,34 @@ footer p{max-width:80ch}
     <article class="slip" id="slip" aria-live="polite"></article>
   </div>
 </main>
+
+<section class="band get" id="get" aria-labelledby="get-title">
+  <div class="wrap">
+    <div class="eyebrow">Get Attestory</div>
+    <h2 id="get-title">Check workbooks where you work.</h2>
+    <div class="ways">
+      <div class="way">
+        <h3>In your browser</h3>
+        <p>Nothing to install. Choose a workbook at the top of this page. It never leaves your device.</p>
+        <div class="btns"><a class="btn" href="#tray-edited">Check a workbook ↑</a></div>
+      </div>
+      <div class="way">
+        <h3>Desktop app <span class="pill">Preview</span></h3>
+        <p>Checks the workbooks you have open in Excel, each time you save.</p>
+        <div class="btns" id="downloads"><a class="btn" id="dl-mac" href="__DESKTOP_MAC__">Download for Mac</a><a class="btn" id="dl-win" href="__DESKTOP_WINDOWS__">Download for Windows</a></div>
+        <small>Preview builds aren’t signed yet, so your computer asks you to confirm the first time you open the app. <a href="__DESKTOP_RELEASE__">How to open it ↗</a></small>
+      </div>
+      <div class="way">
+        <h3>Python and command line</h3>
+        <p>For scripts and CI. Needs Python 3.11 or newer.</p>
+        <div class="cmd"><code>pip install attestory</code><button type="button" data-copy="pip install attestory">Copy</button></div>
+        <div class="cmd"><code>uv tool install attestory</code><button type="button" data-copy="uv tool install attestory">Copy</button></div>
+        <div class="cmd"><code>attestory lint Budget.xlsx</code><button type="button" data-copy="attestory lint Budget.xlsx">Copy</button></div>
+        <small><a href="https://github.com/attestory-hq/attestory#command-line-and-python">Documentation ↗</a> · <a href="https://pypi.org/project/attestory/">PyPI ↗</a></small>
+      </div>
+    </div>
+  </div>
+</section>
 
 <footer class="band" style="padding-top:0">
   <div class="wrap">
@@ -554,6 +598,27 @@ if (challengeId === PUBLIC_CHALLENGE_ID) {
     .then((report) => { if (!current) render(report, {edited: sample.lint.name, alone: true, example: true, sample: "lint"}); })
     .catch((error) => showError("The checker couldn't start in this browser.", `${navigator.userAgent}\n${error && (error.stack || error.message || error)}`));
 }
+}
+// Get Attestory: put the visitor's own system first, and copy commands.
+{
+  const platform = navigator.userAgentData?.platform || navigator.platform || "";
+  const mine = /win/i.test(platform) ? "dl-win" : /mac/i.test(platform) ? "dl-mac" : null;
+  if (mine) {
+    const link = document.getElementById(mine);
+    link.classList.add("main");
+    document.getElementById("downloads").prepend(link);
+  }
+  for (const button of document.querySelectorAll("[data-copy]")) {
+    button.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(button.dataset.copy);
+        button.textContent = "Copied";
+      } catch {
+        button.textContent = "Select and copy";
+      }
+      setTimeout(() => { button.textContent = "Copy"; }, 1600);
+    });
+  }
 }
 </script>
 </body>
