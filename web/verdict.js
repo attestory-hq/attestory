@@ -58,6 +58,21 @@ function tier(score, total, seconds, clock, saved) {
   };
 }
 
+// The point of the game: the player's own pace, applied to a workbook of a
+// realistic size. An example size, not a claim about typical workbooks.
+// Attestory checks a made-up workbook with 5,000 formulas in about a second
+// (browser engine) to two (Python) on an older MacBook: "a few seconds".
+const SCALE = 5000;
+function atScale(seconds, total) {
+  const each = Math.max(seconds, 1) / total, all = Math.round(each * SCALE);
+  const hours = all / 3600, minutes = Math.round(all / 60);
+  const long = hours >= 1.5 ? "about " + Math.round(hours) + " hours"
+    : hours >= 1 ? "about an hour"
+    : "about " + minutes + " minute" + (minutes === 1 ? "" : "s");
+  return "At your pace, a workbook with " + SCALE.toLocaleString("en-US") + " formulas would take you " + long +
+    ". Attestory checks one that size in a few seconds.";
+}
+
 // Phones open their own share menu; elsewhere the post is copied. No
 // links to social sites: nothing leaves the page unless the player pastes it.
 async function shareResult(text, button, label) {
