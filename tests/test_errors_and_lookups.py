@@ -44,6 +44,9 @@ def test_hidden_errors(old, new, expected):
         ("=HLOOKUP(K,T,2,FALSE)", "=HLOOKUP(K,T,2,1)", [("HLOOKUP", "FALSE", "1")]),
         # TRUE() and FALSE(), as LibreOffice Calc saves them, are the values.
         ("=VLOOKUP(K,T,2,FALSE())", "=VLOOKUP(K,T,2,TRUE())", [("VLOOKUP", "FALSE", "TRUE")]),
+        # MATCH reads TRUE as 1 and FALSE as 0.
+        ("=MATCH(K,A2:A9,FALSE)", "=MATCH(K,A2:A9,TRUE)", [("MATCH", "FALSE", "TRUE")]),
+        ("=MATCH(K,A2:A9,0)", "=MATCH(K,A2:A9,TRUE())", [("MATCH", "0", "TRUE")]),
         ("=_xlfn.XLOOKUP(K,A:A,B:B)", "=_xlfn.XLOOKUP(K,A:A,B:B,,-1)", [("XLOOKUP", "", "-1")]),
         ("=_xlfn.XMATCH(K,A:A,0)", "=_xlfn.XMATCH(K,A:A,1)", [("XMATCH", "0", "1")]),
         ("=INDEX(B:B,MATCH(K,A:A,0))", "=INDEX(B:B,MATCH(K,A:A,1))", [("MATCH", "0", "1")]),
@@ -52,6 +55,7 @@ def test_hidden_errors(old, new, expected):
         ("=VLOOKUP(K,T,2,FALSE)", "=VLOOKUP(K,T,3,FALSE)", []),
         ("=VLOOKUP(K,T,2,FALSE)", "=VLOOKUP(K,T,2,0)", []),
         ("=VLOOKUP(K,T,2,FALSE)", "=VLOOKUP(K,T,2,FALSE())", []),
+        ("=MATCH(K,A2:A9,FALSE)", "=MATCH(K,A2:A9,0)", []),
         ("=MATCH(K,A2:A9,1)", "=MATCH(K,A2:A9)", []),
         ("=MATCH(K,A2:A9,1)", "=MATCH(K,A2:A9,0)", []),
         ("=_xlfn.XLOOKUP(K,A:A,B:B)", "=_xlfn.XLOOKUP(K,A:A,B:B,,2)", []),

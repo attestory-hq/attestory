@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `ERR005` and `compare` read `TRUE` and `FALSE` as `MATCH`'s match type, as
+  Excel does (1 and 0): `=MATCH(k,A2:A9,TRUE)` on unsorted data was missed.
 - `STR001` no longer takes a subtotal under its block for a broken row
   formula: `=SUM(D2:D5)` below a column of `=B*C` was reported with the
   advice to change it to `=B11*C11`. `compare` gave the same advice for a
