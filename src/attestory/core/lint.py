@@ -71,6 +71,7 @@ from attestory.core.deadline import OutOfTime, limit, tick
 from attestory.core.formulas import (
     argument_at,
     function_calls,
+    logical_literal,
     normalize_formula,
     replaced_references,
     tokens_of,
@@ -946,7 +947,7 @@ def _lookup_type(argument: str, sheet: str, snapshot: WorkbookSnapshot) -> int |
     typed value, or one cell with a value. None for an expression, an empty
     or uncalculated cell, or an error."""
     text = argument.strip()
-    if text.upper() in {"TRUE", "FALSE"}:
+    if logical_literal(text) in {"TRUE", "FALSE"}:
         return 2
     if len(text) >= 2 and text[0] == text[-1] == '"':
         return 1

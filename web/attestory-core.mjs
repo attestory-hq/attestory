@@ -2898,7 +2898,14 @@ function callsByName(calls, names) {
   return found;
 }
 
-const argumentAt = (args, index) => (index < args.length ? args[index].toUpperCase() : "");
+// Port of formulas.logical_literal: an argument upper-cased, with the functions
+// TRUE() and FALSE() (as LibreOffice Calc saves a typed TRUE) read as the values.
+const LOGICAL_CALL = /^(TRUE|FALSE)\s*\(\s*\)$/;
+function logicalLiteral(argument) {
+  const match = LOGICAL_CALL.exec(argument.trim().toUpperCase());
+  return match ? match[1] : argument.toUpperCase();
+}
+const argumentAt = (args, index) => (index < args.length ? logicalLiteral(args[index]) : "");
 const ERROR_CATCHERS = ["IFERROR", "IFNA"];
 
 function hiddenErrors(oldFormula, newFormula) {
@@ -6943,7 +6950,8 @@ const NUMBER_LITERAL = /^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/
 // or date, 1 text, 2 TRUE/FALSE) when the formula shows it; null otherwise.
 function lookupType(argument, sheet, snapshot) {
   const text = argument.trim();
-  if (text.toUpperCase() === "TRUE" || text.toUpperCase() === "FALSE") return 2;
+  const logical = logicalLiteral(text);
+  if (logical === "TRUE" || logical === "FALSE") return 2;
   if (text.length >= 2 && text[0] === '"' && text[text.length - 1] === '"') return 1;
   if (NUMBER_LITERAL.test(text)) return 0;
   const area = text ? lintArea(text, sheet, snapshot) : null;

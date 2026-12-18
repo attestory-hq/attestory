@@ -230,6 +230,7 @@ def test_notify_json_and_the_desktop_app_request_match_the_doc(pairs, tmp_path: 
 
 def test_optional_calc_coverage_schema(monkeypatch):
     monkeypatch.setenv("PATH", "")
+    monkeypatch.setattr("attestory.recalculate._install_places", list)
     model = script_saved({"A1": 1, "B1": "=ROUND(A1,0)"})
     report = compare_workbooks(model, model, recalculate=True)
     assert report["recalculation"]["status"] == "incomplete"

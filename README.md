@@ -71,8 +71,7 @@ attestory compare Model-before.xlsx Model.xlsx --json
 #### Optional recalculation for automation (unreleased)
 
 If a script changes a formula’s inputs, its saved result can be missing or
-stale. For trusted workbooks, install LibreOffice Calc separately and put
-`soffice` on PATH. From a checkout of this branch, run the following commands.
+stale. For trusted workbooks, install LibreOffice Calc separately. From a checkout of this branch, run the following commands.
 
 ```sh
 python -m pip install -e .
