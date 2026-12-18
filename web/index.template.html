@@ -106,7 +106,7 @@ footer{color:var(--muted);font-size:14px}
 .demofoot{padding:12px 18px;border-top:1px solid var(--line)}
 .demofoot button.primary{background:var(--lime);color:var(--ink)}
 .demofoot button.primary:hover{background:#d4e824}
-.status,.error{margin-top:16px;overflow-wrap:anywhere}
+.status,.error{margin:0 0 16px;overflow-wrap:anywhere}
 .status:empty,.slip:empty{display:none}
 .slip{background:white;color:#151612;border-radius:16px;padding:clamp(16px,3vw,36px);overflow-wrap:anywhere;border:1px solid var(--line);scroll-margin-top:20px}
 .example{display:inline-block;padding:4px 12px;background:var(--lime);border-radius:6px;margin-bottom:16px;font-weight:700}
@@ -114,7 +114,12 @@ footer{color:var(--muted);font-size:14px}
 .finding-lead strong{display:block;font-size:24px}
 summary{cursor:pointer}
 footer p{max-width:80ch}
-.also{margin:18px 0 0;font-size:14px}.also code{font:600 13px ui-monospace,Consolas,monospace}
+.cta{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+a.btn.big{min-height:52px;padding:13px 22px;font-size:17px}
+.hero .pill{background:var(--ink);color:var(--lime)}
+.hero-cmd{max-width:330px;margin-top:14px;background:#fff8}.hero-cmd[hidden]{display:none}
+.also{margin:16px 0 0;font-size:15px}
+#browser .picker{max-width:none}#browser .tray{padding:14px 46px 14px 16px}
 .proof{padding-top:8px}
 .proof h2,.get h2{font-size:clamp(28px,3vw,40px);font-weight:850;line-height:1;letter-spacing:-.03em;margin:8px 0 24px}
 .points{display:grid;grid-template-columns:repeat(4,1fr);gap:28px;border-top:2px solid var(--ink);padding-top:20px}
@@ -182,27 +187,12 @@ a.btn:hover{background:#34372d;color:#fff}a.btn.main{background:var(--ink);color
       <div class="eyebrow">Excel formula checker · free and open source</div>
       <h1>Find the formulas that are quietly wrong.</h1>
       <p class="lede">Catch Excel mistakes before they become expensive.</p>
-      <div class="picker">
-        <label class="tray primary" id="tray-edited">
-          <span class="k">Choose an Excel workbook</span>
-          <span class="v" id="name-edited">Or drop an .xlsx or .xlsm file here</span>
-          <input type="file" id="file-edited" accept=".xlsx,.xlsm" aria-label="Choose an Excel workbook">
-        </label>
-        <span class="privacy" id="privacy">Your workbook stays on this device.</span>
-        <button class="link compare" id="compare-toggle" type="button" aria-expanded="false" aria-controls="tray-original">Compare two versions</button>
-        <label class="tray secondary compare" id="tray-original" hidden>
-          <span class="k">Earlier workbook</span>
-          <span class="v" id="name-original">Drop or choose the version before the edit</span>
-          <input type="file" id="file-original" accept=".xlsx,.xlsm" aria-label="Earlier workbook for comparison">
-        </label>
-        <div class="picker-actions">
-          <button class="primary" id="check" disabled>Check this workbook</button>
-          <button class="link" id="clear" hidden>Start over</button>
-        </div>
+      <div class="cta">
+        <a class="btn main big" id="hero-get" href="__DESKTOP_MAC__">Download for Mac</a>
+        <span class="pill" id="hero-pill">Preview</span>
       </div>
-      <div class="status" id="status" role="status" aria-live="polite"></div>
-      <div class="error" id="error" role="alert"></div>
-      <p class="also">Also as a <a href="#get">desktop app for Mac and Windows</a>, or <a href="#get"><code>pip install attestory</code></a>.</p>
+      <div class="cmd hero-cmd"><code>pip install attestory</code><button type="button" data-copy="pip install attestory">Copy</button></div>
+      <p class="also"><a href="#browser">Or check a workbook in your browser ↓</a></p>
     </div>
     <aside class="demo" id="puzzle" aria-label="Bundled Sales.xlsx SUMIFS puzzle">
       <div class="bar"><span>Sales.xlsx</span><span>Live example</span></div>
@@ -234,6 +224,8 @@ a.btn:hover{background:#34372d;color:#fff}a.btn.main{background:var(--ink);color
 
 <main class="band">
   <div class="wrap">
+    <div class="status" id="status" role="status" aria-live="polite"></div>
+    <div class="error" id="error" role="alert"></div>
     <article class="slip" id="slip" aria-live="polite"></article>
   </div>
 </main>
@@ -260,10 +252,27 @@ a.btn:hover{background:#34372d;color:#fff}a.btn.main{background:var(--ink);color
     <div class="eyebrow">Get Attestory</div>
     <h2 id="get-title">Check workbooks where you work.</h2>
     <div class="ways">
-      <div class="way">
+      <div class="way" id="browser">
         <h3>In your browser</h3>
-        <p>Nothing to install. Choose a workbook at the top of this page. It never leaves your device.</p>
-        <div class="btns"><a class="btn" href="#tray-edited">Check a workbook ↑</a></div>
+        <p>Nothing to install. Your workbook never leaves your device.</p>
+        <div class="picker">
+          <label class="tray primary" id="tray-edited">
+            <span class="k">Choose an Excel workbook</span>
+            <span class="v" id="name-edited">Or drop an .xlsx or .xlsm file here</span>
+            <input type="file" id="file-edited" accept=".xlsx,.xlsm" aria-label="Choose an Excel workbook">
+          </label>
+          <span class="privacy" id="privacy">Your workbook stays on this device.</span>
+          <button class="link compare" id="compare-toggle" type="button" aria-expanded="false" aria-controls="tray-original">Compare two versions</button>
+          <label class="tray secondary compare" id="tray-original" hidden>
+            <span class="k">Earlier workbook</span>
+            <span class="v" id="name-original">Drop or choose the version before the edit</span>
+            <input type="file" id="file-original" accept=".xlsx,.xlsm" aria-label="Earlier workbook for comparison">
+          </label>
+          <div class="picker-actions">
+            <button class="primary" id="check" disabled>Check this workbook</button>
+            <button class="link" id="clear" hidden>Start over</button>
+          </div>
+        </div>
       </div>
       <div class="way">
         <h3>Desktop app <span class="pill">Preview</span></h3>
@@ -645,6 +654,22 @@ if (challengeId === PUBLIC_CHALLENGE_ID) {
 // Get Attestory: put the visitor's own system first, and copy commands.
 {
   const platform = navigator.userAgentData?.platform || navigator.platform || "";
+  // A phone or tablet can't run the desktop app: offer the game instead.
+  const handheld = /android|iphone|ipad|ipod/i.test(navigator.userAgent) || (/mac/i.test(platform) && navigator.maxTouchPoints > 1);
+  const hero = document.getElementById("hero-get");
+  if (handheld) {
+    hero.textContent = "Test your Excel skills";
+    hero.href = "./quick/";
+    document.getElementById("hero-pill").hidden = true;
+    document.querySelector(".hero-cmd").hidden = true;
+  } else if (/win/i.test(platform)) {
+    hero.textContent = "Download for Windows";
+    hero.href = document.getElementById("dl-win").href;
+  } else if (!/mac/i.test(platform)) {
+    hero.textContent = "Get Attestory ↓";
+    hero.href = "#get";
+    document.getElementById("hero-pill").hidden = true;
+  }
   const mine = /win/i.test(platform) ? "dl-win" : /mac/i.test(platform) ? "dl-mac" : null;
   if (mine) {
     const link = document.getElementById(mine);
