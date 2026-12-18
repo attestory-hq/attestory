@@ -7,7 +7,7 @@ import openpyxl
 import pytest
 
 from attestory.core import audit_files
-from attestory.core.formulas import approximate_lookups, hidden_errors
+from attestory.core.formulas import approximate_lookups, hidden_errors, logical_literal
 
 
 @pytest.mark.parametrize(
@@ -42,6 +42,8 @@ def test_hidden_errors(old, new, expected):
         ("=VLOOKUP(K,T,2,FALSE)", "=VLOOKUP(K,T,2,TRUE)", [("VLOOKUP", "FALSE", "TRUE")]),
         ("=VLOOKUP(K,T,2,0)", "=VLOOKUP(K,T,2)", [("VLOOKUP", "0", "")]),
         ("=HLOOKUP(K,T,2,FALSE)", "=HLOOKUP(K,T,2,1)", [("HLOOKUP", "FALSE", "1")]),
+        # TRUE() and FALSE(), as LibreOffice Calc saves them, are the values.
+        ("=VLOOKUP(K,T,2,FALSE())", "=VLOOKUP(K,T,2,TRUE())", [("VLOOKUP", "FALSE", "TRUE")]),
         ("=_xlfn.XLOOKUP(K,A:A,B:B)", "=_xlfn.XLOOKUP(K,A:A,B:B,,-1)", [("XLOOKUP", "", "-1")]),
         ("=_xlfn.XMATCH(K,A:A,0)", "=_xlfn.XMATCH(K,A:A,1)", [("XMATCH", "0", "1")]),
         ("=INDEX(B:B,MATCH(K,A:A,0))", "=INDEX(B:B,MATCH(K,A:A,1))", [("MATCH", "0", "1")]),
@@ -49,6 +51,7 @@ def test_hidden_errors(old, new, expected):
         # another argument changed, or a different number of calls.
         ("=VLOOKUP(K,T,2,FALSE)", "=VLOOKUP(K,T,3,FALSE)", []),
         ("=VLOOKUP(K,T,2,FALSE)", "=VLOOKUP(K,T,2,0)", []),
+        ("=VLOOKUP(K,T,2,FALSE)", "=VLOOKUP(K,T,2,FALSE())", []),
         ("=MATCH(K,A2:A9,1)", "=MATCH(K,A2:A9)", []),
         ("=MATCH(K,A2:A9,1)", "=MATCH(K,A2:A9,0)", []),
         ("=_xlfn.XLOOKUP(K,A:A,B:B)", "=_xlfn.XLOOKUP(K,A:A,B:B,,2)", []),
@@ -57,6 +60,14 @@ def test_hidden_errors(old, new, expected):
 )
 def test_approximate_lookups(old, new, expected):
     assert approximate_lookups(old, new) == expected
+
+
+@pytest.mark.parametrize(
+    "argument, expected",
+    [("TRUE()", "TRUE"), ("false ( )", "FALSE"), ("TRUE", "TRUE"), ("1", "1"), ("TRUE()+0", "TRUE()+0"), ("A1", "A1")],
+)
+def test_logical_literal(argument, expected):
+    assert logical_literal(argument) == expected
 
 
 def _book(cells: dict) -> bytes:

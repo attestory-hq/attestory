@@ -1,5 +1,6 @@
 """Optional Calc pass. Only formula results can cross back into the original snapshots."""
 
+import os
 import shutil
 import subprocess
 from dataclasses import replace
@@ -28,10 +29,35 @@ class Unavailable(Exception):
     """The requested recalculation could not be verified."""
 
 
+def _install_places() -> list[Path]:
+    """Where LibreOffice's installers put soffice when it isn't on PATH: the
+    Mac app (in /Applications or the user's own Applications folder), Windows'
+    program folders, and the libreoffice.org packages for Linux in /opt."""
+    places = [
+        Path("/Applications/LibreOffice.app/Contents/MacOS/soffice"),
+        Path.home() / "Applications/LibreOffice.app/Contents/MacOS/soffice",
+    ]
+    for variable in ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"):
+        if folder := os.environ.get(variable):
+            places.append(Path(folder) / "LibreOffice" / "program" / "soffice.exe")
+    places.extend(sorted(Path("/opt").glob("libreoffice*/program/soffice"), reverse=True))
+    return places
+
+
+def find_soffice() -> str | None:
+    """LibreOffice's soffice: on PATH first, else where its installer puts it."""
+    if exe := shutil.which("soffice"):
+        return exe
+    for place in _install_places():
+        if place.is_file() and os.access(place, os.X_OK):
+            return str(place)
+    return None
+
+
 def _convert(inputs: tuple[bytes, bytes]) -> tuple[WorkbookSnapshot, WorkbookSnapshot]:
-    exe = shutil.which("soffice")
+    exe = find_soffice()
     if not exe:
-        raise Unavailable("Install LibreOffice Calc and put soffice on PATH.")
+        raise Unavailable("Install LibreOffice Calc, or put its soffice on PATH.")
     with TemporaryDirectory(prefix="attestory-calc-") as tmp:
         root = Path(tmp).resolve()
         profile = root / "profile"
