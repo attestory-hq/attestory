@@ -93,9 +93,11 @@ value or a stale one. For example, if an edit sets A1 to zero and
 `=ROUND(10/A1,0)` has no saved result, ordinary comparison returns
 `INCOMPLETE`. Calc can expose the new `#DIV/0!` and turn that into `FAIL`.
 
-Install LibreOffice Calc separately and make its `soffice` executable
-available on PATH. On macOS, the executable is typically in
-`/Applications/LibreOffice.app/Contents/MacOS`. On Ubuntu, our CI uses
+Install LibreOffice Calc separately. Attestory runs the `soffice` on PATH,
+or else the one in LibreOffice's usual install folder:
+`/Applications/LibreOffice.app` (or `~/Applications`) on macOS,
+`Program Files\LibreOffice\program` on Windows, and `/opt/libreoffice*`
+for the libreoffice.org Linux packages. On Ubuntu, our CI uses
 `sudo apt-get install --no-install-recommends libreoffice-calc`.
 
 ```sh
