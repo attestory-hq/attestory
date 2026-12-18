@@ -114,6 +114,7 @@ footer{color:var(--muted);font-size:14px}
 .finding-lead strong{display:block;font-size:24px}
 summary{cursor:pointer}
 footer p{max-width:80ch}
+.lede:has(+.private){margin-bottom:0}.lede.private{margin-top:2px}
 .cta{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 a.btn.big{min-height:52px;padding:13px 22px;font-size:17px}
 .hero .pill{background:var(--ink);color:var(--lime)}
@@ -201,7 +202,8 @@ a.btn:hover{background:#34372d;color:#fff}a.btn.main{background:var(--ink);color
     <div>
       <div class="eyebrow">Excel formula checker · free and open source</div>
       <h1>Find the formulas that are quietly wrong.</h1>
-      <p class="lede">Catch Excel mistakes before they become expensive. Nothing leaves your device.</p>
+      <p class="lede">Catch Excel mistakes before they become expensive.</p>
+      <p class="lede private">Nothing leaves your device.</p>
       <div class="cta">
         <a class="btn main big" id="hero-get" href="__DESKTOP_MAC__">Download for Mac</a>
         <span class="pill" id="hero-pill">Preview</span>
