@@ -774,3 +774,20 @@ def added_twice(
                 result[location] = (inner, twice)
                 break
     return result
+
+
+def holds_a_number(cells: dict, sheet: str | None, box: _Box) -> bool:
+    """Whether a cell of the box (on the sheet named as the workbook names it)
+    holds a number other than 0, looking at 1000 cells at most: a larger
+    range is taken to hold numbers."""
+    if sheet is None:
+        return False
+    c1, r1, c2, r2 = box
+    for col in range(c1, c2 + 1):
+        for row in range(r1, r2 + 1):
+            if (col - c1) * (r2 - r1 + 1) + row - r1 >= 1000:
+                return True
+            cell = cells.get(f"{sheet}!{get_column_letter(col)}{row}")
+            if cell is not None and cell.value_type == "number" and cell.value not in (0, None):
+                return True
+    return False

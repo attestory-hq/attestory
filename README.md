@@ -30,14 +30,15 @@ North in A2 counts South’s sale in B3. Aligning the ranges changes the total f
 | Double-counted subtotal | `SUM(B2:B6)` includes both the sales in B2:B5 and their subtotal in B6. |
 | Formula replaced by a displayed value | An edit replaces `=SUM(B2:B3)` with `412000`. The total stops updating. |
 
-## Can you fool Attestory?
+## Benchmark
 
-[![Current lint challenge score](https://attestory-hq.github.io/attestory/challenges/score.svg)](https://attestory-hq.github.io/attestory/challenges/)
+[![Current lint benchmark score](https://getattestory.com/challenges/score.svg)](https://github.com/attestory-hq/attestory/blob/main/docs/BENCHMARK.md#standalone-lint-benchmark)
 
-[Play a round](https://attestory-hq.github.io/attestory/challenges/#play) or
-[explore the scorecard](https://attestory-hq.github.io/attestory/challenges/).
-Each case counts when both engines get it right. Found a mistake we missed or a
-correct formula we flagged? [Submit a challenge](https://attestory-hq.github.io/attestory/challenges/#submit)
+Every build runs the [labelled formulas](https://github.com/attestory-hq/attestory/blob/main/benchmarks/lint_cases.json) through
+both engines; a case counts only when both get it right. See
+[how it is scored](https://github.com/attestory-hq/attestory/blob/main/docs/BENCHMARK.md). Found a mistake we missed or a correct
+formula we flagged? Report a [missed mistake](https://github.com/attestory-hq/attestory/issues/new?template=missed_problem.yml)
+or a [false alarm](https://github.com/attestory-hq/attestory/issues/new?template=false_alarm.yml)
 with made-up data. No code required.
 
 ## Quick start

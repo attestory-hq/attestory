@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Attestory · Would you catch it? $size Excel formulas</title>
+<meta name="description" content="$size Excel formulas that look right. Some aren’t. Can you tell which?">
+<meta property="og:title" content="Would you catch it? $size Excel formulas">
+<meta property="og:description" content="They all look right. Some aren’t. Can you tell which?">
+<meta property="og:type" content="website">
+<meta property="og:image" content="$origin/quick/preview.png">
+<meta property="og:image:alt" content="Would you catch it? A Sales.xlsx formula: right or wrong?">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="$origin/quick/preview.png">
+$favicon
+<style>
+$css
+.narrow{max-width:760px}
+.hero .wrap{display:grid;grid-template-columns:1fr 1.08fr;gap:6%;align-items:center}
+#preview .ask{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}
+#preview h2{font-size:22px;margin:0}
+@media(max-width:940px){.hero .wrap{grid-template-columns:1fr;max-width:620px;gap:28px}}
+.badge{display:inline-block;background:var(--ink);color:var(--lime);font:bold 14px/1.4 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em;padding:6px 10px;border-radius:6px;margin:0 0 12px}
+#line{font-size:18px;margin:10px 0 0;max-width:60ch}
+#scale{font-size:18px;font-weight:700;margin:14px 0 0;max-width:60ch}
+.top{margin-bottom:16px}
+.top b{font:bold 20px ui-monospace,monospace;font-variant-numeric:tabular-nums}
+.dots{display:flex;gap:6px}
+.dots i{width:28px;height:10px;border-radius:5px;border:1px solid var(--ink);background:white}
+.dots i.now{background:var(--ink)}.dots i.ok{background:var(--lime)}.dots i.no{background:var(--fail);border-color:var(--fail)}
+.grid td.sel{outline:2px solid var(--ink);outline-offset:-2px;font-weight:bold}
+.ask{padding:18px;border-top:1px solid var(--line)}
+#question{font-size:clamp(22px,2.6vw,28px);margin:0 0 6px}
+#note{color:var(--muted);font-size:14px;margin:0}
+.answer{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:16px}
+.answer button{font-size:19px;min-height:54px}
+#feedback{margin-top:16px;padding:14px 16px;border-radius:8px;border:2px solid var(--ink)}
+#feedback.ok{background:var(--lime)}
+#feedback.bad{background:var(--warm);border-color:var(--fail)}
+#feedback.bad #verdict{color:var(--fail)}
+#verdict{font-size:20px;letter-spacing:-.02em}
+#feedback p{margin:6px 0 0}
+#result .pad{padding:22px}
+.score{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:18px 0}
+.score div{border:2px solid;border-radius:12px;padding:16px}
+.score div:last-child{background:var(--lime)}
+.score b{display:block;font-size:48px;line-height:1;letter-spacing:-.06em;margin:6px 0;font-weight:850}
+textarea{width:100%;font:14px/1.5 ui-monospace,monospace;border:1px solid var(--line);border-radius:8px;padding:10px;margin:6px 0 12px;resize:none;background:var(--bg)}
+@media(prefers-color-scheme:dark){.dots i{border-color:#e4e5da;background:transparent}.dots i.now{background:#e4e5da}}
+@media(max-width:600px){.score{grid-template-columns:1fr}.ask{padding:14px}.grid th,.grid td{padding:4px 5px}.grid{font-size:12px}#question{font-size:20px}}
+</style>
+</head>
+<body>
+<nav class="band mast"><div class="wrap">
+<a class="brand" href="../" aria-label="Attestory home">$logo</a>
+<div class="navlinks"><a href="../">Check your own workbook</a><a class="gh" href="https://github.com/attestory-hq/attestory">GitHub ↗</a></div>
+</div></nav>
+<header class="band hero" id="intro"><div class="wrap">
+<div>
+<div class="eyebrow">Excel puzzle · $size formulas</div>
+<h1>Would you catch it?</h1>
+<p class="lede">Five Excel formulas that look right. Some aren’t. Right or wrong, one tap each, and like in a real workbook, nothing is outlined until you’ve answered.</p>
+<div class="actions"><button class="primary" id="start">Start</button></div>
+</div>
+<aside class="demo" id="preview" aria-label="A sample question">
+<div class="bar"><span>Sales.xlsx</span><span>Sample question</span></div>
+<div class="formula"><b class="ref">E2</b><code id="pformula"></code></div>
+<div class="sheetwrap"><table class="grid" aria-label="Sample Sales sheet"><thead><tr><th></th><th>A</th><th>B</th><th>C</th><th>D</th><th>E</th></tr></thead><tbody id="psheet"></tbody></table></div>
+<div class="ask"><h2>Does E2 return North’s sale?</h2><button class="lime" id="try">Play $size like this →</button></div>
+</aside>
+</div></header>
+
+<main class="band"><div class="wrap narrow">
+<section id="play" hidden>
+<div class="top row"><div class="dots" id="dots" aria-hidden="true"></div><b id="clock">0:00</b></div>
+<div class="demo">
+<div class="bar"><span>Sales.xlsx</span><span id="count"></span></div>
+<div class="formula"><b class="ref">E2</b><code id="formula"></code></div>
+<div class="sheetwrap"><table class="grid" aria-label="Sales sheet"><thead><tr><th></th><th>A</th><th>B</th><th>C</th><th>D</th><th>E</th></tr></thead><tbody id="sheet"></tbody></table></div>
+<div class="ask">
+<h2 id="question"></h2>
+<p id="note"></p>
+<div class="answer"><button class="primary" id="yes">Yes</button><button class="primary" id="no">No</button></div>
+<div id="feedback" hidden aria-live="polite"><b id="verdict"></b><p id="why"></p><p id="bot"></p>
+<div class="actions" style="margin-top:12px"><button class="primary" id="next">Next →</button></div></div>
+</div>
+</div>
+</section>
+
+<section id="result" hidden aria-live="polite">
+<div class="demo">
+<div class="bar"><span>Your result</span><span>Attestory</span></div>
+<div class="pad">
+<p class="badge" id="badge"></p>
+<h2 id="headline"></h2>
+<p id="line"></p>
+<p id="scale"></p>
+<div class="score">
+<div><span class="eyebrow">You</span><b id="you"></b><span id="youtime"></span></div>
+<div><span class="eyebrow">Attestory</span><b>$size / $size</b><span>in under a second</span></div>
+</div>
+<textarea id="share" rows="4" readonly aria-label="Your result to share"></textarea>
+<div class="actions"><button class="lime" id="copy">Share my result</button>
+<a class="btn primary" id="cta" href="../">Check your own workbook →</a><button id="again">Another round</button></div>
+<small>Every answer was calculated in Microsoft Excel and LibreOffice. Nothing you do here leaves your browser.</small>
+</div>
+</div>
+</section>
+</div></main>
+<footer class="band" style="padding-top:0"><div class="wrap narrow">
+<p>Attestory checks Excel workbooks for formulas that are quietly wrong, locally in your browser. <a href="../">Try it on your own workbook</a>.</p>
+</div></footer>
+<script id="game" type="application/json">$game</script>
+<script>
+const game = JSON.parse(document.getElementById("game").textContent);
+const el = id => document.getElementById(id);
+const KEY = "$key";
+const bytes = b64 => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+function unscramble(b64) {
+  const key = new TextEncoder().encode(KEY);
+  return JSON.parse(new TextDecoder().decode(bytes(b64).map((b, i) => b ^ key[i % key.length])));
+}
+$highlight
+$verdict
+const marks = highlighter(ref => document.querySelector('#sheet td[data-ref="' + ref + '"]'), el("formula"));
+
+// The day's round is the same for everyone (?d=2026-12-15 replays a day);
+// "Another round" draws a new one.
+function seeded(text) {
+  let h = 0x811c9dc5;
+  for (const byte of new TextEncoder().encode(text)) h = Math.imul(h ^ byte, 0x01000193) >>> 0;
+  return () => {  // mulberry32
+    h = (h + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(h ^ (h >>> 15), 1 | h);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const answers = new Map(game.questions.map(q => [q.id, unscramble(q.secret)]));
+// Five questions, levels as in game.round, never the same pattern twice,
+// and two or three of them wrong, so neither answer is a safe bet.
+function pick(seed) {
+  for (let attempt = 0; ; attempt++) {
+    const random = seeded(seed + "#" + attempt);
+    const order = game.questions.map(q => [random(), q]).sort((a, b) => a[0] - b[0]).map(p => p[1]);
+    const chosen = [], patterns = new Set();
+    for (const level of game.round) {
+      const q = order.find(q => q.level === level && !patterns.has(q.pattern) && !chosen.includes(q));
+      chosen.push(q); patterns.add(q.pattern);
+    }
+    const wrong = chosen.filter(q => answers.get(q.id).answer === "no").length;
+    // Easy to hard: by level, then by how complex the formula is.
+    chosen.sort((a, b) => a.level - b.level || a.complexity - b.complexity);
+    if (wrong === 2 || wrong === 3 || attempt >= 50) return chosen;
+  }
+}
+const day = (() => {
+  const asked = new URLSearchParams(location.search).get("d");
+  return /^\d{4}-\d{2}-\d{2}$$/.test(asked || "") ? asked : new Date().toISOString().slice(0, 10);
+})();
+
+let round, at, results, started, timer, daily;
+const time = s => Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+const seconds = () => Math.floor((Date.now() - started) / 1000);
+const shown = v => typeof v === "number" ? v.toLocaleString("en-US") : v;
+
+function start(seed, isDaily) {
+  round = pick(seed); daily = isDaily; at = 0; results = [];
+  el("intro").hidden = true; el("result").hidden = true; el("play").hidden = false;
+  el("dots").innerHTML = round.map(() => "<i></i>").join("");
+  started = Date.now();
+  clearInterval(timer);
+  timer = setInterval(() => el("clock").textContent = time(seconds()), 250);
+  ask();
+}
+
+// The Sales sheet, E2 hidden, with the total in B6 when there is one.
+function draw(body, total) {
+  const cells = {...game.sheet, E2: "?"};
+  if (total) Object.assign(cells, {A6: "Total", B6: game.total});
+  body.innerHTML = "";
+  for (let row = 1; row <= 6; row++) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = "<th>" + row + "</th>";
+    for (const col of "ABCDE") {
+      const td = document.createElement("td");
+      const value = cells[col + row];
+      td.dataset.ref = col + row;
+      td.textContent = value === undefined ? "" : shown(value);
+      if (typeof value === "number" || col + row === "E2") td.className = "n";
+      if (col + row === "E2") td.classList.add("sel");
+      tr.append(td);
+    }
+    body.append(tr);
+  }
+}
+
+function ask() {
+  const q = round[at];
+  el("count").textContent = "Question " + (at + 1) + " of " + round.length + " · " + ["Easy", "Medium", "Hard"][q.level - 1];
+  el("question").textContent = q.question;
+  [...el("dots").children].forEach((d, i) => d.className = i < at ? (results[i] ? "ok" : "no") : i === at ? "now" : "");
+  draw(el("sheet"), q.total);
+  // As in Excel, ranges are outlined only once you look closely: here, after answering.
+  marks.clear();
+  el("formula").textContent = q.formula;
+  el("note").textContent = q.total ? "B6 holds the total: " + q.total : "Row 1 holds the headings.";
+  el("feedback").hidden = true;
+  el("yes").disabled = el("no").disabled = false;
+  el("yes").focus({preventScroll: true});
+}
+
+function answer(choice) {
+  const q = round[at], a = answers.get(q.id);
+  if (el("yes").disabled) return;
+  const right = choice === a.answer;
+  results.push(right);
+  el("yes").disabled = el("no").disabled = true;
+  document.querySelector('#sheet td[data-ref="E2"]').textContent = a.value;
+  marks.show(q.formula);
+  el("verdict").textContent = (right ? "✓ Right: " : "✗ Not quite: ") + (a.answer === "no" ? "it doesn’t." : "it does.");
+  el("why").textContent = a.why.replace(/^(Yes|No)\. /, "");
+  el("bot").textContent = a.attestory.length
+    ? "Attestory flagged it: " + a.attestory.map(code => game.rules[code]).join("; ") + "."
+    : "Attestory found nothing wrong, rightly.";
+  el("feedback").className = right ? "ok" : "bad";
+  el("feedback").hidden = false;
+  el("next").textContent = at + 1 < round.length ? "Next →" : "See the result";
+  el("next").focus({preventScroll: true});
+}
+
+function next() {
+  at += 1;
+  if (at < round.length) return ask();
+  clearInterval(timer);
+  const took = seconds(), score = results.filter(Boolean).length, total = round.length;
+  el("play").hidden = true; el("result").hidden = false;
+  const v = verdict(score, total, took);
+  el("badge").textContent = v.badge;
+  el("headline").textContent = v.title;
+  el("line").textContent = v.line;
+  el("scale").textContent = COVERAGE;
+  el("cta").textContent = v.cta;
+  el("you").textContent = score + " / " + total;
+  el("youtime").textContent = "in " + time(took);
+  const url = location.origin + location.pathname + (daily ? "?d=" + day : "");
+  el("share").value = v.brag(results.map(r => r ? "🟩" : "🟥").join(""), url, daily ? day : "");
+  el("copy").textContent = v.button;
+  share = v.button;
+  el("copy").focus({preventScroll: true});
+}
+
+let share = "Share my result";
+const copy = () => shareResult(el("share").value, el("copy"), share);
+
+el("start").onclick = el("try").onclick = () => start(day, true);
+// The start screen's sample: a fixed formula, never one of the day's, shown as the game shows it.
+draw(el("psheet"));
+el("pformula").textContent = game.sample;
+el("again").onclick = () => start(String(Math.random()), false);
+el("yes").onclick = () => answer("yes");
+el("no").onclick = () => answer("no");
+el("next").onclick = next;
+el("copy").onclick = copy;
+document.addEventListener("keydown", e => {
+  if (el("play").hidden || e.target.tagName === "TEXTAREA") return;
+  if (e.key === "y" || e.key === "Y") answer("yes");
+  if (e.key === "n" || e.key === "N") answer("no");
+});
+</script>
+</body>
+</html>
