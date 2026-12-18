@@ -936,10 +936,15 @@ def test_err005_reads_true_saved_as_a_function():
         s["D2"] = '=VLOOKUP("North",F2:G4,2,TRUE())'
         s["D3"] = '=VLOOKUP("North",F2:G4,2,FALSE())'  # exact: fine
         s["D4"] = "=VLOOKUP(10,H2:I4,2,true ( ))"
+        _column(s, "K", [30, 10, 20])
+        _column(s, "L", [30, 10, 20])
+        s["D5"] = "=MATCH(10,K2:K4,TRUE)"  # MATCH reads TRUE as 1: approximate
+        s["D6"] = "=MATCH(10,L2:L4,FALSE())"  # and FALSE as 0: exact, fine
 
     assert _found(build, "ERR005") == [
         ("ERR005", "lookup_on_unsorted_data", "Model!D2"),
         ("ERR005", "lookup_on_unsorted_data", "Model!D4"),
+        ("ERR005", "lookup_on_unsorted_data", "Model!D5"),
     ]
 
 

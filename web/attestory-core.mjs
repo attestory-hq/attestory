@@ -2947,7 +2947,7 @@ function hiddenErrors(oldFormula, newFormula) {
 }
 
 const MATCH_MODES = [
-  ["MATCH", 2, new Set(["0"]), new Set(["", "1", "-1"])],
+  ["MATCH", 2, new Set(["0", "FALSE"]), new Set(["", "1", "-1", "TRUE"])],  // TRUE is read as 1, FALSE as 0
   ["VLOOKUP", 3, new Set(["FALSE", "0"]), new Set(["", "TRUE", "1"])],
   ["HLOOKUP", 3, new Set(["FALSE", "0"]), new Set(["", "TRUE", "1"])],
   ["XLOOKUP", 4, new Set(["", "0"]), new Set(["1", "-1"])],
@@ -6817,7 +6817,7 @@ function notSaved(snapshot) {
 const APPROXIMATE = new Map([
   ["VLOOKUP", [1, 3, new Set(["", "TRUE", "1"]), new Set()]],
   ["HLOOKUP", [1, 3, new Set(["", "TRUE", "1"]), new Set()]],
-  ["MATCH", [1, 2, new Set(["", "1"]), new Set(["-1"])]],
+  ["MATCH", [1, 2, new Set(["", "1", "TRUE"]), new Set(["-1"])]],  // TRUE is read as 1
   ["LOOKUP", [1, null, new Set([""]), new Set()]],
 ]);
 const ISO_MOMENT = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?)?$/;

@@ -774,7 +774,7 @@ def _not_saved(snapshot: WorkbookSnapshot) -> list[Finding]:
 _APPROXIMATE = {
     "VLOOKUP": (1, 3, {"", "TRUE", "1"}, set()),
     "HLOOKUP": (1, 3, {"", "TRUE", "1"}, set()),
-    "MATCH": (1, 2, {"", "1"}, {"-1"}),
+    "MATCH": (1, 2, {"", "1", "TRUE"}, {"-1"}),  # TRUE is read as 1
     "LOOKUP": (1, None, {""}, set()),
 }
 
