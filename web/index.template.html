@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Attestory finds Excel formulas that are quietly wrong, and shows its work: what it checked, what it didn’t, and which file. Free, open source, and nothing leaves your device.">
+<meta name="description" content="Attestory finds Excel formulas that are quietly wrong, and shows its work: what it checked, what it didn’t, which file, and what changed since the last version. Free, open source, and nothing leaves your device.">
 <meta property="og:title" content="Attestory — Catch Excel mistakes before they become expensive.">
 <meta property="og:description" content="This SUMIFS formula looks right, but its ranges start one row apart. Spot the mistake and fix it.">
 <meta property="og:type" content="website">
@@ -117,7 +117,7 @@ footer p{max-width:80ch}
 .also{margin:18px 0 0;font-size:14px}.also code{font:600 13px ui-monospace,Consolas,monospace}
 .proof{padding-top:8px}
 .proof h2,.get h2{font-size:clamp(28px,3vw,40px);font-weight:850;line-height:1;letter-spacing:-.03em;margin:8px 0 24px}
-.points{display:grid;grid-template-columns:repeat(3,1fr);gap:28px;border-top:2px solid var(--ink);padding-top:20px}
+.points{display:grid;grid-template-columns:repeat(4,1fr);gap:28px;border-top:2px solid var(--ink);padding-top:20px}
 .points h3{margin:0 0 8px;font-size:19px}.points p{margin:0;color:var(--muted)}
 .game{display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap;margin-top:34px;padding:18px 22px;background:var(--ink);color:#fff;border-radius:14px;text-decoration:none;font-weight:400}
 .game b{color:var(--lime);margin-right:6px}
@@ -241,11 +241,12 @@ a.btn:hover{background:#34372d;color:#fff}a.btn.main{background:var(--ink);color
 <section class="band proof" aria-labelledby="proof-title">
   <div class="wrap">
     <div class="eyebrow">Why Attestory</div>
-    <h2 id="proof-title">An Excel check that shows its work.</h2>
+    <h2 id="proof-title">An Excel check that shows its work, save after save.</h2>
     <div class="points">
       <div><h3>It shows what it checked</h3><p>Every report lists the checks it ran, what it didn’t check, and the exact file it read. A pass means something.</p></div>
       <div><h3>Same file, same result</h3><p>Fixed rules, not guesses. Check a workbook twice and you get the same answer, with the reason.</p></div>
-      <div><h3>Your workbook stays with you</h3><p>It runs in your browser or on your computer. Nothing is uploaded.</p></div>
+      <div><h3>It keeps track of changes</h3><p>Compare a workbook with its earlier version to see which problems an edit added and which it fixed. The desktop app does it every time you save.</p></div>
+      <div><h3>Nothing leaves your device</h3><p>It runs in your browser or on your computer. Your workbook is never uploaded.</p></div>
     </div>
     <a class="game" href="./quick/">
       <span><b>Do you need Attestory?</b> Five formulas, 60 seconds. Get all five right and you’re an Excel master.</span>
