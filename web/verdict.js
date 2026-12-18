@@ -1,4 +1,4 @@
-// What the game says about a player's score: "do you need Attestory?"
+// What the game says about a player's score: "would you catch it?"
 // A perfect score earns the title, and the reminder that Attestory would
 // have been quicker; anything less, a gentle dig at the ego. Inlined into
 // the game pages by scripts/build_quick.py.
