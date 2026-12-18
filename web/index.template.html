@@ -3,19 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Catch Excel mistakes before they become expensive. Check formulas or compare two workbooks privately in your browser.">
+<meta name="description" content="Attestory finds Excel formulas that are quietly wrong, and shows its work: what it checked, what it didn’t, and which file. Free, open source, and nothing leaves your device.">
 <meta property="og:title" content="Attestory — Catch Excel mistakes before they become expensive.">
 <meta property="og:description" content="This SUMIFS formula looks right, but its ranges start one row apart. Spot the mistake and fix it.">
 <meta property="og:type" content="website">
-<meta property="og:url" content="https://attestory-hq.github.io/attestory/?challenge=sumifs-misaligned">
-<meta property="og:image" content="https://attestory-hq.github.io/attestory/social-preview.png">
+<meta property="og:url" content="https://getattestory.com/?challenge=sumifs-misaligned">
+<meta property="og:image" content="https://getattestory.com/social-preview.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Attestory Sales.xlsx puzzle asking whether the North sales total is wrong">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Attestory — Catch Excel mistakes before they become expensive.">
-<meta name="twitter:description" content="A hands-on Excel SUMIFS challenge from Attestory.">
-<meta name="twitter:image" content="https://attestory-hq.github.io/attestory/social-preview.png">
+<meta name="twitter:description" content="This SUMIFS formula looks right, but its ranges start one row apart. Spot the mistake and fix it.">
+<meta name="twitter:image" content="https://getattestory.com/social-preview.png">
 <meta name="twitter:image:alt" content="Attestory Sales.xlsx puzzle with misaligned SUMIFS ranges">
 <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2048%2048%22%20fill%3D%22%23121410%22%3E%3Crect%20width%3D%2248%22%20height%3D%2248%22%20rx%3D%2210%22%20fill%3D%22%23e5fa39%22%2F%3E%3Cg%20transform%3D%22translate(6%2014.5)%22%3E%3Cpath%20d%3D%22M0%200h10v5H0zM12%200h10v5H12zM0%207h10v5H0zM12%207h10v5H12zM0%2014h10v5H0zM12%2014h10v5H12zM24%2014h10v5H24z%22%2F%3E%3Crect%20x%3D%2225%22%20y%3D%224%22%20width%3D%2210%22%20height%3D%225%22%20fill%3D%22%23ff4100%22%20transform%3D%22rotate(-16%2030%206.5)%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E">
 <!-- Everything is in this page: the browser refuses any request to load or send anything. -->
@@ -114,8 +114,19 @@ footer{color:var(--muted);font-size:14px}
 .finding-lead strong{display:block;font-size:24px}
 summary{cursor:pointer}
 footer p{max-width:80ch}
+.also{margin:18px 0 0;font-size:14px}.also code{font:600 13px ui-monospace,Consolas,monospace}
+.proof{padding-top:8px}
+.proof h2,.get h2{font-size:clamp(28px,3vw,40px);font-weight:850;line-height:1;letter-spacing:-.03em;margin:8px 0 24px}
+.points{display:grid;grid-template-columns:repeat(3,1fr);gap:28px;border-top:2px solid var(--ink);padding-top:20px}
+.points h3{margin:0 0 8px;font-size:19px}.points p{margin:0;color:var(--muted)}
+.game{display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap;margin-top:34px;padding:18px 22px;background:var(--ink);color:#fff;border-radius:14px;text-decoration:none;font-weight:400}
+.game b{color:var(--lime);margin-right:6px}
+.game .go{background:var(--lime);color:var(--ink);font-weight:700;padding:10px 16px;border-radius:8px;white-space:nowrap}
+.game:hover .go{background:#d4e824}
 .get{padding-top:8px}
-.get h2{font-size:clamp(28px,3vw,40px);font-weight:850;line-height:1;letter-spacing:-.03em;margin:8px 0 24px}
+.more{margin-top:16px;border:1px solid var(--line);border-radius:8px;padding:0 16px}
+.more>summary{cursor:pointer;padding:14px 0;font-weight:700}
+.more[open]>summary{border-bottom:1px solid var(--line);margin-bottom:12px}
 .ways{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
 .way{display:flex;flex-direction:column;gap:12px;background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:14px;padding:22px}
 .way h3{margin:0;font-size:20px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
@@ -130,12 +141,14 @@ a.btn:hover{background:#34372d;color:#fff}a.btn.main{background:var(--ink);color
 .cmd button{min-height:32px;padding:4px 10px;font-size:13px;background:var(--paper)}
 @media(prefers-color-scheme:dark){
   body{background:#191b16}
-  .get h2,.get .eyebrow{color:#f6f6ef}
+  .get h2,.get .eyebrow,.proof h2,.proof .eyebrow,.points h3{color:#f6f6ef}
+  .points p{color:#c9cbbf}.points{border-color:#f6f6ef}.game{border:1px solid #f6f6ef55}
   footer{color:#e4e5da}
 }
 @media(max-width:940px){
   .hero .wrap{grid-template-columns:1fr;max-width:620px;gap:28px}
-  .ways{grid-template-columns:1fr}
+  .ways,.points{grid-template-columns:1fr}
+  .points{gap:18px}
   h1{font-size:clamp(32px,8.8vw,60px)}
   .picker{max-width:none}
   .lede{max-width:52ch;margin:16px 0 22px}
@@ -166,7 +179,7 @@ a.btn:hover{background:#34372d;color:#fff}a.btn.main{background:var(--ink);color
 <header class="band hero">
   <div class="wrap">
     <div>
-      <div class="eyebrow">Open-source Excel checker</div>
+      <div class="eyebrow">Excel formula checker · free and open source</div>
       <h1>Find the formulas that are quietly wrong.</h1>
       <p class="lede">Catch Excel mistakes before they become expensive.</p>
       <div class="picker">
@@ -189,6 +202,7 @@ a.btn:hover{background:#34372d;color:#fff}a.btn.main{background:var(--ink);color
       </div>
       <div class="status" id="status" role="status" aria-live="polite"></div>
       <div class="error" id="error" role="alert"></div>
+      <p class="also">Also as a <a href="#get">desktop app for Mac and Windows</a>, or <a href="#get"><code>pip install attestory</code></a>.</p>
     </div>
     <aside class="demo" id="puzzle" aria-label="Bundled Sales.xlsx SUMIFS puzzle">
       <div class="bar"><span>Sales.xlsx</span><span>Live example</span></div>
@@ -223,6 +237,22 @@ a.btn:hover{background:#34372d;color:#fff}a.btn.main{background:var(--ink);color
     <article class="slip" id="slip" aria-live="polite"></article>
   </div>
 </main>
+
+<section class="band proof" aria-labelledby="proof-title">
+  <div class="wrap">
+    <div class="eyebrow">Why Attestory</div>
+    <h2 id="proof-title">An Excel check that shows its work.</h2>
+    <div class="points">
+      <div><h3>It shows what it checked</h3><p>Every report lists the checks it ran, what it didn’t check, and the exact file it read. A pass means something.</p></div>
+      <div><h3>Same file, same result</h3><p>Fixed rules, not guesses. Check a workbook twice and you get the same answer, with the reason.</p></div>
+      <div><h3>Your workbook stays with you</h3><p>It runs in your browser or on your computer. Nothing is uploaded.</p></div>
+    </div>
+    <a class="game" href="./quick/">
+      <span><b>Do you need Attestory?</b> Five formulas, 60 seconds. Get all five right and you’re an Excel master.</span>
+      <span class="go">Test your Excel skills →</span>
+    </a>
+  </div>
+</section>
 
 <section class="band get" id="get" aria-labelledby="get-title">
   <div class="wrap">
@@ -343,6 +373,17 @@ function offsets(report) {
   }).join("");
 }
 
+// The sample shows its finding first; the rest of its report folds away.
+function foldDetails(slip) {
+  const parts = slip.querySelectorAll(".receipt > .stats, .receipt > details.panel, .slip > .meta");
+  if (!parts.length) return;
+  const more = document.createElement("details");
+  more.className = "more";
+  more.innerHTML = "<summary>See the full report: what was checked, what wasn’t, and which file</summary>";
+  more.append(...parts);
+  slip.querySelector(".slipactions").before(more);
+}
+
 function render(report, meta) {
   current = {report, meta};
   const actions = [`<button class="primary" id="save">Save report</button>`, `<button id="copy">Copy summary</button>`];
@@ -365,6 +406,7 @@ function render(report, meta) {
       (meta.when ? `<br>Checked ${esc(meta.when)}` : "") + `</div>` +
     `<div class="slipactions">${actions.join("")}</div>`;
   $("slip").querySelector(".pill").textContent = report.outcome;
+  if (meta.example) foldDetails($("slip"));
   $("save").addEventListener("click", saveReport);
   $("copy").addEventListener("click", copySummary);
   if ($("fixed")) $("fixed").addEventListener("click", trySampleFixed);
