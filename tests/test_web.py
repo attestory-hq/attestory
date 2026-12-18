@@ -122,9 +122,9 @@ def test_issue_228_browser_onboarding(page: str):
     assert "Your workbook stays on this device" in page
     assert 'id="compare-toggle"' in page
     assert "Bundled Sales.xlsx SUMIFS puzzle" in page
-    assert 'id="challenge"' in page or "Challenge a colleague" in page
+    # The game is the way to challenge someone; links to the public example still open it.
+    assert "Challenge a colleague" not in page
     assert 'const PUBLIC_CHALLENGE_ID = "sumifs-misaligned"' in _module_script(page)
-    assert 'searchParams.set("challenge", PUBLIC_CHALLENGE_ID)' in _module_script(page)
     assert '<meta name="description"' in page
     assert 'property="og:image"' in page
     assert "social-preview.png" in page

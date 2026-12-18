@@ -399,7 +399,6 @@ function render(report, meta) {
   const actions = [`<button class="primary" id="save">Save report</button>`, `<button id="copy">Copy summary</button>`];
   if (meta.sample === "lint") actions.unshift(`<button class="primary" id="fixed">See it fixed</button>`);
   if (meta.own) actions.unshift(`<button class="primary" id="again">Check again</button>`);
-  if (meta.example) actions.push(`<button id="challenge">Challenge a colleague</button>`);
   const findings = report.findings.filter((x) => x.severity !== "info");
   const lead = meta.own && findings.length
     ? `<div class="finding-lead"><strong>${findings.length} ${findings.length === 1 ? "finding" : "findings"}</strong><span><b>${esc(findings[0].location)}</b><br>${esc(findings[0].explanation)}</span></div>`
@@ -421,7 +420,6 @@ function render(report, meta) {
   $("copy").addEventListener("click", copySummary);
   if ($("fixed")) $("fixed").addEventListener("click", trySampleFixed);
   if ($("again")) $("again").addEventListener("click", checkAgain);
-  if ($("challenge")) $("challenge").addEventListener("click", challengeColleague);
 }
 
 function summaryText() {
@@ -459,23 +457,7 @@ async function copySummary() {
 
 const PUBLIC_CHALLENGE_ID = "sumifs-misaligned";
 
-function challengeUrl() {
-  const url = new URL(location.href);
-  url.search = "";
-  url.hash = "";
-  url.searchParams.set("challenge", PUBLIC_CHALLENGE_ID);
-  return url.href;
-}
 
-async function challengeColleague() {
-  const url = challengeUrl();
-  try {
-    await navigator.clipboard.writeText(url);
-    status("Challenge link copied. It contains only the public example ID.");
-  } catch {
-    status(`Challenge link: ${url}`);
-  }
-}
 
 // Files picked or dropped in Chrome and Edge come with a handle, which can
 // read the file again after it's saved in Excel ("Check again"). Elsewhere,
