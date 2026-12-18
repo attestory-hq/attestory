@@ -477,18 +477,20 @@ check and stays on.
 ### STR003: a total that leaves out the numbers right above it (off by default, experimental)
 
 A column total `=SUM(Xa:Xb)` whose range stops one or two rows before the
-total, while those rows hold typed numbers. Excel doesn't extend a total's range
+total, while those rows hold typed numbers, or formulas built like the last
+row the total adds up (`=B10*C10` under `=B9*C9`). Excel doesn't extend a total's range
 to a row inserted (or filled in) right above the total: it's outside the
 range, so the amount is left out and the total shows no error.
 
     B11: =SUM(B2:B9)     B10 holds 480     flagged: B10 is left out
     B11: =SUM(B2:B10)                      not flagged
     B11: =SUM(B2:B9)     B10 is empty      not flagged
+    D11: =SUM(D2:D9)     D10 =B10*C10, D9 =B9*C9    flagged: the same kind of row
 
 Not reported: a total whose neighbour on the left or right has the same
 formula (a whole row of totals stopping at the same row is the layout, such
-as a memo line kept out of every total), formulas between (a subtotal, or a
-line of another kind, which the total leaves out as written), cells between
+as a memo line kept out of every total), other formulas between (a subtotal,
+or a line of another kind, which the total leaves out as written), cells between
 that another formula adds up (a separate subtotal), gaps of three rows or more (a separate block),
 and ranges of fewer than three rows. Worth a look, never a failure; only
 information when the cells left out hold 0. Off by default while it's
