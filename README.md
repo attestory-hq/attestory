@@ -49,6 +49,7 @@ Generate sample workbooks and HTML reports with Python 3.11 or newer.
 
 ```sh
 python -m pip install attestory
+attestory --version
 attestory demo
 ```
 
