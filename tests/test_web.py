@@ -63,6 +63,11 @@ def test_page_is_complete_and_makes_no_network_request(page: str):
         "https://github.com/attestory-hq/attestory",
         "https://attestory-hq.github.io/attestory/?challenge=sumifs-misaligned",
         "https://attestory-hq.github.io/attestory/social-preview.png",
+        "https://github.com/attestory-hq/attestory#command-line-and-python",
+        "https://pypi.org/project/attestory/",
+        build_web.DESKTOP_RELEASE,
+        build_web.DESKTOP_MAC,
+        build_web.DESKTOP_WINDOWS,
         "http://www.w3.org/2000/svg",
         "http://www.w3.org/2000/svg%27",
     ) for address in addresses)
@@ -255,3 +260,12 @@ def test_one_workbook_alone_is_linted(page: str):
     assert "export function lint(" not in script and "function lint(" in script
     assert "alone ? await lintFile(editedBytes)" in script
     assert "Check this workbook" in script
+
+
+def test_homepage_offers_the_same_desktop_preview_as_the_readme(page: str):
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    for address in (build_web.DESKTOP_MAC, build_web.DESKTOP_WINDOWS, build_web.DESKTOP_RELEASE):
+        assert f'href="{address}"' in page
+        assert f"]({address})" in readme
+    for command in ("pip install attestory", "uv tool install attestory"):
+        assert f'data-copy="{command}"' in page
