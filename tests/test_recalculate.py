@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 
@@ -71,9 +72,10 @@ def test_soffice_found_in_install_folder_when_not_on_path(monkeypatch, tmp_path)
     assert recalculate.find_soffice() == str(installed)
     monkeypatch.setattr(shutil, "which", lambda _: "/on/path/soffice")
     assert recalculate.find_soffice() == "/on/path/soffice"
-    installed.chmod(0o644)
-    monkeypatch.setattr(shutil, "which", lambda _: None)
-    assert recalculate.find_soffice() is None
+    if os.name != "nt":  # Windows has no execute permission to take away
+        installed.chmod(0o644)
+        monkeypatch.setattr(shutil, "which", lambda _: None)
+        assert recalculate.find_soffice() is None
 
 
 def test_isolation_rules_and_cleanup(pair, monkeypatch):
