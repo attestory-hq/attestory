@@ -1,4 +1,4 @@
-// What the game says about a player's score: "do you need Attestory?"
+// What the game says about a player's score: "would you catch it?"
 // A perfect score earns the title, and the reminder that Attestory would
 // have been quicker; anything less, a gentle dig at the ego. Inlined into
 // the game pages by scripts/build_quick.py.
@@ -57,6 +57,11 @@ function tier(score, total, seconds, clock, saved) {
     cta: "Check your workbooks before anyone else does →",
   };
 }
+
+// The point of the game, under every score: five formulas took thought;
+// a real workbook has thousands, and Attestory reads every one.
+const COVERAGE = "Five formulas, and you had to think. A real workbook has thousands across a dozen tabs. " +
+  "Attestory checks every one, every time.";
 
 // Phones open their own share menu; elsewhere the post is copied. No
 // links to social sites: nothing leaves the page unless the player pastes it.

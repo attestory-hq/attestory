@@ -4,7 +4,7 @@
 
 Slack, LinkedIn and the like show this image under a shared link to the
 game. It is drawn from the game's own parts (web/game.css, the wordmark,
-the sample question with its ranges outlined by web/highlight.js) at
+the sample question, its formula plain as the game shows it) at
 1200 x 630, the size those apps expect, and checked in: the site build
 has no Chrome, and scripts/build_quick.py only copies it.
 """
@@ -29,7 +29,6 @@ WIDTH, HEIGHT = 1200, 630
 def html() -> str:
     css = (ROOT / "web" / "game.css").read_text(encoding="utf-8")
     logo = (ROOT / "desktop" / "ui" / "attestory.svg").read_text(encoding="utf-8")
-    highlight = (ROOT / "web" / "highlight.js").read_text(encoding="utf-8")
     sheet = json.dumps({**sales(), "E2": "?"})
     rows = []
     for row in range(1, 7):
@@ -55,9 +54,9 @@ td.sel{{outline:2px solid var(--ink);outline-offset:-2px;font-weight:bold;text-a
 td.n{{text-align:right}}
 </style></head><body><div class="canvas">
 <div class="brand">{logo}</div>
-<div class="text"><div class="eyebrow">{len(ROUND)} Excel formulas · 60 seconds</div>
-<h1>Do you need Attestory?</h1>
-<p>Get all {len(ROUND)} right and you’re an Excel master. Can you beat it?</p></div>
+<div class="text"><div class="eyebrow">Excel puzzle · {len(ROUND)} formulas</div>
+<h1>Would you catch it?</h1>
+<p>They all look right. Some aren’t. Can you tell which?</p></div>
 <div class="url">getattestory.com/quick</div>
 <div class="card"><div class="demo">
 <div class="bar"><span>Sales.xlsx</span><span>Right or wrong?</span></div>
@@ -66,7 +65,7 @@ td.n{{text-align:right}}
 <tbody>{"".join(rows)}</tbody></table>
 <div class="ask">Does E2 return North’s sale?</div>
 </div></div></div>
-<script>{highlight}
+<script>
 const sheet = {sheet};
 for (const td of document.querySelectorAll("td[data-ref]")) {{
   const v = sheet[td.dataset.ref];
@@ -74,8 +73,7 @@ for (const td of document.querySelectorAll("td[data-ref]")) {{
   if (typeof v === "number") td.className = "n";
   if (td.dataset.ref === "E2") td.className = "sel";
 }}
-highlighter(ref => document.querySelector('td[data-ref="' + ref + '"]'), document.getElementById("f"))
-  .show({json.dumps(SAMPLE)});
+document.getElementById("f").textContent = {json.dumps(SAMPLE)};
 </script></body></html>"""
 
 
