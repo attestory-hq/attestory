@@ -4368,7 +4368,10 @@ function formAt(grid, pos, forms) {
 
 // Port of attestory.core.audit._adds_up_line_before: a range of two or more
 // cells on the cell's own line, wholly before it (a subtotal of the block above).
+const LONE_SUM = /^SUM\(([^(),]+)\)$/;
 function addsUpLineBefore(formula, sheet, position, back) {
+  // Only a formula that is a SUM of the range (=SUM(D2:D5)), not one that uses it.
+  if (!LONE_SUM.test(plainSpelling(formula).toUpperCase())) return false;
   const upper = sheet.toUpperCase();
   const axis = back[0] ? 0 : 1;
   const other = 1 - axis;

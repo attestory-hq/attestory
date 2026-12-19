@@ -28,6 +28,7 @@ Rules (``must_be_formula`` and ``assertions``) add more checks.
 from __future__ import annotations
 
 import math
+import re
 from collections import defaultdict
 from dataclasses import asdict, dataclass, field, replace
 from functools import lru_cache
@@ -1033,10 +1034,16 @@ def _reads(formula: str, sheet: str, position: tuple[int, int]) -> bool:
     )
 
 
+_LONE_SUM = re.compile(r"SUM\(([^(),]+)\)")
+
+
 def _adds_up_line_before(formula: str, sheet: str, position: tuple[int, int], back: tuple[int, int]) -> bool:
-    """Whether a range of two or more cells in the formula lies on the cell's
-    own line (its column for ``back`` up, its row for ``back`` left), wholly
-    before it: =SUM(D2:D5) in D11, a subtotal of the rows above."""
+    """Whether the formula is a SUM of one range of two or more cells on the
+    cell's own line (its column for ``back`` up, its row for ``back`` left),
+    wholly before it: =SUM(D2:D5) in D11, a subtotal of the rows above. Not a
+    formula that only uses such a sum (=M28-SUM(M14:M21))."""
+    if not _LONE_SUM.fullmatch(_plain_spelling(formula).upper()):
+        return False
     axis = 0 if back[0] else 1
     other = 1 - axis
     for on, box, _ in _boxes(formula):
