@@ -118,7 +118,8 @@ footer p{max-width:80ch}
 .cta{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 a.btn.big{min-height:52px;padding:13px 22px;font-size:17px}
 .hero .pill{background:var(--ink);color:var(--lime)}
-.hero-cmd{max-width:330px;margin-top:14px;background:#fff8}.hero-cmd[hidden]{display:none}
+.hero-cmd{max-width:330px;margin-top:14px;background:#fff8}.hero-cmd[hidden],.hero-note[hidden]{display:none}
+.hero-note{margin:6px 0 0;color:var(--muted);font-size:13px}
 .also{margin:16px 0 0;font-size:15px}
 #browser .picker{max-width:none}#browser .tray{padding:14px 46px 14px 16px}
 .proof{padding-top:8px}
@@ -209,6 +210,7 @@ a.btn:hover{background:#34372d;color:#fff}a.btn.main{background:var(--ink);color
         <span class="pill" id="hero-pill">Preview</span>
       </div>
       <div class="cmd hero-cmd"><code>pip install attestory</code><button type="button" data-copy="pip install attestory">Copy</button></div>
+      <p class="hero-note">Needs Python 3.11 or newer. <a href="#get">Other ways ↓</a></p>
       <p class="also"><a href="#browser">Or check a workbook in your browser ↓</a></p>
     </div>
     <aside class="demo" id="puzzle" aria-label="Bundled Sales.xlsx SUMIFS puzzle">
@@ -320,11 +322,14 @@ a.btn:hover{background:#34372d;color:#fff}a.btn.main{background:var(--ink);color
       </div>
       <div class="way">
         <h3>Python and command line</h3>
-        <p>For scripts and CI. Needs Python 3.11 or newer.</p>
-        <div class="cmd"><code>pip install attestory</code><button type="button" data-copy="pip install attestory">Copy</button></div>
+        <p>For scripts and CI. With uv, which sets up a Python it can use:</p>
         <div class="cmd"><code>uv tool install attestory</code><button type="button" data-copy="uv tool install attestory">Copy</button></div>
+        <p>Or with pip, on Python 3.11 or newer:</p>
+        <div class="cmd"><code>pip install attestory</code><button type="button" data-copy="pip install attestory">Copy</button></div>
+        <p>Check it’s installed, then check a workbook:</p>
+        <div class="cmd"><code>attestory --help</code><button type="button" data-copy="attestory --help">Copy</button></div>
         <div class="cmd"><code>attestory lint Budget.xlsx</code><button type="button" data-copy="attestory lint Budget.xlsx">Copy</button></div>
-        <small><a href="https://github.com/attestory-hq/attestory#command-line-and-python">Documentation ↗</a> · <a href="https://pypi.org/project/attestory/">PyPI ↗</a></small>
+        <small>pip says “No matching distribution found”? Your Python is older than 3.11: use uv, or install a newer Python.<br><a href="https://github.com/attestory-hq/attestory#command-line-and-python">Documentation ↗</a> · <a href="https://pypi.org/project/attestory/">PyPI ↗</a></small>
       </div>
     </div>
   </div>
@@ -684,6 +689,7 @@ if (challengeId === PUBLIC_CHALLENGE_ID) {
     hero.href = "./quick/";
     document.getElementById("hero-pill").hidden = true;
     document.querySelector(".hero-cmd").hidden = true;
+    document.querySelector(".hero-note").hidden = true;
   } else if (/win/i.test(platform)) {
     hero.textContent = "Download for Windows";
     hero.href = document.getElementById("dl-win").href;

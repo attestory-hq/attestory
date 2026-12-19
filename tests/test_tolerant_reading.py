@@ -8,9 +8,11 @@ import io
 import json
 import shutil
 import subprocess
+import warnings
 import zipfile
 from pathlib import Path
 
+import openpyxl
 import pytest
 from test_core_layout import _book
 from test_resaved_workbooks import BOOK_A, _named, _with_links
@@ -104,3 +106,39 @@ def test_both_cores_read_them_the_same(tmp_path):
         python = json.loads(json.dumps({"original": snapshot.to_dict(), "edited": snapshot.to_dict(),
                                         "report": audit(snapshot, snapshot).to_dict()}))
         assert _first_difference(python, javascript[case["id"]]) is None, case["id"]
+
+
+def _unsettable_print_area() -> bytes:
+    """A print area of whole rows (Model!$1:$14), which openpyxl can't set and
+    warns about, as Excel writes for some workbooks."""
+    book = openpyxl.Workbook()
+    book.active.title = "Model"
+    book.active["A1"] = 1
+    data = io.BytesIO()
+    book.save(data)
+    source = zipfile.ZipFile(io.BytesIO(data.getvalue()))
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w") as package:
+        for item in source.infolist():
+            content = source.read(item)
+            if item.filename == "xl/workbook.xml":
+                content = content.replace(
+                    b"<definedNames />",
+                    b'<definedNames><definedName name="_xlnm.Print_Area" localSheetId="0">'
+                    b"Model!$1:$14</definedName></definedNames>",
+                )
+            package.writestr(item, content)
+    return output.getvalue()
+
+
+def test_openpyxl_warnings_are_not_shown():
+    data = _unsettable_print_area()
+    with warnings.catch_warnings(record=True) as shown:
+        warnings.simplefilter("always")
+        openpyxl.load_workbook(io.BytesIO(data), read_only=True)
+    assert shown, "the workbook should make openpyxl warn"
+    with warnings.catch_warnings(record=True) as shown:
+        warnings.simplefilter("always")
+        snapshot = read_workbook(data)
+    assert shown == []
+    assert snapshot.cells["Model!A1"].value == 1

@@ -11,6 +11,9 @@
 - `STR003` also reports a total that leaves out rows of formulas built like
   the rows it adds up (`=SUM(D2:D9)` above `D10: =B10*C10`), not only typed
   numbers.
+- openpyxl's warnings about parts of a workbook it skips (a header or footer
+  it can't parse, a print area it can't set) no longer appear on stderr.
+- `attestory --version` shows the installed version.
 - `ERR005` and `compare` read `TRUE()` and `FALSE()`, as LibreOffice Calc
   saves a typed `TRUE`, as the values. An approximate lookup on unsorted data
   in a workbook last saved in Calc was missed.

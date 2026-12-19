@@ -11,6 +11,7 @@ import hashlib
 import io
 import posixpath
 import re
+import warnings
 import zipfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -285,7 +286,17 @@ def _without_filters(data: bytes) -> bytes | None:
 
 
 def _read(data: bytes, original: bytes) -> WorkbookSnapshot:
-    """The snapshot of ``data``; its sha256 is that of ``original``, the file as given."""
+    """The snapshot of ``data``; its sha256 is that of ``original``, the file as given.
+
+    openpyxl warns about parts it skips that attestory doesn't use (a header
+    or footer it can't parse, a print area it can't set), on stderr, in
+    about one real workbook in ten: noise in a report, so it's silenced."""
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", category=UserWarning, module="openpyxl")
+        return _read_workbook(data, original)
+
+
+def _read_workbook(data: bytes, original: bytes) -> WorkbookSnapshot:
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as package:
             names = package.namelist()
