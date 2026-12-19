@@ -211,7 +211,44 @@ def test_sorted_rows_are_compared_by_address():
     report = audit_files(_book(*before), _book(*after))
 
     assert report.outcome == "PASS"
-    assert not [f for f in report.findings if f.kind.startswith("rows_")]
+    assert not [f for f in report.findings if f.kind in {"rows_inserted", "rows_deleted"}]
+    # One finding for the sorted block, not each moved cell as an edit.
+    [block] = [f for f in report.findings if f.kind == "rows_reordered"]
+    assert (block.location, block.title, block.severity) == ("T!2:4", "3 rows reordered", "info")
+    assert not [f for f in report.findings if f.kind == "value_changed"]
+    assert report.direct_edits == [] and report.knock_on_changes == []
+    assert report.edit_summary == "3 rows reordered; no other cells changed."
+
+
+def test_a_sort_leaves_a_formula_elsewhere_reading_another_row():
+    def book(order):
+        cells = {"A1": "Name", "B1": "Qty"}
+        for row, (name, qty) in enumerate(order, start=2):
+            cells.update({f"A{row}": name, f"B{row}": qty})
+        return {"T": cells, "S": {"A1": "=T!B2"}}, {"S": {"A1": order[0][1]}}
+
+    rows = [("a", 5), ("b", 1), ("c", 3)]
+    report = audit_files(_book(*book(rows)), _book(*book([rows[2], rows[0], rows[1]])))
+
+    assert sorted((f.kind, f.location) for f in report.findings if f.kind in {"rows_reordered", "value_changed"}) == [
+        ("rows_reordered", "T!2:4"), ("value_changed", "S!A1"),
+    ]
+    assert report.knock_on_changes == ["S!A1"]
+
+
+def test_a_sort_with_an_edit_in_it_is_compared_cell_by_cell():
+    def table(order):
+        cells = {"A1": "Name", "B1": "Qty"}
+        for row, (name, qty) in enumerate(order, start=2):
+            cells.update({f"A{row}": name, f"B{row}": qty})
+        return {"T": cells}
+
+    rows = [("a", 5), ("b", 1), ("c", 3)]
+    edited = [rows[2], ("a", 6), rows[1]]  # sorted, and a's quantity changed
+    report = audit_files(_book(table(rows)), _book(table(edited)))
+
+    assert not [f for f in report.findings if f.kind == "rows_reordered"]
+    assert "T!B3" in report.direct_edits
 
 
 def test_moved_error_that_already_existed_is_not_new():
