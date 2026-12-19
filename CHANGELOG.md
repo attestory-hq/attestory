@@ -8,6 +8,8 @@
   elsewhere whose results changed, such as one still reading a moved row by
   address, are still listed. A sort that brings the last row to the top is no
   longer read as a row inserted above it.
+- openpyxl's warnings about parts of a workbook it skips (a header or footer
+  it can't parse, a print area it can't set) no longer appear on stderr.
 - `attestory --version` shows the installed version.
 - `ERR005` and `compare` read `TRUE()` and `FALSE()`, as LibreOffice Calc
   saves a typed `TRUE`, as the values. An approximate lookup on unsorted data
