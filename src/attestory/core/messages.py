@@ -132,6 +132,20 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
             )
             next_step = "Check that the deleted cells held nothing still needed."
         return title, explanation, next_step
+    if kind == "rows_reordered":
+        sheet, lines, _, count = _span(location)
+        return (
+            f"{count} rows reordered",
+            (
+                f"{_upper_first(lines)} on the {sheet} sheet hold the same rows as before in "
+                "another order, as a sort leaves them. Each row's values and formulas are "
+                "unchanged, so its cells aren't listed as edits."
+            ),
+            (
+                "Check that formulas elsewhere still read the rows they should: a sort moves "
+                "values, not the references to them."
+            ),
+        )
     if kind == "name_redirected":
         count = data.get("count", 0)
         if count:

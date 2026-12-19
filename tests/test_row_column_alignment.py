@@ -259,6 +259,7 @@ def test_sorted_rows_are_compared_by_address(tmp_path: Path):
     assert report["outcome"] != "FAIL"
     assert not _findings(report, LAYOUT)
     assert not _findings(report, "formula_removed")
+    assert [f["location"] for f in _findings(report, "rows_reordered")] == ["T!2:4"]  # d stays in row 5
 
 
 def test_ordinary_edits_keep_the_address_comparison(tmp_path: Path):
