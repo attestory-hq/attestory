@@ -543,6 +543,9 @@ def _layout_cases() -> list[tuple]:
         ("row_deleted", base, deleted, {"must_be_formula": ["Revenue!B3"]}),
         ("column_inserted", columns_before, columns_after, None),
         ("rows_sorted", table(rows), table([rows[1], rows[2], rows[0], rows[3]]), None),
+        # The last row sorted to the top: read as a row inserted above unless the
+        # row pushed out at the end counts as gone.
+        ("rows_sorted_last_to_top", table(rows), table([rows[3], rows[0], rows[1], rows[2]]), None),
         ("moved_existing_error", error_before, error_after, None),
         ("constant_added", base, formula("=SUM(B2:B3)+5000", 417000), None),
         ("constants_percent", base, formula("=SUM(B2:B3)*(1+10%)", 453200), None),

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `compare` reports rows a sort reordered as one `rows_reordered` finding
+  (information), not each moved cell as an edit: a block of rows holding the
+  same rows before and after in another order, each row unchanged. Formulas
+  elsewhere whose results changed, such as one still reading a moved row by
+  address, are still listed. A sort that brings the last row to the top is no
+  longer read as a row inserted above it.
 - `attestory --version` shows the installed version.
 - `ERR005` and `compare` read `TRUE()` and `FALSE()`, as LibreOffice Calc
   saves a typed `TRUE`, as the values. An approximate lookup on unsorted data
