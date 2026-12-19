@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- openpyxl's warnings about parts of a workbook it skips (a header or footer
+  it can't parse, a print area it can't set) no longer appear on stderr.
 - `attestory --version` shows the installed version.
 - `ERR005` and `compare` read `TRUE()` and `FALSE()`, as LibreOffice Calc
   saves a typed `TRUE`, as the values. An approximate lookup on unsorted data
