@@ -699,7 +699,7 @@ def hidden_errors(old_formula: str | None, new_formula: str | None) -> list[tupl
 # meaning an exact match (including "" for omitted), and those meaning an
 # approximate one.
 _MATCH_MODES = {
-    "MATCH": (2, {"0"}, {"", "1", "-1"}),
+    "MATCH": (2, {"0", "FALSE"}, {"", "1", "-1", "TRUE"}),  # Excel reads TRUE as 1, FALSE as 0
     "VLOOKUP": (3, {"FALSE", "0"}, {"", "TRUE", "1"}),
     "HLOOKUP": (3, {"FALSE", "0"}, {"", "TRUE", "1"}),
     "XLOOKUP": (4, {"", "0"}, {"1", "-1"}),
