@@ -29,7 +29,8 @@ from __future__ import annotations
 
 import math
 import re
-from collections import defaultdict
+from bisect import bisect_right
+from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field, replace
 from functools import lru_cache
 
@@ -511,6 +512,88 @@ def _locations(layout: _Layout, candidate: WorkbookSnapshot) -> list[str]:
     ]
 
 
+def _row_contents(cells: dict[str, Cell]) -> dict[str, dict[int, tuple]]:
+    """Sheet -> row -> what the row holds: each cell's column, value and
+    formula as copied (its position-independent form), so a row reads the
+    same wherever it is."""
+    rows: dict[str, dict[int, list]] = defaultdict(lambda: defaultdict(list))
+    for location, cell in cells.items():
+        if location.endswith(DELETED_SUFFIX):
+            continue
+        sheet, _, ref = location.rpartition("!")
+        position = split_cell_id(ref)
+        if position is None:
+            continue
+        col, row = position
+        form = (
+            relative_form(cell.normalized_formula or "", col, row, absolute=True)
+            if cell.is_formula else None
+        )
+        rows[sheet][row].append((col, form, cell.value_type, repr(cell.value)))
+    return {sheet: {row: tuple(sorted(line)) for row, line in lines.items()} for sheet, lines in rows.items()}
+
+
+def reordered_rows(old: dict[str, Cell], new: dict[str, Cell]) -> list[tuple[str, int, int]]:
+    """(sheet, first row, last row) for each block of rows that holds the
+    same rows before and after in another order, as a sort leaves them.
+
+    The rows that changed are walked in order, keeping a running sum of a
+    weight per row content (added for the original, taken away for the edited
+    workbook): a block between two equal sums can hold the same rows. Each
+    such block is then checked exactly, so weights that happen to add up the
+    same never make one. Blocks are as short as they can be, two rows or more,
+    each row holding something on both sides."""
+    before, after = _row_contents(old), _row_contents(new)
+    blocks = []
+    weights: dict[tuple, int] = {}
+
+    def weight(line: tuple) -> int:
+        if line not in weights:
+            weights[line] = ((len(weights) + 1) * 2654435761) & 0xFFFFFFFF
+        return weights[line]
+
+    for sheet in sorted(before.keys() & after.keys()):
+        was, now = before[sheet], after[sheet]
+        changed = [row for row in sorted(was.keys() | now.keys()) if was.get(row, ()) != now.get(row, ())]
+        sums = [0]
+        for row in changed:
+            sums.append((sums[-1] + weight(was.get(row, ())) - weight(now.get(row, ()))) & 0xFFFFFFFF)
+        at: dict[int, list[int]] = defaultdict(list)
+        for index, total in enumerate(sums):
+            at[total].append(index)
+        start = 0
+        while start < len(changed):
+            end = next(
+                (
+                    end for end in at[sums[start]][bisect_right(at[sums[start]], start):]
+                    if end - start >= 2 and _same_rows(changed[start:end], was, now)
+                ),
+                None,
+            )
+            if end is None:
+                start += 1
+                continue
+            blocks.append((sheet, changed[start], changed[end - 1]))
+            start = end
+    return blocks
+
+
+def _same_rows(rows: list[int], was: dict, now: dict) -> bool:
+    """Whether the rows hold the same contents before and after, each row
+    holding something on both sides."""
+    if not all(was.get(row) and now.get(row) for row in rows):
+        return False
+    return Counter(was[row] for row in rows) == Counter(now[row] for row in rows)
+
+
+def _in_blocks(location: str, blocks: list[tuple[str, int, int]]) -> bool:
+    sheet, _, ref = location.rpartition("!")
+    position = split_cell_id(ref)
+    return position is not None and any(
+        sheet == on and first <= position[1] <= last for on, first, last in blocks
+    )
+
+
 def _edits(layout: _Layout, candidate: WorkbookSnapshot) -> tuple[list[str], list[str]]:
     """Cells edited directly, and formula cells whose result changed as a result.
 
@@ -535,7 +618,13 @@ def _edits(layout: _Layout, candidate: WorkbookSnapshot) -> tuple[list[str], lis
     return direct, knock_on
 
 
-def _edit_summary(direct: int, knock_on: int) -> str:
+def _edit_summary(direct: int, knock_on: int, reordered: int = 0) -> str:
+    if reordered:
+        moved = f"{_count(reordered, 'row', 'rows')} reordered"
+        rest = _edit_summary(direct, knock_on)
+        if rest == "No cell contents changed.":
+            return f"{moved}; no other cells changed."
+        return f"{moved}; {rest[0].lower()}{rest[1:]}"
     if not direct and not knock_on:
         return "No cell contents changed."
     edited = (
@@ -2065,11 +2154,19 @@ def audit(
         )
         findings.append(make_finding("no_baseline", "workbook", BLOCKING))
         layout = None
+        sorted_blocks = []
     else:
         checks.append(Check("baseline", "Original available for comparison", "passed"))
         layout = _layout(baseline, candidate)
+        # Rows a sort reordered hold what they held, each row unchanged: one
+        # finding for the block, not each moved cell as an edit.
+        sorted_blocks = reordered_rows(layout.cells, candidate.cells)
         comparison = [
-            f for f in _compare(layout, candidate) if not requests.on_list(f.location)
+            f for f in _compare(layout, candidate)
+            if not requests.on_list(f.location) and not _in_blocks(f.location, sorted_blocks)
+        ] + [
+            make_finding("rows_reordered", f"{sheet}!{first}:{last}", INFO)
+            for sheet, first, last in sorted_blocks
         ]
         broken = [
             f for f in comparison if f.kind in {"formula_replaced", "formula_removed"}
@@ -2162,7 +2259,10 @@ def audit(
         # gave before, so it can't hold a new error.
         reachable = reached(baseline, candidate, all_edits[0] + all_edits[1])
         direct, knock_on = (
-            [location for location in edits if not requests.on_list(location)]
+            [
+                location for location in edits
+                if not requests.on_list(location) and not _in_blocks(location, sorted_blocks)
+            ]
             for edits in all_edits
         )
         request_outcome = requests.evaluate(candidate, direct)
@@ -2336,7 +2436,10 @@ def audit(
         groups=groups,
         direct_edits=direct,
         knock_on_changes=knock_on,
-        edit_summary=_edit_summary(len(direct), len(knock_on)) if baseline else "",
+        edit_summary=(
+            _edit_summary(len(direct), len(knock_on), sum(last - first + 1 for _, first, last in sorted_blocks))
+            if baseline else ""
+        ),
         change_list=change_list_report,
         calculated_results=calculated,
     )

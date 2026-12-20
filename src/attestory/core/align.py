@@ -636,11 +636,18 @@ def _has_moves(old_grid, new_grid, axis_map: AxisMap, axis: int) -> bool:
     That's a move (for example a sort), not an insertion or deletion. Moves
     are left to the address-based comparison, which handles sorted tables.
     """
-    if not axis_map.deleted or not axis_map.inserted:
+    # Old lines after the last matched one move by its offset; those pushed
+    # past the end of the sheet are gone too (a sort that brings the last row
+    # to the top reads as a row inserted above, the last row pushed out).
+    gone = axis_map.deleted + [
+        i for i in range(axis_map.last_old + 1, axis_map.old_count + 1)
+        if axis_map.mapping and axis_map.map_index(i) > axis_map.new_count
+    ]
+    if not gone or not axis_map.inserted:
         return False
     old_lines = _line_signatures(old_grid, axis, axis_map.old_count, loose=False)
     new_lines = _line_signatures(new_grid, axis, axis_map.new_count, loose=False)
-    deleted = {old_lines[i - 1] for i in axis_map.deleted if old_lines[i - 1]}
+    deleted = {old_lines[i - 1] for i in gone if old_lines[i - 1]}
     return any(new_lines[j - 1] in deleted for j in axis_map.inserted)
 
 
