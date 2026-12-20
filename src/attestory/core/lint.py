@@ -37,7 +37,6 @@ from collections import defaultdict
 from dataclasses import dataclass
 
 from openpyxl.formula.tokenizer import TokenizerError
-from openpyxl.formula.translate import Translator, TranslatorError
 from openpyxl.utils import column_index_from_string, get_column_letter
 
 from attestory.core.align import (
@@ -75,6 +74,7 @@ from attestory.core.formulas import (
     normalize_formula,
     replaced_references,
     tokens_of,
+    translate,
 )
 from attestory.core.reach import formula_inputs, names_by_key, split_location
 from attestory.core.subtotals import (
@@ -1053,11 +1053,10 @@ def _broken_patterns(snapshot: WorkbookSnapshot) -> list[Finding]:
             continue
         nearest = min(neighbours, key=lambda at: abs(at[0] - position[0]) + abs(at[1] - position[1]))
         source = snapshot.cells[_location(sheet, nearest)]
-        try:
-            expected = Translator(
-                source.formula, origin=f"{get_column_letter(nearest[0])}{nearest[1]}"
-            ).translate_formula(location.rpartition("!")[2])
-        except (TranslatorError, ValueError):
+        expected = translate(
+            source.formula, f"{get_column_letter(nearest[0])}{nearest[1]}", location.rpartition("!")[2]
+        )
+        if expected is None:
             continue
         if "#REF!" in expected.upper() or normalize_formula(expected) == cell.normalized_formula:
             continue

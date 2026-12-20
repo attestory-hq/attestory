@@ -1,7 +1,7 @@
 """A workbook stays readable when one part is damaged, as files saved by other
 apps sometimes are: a link to another workbook whose cached values aren't
-valid XML, a name whose text can't be read as a formula, or an autofilter on
-whole rows. Both cores read them the same way."""
+valid XML, a name whose text can't be read as a formula, an autofilter on
+whole rows, or a formula that can't be read. Both cores read them the same way."""
 
 import hashlib
 import io
@@ -63,6 +63,51 @@ def _whole_row_filter() -> bytes:
     return output.getvalue()
 
 
+def _unbalanced_formula() -> bytes:
+    """A ")" with nothing open, as a tool that rewrote formula text can leave."""
+    cells = {"A1": "Units", "B1": "Price", "C1": "Total", "D1": "Check", "E1": "Next"}
+    for row in range(2, 9):
+        cells |= {f"A{row}": row, f"B{row}": row * 2, f"C{row}": f"=A{row}*B{row}", f"E{row}": f"=A{row}+1"}
+    cells |= {"C5": "=A5*B5)", "D2": "=[Item_3],0)", "E6": "=A6+2"}
+    return _book({"Plan": cells})
+
+
+def _notes_saved_as_formulas() -> bytes:
+    """Notes typed with a leading "=" and saved as formulas: "# of" is no error
+    code, so they can't be read, in a row of formulas that follow a pattern."""
+    cells = {f"{column}1": f"Head {column}" for column in "ABCDEFGHIJ"}
+    for row, (left, right) in {2: (11, 1), 3: (10, 2), 5: (7, 5), 6: (6, 6)}.items():
+        cells |= {f"A{row}": f"Item {row}", f"B{row}": f'=IF(A{row}<>"",A{row}+7,"")', f"C{row}": row,
+                  f"D{row}": row * 3, f"E{row}": "note", f"H{row}": f"=(C{row}*D{row})/12*{left}",
+                  f"I{row}": f"=(C{row}*D{row})/12*{right}", f"J{row}": f"=SUM(H{row}:I{row})"}
+    cells |= {"B4": '=IF(A4<>"",A4+7,"")', "F2": "=(Units*Hours Saved)/# of Weeks Left",
+              "F5": "=(Units*Hours Saved)/# of Weeks Left", "G2": "=(Units*Hours Saved)/# of Weeks Next Year",
+              "G5": "=(Units*Hours Saved)/# of Weeks Next Year", "F3": "=(Units*Cost Saved)/# of Weeks Left",
+              "G3": "=(Units*Cost Saved)/# of Weeks Left", "F4": "note", "G4": "note", "F6": "note", "G6": "note"}
+    return _book({"Plan": cells})
+
+
+@pytest.mark.parametrize("build", [_unbalanced_formula, _notes_saved_as_formulas])
+def test_a_formula_that_cant_be_read_leaves_the_rest_checked(build):
+    from attestory import lint_workbook
+
+    report = lint_workbook(build(), select="ALL")
+    assert report["outcome"] != "CRASH"
+    if build is _unbalanced_formula:
+        assert "Plan!E6" in {finding["location"] for finding in report["findings"] if finding["code"] == "STR001"}
+
+
+def test_compare_reads_past_a_formula_that_cant_be_read():
+    from attestory.core import audit
+
+    before = _book({"Plan": {"A2": 2, "B2": 4, "C2": "=A2*B2", "A3": 3, "B3": 6, "C3": "=A3*B3",
+                             "A4": 4, "B4": 8, "C4": 32}})
+    after = _book({"Plan": {"A2": 2, "B2": 4, "C2": "=A2*B2", "A3": 3, "B3": 6, "C3": "=A3*B3",
+                            "A4": 4, "B4": 8, "C4": "=A4*B4)"}})
+    report = audit(read_workbook(before), read_workbook(after)).to_dict()
+    assert any(finding["location"] == "Plan!C4" for finding in report["findings"])
+
+
 def test_an_autofilter_on_whole_rows_is_still_read():
     data = _whole_row_filter()
     snapshot = read_workbook(data)
@@ -92,7 +137,8 @@ def test_both_cores_read_them_the_same(tmp_path):
     from attestory.core import audit
 
     cases = []
-    for name, data in (("link", _broken_link()), ("name", _garbled_name()), ("filter", _whole_row_filter())):
+    for name, data in (("link", _broken_link()), ("name", _garbled_name()), ("filter", _whole_row_filter()),
+                       ("unbalanced", _unbalanced_formula()), ("notes", _notes_saved_as_formulas())):
         path = tmp_path / f"{name}.xlsx"
         path.write_bytes(data)
         cases.append({"id": name, "original": str(path), "edited": str(path), "rules": None, "artifact": None})
