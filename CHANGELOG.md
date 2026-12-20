@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- `ERR005` and `compare` read `TRUE` and `FALSE` as `MATCH`'s match type, as
+  Excel does (1 and 0): `=MATCH(k,A2:A9,TRUE)` on unsorted data was missed.
+- `STR001` no longer takes a subtotal under its block for a broken row
+  formula: `=SUM(D2:D5)` below a column of `=B*C` was reported with the
+  advice to change it to `=B11*C11`. `compare` gave the same advice for a
+  subtotal an edit added. A sum inside a run of the pattern is still reported.
+- `STR003` also reports a total that leaves out rows of formulas built like
+  the rows it adds up (`=SUM(D2:D9)` above `D10: =B10*C10`), not only typed
+  numbers.
 - `compare` reports rows a sort reordered as one `rows_reordered` finding
   (information), not each moved cell as an edit: a block of rows holding the
   same rows before and after in another order, each row unchanged. Formulas

@@ -2958,7 +2958,7 @@ function hiddenErrors(oldFormula, newFormula) {
 }
 
 const MATCH_MODES = [
-  ["MATCH", 2, new Set(["0"]), new Set(["", "1", "-1"])],
+  ["MATCH", 2, new Set(["0", "FALSE"]), new Set(["", "1", "-1", "TRUE"])],  // TRUE is read as 1, FALSE as 0
   ["VLOOKUP", 3, new Set(["FALSE", "0"]), new Set(["", "TRUE", "1"])],
   ["HLOOKUP", 3, new Set(["FALSE", "0"]), new Set(["", "TRUE", "1"])],
   ["XLOOKUP", 4, new Set(["", "0"]), new Set(["1", "-1"])],
@@ -4466,6 +4466,24 @@ function formAt(grid, pos, forms) {
   return form;
 }
 
+// Port of attestory.core.audit._adds_up_line_before: a range of two or more
+// cells on the cell's own line, wholly before it (a subtotal of the block above).
+const LONE_SUM = /^SUM\(([^(),]+)\)$/;
+function addsUpLineBefore(formula, sheet, position, back) {
+  // Only a formula that is a SUM of the range (=SUM(D2:D5)), not one that uses it.
+  if (!LONE_SUM.test(plainSpelling(formula).toUpperCase())) return false;
+  const upper = sheet.toUpperCase();
+  const axis = back[0] ? 0 : 1;
+  const other = 1 - axis;
+  return boxes(formula).some(([on, b]) => {
+    if ((on !== null && on !== upper) || !b) return false;
+    const first = b.slice(0, 2);
+    const last = b.slice(2);
+    return first[other] === last[other] && last[other] === position[other]
+      && first[axis] < last[axis] && last[axis] < position[axis];
+  });
+}
+
 function neighbourPatterns(grid, sheet, [col, row], formula, forms = null) {
   const found = [];
   for (const [back, ahead] of AXES) {
@@ -4482,6 +4500,8 @@ function neighbourPatterns(grid, sheet, [col, row], formula, forms = null) {
     const before = line(back);
     const after = line(ahead);
     if (!before.length || covers(formula, sheet, before[0][0])) continue;
+    // A subtotal under its block, the cells after it not carrying on the pattern before it.
+    if (addsUpLineBefore(formula, sheet, [col, row], back) && !(after.length && after[0][1] === before[0][1])) continue;
     const patterns = new Map();
     for (const pair of [before.slice(0, 2), after.slice(0, 2), [...before.slice(0, 1), ...after.slice(0, 1)]]) {
       if (pair.length === 2 && pair[0][1] === pair[1][1]) {
@@ -6905,7 +6925,7 @@ function notSaved(snapshot) {
 const APPROXIMATE = new Map([
   ["VLOOKUP", [1, 3, new Set(["", "TRUE", "1"]), new Set()]],
   ["HLOOKUP", [1, 3, new Set(["", "TRUE", "1"]), new Set()]],
-  ["MATCH", [1, 2, new Set(["", "1"]), new Set(["-1"])]],
+  ["MATCH", [1, 2, new Set(["", "1", "TRUE"]), new Set(["-1"])]],  // TRUE is read as 1
   ["LOOKUP", [1, null, new Set([""]), new Set()]],
 ]);
 const ISO_MOMENT = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?)?$/;
@@ -7341,9 +7361,10 @@ function blocksWithNumbers(column) {
 
 // STR003 (port of attestory.core.lint._totals_short): column totals
 // =SUM(Xa:Xb) that stop one or two rows short of the total, where the rows
-// between hold typed numbers. Not: a neighbour total with the same formula
-// (the layout), formulas between (a subtotal or another kind of line), cells
-// another formula adds up, ranges under three rows.
+// between hold typed numbers, or formulas built like the last row it adds up.
+// Not: a neighbour total with the same formula (the layout), other formulas
+// between (a subtotal or another kind of line), cells another formula adds up,
+// ranges under three rows.
 const COLUMN_SUM = /^SUM\(\$?([A-Z]{1,3})\$?(\d+):\$?([A-Z]{1,3})\$?(\d+)\)$/;
 const numberText = (value) => String(Number(value));  // 480, not 480.0 (lint._number_text)
 
@@ -7369,7 +7390,14 @@ function totalsShort(snapshot, grid) {
     const gap = [];
     for (let r = last + 1; r < row; r++) gap.push([col, r]);
     if (![...gap, [col, last]].every(([c, r]) => cellAt(c, r) && cellAt(c, r).value_type === "number")) continue;
-    if (gap.some(([c, r]) => cellAt(c, r).formula)) continue;  // a subtotal or another kind of line
+    // Port of lint._lines_like: formulas between count when built like the last row summed.
+    const formOf = (c, r) => {
+      const found = cellAt(c, r);
+      return found && found.formula && found.normalized_formula ? relativeForm(found.normalized_formula, c, r, true) : null;
+    };
+    const lastForm = formOf(col, last);
+    const likeLast = lastForm !== null && gap.every(([c, r]) => formOf(c, r) === lastForm);
+    if (gap.some(([c, r]) => cellAt(c, r).formula) && !likeLast) continue;  // a subtotal or another kind of line
     const own = relativeForm(cell.normalized_formula, col, row, true);
     if ([-1, 1].some((step) => {
       const neighbour = cellAt(col + step, row);

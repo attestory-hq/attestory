@@ -936,10 +936,15 @@ def test_err005_reads_true_saved_as_a_function():
         s["D2"] = '=VLOOKUP("North",F2:G4,2,TRUE())'
         s["D3"] = '=VLOOKUP("North",F2:G4,2,FALSE())'  # exact: fine
         s["D4"] = "=VLOOKUP(10,H2:I4,2,true ( ))"
+        _column(s, "K", [30, 10, 20])
+        _column(s, "L", [30, 10, 20])
+        s["D5"] = "=MATCH(10,K2:K4,TRUE)"  # MATCH reads TRUE as 1: approximate
+        s["D6"] = "=MATCH(10,L2:L4,FALSE())"  # and FALSE as 0: exact, fine
 
     assert _found(build, "ERR005") == [
         ("ERR005", "lookup_on_unsorted_data", "Model!D2"),
         ("ERR005", "lookup_on_unsorted_data", "Model!D4"),
+        ("ERR005", "lookup_on_unsorted_data", "Model!D5"),
     ]
 
 
@@ -1330,6 +1335,34 @@ def test_str001_quiet_on_totals_first_cells_and_table_columns():
     assert _found(build, "STR001") == []
 
 
+def test_str001_quiet_on_subtotals_under_their_block():
+    def build(book, s):
+        # Revenue = units * price, then two subtotals and their total under it.
+        _column(s, "B", [10, 13, 16, 19, 22, 25])
+        _column(s, "C", [4, 5, 6, 7, 8, 9])
+        _column(s, "D", [f"=B{row}*C{row}" for row in range(2, 8)])
+        s["D8"] = "=SUM(D2:D4)"  # doesn't reach D7, yet isn't a slip of =B8*C8
+        s["D9"] = "=SUM(D5:D7)"
+        s["D10"] = "=D8+D9"
+        # The same across a row: months, then a quarter's subtotal.
+        for col in "FGHI":
+            s[f"{col}12"] = 5
+            s[f"{col}13"] = f"={col}12*2"
+        s["J13"] = "=SUM(F13:H13)"
+
+    assert _found(build, "STR001") == []
+
+
+def test_str001_still_reports_a_sum_inside_a_run():
+    def build(book, s):
+        _column(s, "B", [10, 13, 16, 19, 22])
+        _column(s, "C", [4, 5, 6, 7, 8])
+        _column(s, "D", [f"=B{row}*C{row}" for row in range(2, 7)])
+        s["D5"] = "=SUM(D2:D3)"  # the rows after it carry on =B*C: a slip
+
+    assert _found(build, "STR001") == [("STR001", "inconsistent_with_neighbours", "Model!D5")]
+
+
 def test_str001_quiet_on_lines_that_alternate_two_formulas():
     def build(book, s):
         # Amount, change, amount, change...
@@ -1699,6 +1732,33 @@ def test_str003_totals_that_leave_out_the_numbers_right_above_them():
     assert "but P11:P12, right above it, hold 5 and 7 and aren't included" in last.explanation
     assert report.outcome == "PASS"  # worth a look, never a failure
     assert "STR003" not in selected_rules()  # experimental: off by default
+
+
+def test_str003_formula_rows_built_like_the_rows_summed():
+    def build(book, s):
+        _column(s, "B", [10, 13, 16, 19, 22, 25, 28, 31, 34])  # rows 2-10
+        _column(s, "C", [4, 5, 6, 7, 8, 9, 10, 11, 12])
+        results = {}
+        for col in "DFHK":
+            for row in range(2, 11):
+                s[f"{col}{row}"] = f"=B{row}*C{row}"
+                results[f"Model!{col}{row}"] = s[f"B{row}"].value * s[f"C{row}"].value
+        s["D11"] = "=SUM(D2:D9)"  # D10 is a revenue line like the others: left out
+        s["F11"] = "=SUM(F2:F8)"  # F9 and F10 left out
+        s["H11"] = "=SUM(H2:H10)"  # all in
+        s["K11"] = "=SUM(K2:K9)"
+        s["K12"] = "=SUM(K10,K2)"  # K10 is added up elsewhere
+        _column(s, "M", [10, 20, 30, 40, 50, 60], start=2)
+        s["M8"], s["M9"] = "=SUM(M6:M7)", "=SUM(M2:M7)"  # a subtotal between: another kind of line
+        results["Model!M8"] = 110
+        book.results = results
+
+    report = lint(_snapshot(build), select=["STR003"])
+    assert [(f.location, f.references) for f in report.findings] == [
+        ("Model!D11", ["Model!D10"]),
+        ("Model!F11", ["Model!F9", "Model!F10"]),
+    ]
+    assert "but D10, right above it, holds 408 and isn't included" in report.findings[0].explanation
 
 
 # ------------------------------------------------------------------ STR004
