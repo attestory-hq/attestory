@@ -9,6 +9,7 @@ from urllib.parse import unquote
 
 from openpyxl.formula import Tokenizer
 from openpyxl.formula.tokenizer import TokenizerError
+from openpyxl.formula.translate import Translator, TranslatorError
 from openpyxl.utils import column_index_from_string
 from openpyxl.worksheet.formula import ArrayFormula, DataTableFormula
 
@@ -19,7 +20,20 @@ def tokenize(formula: str) -> tuple | None:
     per formula text. The tokens are shared: don't change them."""
     try:
         return tuple(Tokenizer(formula).items)
-    except TokenizerError:
+    except (TokenizerError, IndexError):
+        # openpyxl raises IndexError, not TokenizerError, for a ")" or "]"
+        # with nothing open: =[Person_2],0) in a damaged file.
+        return None
+
+
+def translate(formula: str, origin: str, dest: str) -> str | None:
+    """``formula`` written at ``origin`` as Excel fills it into ``dest``
+    (relative references move, ``$`` ones stay), or None if it can't be read."""
+    if tokenize(formula) is None:
+        return None
+    try:
+        return Translator(formula, origin=origin).translate_formula(dest)
+    except (TranslatorError, TokenizerError, ValueError, IndexError):
         return None
 
 
