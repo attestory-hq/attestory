@@ -1224,6 +1224,12 @@ function describe(kind, location, data) {
       return [title, `${upperFirst(lines)} ${verb} deleted from the ${pyStr(sheet)} sheet. The cells after ${them} moved, and each was compared with where it moved to. Values and formulas that were on the deleted cells are listed separately.`,
         "Check that the deleted cells held nothing still needed."];
     }
+    case "rows_reordered": {
+      const [sheet, lines, , n] = span(location);
+      return [`${n} rows reordered`,
+        `${upperFirst(lines)} on the ${pyStr(sheet)} sheet hold the same rows as before in another order, as a sort leaves them. Each row's values and formulas are unchanged, so its cells aren't listed as edits.`,
+        "Check that formulas elsewhere still read the rows they should: a sort moves values, not the references to them."];
+    }
     case "name_redirected": {
       const n = data.count || 0;
       const uses = n
@@ -2408,10 +2414,15 @@ function score(oldGrid, newGrid, alignment) {
 }
 
 function hasMoves(oldGrid, newGrid, map, axis) {
-  if (!map.deleted.length || !map.inserted.length) return false;
+  // Old lines pushed past the end of the sheet by the last match's offset are gone too.
+  const gone = [...map.deleted];
+  if (map.mapping.size) {
+    for (let i = map.lastOld + 1; i <= map.oldCount; i++) if (map.mapIndex(i) > map.newCount) gone.push(i);
+  }
+  if (!gone.length || !map.inserted.length) return false;
   const oldLines = lineSignatures(oldGrid, axis, map.oldCount, false);
   const newLines = lineSignatures(newGrid, axis, map.newCount, false);
-  const deleted = new Set(map.deleted.map((i) => oldLines[i - 1]).filter((line) => line !== "[]"));
+  const deleted = new Set(gone.map((i) => oldLines[i - 1]).filter((line) => line !== "[]"));
   return map.inserted.some((j) => deleted.has(newLines[j - 1]));
 }
 
@@ -4025,8 +4036,97 @@ function edits(layout, candidate) {
   return [direct, knockOn];
 }
 
+// Port of attestory.core.audit._row_contents: sheet -> row -> what the row
+// holds (column, formula as copied, value), the same wherever the row is.
+function rowContents(cells) {
+  const rows = new Map();
+  for (const [location, cell] of Object.entries(cells)) {
+    if (location.endsWith(DELETED_SUFFIX)) continue;
+    const bang = location.lastIndexOf("!");
+    const position = splitCellId(location.slice(bang + 1));
+    if (!position) continue;
+    const [col, row] = position;
+    const sheet = location.slice(0, bang);
+    if (!rows.has(sheet)) rows.set(sheet, new Map());
+    const lines = rows.get(sheet);
+    if (!lines.has(row)) lines.set(row, []);
+    const form = isFormula(cell) ? relativeForm(cell.normalized_formula || "", col, row, true) : null;
+    lines.get(row).push([col, JSON.stringify([col, form, cell.value_type, cell.value])]);
+  }
+  for (const lines of rows.values()) {
+    for (const [row, line] of lines) {
+      lines.set(row, JSON.stringify(line.sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0)).map(([, key]) => key)));
+    }
+  }
+  return rows;
+}
+
+// Port of attestory.core.audit.reordered_rows: [sheet, first row, last row] for
+// each block of rows holding the same rows before and after in another order.
+// Running sums of a weight per row content find where a block can end; each
+// block is then checked exactly, so the weights only narrow the search.
+function reorderedRows(oldCells, newCells) {
+  const before = rowContents(oldCells);
+  const after = rowContents(newCells);
+  const blocks = [];
+  const weights = new Map();
+  const weight = (line) => {
+    if (!weights.has(line)) weights.set(line, Number((BigInt(weights.size + 1) * 2654435761n) & 0xFFFFFFFFn));
+    return weights.get(line);
+  };
+  const EMPTY = "[]";
+  for (const sheet of [...before.keys()].filter((s) => after.has(s)).sort()) {
+    const was = before.get(sheet);
+    const now = after.get(sheet);
+    const rows = [...new Set([...was.keys(), ...now.keys()])].sort((a, b) => a - b);
+    const changed = rows.filter((row) => (was.get(row) ?? EMPTY) !== (now.get(row) ?? EMPTY));
+    const sums = [0];
+    for (const row of changed) {
+      sums.push(Number((BigInt(sums[sums.length - 1]) + BigInt(weight(was.get(row) ?? EMPTY)) - BigInt(weight(now.get(row) ?? EMPTY))) & 0xFFFFFFFFn));
+    }
+    const at = new Map();
+    sums.forEach((total, index) => { if (!at.has(total)) at.set(total, []); at.get(total).push(index); });
+    let start = 0;
+    while (start < changed.length) {
+      const end = at.get(sums[start]).find((e) => e > start && e - start >= 2 && sameRows(changed.slice(start, e), was, now));
+      if (end === undefined) { start += 1; continue; }
+      blocks.push([sheet, changed[start], changed[end - 1]]);
+      start = end;
+    }
+  }
+  return blocks;
+}
+
+// Port of attestory.core.audit._same_rows.
+function sameRows(rows, was, now) {
+  if (!rows.every((row) => was.get(row) && was.get(row) !== "[]" && now.get(row) && now.get(row) !== "[]")) return false;
+  const counts = new Map();
+  for (const row of rows) counts.set(was.get(row), (counts.get(was.get(row)) || 0) + 1);
+  for (const row of rows) {
+    const left = (counts.get(now.get(row)) || 0) - 1;
+    if (left < 0) return false;
+    counts.set(now.get(row), left);
+  }
+  return true;
+}
+
+// Port of attestory.core.audit._in_blocks.
+function inBlocks(location, blocks) {
+  const bang = location.lastIndexOf("!");
+  const position = splitCellId(location.slice(bang + 1));
+  const sheet = location.slice(0, bang);
+  return position !== null && position !== undefined
+    && blocks.some(([on, first, last]) => sheet === on && first <= position[1] && position[1] <= last);
+}
+
 // Port of attestory.core.audit._edit_summary.
-function editSummary(direct, knockOn) {
+function editSummary(direct, knockOn, reordered = 0) {
+  if (reordered) {
+    const moved = `${count(reordered, "row", "rows")} reordered`;
+    const rest = editSummary(direct, knockOn);
+    if (rest === "No cell contents changed.") return `${moved}; no other cells changed.`;
+    return `${moved}; ${rest[0].toLowerCase()}${rest.slice(1)}`;
+  }
   if (!direct && !knockOn) return "No cell contents changed.";
   const edited = direct ? `${count(direct, "cell", "cells")} edited directly` : "No cells edited directly";
   if (!knockOn) return `${edited}.`;
@@ -5674,6 +5774,7 @@ function auditSnapshots(baseline, candidate, rules = null, {artifact = null, cha
   let calculated;
   [candidate, calculated] = calculateMissing(candidate);
   let layout = null;
+  let sortedBlocks = [];
   let groups = [];
   let direct = [];
   let knockOn = [];
@@ -5689,7 +5790,10 @@ function auditSnapshots(baseline, candidate, rules = null, {artifact = null, cha
   } else {
     checks.push({id: "baseline", label: "Original available for comparison", status: "passed", required: true, detail: ""});
     layout = layoutOf(baseline, candidate);
-    const comparison = compare(layout, candidate).filter((f) => !onList(state, f.location));
+    // Rows a sort reordered: one finding for the block, not each moved cell.
+    sortedBlocks = reorderedRows(layout.cells, candidate.cells);
+    const comparison = compare(layout, candidate).filter((f) => !onList(state, f.location) && !inBlocks(f.location, sortedBlocks));
+    for (const [sheet, first, last] of sortedBlocks) comparison.push(finding("rows_reordered", `${sheet}!${first}:${last}`, INFO));
     const broken = comparison.filter((f) => f.kind === "formula_replaced" || f.kind === "formula_removed");
     checks.push({id: "formulas_kept", label: "No formulas replaced or deleted", status: broken.length ? "failed" : "passed",
       required: true, detail: broken.length ? `${count(broken.length, "formula was", "formulas were")} replaced or deleted.` : ""});
@@ -5716,7 +5820,7 @@ function auditSnapshots(baseline, candidate, rules = null, {artifact = null, cha
     // An uncalculated formula the edit can't reach gives the result it gave
     // before, so it can't hold a new error.
     reachable = reached(baseline, candidate, [...allEdits[0], ...allEdits[1]]);
-    [direct, knockOn] = allEdits.map((list) => list.filter((l) => !onList(state, l)));
+    [direct, knockOn] = allEdits.map((list) => list.filter((l) => !onList(state, l) && !inBlocks(l, sortedBlocks)));
     requestOutcome = requestResults(state, candidate, direct);
     markRequested(comparison, requestOutcome[2]);
     groups = groupsOf(comparison);
@@ -5799,7 +5903,8 @@ function auditSnapshots(baseline, candidate, rules = null, {artifact = null, cha
     groups,
     direct_edits: direct,
     knock_on_changes: knockOn,
-    edit_summary: baseline ? editSummary(direct.length, knockOn.length) : "",
+    edit_summary: baseline
+      ? editSummary(direct.length, knockOn.length, sortedBlocks.reduce((n, [, first, last]) => n + last - first + 1, 0)) : "",
     change_list: changeListReport,
     calculated_results: calculated,
   };

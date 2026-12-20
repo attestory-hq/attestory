@@ -11,6 +11,12 @@
 - `STR003` also reports a total that leaves out rows of formulas built like
   the rows it adds up (`=SUM(D2:D9)` above `D10: =B10*C10`), not only typed
   numbers.
+- `compare` reports rows a sort reordered as one `rows_reordered` finding
+  (information), not each moved cell as an edit: a block of rows holding the
+  same rows before and after in another order, each row unchanged. Formulas
+  elsewhere whose results changed, such as one still reading a moved row by
+  address, are still listed. A sort that brings the last row to the top is no
+  longer read as a row inserted above it.
 - openpyxl's warnings about parts of a workbook it skips (a header or footer
   it can't parse, a print area it can't set) no longer appear on stderr.
 - `attestory --version` shows the installed version.
