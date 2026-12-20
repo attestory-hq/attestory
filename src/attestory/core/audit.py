@@ -34,7 +34,6 @@ from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field, replace
 from functools import lru_cache
 
-from openpyxl.formula.translate import Translator, TranslatorError
 from openpyxl.utils import get_column_letter
 
 from attestory.core import changelist
@@ -67,6 +66,7 @@ from attestory.core.formulas import (
     retyped_lookup_keys,
     sheet_references,
     swapped_terms,
+    translate,
 )
 from attestory.core.locations import (
     Box,
@@ -1307,11 +1307,8 @@ def _neighbour_findings(
             neighbours, key=lambda at: abs(at[0] - position[0]) + abs(at[1] - position[1])
         )
         source = candidate.cells[f"{sheet}!{get_column_letter(nearest[0])}{nearest[1]}"]
-        try:
-            expected = Translator(
-                source.formula, origin=f"{get_column_letter(nearest[0])}{nearest[1]}"
-            ).translate_formula(ref)
-        except (TranslatorError, ValueError):
+        expected = translate(source.formula, f"{get_column_letter(nearest[0])}{nearest[1]}", ref)
+        if expected is None:
             continue
         dropped, numbers = replaced_references(
             normalize_formula(expected), cell.normalized_formula

@@ -11,9 +11,6 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from openpyxl.formula.tokenizer import TokenizerError
-from openpyxl.formula.translate import Translator, TranslatorError
-
 from attestory.core.align import (
     CELL_ID,
     DELETED_SUFFIX,
@@ -24,6 +21,7 @@ from attestory.core.align import (
     split_cell_id,
     split_operand,
 )
+from attestory.core.formulas import translate
 from attestory.core.locations import split_sheet
 from attestory.core.messages import show
 from attestory.core.workbook import Cell, WorkbookSnapshot
@@ -393,10 +391,8 @@ def _shifted(text: str, origin: str, dest: str) -> str:
     does when it fills a formula: relative parts move, ``$`` parts stay."""
     if origin == dest:
         return text
-    try:
-        return Translator("=" + text, origin=origin).translate_formula(dest)[1:]
-    except (TranslatorError, TokenizerError, ValueError):
-        return text
+    moved = translate("=" + text, origin, dest)
+    return text if moved is None else moved[1:]
 
 
 def run_check(check: RequestCheck, snapshot: WorkbookSnapshot) -> dict:

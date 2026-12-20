@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A formula that can't be read, such as one with a `)` that closes nothing
+  (`=A5*B5)`) or a note typed after `=` (`=(Units*Cost)/# of Weeks`), no
+  longer stops `lint` or `compare` on the whole workbook: the other formulas
+  are still checked.
 - `ERR005` and `compare` read `TRUE` and `FALSE` as `MATCH`'s match type, as
   Excel does (1 and 0): `=MATCH(k,A2:A9,TRUE)` on unsorted data was missed.
 - `STR001` no longer takes a subtotal under its block for a broken row
