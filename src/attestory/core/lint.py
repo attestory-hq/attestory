@@ -31,6 +31,7 @@ thing in both.
 from __future__ import annotations
 
 import datetime as dt
+import math
 import re
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
@@ -1339,6 +1340,20 @@ def _lines_like(cells, summed, gap) -> bool:
     )
 
 
+def _holds_total_above(cells, col: int, row: int) -> bool:
+    """Whether the cell at (col, row) holds the sum of the unbroken run of two
+    or more numbers right above it (a total typed or pasted as a value):
+    adding it into another total would count those rows twice."""
+    cell = cells.get((col, row))
+    if cell is None or cell.value_type != "number" or float(cell.value) == 0:
+        return False
+    above, r = [], row - 1
+    while (other := cells.get((col, r))) is not None and other.value_type == "number":
+        above.append(float(other.value))
+        r -= 1
+    return len(above) >= 2 and math.isclose(float(cell.value), sum(above), rel_tol=1e-9, abs_tol=0.005)
+
+
 def _totals_short(snapshot: WorkbookSnapshot, grid) -> list[Finding]:
     """Column totals =SUM(Xa:Xb) that stop one or two rows short of the total,
     where the rows between hold typed numbers. Excel doesn't extend a total's range to
@@ -1353,7 +1368,9 @@ def _totals_short(snapshot: WorkbookSnapshot, grid) -> list[Finding]:
     formula (the whole row of totals stops there: a layout choice), cells
     between that are other formulas (a subtotal, or a line of another kind,
     which the total leaves out as written), cells between that another formula
-    adds up (a separate subtotal), and ranges of fewer than three rows.
+    adds up (a separate subtotal), a cell between holding the sum of the
+    numbers above it (a total pasted as a value, which a subtotal of part of
+    those rows leaves out), and ranges of fewer than three rows.
     """
     summed: dict[str, list] = defaultdict(list)  # sheet -> boxes other formulas add up
     for location, sheet, cell in _formulas(snapshot):
@@ -1389,6 +1406,8 @@ def _totals_short(snapshot: WorkbookSnapshot, grid) -> list[Finding]:
             for c, r in gap for other, (c1, r1, c2, r2) in boxes
         ):
             continue
+        if any(_holds_total_above(cells, *p) for p in gap):
+            continue  # a total of the rows above: a subtotal of part of them leaves it out
         values = [cells[p].value for p in gap]
         findings.append(
             make_finding(

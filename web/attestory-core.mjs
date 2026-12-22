@@ -7387,9 +7387,24 @@ function blocksWithNumbers(column) {
 // between hold typed numbers, or formulas built like the last row it adds up.
 // Not: a neighbour total with the same formula (the layout), other formulas
 // between (a subtotal or another kind of line), cells another formula adds up,
-// ranges under three rows.
+// a cell between holding the sum of the numbers above it, ranges under three rows.
 const COLUMN_SUM = /^SUM\(\$?([A-Z]{1,3})\$?(\d+):\$?([A-Z]{1,3})\$?(\d+)\)$/;
 const numberText = (value) => String(Number(value));  // 480, not 480.0 (lint._number_text)
+
+// Port of lint._holds_total_above: whether the cell holds the sum of the
+// unbroken run of two or more numbers right above it (a total pasted as a value).
+function holdsTotalAbove(cells, col, row) {
+  const cellAt = (c, r) => (cells.get(at(c, r)) || [null, null])[1];
+  const cell = cellAt(col, row);
+  if (!cell || cell.value_type !== "number" || Number(cell.value) === 0) return false;
+  const above = [];
+  for (let r = row - 1; cellAt(col, r) && cellAt(col, r).value_type === "number"; r--) above.push(Number(cellAt(col, r).value));
+  if (above.length < 2) return false;
+  // Port of math.isclose(value, total, rel_tol=1e-9, abs_tol=0.005).
+  const value = Number(cell.value);
+  const total = above.reduce((sum, v) => sum + v, 0);
+  return Math.abs(value - total) <= Math.max(1e-9 * Math.max(Math.abs(value), Math.abs(total)), 0.005);
+}
 
 function totalsShort(snapshot, grid) {
   const summed = new Map();  // sheet -> [[location, box]] other formulas add up
@@ -7428,6 +7443,7 @@ function totalsShort(snapshot, grid) {
     })) continue;
     const boxes = summed.get(sheet.toUpperCase()) || [];
     if (gap.some(([c, r]) => boxes.some(([other, [c1, r1, c2, r2]]) => other !== location && c1 <= c && c <= c2 && r1 <= r && r <= r2))) continue;
+    if (gap.some(([c, r]) => holdsTotalAbove(cells, c, r))) continue;  // a total of the rows above
     const values = gap.map(([c, r]) => cellAt(c, r).value);
     out.push(finding("total_leaves_out_above", location, values.some((v) => Number(v) !== 0) ? REVIEW : INFO, {
       after: state(cell), range: `${match[1]}${first}:${match[1]}${last}`,
