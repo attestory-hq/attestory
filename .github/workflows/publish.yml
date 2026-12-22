@@ -9,6 +9,7 @@ permissions:
 
 jobs:
   version-check:
+    if: startsWith(github.ref, 'refs/tags/v')
     # Never publish a release whose tag names a different version than the
     # package: the files on PyPI would carry the package's version, not the tag's.
     name: Check the tag matches attestory.__version__

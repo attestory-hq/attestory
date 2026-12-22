@@ -1,23 +1,27 @@
 # Desktop preview releases
 
-Desktop preview releases are separate from Python package releases. Maintainers
-publish a tested desktop commit by pushing an annotated or lightweight tag:
+Use a separate tag for each platform on the tested commit. The version must
+match `desktop/src-tauri/tauri.conf.json`. For example, for version 0.3.0,
+choose the relevant pair of commands below. Only push a tag when ready to publish.
 
 ```sh
-git tag desktop-v0.2.0
-git push origin desktop-v0.2.0
+git tag desktop-windows-v0.3.0
+git push origin desktop-windows-v0.3.0
+
+git tag desktop-macos-v0.3.0
+git push origin desktop-macos-v0.3.0
 ```
 
-The tag must match `desktop/src-tauri/tauri.conf.json`'s `version`. The
-`Desktop release` workflow publishes only the Windows x64 portable executable
-and a universal macOS DMG. It writes a SHA-256 checksum for each file and a
-combined `SHA256SUMS.txt` manifest.
+Each tag starts an independent prerelease. Core CI and validation for the
+selected desktop platform must pass before publishing its artifact, checksum
+and single-file SHA256SUMS.txt. Windows never waits for a Mac runner. Mac
+builds target both Apple silicon and Intel. Historical combined tags such as
+`desktop-v0.2.0` remain valid downloads but do not trigger new releases.
 
-Before publishing, verify:
+After publication, verify the selected tag in an empty directory.
 
 ```sh
-gh release view "desktop-v0.2.0"
-gh release download "desktop-v0.2.0" --dir desktop-release
+gh release download desktop-windows-v0.3.0 --dir desktop-release
 (cd desktop-release && sha256sum --check SHA256SUMS.txt)
 ```
 
@@ -26,7 +30,7 @@ its checksum with the matching `.sha256` file or `SHA256SUMS.txt`. Public
 download URLs are:
 
 ```text
-https://github.com/attestory-hq/attestory/releases/download/desktop-v0.2.0/<asset>
+https://github.com/attestory-hq/attestory/releases/download/<platform-tag>/<asset>
 ```
 
 The default preview names are:
@@ -51,8 +55,8 @@ not to a Python `v*` release.
 
 ## Launch verification
 
-Before advertising a desktop preview, a maintainer downloads the two release
-packages while signed out and records this check:
+Before advertising a desktop preview, a maintainer downloads the selected release
+package while signed out and records this check:
 
 | OS / architecture | Package | SHA-256 | Clean launch | Excel save / finding |
 |---|---|---|---|---|
@@ -63,7 +67,7 @@ For each package:
 
 1. Download it and its `.sha256` file, or verify it against `SHA256SUMS.txt`.
 2. Install or open it on a clean machine; do not rely only on the build runner.
-3. Open the app and add a folder containing `Sales.xlsx`.
+3. Open the app and open `Sales.xlsx` in Excel.
 4. Save the bundled sample in Excel and confirm the ERR001 North-total finding
    is presented. Record the exact OS build and architecture.
 

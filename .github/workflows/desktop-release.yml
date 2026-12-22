@@ -1,13 +1,11 @@
-# Builds the desktop app's installers when a tag like desktop-v0.2.0 is pushed
-# and publishes them, with a SHA-256 checksum for each, as a GitHub pre-release
-# named "Attestory desktop 0.2.0 (preview)". The installers aren't signed yet
-# (#123). Only publish after both builds and their checksums pass.
-name: Desktop release
+name: Publish desktop preview
 
 on:
-  push:
-    tags:
-      - "desktop-v*"
+  workflow_call:
+    inputs:
+      platform:
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -24,6 +22,8 @@ jobs:
       contents: read
     outputs:
       version: ${{ steps.version.outputs.version }}
+      runner: ${{ steps.version.outputs.runner }}
+      asset: ${{ steps.version.outputs.asset }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -31,30 +31,40 @@ jobs:
         id: version
         env:
           TAG: ${{ github.ref_name }}
+          PLATFORM: ${{ inputs.platform }}
+          REF_TYPE: ${{ github.ref_type }}
         run: |
-          app_version=$(jq -r .version desktop/src-tauri/tauri.conf.json)
-          tag_version="${TAG#desktop-v}"
-          if [ "$tag_version" != "$app_version" ]; then
-            echo "::error::Tag '$TAG' doesn't match the app version '$app_version' in desktop/src-tauri/tauri.conf.json."
+          case "$PLATFORM" in
+            windows)
+              echo "runner=windows-latest" >> "$GITHUB_OUTPUT"
+              echo "asset=attestory-windows-x64.exe" >> "$GITHUB_OUTPUT"
+              ;;
+            macos)
+              echo "runner=macos-latest" >> "$GITHUB_OUTPUT"
+              echo "asset=Attestory-macos-universal.dmg" >> "$GITHUB_OUTPUT"
+              ;;
+            *) exit 1 ;;
+          esac
+          app_version=$(python3 -c 'import json; print(json.load(open("desktop/src-tauri/tauri.conf.json"))["version"])')
+          if [[ "$REF_TYPE" != tag || "$TAG" != "desktop-$PLATFORM-v$app_version" ]]; then
+            echo "::error::Expected a desktop-$PLATFORM-v$app_version tag"
             exit 1
           fi
           echo "version=$app_version" >> "$GITHUB_OUTPUT"
+
+  tests:
+    needs: prepare
+    uses: ./.github/workflows/ci.yml
 
   build:
     needs: prepare
     uses: ./.github/workflows/desktop.yml
     with:
-      full_build: true
-
-  build-macos:
-    needs: prepare
-    uses: ./.github/workflows/desktop.yml
-    with:
-      platform: macos
+      platform: ${{ inputs.platform }}
       full_build: true
 
   publish:
-    needs: [prepare, build, build-macos]
+    needs: [prepare, tests, build]
     runs-on: ubuntu-24.04
     permissions:
       actions: read
@@ -64,51 +74,27 @@ jobs:
       GH_REPO: ${{ github.repository }}
       TAG: ${{ github.ref_name }}
       VERSION: ${{ needs.prepare.outputs.version }}
+      RUNNER_LABEL: ${{ needs.prepare.outputs.runner }}
+      ASSET: ${{ needs.prepare.outputs.asset }}
+      PLATFORM: ${{ inputs.platform }}
     steps:
-      - name: Collect and verify the two builds
+      - name: Verify the selected package
         run: |
-          mkdir release
-          for os in windows-latest macos-latest; do
-            gh run download "$GITHUB_RUN_ID" -n "attestory-desktop-$os" -D "$os"
-            (cd "$os" && sha256sum --check ./*.sha256)
-            for file in "$os"/*; do
-              name="${file##*/}"
-              test ! -e "release/$name"
-              cp "$file" release/
-            done
-          done
+          gh run download "$GITHUB_RUN_ID" -n "attestory-desktop-$RUNNER_LABEL" -D release
           cd release
-          for file in attestory-windows-x64.exe Attestory-macos-universal.dmg; do
-            test -f "$file"
-          done
-          sha256sum attestory-windows-x64.exe Attestory-macos-universal.dmg | sort > SHA256SUMS.txt
+          test -s "$ASSET"
+          sha256sum "$ASSET" > SHA256SUMS.txt
+          cmp "$ASSET.sha256" SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+
       - name: Publish the preview
         run: |
           cat > notes.md <<'EOF'
-          Attestory checks saved workbooks while they are open in Excel.
-          The opening check surfaces existing errors. After a save, review new
-          and resolved issues from the menu bar or system tray. Checking stops
-          when you close the workbook. No folder setup is required.
+          Attestory checks saved Excel workbooks locally and reports new findings after saves.
 
-          **Which file do I download?**
-
-          - **Windows:** `attestory-windows-x64.exe` runs without installing or
-            admin rights.
-          - **macOS:** `Attestory-macos-universal.dmg` (Apple silicon and Intel Macs);
-            drag the app anywhere, such as `~/Applications`.
-          - **Linux:** use the browser checker or Python CLI. This preview covers Windows and macOS.
-
-          **These preview builds aren't signed yet**, so your computer will warn
-          you the first time you open the app:
-
-          - **Windows:** on "Windows protected your PC", click **More info**, then
-            **Run anyway**.
-          - **macOS:** open the app once and close the warning, then go to
-            **System Settings → Privacy & Security**, scroll down and click
-            **Open Anyway**.
-
-          Each file has a `.sha256` file with its SHA-256 checksum, and
-          `SHA256SUMS.txt` lists the published desktop assets together.
+          This preview is unsigned. Your operating system may warn you about the publisher.
+          If your device requires signed software, use https://getattestory.com/ instead.
           EOF
-          gh release create "$TAG" release/* --verify-tag --prerelease --latest=false \
-            --title "Attestory desktop $VERSION (preview)" --notes-file notes.md
+          gh release create "$TAG" "release/$ASSET" "release/$ASSET.sha256" release/SHA256SUMS.txt \
+            --verify-tag --prerelease --latest=false \
+            --title "Attestory desktop $VERSION ($PLATFORM preview)" --notes-file notes.md
