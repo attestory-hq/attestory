@@ -1,5 +1,12 @@
 //! Opt-in per-user startup. Only manage the entry for this executable.
 use std::io::ErrorKind;
+use windows::{
+    ApplicationModel::{StartupTask, StartupTaskState},
+    Win32::{
+        Foundation::{APPMODEL_ERROR_NO_PACKAGE, ERROR_INSUFFICIENT_BUFFER},
+        Storage::Packaging::Appx::GetCurrentPackageFullName,
+    },
+};
 use winreg::{
     enums::{HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE},
     RegKey,
@@ -30,7 +37,48 @@ fn configure(key: &RegKey, exe: &str, enabled: Option<bool>) -> Result<bool, Str
 }
 
 #[tauri::command]
-pub fn launch_at_login(enabled: Option<bool>) -> Result<bool, String> {
+pub async fn launch_at_login(enabled: Option<bool>) -> Result<bool, String> {
+    let mut length = 0;
+    // SAFETY: pass a valid length pointer and no buffer to query the required size.
+    match unsafe { GetCurrentPackageFullName(&mut length, None) } {
+        APPMODEL_ERROR_NO_PACKAGE => portable_login(enabled),
+        ERROR_INSUFFICIENT_BUFFER => packaged_login(enabled).await,
+        error => Err(format!(
+            "Could not determine Windows package identity: {error:?}"
+        )),
+    }
+}
+
+async fn packaged_login(enabled: Option<bool>) -> Result<bool, String> {
+    let explain = |e: windows::core::Error| e.to_string();
+    let task = StartupTask::GetAsync(&windows::core::HSTRING::from("AttestoryLogin"))
+        .map_err(explain)?
+        .await
+        .map_err(explain)?;
+    let state = task.State().map_err(explain)?;
+    let state = match (enabled, state) {
+        (Some(true), StartupTaskState::Disabled) => task
+            .RequestEnableAsync()
+            .map_err(explain)?
+            .await
+            .map_err(explain)?,
+        (Some(false), StartupTaskState::Enabled) => {
+            task.Disable().map_err(explain)?;
+            task.State().map_err(explain)?
+        }
+        _ => state,
+    };
+    let active = matches!(
+        state,
+        StartupTaskState::Enabled | StartupTaskState::EnabledByPolicy
+    );
+    if enabled.is_some_and(|requested| requested != active) {
+        return Err("Windows controls this setting. Check Settings > Apps > Startup or contact your administrator.".into());
+    }
+    Ok(active)
+}
+
+fn portable_login(enabled: Option<bool>) -> Result<bool, String> {
     let user = RegKey::predef(HKEY_CURRENT_USER);
     let key = match enabled {
         Some(true) => user.create_subkey(RUN).map(|(key, _)| key),
