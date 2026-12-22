@@ -1,0 +1,15 @@
+name: Release — Windows
+
+on:
+  push:
+    tags: ["desktop-windows-v*"]
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  release:
+    uses: ./.github/workflows/desktop-release.yml
+    with:
+      platform: windows

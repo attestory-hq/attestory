@@ -62,7 +62,7 @@ status.
 | Documentation or assets only | Selection summary only; regular CI still checks the repository |
 
 Run CI — Desktop with `full_build=true` for full Windows validation.
-Desktop release tags call both platforms independently before publishing.
+Each [desktop release tag](DESKTOP_RELEASES.md) runs core CI and builds only its chosen desktop platform.
 The summary fails if selection fails or a selected job fails, is cancelled
 or is unexpectedly skipped. A missing comparison base triggers full desktop
 validation. The version benchmark instead fails explicitly if its base

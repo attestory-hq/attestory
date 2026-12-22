@@ -70,7 +70,7 @@ jobs:
           packaging=false
           if grep -Eq '^(web/attestory-core\.mjs|src/attestory/core/|tests/(test_js|test_web|test_desktop)|scripts/build_web\.py)' changed.txt; then core=true; fi
           if grep -Eq '^desktop/' changed.txt; then desktop=true; fi
-          if grep -Eq '^(desktop/(package(-lock)?\.json|src-tauri/(tauri\.conf\.json|Cargo\.toml|Cargo\.lock|capabilities/)|scripts/)|\.github/workflows/(desktop|desktop-release)\.yml)' changed.txt; then packaging=true; fi
+          if grep -Eq '^(desktop/(package(-lock)?\.json|src-tauri/(tauri\.conf\.json|Cargo\.toml|Cargo\.lock|capabilities/)|scripts/)|\.github/workflows/(desktop|desktop-release(-windows|-macos)?)\.yml)' changed.txt; then packaging=true; fi
           if [[ "$FULL_BUILD" == "true" ]]; then
             core=true
             desktop=true
