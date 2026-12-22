@@ -57,13 +57,24 @@ status.
 | Change | Selected jobs |
 |---|---|
 | `web/attestory-core.mjs`, Python engine or parity tests | Python/JavaScript parity and desktop core sync |
-| `desktop/**` source or watcher | Rust tests on Windows and macOS |
-| Packaging configuration or release scripts | Windows portable EXE and universal Mac DMG matrix, with Rust tests |
+| `desktop/**` source or watcher | Rust tests on Windows |
+| Packaging configuration or release scripts | Windows portable EXE with Rust tests |
 | Documentation or assets only | Selection summary only; regular CI still checks the repository |
 
-Manual runs may select the full package matrix with `full_build=true`.
-Desktop release tags also call the full matrix. Ordinary pushes and pull
-requests do not repeat release packaging.
+Run CI — Desktop with `full_build=true` for full Windows validation.
+Each [desktop release tag](DESKTOP_RELEASES.md) runs core CI and builds only its chosen desktop platform.
+The summary fails if selection fails or a selected job fails, is cancelled
+or is unexpectedly skipped. A missing comparison base triggers full desktop
+validation. The version benchmark instead fails explicitly if its base
+is unavailable. Dispatch CI — Core for a fresh parent comparison.
+
+## macOS compatibility
+
+CI — Core requires Ubuntu and Windows. CI — macOS Compatibility runs at
+05:23 UTC daily with Python 3.12 and native Apple silicon Rust tests.
+Dispatch it manually to include the universal DMG build. Investigate failures
+in that workflow separately from ordinary pull requests. PyPI publication
+waits for both core CI and macOS Python tests.
 
 Cargo caches cover the registry, Git cache and platform targets. Cache keys
 include runner OS, Rust target, toolchain and both Cargo lockfiles/manifests.

@@ -197,19 +197,16 @@ def test_desktop_ci_splits_core_desktop_and_packaging():
     assert "cmp web/attestory-core.mjs desktop/ui/vendor/attestory-core.mjs" in "\n".join(
         step.get("run", "") for step in jobs["core"]["steps"]
     )
-    assert {"windows-latest", "macos-15-intel"} <= {
-        entry["os"] for entry in jobs["rust"]["strategy"]["matrix"]["include"]
-    }
+    for job in ("rust", "package"):
+        [entry] = jobs[job]["strategy"]["matrix"]["include"]
+        assert "inputs.platform == 'macos' && 'macos-latest' || 'windows-latest'" in entry["os"]
     package_text = "\n".join(
         json.dumps(step) for step in jobs["package"]["steps"]
     )
     assert "actions/cache@" in package_text
     assert "Cargo.lock" in package_text
     package_matrix = jobs["package"]["strategy"]["matrix"]["include"]
-    assert {entry["os"] for entry in package_matrix} == {
-        "windows-latest",
-        "macos-15-intel",
-    }
+    assert "universal-apple-darwin" in package_matrix[0]["args"]
     assert all("," not in entry["cache_target"] for entry in package_matrix)
     assert "matrix.cache_target" in package_text
 
@@ -265,7 +262,7 @@ def test_publish_workflow_is_valid_yaml():
     assert workflow["jobs"]["pypi-publish"]["steps"][-1]["uses"].startswith(
         "pypa/gh-action-pypi-publish@"
     )
-    assert workflow["jobs"]["pypi-publish"]["needs"] == "tests"
+    assert workflow["jobs"]["pypi-publish"]["needs"] == ["tests", "macos"]
     assert workflow["jobs"]["tests"]["uses"] == "./.github/workflows/ci.yml"
 
 
@@ -280,7 +277,7 @@ def test_publish_fails_when_the_tag_differs_from_the_version():
     assert "exit 1" in script
     # Publishing waits for the tests, which wait for the version check.
     assert jobs["tests"]["needs"] == "version-check"
-    assert jobs["pypi-publish"]["needs"] == "tests"
+    assert jobs["pypi-publish"]["needs"] == ["tests", "macos"]
 
 
 def test_release_smoke_test_checks_what_the_demo_writes(tmp_path):

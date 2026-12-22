@@ -1,5 +1,5 @@
 # Desktop validation and packaging, kept separate so PRs build only what changed.
-name: Desktop app
+name: CI — Desktop
 
 on:
   push:
@@ -8,15 +8,18 @@ on:
     branches: [main]
   workflow_call:
     inputs:
+      platform:
+        type: string
+        default: windows
       full_build:
-        description: Build every desktop package
+        description: Build the selected desktop package
         required: false
         default: true
         type: boolean
   workflow_dispatch:
     inputs:
       full_build:
-        description: Build every desktop package
+        description: Build the selected desktop package
         required: false
         default: false
         type: boolean
@@ -25,7 +28,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: desktop-${{ github.event.pull_request.number || github.ref }}
+  group: desktop-${{ inputs.platform || 'windows' }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: >-
     ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' ||
         (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/desktop/')) }}
@@ -48,14 +51,18 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           SHA: ${{ github.sha }}
+          PLATFORM: ${{ inputs.platform || 'windows' }}
           FULL_BUILD: ${{ inputs.full_build || 'false' }}
         run: |
-          if [[ "$SHA" == "${{ github.sha }}" && -n "$BASE_SHA" && "$BASE_SHA" != "0000000000000000000000000000000000000000" ]]; then
+          if [[ -z "$BASE_SHA" || "$BASE_SHA" =~ ^0+$ ]]; then
+            BASE_SHA=HEAD^
+          fi
+          if git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
             git diff --name-only "$BASE_SHA" "$SHA" > changed.txt
-          elif [[ "${{ github.event_name }}" == "workflow_dispatch" || "${{ github.event_name }}" == "workflow_call" ]]; then
-            git diff --name-only HEAD^ HEAD > changed.txt 2>/dev/null || git ls-tree -r --name-only HEAD > changed.txt
           else
-            git diff --name-only HEAD^ HEAD > changed.txt 2>/dev/null || git ls-tree -r --name-only HEAD > changed.txt
+            echo "::warning::No comparison base. Running all checks for $PLATFORM."
+            git ls-tree -r --name-only HEAD > changed.txt
+            FULL_BUILD=true
           fi
 
           core=false
@@ -63,9 +70,16 @@ jobs:
           packaging=false
           if grep -Eq '^(web/attestory-core\.mjs|src/attestory/core/|tests/(test_js|test_web|test_desktop)|scripts/build_web\.py)' changed.txt; then core=true; fi
           if grep -Eq '^desktop/' changed.txt; then desktop=true; fi
-          if grep -Eq '^(desktop/(package(-lock)?\.json|src-tauri/(tauri\.conf\.json|Cargo\.toml|Cargo\.lock|capabilities/)|scripts/)|\.github/workflows/(desktop|desktop-release)\.yml)' changed.txt; then packaging=true; fi
-          if [[ "$FULL_BUILD" == "true" ]]; then packaging=true; fi
-          if [[ "${{ startsWith(github.ref, 'refs/tags/desktop-v') }}" == "true" ]]; then packaging=true; fi
+          if grep -Eq '^(desktop/(package(-lock)?\.json|src-tauri/(tauri\.conf\.json|Cargo\.toml|Cargo\.lock|capabilities/)|scripts/)|\.github/workflows/(desktop|desktop-release(-windows|-macos)?)\.yml)' changed.txt; then packaging=true; fi
+          if [[ "$FULL_BUILD" == "true" ]]; then
+            core=true
+            desktop=true
+            packaging=true
+          elif [[ "$PLATFORM" == macos ]]; then
+            # Nightly compatibility always runs the native tests, independent of the last diff.
+            desktop=true
+            packaging=false
+          fi
 
           printf 'core=%s\n' "$core" >> "$GITHUB_OUTPUT"
           printf 'desktop=%s\n' "$desktop" >> "$GITHUB_OUTPUT"
@@ -104,13 +118,10 @@ jobs:
     needs: changes
     if: needs.changes.outputs.desktop == 'true'
     strategy:
-      fail-fast: false
       matrix:
         include:
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-          - os: macos-15-intel
-            target: x86_64-apple-darwin
+          - os: ${{ inputs.platform == 'macos' && 'macos-latest' || 'windows-latest' }}
+            target: ${{ inputs.platform == 'macos' && 'aarch64-apple-darwin' || 'x86_64-pc-windows-msvc' }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -160,21 +171,15 @@ jobs:
     needs: changes
     if: needs.changes.outputs.packaging == 'true'
     strategy:
-      fail-fast: false
       matrix:
         include:
-          - os: windows-latest
-            bundles: msi,nsis
-            cache_target: x86_64
-            target_dir: target/release
-            portable: attestory-desktop.exe=attestory-windows-x64.exe
-          - os: macos-15-intel
-            bundles: app,dmg
-            cache_target: universal-apple-darwin
-            args: --target universal-apple-darwin
-            rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
-            target_dir: target/universal-apple-darwin/release
-            portable: bundle/dmg/*.dmg=Attestory-macos-universal.dmg
+          - os: ${{ inputs.platform == 'macos' && 'macos-latest' || 'windows-latest' }}
+            bundles: ${{ inputs.platform == 'macos' && 'app,dmg' || 'msi,nsis' }}
+            cache_target: ${{ inputs.platform == 'macos' && 'universal-apple-darwin' || 'x86_64' }}
+            args: ${{ inputs.platform == 'macos' && '--target universal-apple-darwin' || '' }}
+            rust_targets: ${{ inputs.platform == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || 'x86_64-pc-windows-msvc' }}
+            target_dir: ${{ inputs.platform == 'macos' && 'target/universal-apple-darwin/release' || 'target/release' }}
+            portable: ${{ inputs.platform == 'macos' && 'bundle/dmg/*.dmg=Attestory-macos-universal.dmg' || 'attestory-desktop.exe=attestory-windows-x64.exe' }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -260,12 +265,24 @@ jobs:
     steps:
       - name: Report selected jobs and runner result
         env:
+          SELECTION: ${{ needs.changes.result }}
+          CORE_RESULT: ${{ needs.core.result }}
+          RUST_RESULT: ${{ needs.rust.result }}
+          PACKAGE_RESULT: ${{ needs.package.result }}
           CORE: ${{ needs.changes.outputs.core }}
           DESKTOP: ${{ needs.changes.outputs.desktop }}
           PACKAGING: ${{ needs.changes.outputs.packaging }}
         run: |
           echo "### Desktop CI split" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Core parity: $CORE" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Rust desktop/watcher tests: $DESKTOP" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Package matrix: $PACKAGING" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Core-only runs select no package jobs." >> "$GITHUB_STEP_SUMMARY"
+          check() {
+            local expected=skipped
+            if [[ "$2" == true ]]; then expected=success; fi
+            echo "- $1 result $3 (expected $expected)" >> "$GITHUB_STEP_SUMMARY"
+            if [[ "$3" != "$expected" ]]; then failed=1; fi
+          }
+          failed=0
+          check Selection true "$SELECTION"
+          check Parity "$CORE" "$CORE_RESULT"
+          check Rust "$DESKTOP" "$RUST_RESULT"
+          check Packaging "$PACKAGING" "$PACKAGE_RESULT"
+          exit "$failed"
