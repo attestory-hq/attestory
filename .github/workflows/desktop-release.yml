@@ -46,8 +46,15 @@ jobs:
     with:
       full_build: true
 
+  build-macos:
+    needs: prepare
+    uses: ./.github/workflows/desktop.yml
+    with:
+      platform: macos
+      full_build: true
+
   publish:
-    needs: [prepare, build]
+    needs: [prepare, build, build-macos]
     runs-on: ubuntu-24.04
     permissions:
       actions: read
@@ -61,7 +68,7 @@ jobs:
       - name: Collect and verify the two builds
         run: |
           mkdir release
-          for os in windows-latest macos-15-intel; do
+          for os in windows-latest macos-latest; do
             gh run download "$GITHUB_RUN_ID" -n "attestory-desktop-$os" -D "$os"
             (cd "$os" && sha256sum --check ./*.sha256)
             for file in "$os"/*; do
