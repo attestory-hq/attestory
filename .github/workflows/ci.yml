@@ -1,4 +1,4 @@
-name: CI
+name: CI — Core
 
 on:
   push:
@@ -31,19 +31,12 @@ jobs:
 
   test:
     runs-on: ${{ matrix.os }}
-    # macOS and Windows are new to CI; report them without blocking merges
-    # until they have passed once.
-    continue-on-error: ${{ matrix.os != 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
         python-version: ["3.11", "3.12", "3.13"]
         include:
-          # Apple silicon: GitHub's Intel Macs (macos-15-intel) are being
-          # retired and can go unassigned for the 15 minutes a job may queue.
-          - os: macos-latest
-            python-version: "3.12"
           - os: windows-latest
             python-version: "3.12"
 
@@ -130,6 +123,10 @@ jobs:
         run: |
           if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ]; then
             BASE_SHA="$(git rev-parse HEAD~1)"
+          fi
+          if ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            echo "::error::Benchmark base $BASE_SHA unavailable. Dispatch CI on the current branch to compare with its parent."
+            exit 1
           fi
           git worktree add --detach "$RUNNER_TEMP/base" "$BASE_SHA"
           echo "sha=$BASE_SHA" >> "$GITHUB_OUTPUT"

@@ -33,9 +33,13 @@ jobs:
     needs: version-check
     uses: ./.github/workflows/ci.yml
 
+  macos:
+    needs: version-check
+    uses: ./.github/workflows/macos.yml
+
   pypi-publish:
     name: Build and publish to PyPI
-    needs: tests
+    needs: [tests, macos]
     runs-on: ubuntu-latest
     environment:
       name: pypi
