@@ -24,7 +24,6 @@ from __future__ import annotations
 import re
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
-from functools import lru_cache
 from itertools import pairwise
 
 from openpyxl.utils import get_column_letter
@@ -37,6 +36,7 @@ from attestory.core.align import (
 )
 from attestory.core.deadline import tick
 from attestory.core.formulas import tokenize
+from attestory.core.memo import text_cache
 
 _Box = tuple[int, int, int, int]
 _SUBTOTAL_SUMS = {"9", "109"}
@@ -58,7 +58,7 @@ def _area(operand: str, own_sheet: str) -> tuple[str, _Box] | None:
     return None if box is None else ((sheet or own_sheet).upper(), box)
 
 
-@lru_cache(maxsize=1 << 16)
+@text_cache
 def plain_tokens(formula: str):
     """Tokens without white space, worked out once per formula text (shared:
     don't change them)."""

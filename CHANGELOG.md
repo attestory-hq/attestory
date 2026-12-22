@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- A workbook of many long formulas no longer needs gigabytes of memory: what
+  is worked out per formula (its tokens, calls and references) is kept for at
+  most about 4 million characters of formulas per kind, not 65,536 formulas.
+  A sheet of 38,896 formulas of 5,000+ characters peaked at 1 GB instead of
+  growing past 4.6 GB. Reading it takes 8 s instead of 21 s.
 - A formula that can't be read, such as one with a `)` that closes nothing
   (`=A5*B5)`) or a note typed after `=` (`=(Units*Cost)/# of Weeks`), no
   longer stops `lint` or `compare` on the whole workbook: the other formulas

@@ -76,6 +76,7 @@ from attestory.core.formulas import (
     tokens_of,
     translate,
 )
+from attestory.core.memo import TextCache
 from attestory.core.reach import formula_inputs, names_by_key, split_location
 from attestory.core.subtotals import (
     added_twice,
@@ -254,22 +255,25 @@ class _Parsed:
     """Each formula's function calls and tokens, worked out once per lint."""
 
     def __init__(self):
-        self.function_calls: dict[str, list] = {}
-        self.plain_tokens: dict[str, list] = {}
+        # Bounded by formula text, not formulas: a long formula's calls and
+        # tokens take hundreds of KB (see memo).
+        self.function_calls = TextCache()
+        self.plain_tokens = TextCache()
 
     def calls(self, formula: str) -> list:
         """The formula's function calls, or [] when it calls none of the
         functions the rules look at (_CALLED): those needn't be tokenized."""
-        if formula not in self.function_calls:
-            upper = formula.upper()
-            called = any(f"{name}(" in upper for name in _CALLED)
-            self.function_calls[formula] = (function_calls(formula) or []) if called else []
-        return self.function_calls[formula]
+        return self.function_calls.get(formula, _calls_looked_at)
 
     def tokens(self, formula: str) -> list:
-        if formula not in self.plain_tokens:
-            self.plain_tokens[formula] = plain_tokens(formula) or []
-        return self.plain_tokens[formula]
+        return self.plain_tokens.get(formula, lambda text: plain_tokens(text) or [])
+
+
+def _calls_looked_at(formula: str) -> list:
+    upper = formula.upper()
+    if not any(f"{name}(" in upper for name in _CALLED):
+        return []
+    return function_calls(formula) or []
 
 
 # ------------------------------------------------------------------ ERR001

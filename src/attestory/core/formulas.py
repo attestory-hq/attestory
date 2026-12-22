@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from functools import lru_cache
 from urllib.parse import unquote
 
 from openpyxl.formula import Tokenizer
@@ -13,8 +12,10 @@ from openpyxl.formula.translate import Translator, TranslatorError
 from openpyxl.utils import column_index_from_string
 from openpyxl.worksheet.formula import ArrayFormula, DataTableFormula
 
+from attestory.core.memo import text_cache
 
-@lru_cache(maxsize=1 << 16)
+
+@text_cache
 def tokenize(formula: str) -> tuple | None:
     """The formula's tokens, or None if it can't be tokenized; worked out once
     per formula text. The tokens are shared: don't change them."""
@@ -87,16 +88,30 @@ def formula_kind(raw: object) -> str:
 _PLAIN_FORMULA = re.compile(r"=[A-Za-z0-9$:!._,+\-*/^&=<>%()]*")
 
 
+# Every byte but "(" and ")", for bytes.translate to delete.
+_NOT_PARENS = bytes(byte for byte in range(256) if byte not in b"()")
+
+
 def _parens_close_in_order(formula: str) -> bool:
-    depth = 0
-    for char in formula:
-        if char == "(":
-            depth += 1
-        elif char == ")":
-            depth -= 1
-            if depth < 0:
-                return False
-    return True
+    """Whether no ")" closes more than was opened before it."""
+    if len(formula) < 200:
+        depth = 0
+        for char in formula:
+            if char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+                if depth < 0:
+                    return False
+        return True
+    # A long formula: a Python loop over each character is slow (seconds for
+    # a sheet of 5,000-character formulas). Keep only the brackets, in C, and
+    # take out matched "()" pairs until none is left: what remains is ")))((("
+    # and starts with ")" exactly when one closes too soon.
+    parens = formula.encode("utf-8", "surrogatepass").translate(None, _NOT_PARENS)
+    while b"()" in parens:
+        parens = parens.replace(b"()", b"")
+    return not parens.startswith(b")")
 
 
 # A range written with its sheet on both ends, as Deals!F6:Deals!F8: the same
@@ -105,8 +120,20 @@ _SHEET_ON_BOTH_ENDS = re.compile(r":(?:'[^']*'|[^,():'!]*)!")
 
 
 _CELL_PART = re.compile(r"(\$?)([A-Z]{1,3})(\$?)(\d+)")
-# A range of three or more cells, such as I8:K8:M8.
-_RANGE_CHAIN = re.compile(r"[A-Za-z0-9$]:\$?[A-Za-z]{1,3}\$?\d+:")
+# A range of three or more cells, such as I8:K8:M8: a ":" after a letter,
+# digit or "$", a cell, another ":". The search starts at the ":", which it can
+# skip to, rather than trying a match at every character of a long formula.
+_RANGE_CHAIN_TAIL = re.compile(r":\$?[A-Za-z]{1,3}\$?\d+:")
+_BEFORE_RANGE_CHAIN = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789$")
+
+
+def _has_range_chain(formula: str) -> bool:
+    match = _RANGE_CHAIN_TAIL.search(formula)
+    while match:
+        if match.start() and formula[match.start() - 1] in _BEFORE_RANGE_CHAIN:
+            return True
+        match = _RANGE_CHAIN_TAIL.search(formula, match.start() + 1)
+    return False
 
 
 def _chain_bounds(value: str) -> str:
@@ -185,7 +212,7 @@ def normalize_formula(formula: str | None) -> str | None:
         _PLAIN_FORMULA.fullmatch(formula)
         and _parens_close_in_order(formula)
         and not _SHEET_ON_BOTH_ENDS.search(formula)
-        and not _RANGE_CHAIN.search(formula)
+        and not _has_range_chain(formula)
     ):
         return formula[1:].upper()
     return _normalize_tokens(formula)
