@@ -32,7 +32,6 @@ import re
 from bisect import bisect_right
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field, replace
-from functools import lru_cache
 
 from openpyxl.utils import get_column_letter
 
@@ -76,6 +75,7 @@ from attestory.core.locations import (
     name_boxes,
     resolve,
 )
+from attestory.core.memo import text_cache
 from attestory.core.messages import describe, place
 from attestory.core.reach import reached
 from attestory.core.subtotals import (
@@ -1091,7 +1091,7 @@ def formula_grid(cells: dict[str, Cell]) -> dict[str, dict[tuple[int, int], Cell
     return grid
 
 
-@lru_cache(maxsize=1 << 14)
+@text_cache
 def _boxes(formula: str) -> tuple:
     """(sheet or None, range box, box with a lone cell as a one-cell range)
     for each reference in the formula, worked out once per formula text."""
