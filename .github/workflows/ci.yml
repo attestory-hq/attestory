@@ -40,7 +40,9 @@ jobs:
         os: [ubuntu-latest]
         python-version: ["3.11", "3.12", "3.13"]
         include:
-          - os: macos-15-intel
+          # Apple silicon: GitHub's Intel Macs (macos-15-intel) are being
+          # retired and can go unassigned for the 15 minutes a job may queue.
+          - os: macos-latest
             python-version: "3.12"
           - os: windows-latest
             python-version: "3.12"
