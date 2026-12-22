@@ -1,8 +1,12 @@
 """Plain formulas (no text, quotes or spaces) are rewritten without the
 tokenizer; the result must be exactly what the tokenizer path gives."""
 
+import json
 import random
 import re
+import shutil
+import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -144,3 +148,28 @@ def test_a_text_cache_keeps_formulas_up_to_its_budget():
     assert cache.get("A" * 11, compute) == "a" * 11  # longer than the budget: not kept
     assert cache.size <= 10
     assert cache.get(None, lambda value: "none") == "none"  # not text: computed, not kept
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_the_js_text_cache_keeps_formulas_up_to_its_budget(tmp_path):
+    core = Path(__file__).resolve().parents[1] / "web" / "attestory-core.mjs"
+    script = tmp_path / "cache.mjs"
+    script.write_text(
+        f'import {{TextCache}} from "{core.as_uri()}";\n'
+        """const cache = new TextCache(10); const calls = [];
+const compute = (text) => { calls.push(text); return text.toLowerCase(); };
+const out = [cache.get("ABCD", compute), cache.get("EFGH", compute), cache.get("ABCD", compute)];
+cache.get("IJKL", compute);
+const afterEviction = [cache.size, cache.items.size];
+cache.get("EFGH", compute);
+out.push(cache.get("A".repeat(11), compute));
+console.log(JSON.stringify({out, calls, afterEviction, size: cache.size, other: cache.get(null, () => "none")}));
+""",
+        encoding="utf-8",
+    )
+    run = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True)
+    result = json.loads(run.stdout)
+    assert result["out"] == ["abcd", "efgh", "abcd", "a" * 11]
+    assert result["calls"] == ["ABCD", "EFGH", "IJKL", "EFGH", "A" * 11]
+    assert result["afterEviction"] == [8, 2]
+    assert result["size"] <= 10 and result["other"] == "none"

@@ -56,10 +56,40 @@ const ERROR_CODES = ["#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!",
 const STRING_RE = {'"': /^"(?:[^"]*"")*[^"]*"(?!")/, "'": /^'(?:[^']*'')*[^']*'(?!')/};
 const SN_RE = /^[1-9](\.[0-9]+)?[Ee]$/;
 
+// Port of attestory.core.memo.TextCache: results for text keys, the least
+// recently used dropped once the keys' total length passes the budget, so a
+// workbook of long formulas (thousands of tokens each, ~150 KB) can't fill
+// the heap. A result for a key longer than the budget isn't kept.
+const TEXT_CACHE_BUDGET = 4_000_000;
+
+export class TextCache {
+  constructor(budget = TEXT_CACHE_BUDGET) { this.budget = budget; this.size = 0; this.items = new Map(); }
+  get(key, compute) {
+    if (typeof key !== "string") return compute(key);
+    if (this.items.has(key)) {
+      const value = this.items.get(key);
+      this.items.delete(key);  // a Map keeps insertion order: move to the end
+      this.items.set(key, value);
+      return value;
+    }
+    const value = compute(key);
+    if (key.length <= this.budget) {
+      this.items.set(key, value);
+      this.size += key.length;
+      for (const old of this.items.keys()) {
+        if (this.size <= this.budget) break;
+        this.items.delete(old);
+        this.size -= old.length;
+      }
+    }
+    return value;
+  }
+  clear() { this.items.clear(); this.size = 0; }
+}
+
 // Port of attestory.core.formulas.tokenize: each formula text is tokenized
 // once. The arrays are shared (frozen); a TokenizerError is thrown again.
-const TOKEN_CACHE = new Map();
-const TOKEN_CACHE_SIZE = 1 << 16;
+const TOKEN_CACHE = new TextCache();
 
 // Emptied when a check ends: the desktop app keeps running between checks.
 function forgetTokens() {
@@ -69,15 +99,12 @@ function forgetTokens() {
 
 /** openpyxl.formula.Tokenizer's items, worked out once per formula text. */
 export function tokenize(formula) {
-  let cached = TOKEN_CACHE.get(formula);
-  if (cached === undefined) {
-    if (TOKEN_CACHE.size >= TOKEN_CACHE_SIZE) TOKEN_CACHE.clear();
-    try { cached = Object.freeze(tokenizeOnce(formula)); } catch (error) {
+  const cached = TOKEN_CACHE.get(formula, (text) => {
+    try { return Object.freeze(tokenizeOnce(text)); } catch (error) {
       if (!(error instanceof TokenizerError)) throw error;
-      cached = error;
+      return error;
     }
-    TOKEN_CACHE.set(formula, cached);
-  }
+  });
   if (cached instanceof TokenizerError) throw cached;
   return cached;
 }
@@ -4401,24 +4428,21 @@ function formulaGrid(cells) {
 
 // Port of attestory.core.audit._boxes: [sheet or null, range box, box with a
 // lone cell as a one-cell range] for each reference, once per formula text.
-const BOX_CACHE = new Map();
+const BOX_CACHE = new TextCache();
 
 function boxes(formula) {
-  let cached = BOX_CACHE.get(formula);
-  if (cached === undefined) {
-    if (BOX_CACHE.size >= TOKEN_CACHE_SIZE) BOX_CACHE.clear();
-    cached = [];
-    const [tokens] = formulaTokens(formula);
+  return BOX_CACHE.get(formula, (text) => {
+    const found = [];
+    const [tokens] = formulaTokens(text);
     for (const t of tokens || []) {
       if (t.type !== T.OPERAND || t.subtype !== T.RANGE) continue;
       const split = splitOperand(t.value);
       if (split === null) continue;
       const parsed = parseReference(split[1]);
-      cached.push([split[0], box(parsed), box(parsed && parsed.length === 1 ? [parsed[0], parsed[0]] : parsed)]);
+      found.push([split[0], box(parsed), box(parsed && parsed.length === 1 ? [parsed[0], parsed[0]] : parsed)]);
     }
-    BOX_CACHE.set(formula, cached);
-  }
-  return cached;
+    return found;
+  });
 }
 
 const inside = (b, col, row) => Boolean(b) && b[0] <= col && col <= b[2] && b[1] <= row && row <= b[3];
@@ -6046,20 +6070,19 @@ function* formulaCells(snapshot) {
 }
 
 class Parsed {
-  constructor() { this.callCache = new Map(); this.tokenCache = new Map(); }
+  // Bounded by formula text, not formulas: a long formula's calls and tokens
+  // take hundreds of KB (see TextCache).
+  constructor() { this.callCache = new TextCache(); this.tokenCache = new TextCache(); }
   // The formula's function calls, or [] when it calls none of the functions
   // the rules look at (LINT_CALLED): those needn't be tokenized.
   calls(formula) {
-    if (!this.callCache.has(formula)) {
-      const upper = formula.toUpperCase();
-      const called = LINT_CALLED.some((name) => upper.includes(`${name}(`));
-      this.callCache.set(formula, called ? callsOf(formula) || [] : []);
-    }
-    return this.callCache.get(formula);
+    return this.callCache.get(formula, (text) => {
+      const upper = text.toUpperCase();
+      return LINT_CALLED.some((name) => upper.includes(`${name}(`)) ? callsOf(text) || [] : [];
+    });
   }
   tokens(formula) {
-    if (!this.tokenCache.has(formula)) this.tokenCache.set(formula, plainTokens(formula) || []);
-    return this.tokenCache.get(formula);
+    return this.tokenCache.get(formula, (text) => plainTokens(text) || []);
   }
 }
 
