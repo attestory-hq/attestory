@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The in-browser checker and the desktop app load on Safari before 16.4 and
+  the WebKit of older macOS: two patterns in the checker used regex
+  lookbehind, which those browsers reject, so the whole checker failed to
+  load.
 - `ERR007` no longer reports a loop for a range that ends in `OFFSET` or
   `INDIRECT`, such as `B9: =SUM(B5:OFFSET(B9,-1,))`: the cell named inside
   `OFFSET` only anchors the range, and its value isn't read.
