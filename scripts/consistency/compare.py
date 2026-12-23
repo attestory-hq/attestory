@@ -138,9 +138,18 @@ def analyze(row):
         items = d["items"]
         if set(d["sections"]) != {i["section"] for i in items}:
             issues.append("Desktop did not render every review section")
-        if d["status"]["outcome"] != d["report"]["outcome"]:
+        # The desktop verdict is the saved workbook's state (as `attestory lint`
+        # gives it) plus anything the save broke (as `attestory compare` gives
+        # it); its comparison verdict alone is the full report's.
+        broke = compare and bool(expected["comparison"]["blocking"])
+        state = "FAIL" if expected["blocking"] or broke else "PASS"
+        if d["status"]["outcome"] != state:
             issues.append(
-                f"Desktop review shows {d['status']['outcome']} while the full report shows {d['report']['outcome']}."
+                f"Desktop review shows {d['status']['outcome']}; the saved workbook and the save give {state}."
+            )
+        if d["status"].get("comparedOutcome", d["status"]["outcome"]) != d["report"]["outcome"]:
+            issues.append(
+                f"Desktop comparison shows {d['status'].get('comparedOutcome')} while the full report shows {d['report']['outcome']}."
             )
         if "report" in row["cli"]:
 

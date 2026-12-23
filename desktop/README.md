@@ -71,11 +71,13 @@ for development settings.
 
 ## Reviewing a save
 
-Select **Review** in the window or menu bar. The opening check lists existing
-findings without sending a notification. An explicit broken reference keeps
-the tray indicator active across saves until resolved or marked intentional.
-Other existing findings remain in the review. Only new blocking findings
-can trigger a notification. Saved error values are errors, as in the CLI and
+Select **Review** in the window or menu bar. The verdict is the saved
+workbook's state, as `attestory lint` gives it, plus anything the save broke,
+as `attestory compare` gives it: an error the workbook still shows keeps the
+tray red on every save until it is resolved or marked intentional, and the
+headline says how many are still open. Notifications are separate: the
+opening check lists existing findings without a notification, and only new
+blocking findings can trigger one, once. Saved error values are errors, as in the CLI and
 the browser; a new `#N/A`, often deliberate, never notifies. A formula
 containing a broken reference is stronger evidence. When a single error input can be traced through arithmetic or SUM,
 expand **Dependent cells** to see where the same error appears. The full

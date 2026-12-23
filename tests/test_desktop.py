@@ -305,7 +305,10 @@ const ignored = new Set([opening.items[0].signature]);
 const same = buildReview(report, lint([f]), lint([f]), first, first);
 assert.equal(describeReview(same, ignored).issues,0);
 const inherited = describeReview(same, new Set());
-assert.equal(inherited.outcome, "PASS");
+// An error carried over keeps the workbook red; the edits themselves passed.
+assert.equal(inherited.outcome, "FAIL");
+assert.equal(inherited.comparedOutcome, "PASS");
+assert.equal(describeReview(same, ignored).outcome, "PASS");
 assert.equal(inherited.issues, 1);
 assert.equal(inherited.problems.length, 0);
 assert.equal(same.items[0].section, "existing");
@@ -498,6 +501,17 @@ const naLint = {...report,checks:[{id:"ERR006",status:"failed"}],
 const naStatus = describeReview(buildReview(report,errorReview(onlyNa,naLint),report,{sheets,cells:{}},onlyNa),new Set());
 assert.equal(naStatus.outcome,"FAIL");
 assert.equal(naStatus.problems.length,0);
+// The same #DIV/0! on a later save: still red, silent, and the edits themselves passed.
+const divOnly = {sheets,cells:{"Output!B1":snapshot.cells["Output!B1"]}};
+const divLint = {...report,checks:[{id:"ERR006",status:"failed"}],
+ findings:[{code:"ERR006",kind:"error_shown",location:"Output!B1",severity:"blocking",title:"Error"}]};
+const kept = errorReview(divOnly,divLint);
+const carried = describeReview(buildReview(report,kept,kept,divOnly,divOnly),new Set());
+assert.equal(carried.outcome,"FAIL");
+assert.equal(carried.comparedOutcome,"PASS");
+assert.equal(carried.headline,"No new issues · 1 error still open");
+assert.equal(resultLabel(carried),"No new issues · 1 error still open");
+assert.equal(carried.problems.length,0);
 assert.deepEqual(circular({sheets,cells:{"Input!B9":{formula:"=SUM(B5:OFFSET(B9,-1,))"},
  "Input!C9":{formula:"=SUM(C5:C9)"}}}),[["Input!C9"]]);
 """, encoding="utf-8",

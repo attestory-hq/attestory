@@ -180,20 +180,28 @@ export function describeReview(review, ignored) {
   const warnings = open.length - errors.length;
   const resolved = new Set(review.items.filter(f => f.section === "resolved").map(f => f.location)).size;
   const broken = errors.filter(f => f.broken).length;
+  // After a save, errors the workbook already had are still open: say so
+  // rather than "No new issues" alone, so a red verdict always has a reason.
+  const still = review.compared && !fresh.length && !broken && errors.length
+    ? " · " + count(errors.length, "error") + " still open" : "";
   const headline = review.incomplete ? "Some checks could not finish"
     : review.compared && fresh.length ? count(fresh.length, "new issue")
     : broken ? "Broken reference detected"
     : !review.compared ? "Opening check"
-    : resolved ? count(resolved, "issue") + " resolved" : "No new issues";
+    : (resolved ? count(resolved, "issue") + " resolved" : "No new issues") + still;
   const summary = [review.compared ? count(review.edits, "cell edit") : null,
     count(errors.length, "error"), count(warnings, "warning")].filter(Boolean).join(" · ");
   const freshErrors = fresh.filter(f => f.severity === "blocking");
   // The verdict counts every error. Notifications leave out those that shouldn't interrupt.
   const problems = freshErrors.filter(f => f.notify !== false)
     .map(f => ({key: alertKey(f), title: f.title, severity: f.severity, location: f.location}));
-  // Explicit broken references keep the indicator active without repeating a notification.
-  const failed = broken > 0 || (review.compared ? freshErrors.length > 0 : errors.length > 0);
-  return {outcome: review.incomplete ? "INCOMPLETE" : failed ? "FAIL" : "PASS",
+  // The verdict is the saved workbook's state, as `attestory lint` gives it:
+  // an error it still shows keeps it red on every save, new or not. The
+  // comparison's own verdict (did these edits break anything, as
+  // `attestory compare` gives it) only decides when a pinned baseline moves on.
+  const changesFailed = broken > 0 || (review.compared ? freshErrors.length > 0 : errors.length > 0);
+  const state = outcome => review.incomplete ? "INCOMPLETE" : outcome ? "FAIL" : "PASS";
+  return {outcome: state(errors.length > 0), comparedOutcome: state(changesFailed),
     headline, summary, issues: open.length, problems};
 }
 
