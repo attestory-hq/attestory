@@ -1,4 +1,4 @@
-import {describeReview, groupFindings} from "./review.js";
+import {alertKey, consolidate, describeReview, groupFindings} from "./review.js";
 
 export const esc = v => String(v ?? "").replace(/[&<>"']/g, c =>
   ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
@@ -6,24 +6,47 @@ export const esc = v => String(v ?? "").replace(/[&<>"']/g, c =>
 export function jumpButton(location, canNavigate) {
   const match = /^(.+)!([A-Z]{1,3}[1-9][0-9]{0,6})$/.exec(location);
   if (!match || !canNavigate) return "";
-  return `<button type="button" class="jump" data-cell="${match[2]}" data-sheet="${esc(match[1])}">Go to cell ↗</button>`;
+  return `<button type="button" class="jump" data-cell="${match[2]}" data-sheet="${esc(match[1])}">Go to cell</button>`;
 }
 
 const value = v => v == null ? '<i>Empty</i>' : esc(typeof v === "string" && v === "" ? '""' : v);
+// Only highlight changed references when the rest of the formula is identical.
+// Quoted text and sheet names are kept intact.
+function diff(before, after) {
+  const plain = [value(before), value(after)];
+  if (![before, after].every(v => typeof v === "string" && v.startsWith("="))) return plain;
+  const split = formula => formula.split(/("(?:[^"]|"")*"|'(?:[^']|'')*'|\$?[A-Z]{1,3}\$?[1-9]\d*(?::\$?[A-Z]{1,3}\$?[1-9]\d*)?)/gi);
+  const parts = [split(before), split(after)];
+  if (parts[0].length !== parts[1].length || parts[0].some((v, i) =>
+      v !== parts[1][i] && (i % 2 === 0 || /^["']/.test(v + parts[1][i])))) return plain;
+  return parts.map((tokens, n) => tokens.map((v, i) =>
+    v === parts[1-n][i] ? esc(v) : `<mark>${esc(v)}</mark>`).join(""));
+}
+
 function finding(f, canNavigate) {
+  const [before, after] = f.changed ? diff(f.from, f.to) : [];
   const comparing = f.changed ? `<div class="diff">
-    <div><small>Before</small><code>${value(f.from)}</code></div>
-    <div><small>After</small><code>${value(f.to)}</code></div></div>`
+    <small>Before</small><code>${before}</code>
+    <small>After</small><code>${after}</code></div>`
     : f.to != null ? `<code class="formula">${value(f.to)}</code>` : "";
+  const resolved = f.section === "resolved";
   const severity = f.severity === "blocking" ? "Error" : "Warning";
-  const badge = f.section === "resolved" ? "Resolved" : f.section === "other" ? "Edit" : f.ignored ? "Intentional" : severity;
-  return `<article class="finding ${f.ignored ? "ignored" : f.section === "resolved" ? "resolved" : esc(f.severity)}">
-    <div class="lineup"><span class="flag">${badge}</span><b>${esc(f.title)}</b></div>
-    <div class="address">${esc(f.location)}</div>${comparing}
-    ${f.text ? `<p>${esc(f.text)}</p>` : ""}
-    ${f.action ? `<p class="guidance">${esc(f.action)}</p>` : ""}
+  const badge = resolved ? "Resolved" : f.section === "other" ? "Edit" : f.ignored ? "Intentional" : severity;
+  const amount = n => n.toLocaleString(undefined, {maximumSignificantDigits: 15});
+  const results = f.results && !f.ignored && amount(f.results[0]) !== amount(f.results[1])
+    ? `<div class="amount"><span>${amount(f.results[0])}</span> → <strong>${amount(f.results[1])}</strong></div>
+       <small>Saved result in ${esc(f.location)}</small>` : "";
+  return `<article data-finding="${f.index}" tabindex="-1" class="finding ${f.ignored ? "ignored" : resolved ? "resolved" : esc(f.severity)}">
+    <div class="address"><span class="flag">${badge}</span> · ${esc(f.location)}</div>
+    <h3>${resolved ? "No longer detected · " + esc(f.title) : esc(f.title)}</h3>
+    ${results}
+    ${f.text ? `<p>${esc(f.text)}</p>` : ""}${comparing}
+    ${f.affected?.length ? `<details><summary>${f.chain ? "Dependent" : "Other affected"} cells (${f.affected.length})</summary>
+      ${f.affected.map(address => `<div class="lineup">${esc(address)} ${jumpButton(address, canNavigate)}</div>`).join("")}</details>` : ""}
     <div class="lineup">${jumpButton(f.location, canNavigate)}
-    ${f.signature ? `<button class="text-button" type="button" data-toggle="${f.index}">${f.ignored ? "Restore finding" : "Mark as intentional"}</button>` : ""}</div>
+    ${f.signature ? `<button title="Applies until this cell changes or the workbook closes" data-toggle="${f.index}">${f.ignored ? "Restore finding" : "Mark as intentional"}</button>` : ""}</div>
+    ${f.related?.length ? `<details><summary>Related observations (${f.related.length})</summary>
+      ${f.related.map(item => finding(item, canNavigate)).join("")}</details>` : ""}
     </article>`;
 }
 
@@ -47,26 +70,45 @@ export function renderReview({review, html, checkedLabel}, ignored, history, can
   const sections = [["new", "New issues"], ["resolved", "Resolved"], ["existing", "Existing issues"],
     ["other", "Other edits"], ["intentional", "Intentional"]];
   const status = describeReview(review, ignored);
-  const items = review.items.map((f, index) => ({...f, index, ignored: ignored.has(f.signature)}));
+  const items = consolidate(review.items.map((f, index) => ({...f, index, ignored: ignored.has(f.signature)})));
   const buckets = sections.map(([id, title]) => ({id, title,
     rows: items.filter(f => (f.ignored ? "intentional" : f.section) === id)}));
   const body = buckets.filter(b => b.rows.length).map(({id, title, rows}) => {
-    const expand = id === "new" || (id === "existing" && !review.compared) || (id === "other" && !buckets[0].rows.length);
+    const expand = id === "new" || (id === "resolved" && !buckets[0].rows.length) || (id === "existing" && !review.compared) || (id === "other" && !buckets[0].rows.length && !buckets[1].rows.length);
+    if (expand && rows.length === 1 && ["new", "resolved", "existing"].includes(id)) {
+      return finding(rows[0], canNavigate);
+    }
     return `<details class="panel" data-section="${id}" ${expand ? "open" : ""}>
       <summary>${title} <b>${rows.length}</b></summary>
       ${groupFindings(rows).map(g => group(g, canNavigate)).join("")}</details>`;
   }).join("");
   const quantity = (n, word) => n.toLocaleString() + " " + word + (n === 1 ? "" : "s");
   const scope = review.incomplete ? "Incomplete" : review.compared ? "Compared with previous check" : "Current workbook only";
-  return `<div class="overview">
-    <div class="eyebrow">${scope} · ${esc(checkedLabel)}</div>
-    <h3>${esc(status.headline)}</h3><strong>${esc(status.summary)}</strong>
-    <p class="muted">${quantity(review.formulas, "formula")} · ${quantity(review.sheets, "sheet")} · ${quantity(review.checks, "check")} · ${review.ms < 100 ? review.ms + " ms" : (review.ms / 1000).toFixed(1) + " s"}</p>
+  return `<div class="overview" role="status">
+    <strong>${esc(status.headline)}</strong> · ${esc(checkedLabel)}
     ${review.stopped.length ? `<p>Checks that stopped early · ${esc(review.stopped.join(", "))}</p>` : ""}
     </div>
     ${body || '<p>No findings or direct edits to review.</p>'}
-    <p class="muted footnote">Intentional findings stay hidden from the active count until their cell changes or you close the workbook.</p>
-    ${timeline(history)}
-    <details class="panel"><summary>Full checker report</summary>
-    <p class="muted">Original results, including intentional findings.</p>${html}</details>`;
+    <details class="panel"><summary>Check details</summary>
+      <p>${scope} · ${esc(status.summary)}</p>
+      <p>${quantity(review.formulas, "formula")} · ${quantity(review.sheets, "sheet")} · ${quantity(review.checks, "check")}</p>
+      ${review.coverage?.length ? `<ul>${review.coverage.map(c => `<li>${esc(c.label)} · ${esc(c.status)}</li>`).join("")}</ul>` : ""}
+      ${review.excluded?.length ? `<strong>Outside this check</strong><ul>${review.excluded.map(item => `<li>${esc(item)}</li>`).join("")}</ul>` : ""}
+      <p>Intentional findings stay hidden until their cell changes or you close the workbook.</p>
+    </details>
+    ${timeline(history)}`;
+
+}
+
+export function revealFinding(root, review, key) {
+  const index = review?.items.findIndex(f => f.signature && alertKey(f) === key);
+  if (index == null || index < 0) return false;
+  const target = root.querySelector(`[data-finding="${index}"]`);
+  if (!target) return false;
+  for (let node = target.parentElement; node && node !== root; node = node.parentElement) {
+    if (node.tagName === "DETAILS") node.open = true;
+  }
+  target.focus({preventScroll: true});
+  target.scrollIntoView({block: "center"});
+  return true;
 }

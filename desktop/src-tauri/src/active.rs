@@ -100,6 +100,8 @@ pub struct Book {
     pub baseline: Baseline,
     pub since_ms: u64,
     pub copy: Copy,
+    pub settling: bool,
+    pub final_check: bool,
     /// Hash of the copy's bytes, to tell whether it's the pinned baseline.
     pub copy_hash: Option<u64>,
     pub last: Option<Check>,
@@ -277,6 +279,7 @@ impl Active {
                         let same = book.baseline == baseline;
                         book.label = label;
                         book.closing = false;
+                        book.final_check = false;
                         if !same {
                             if let Copy::Kept(name) = std::mem::replace(&mut book.copy, copy) {
                                 self.orphans.push(name);
@@ -294,6 +297,8 @@ impl Active {
                                 baseline,
                                 since_ms: now_ms,
                                 copy,
+                                settling: false,
+                                final_check: false,
                                 copy_hash: None,
                                 last: None,
                                 last_pinned: None,
@@ -367,8 +372,21 @@ impl Active {
         read.ok().flatten()
     }
 
-    /// A save of an active workbook settled and was read: what to ask the
-    /// window. `None` if the workbook isn't active.
+    /// A save may happen between the last discovery poll and close.
+    /// Never replace an in-flight check unless a newer save was observed.
+    pub fn close_save(&mut self, path: &Path, changed: bool, stamp: Option<(u64, u64)>, now: Instant, ms: u64) -> Option<Request> {
+        let pending = self.checking(path);
+        let book = self.books.get_mut(path)?;
+        book.final_check = changed || pending || stamp.is_none();
+        book.seen = stamp;
+        if stamp.is_none() {
+            self.cancel_checks(path);
+            self.unreadable(path, "Final save unavailable.", ms);
+            return None;
+        }
+        if changed { self.saved(path, Vec::new(), stamp, now) } else { None }
+    }
+
     pub fn saved(&mut self, path: &Path, bytes: Vec<u8>, seen: Option<(u64, u64)>, now: Instant) -> Option<Request> {
         self.queue(path, bytes, seen, now, false)
     }
@@ -624,6 +642,7 @@ impl Active {
             if book.pinned {
                 book.copy_hash = None;
                 book.closing = false;
+                        book.final_check = false;
             } else {
                 self.books.remove(path);
             }
@@ -699,6 +718,28 @@ mod tests {
     }
 
     #[test]
+    fn final_save_replaces_older_work_and_survives_release() {
+        let (_, store) = temp_store("final-save");
+        let path = PathBuf::from("/w/Final.xlsx");
+        let mut active = Active::new();
+        let now = Instant::now();
+        active.update(excel("/w/Final.xlsx"), 1);
+        let old = active.saved(&path, vec![], None, now).unwrap();
+        assert!(active.close_save(&path, false, Some((1, 1)), now, 2).is_none());
+        assert!(active.request_of(old.id).is_some());
+        let last = active.close_save(&path, true, Some((1, 2)), now, 3).unwrap();
+        active.update(Update::Inactive(path.clone()), 4);
+        assert!(active.finish(old.id, check("PASS"), &[], now).is_none());
+        assert!(active.sweep(&store, |_| false).is_empty());
+        let done = active.finish(last.id, check("FAIL"), &[problem("E2", "blocking")], now).unwrap();
+        assert_eq!(done.new.len(), 1);
+        assert_eq!(active.sweep(&store, |_| false), vec![path.clone()]);
+        active.update(excel("/w/Final.xlsx"), 5);
+        active.close_save(&path, true, None, now, 6);
+        assert_eq!(active.books[&path].last.as_ref().unwrap().outcome, "ERROR");
+    }
+
+    #[test]
     fn an_excel_session_copies_compares_and_forgets() {
         let (dir, store) = temp_store("session");
         let path = PathBuf::from("/w/Model.xlsx");
@@ -731,7 +772,7 @@ mod tests {
         let finished = active.finish(newer.id, check("FAIL"), &[problem("ERR001|A1", "blocking")], t0).unwrap();
         assert_eq!(finished.new.len(), 1);
 
-        // A close cancels a pending check, including any late answer.
+        // Explicit cancellation ignores late answers.
         let last = active.saved(&path, b"final".to_vec(), None, t0).unwrap();
         active.cancel_checks(&path);
         active.update(Update::Inactive(path.clone()), 3);

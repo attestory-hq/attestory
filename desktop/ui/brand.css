@@ -18,3 +18,15 @@ button.primary { background: var(--ink); color: var(--paper); }
 button.primary:hover:enabled { background: #363a30; }
 button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 input { accent-color: var(--ink); }
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; font: 15px/1.48 "Segoe UI", -apple-system, BlinkMacSystemFont, Arial, sans-serif; }
+button { border: 0; background: transparent; font-size: 14px; padding: 9px 13px; font-weight: 550; }
+button:hover:enabled { background: var(--tray); }
+button:disabled { opacity: .55; cursor: default; }
+.muted, small, .where, .meta { color: var(--muted); font-size: 13px; }
+.context { opacity: 0; }
+li:hover .context, li:focus-within .context { opacity: 1; }
+@media (hover: none), (pointer: coarse) { .context { opacity: 1; } }
+@media (prefers-reduced-motion: no-preference) { .context { transition: opacity 120ms; } }

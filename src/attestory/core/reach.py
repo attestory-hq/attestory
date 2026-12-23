@@ -75,7 +75,9 @@ def formula_inputs(
     for token in tokens:
         if token.subtype == "OPEN" and token.type in {"FUNC", "PAREN"}:
             name = token.value.upper().removeprefix("_XLFN.") if token.type == "FUNC" else None
-            if name in _INDIRECT_FUNCTIONS:
+            # A dynamic range endpoint can be one FUNC token, e.g. B5:OFFSET(.
+            # Its anchor is not necessarily a value read by the formula.
+            if name and name.rpartition(":")[2].removeprefix("_XLFN.") in _INDIRECT_FUNCTIONS:
                 return None
             calls.append(name)
             continue

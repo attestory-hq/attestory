@@ -21,6 +21,12 @@ def test_sync_copies_the_core_byte_for_byte():
     assert vendored.read_bytes() == (ROOT / "web" / "attestory-core.mjs").read_bytes()
 
 
+def test_monterey_webkit_can_load_checker_without_regex_lookbehind():
+    # Older WebKit rejects the whole module before the window can start monitoring.
+    source = (ROOT / "web" / "attestory-core.mjs").read_text(encoding="utf-8")
+    assert "(?<!" not in source and "(?<=" not in source
+
+
 def test_the_core_is_never_committed_as_a_copy():
     ignored = (DESKTOP / ".gitignore").read_text(encoding="utf-8").split()
     assert "ui/vendor/" in ignored
@@ -46,9 +52,12 @@ def test_desktop_only_offers_checks_of_open_workbooks():
     ui = DESKTOP / "ui"
     page = (ui / "index.html").read_text(encoding="utf-8")
     assert 'id="active"' in page
-    assert "Settings" not in page and "<input" not in page
+    assert 'id="preferences" hidden' in page
+    assert 'type="file"' not in page
+    for name in ("pause", "login", "alerts", "private", "quit"):
+        assert f'id="{name}"' in page
     popover = (ui / "popover.html").read_text(encoding="utf-8")
-    for name in ("pause", "login", "open", "quit"):
+    for name in ("open", "settings"):
         assert f'id="{name}"' in popover
     assert "quiet" not in popover
     assert "Checking stops when you close" in page
@@ -163,6 +172,7 @@ const $ = {
 const queried = [];
 function Application(pid) {
   queried.push(pid);
+  if (pid === 9) return {workbooks: () => null};
   if (pid !== 7) throw Error("busy");
   return {
     activeWorkbook: {name: () => "Book1"},
@@ -177,7 +187,7 @@ function Application(pid) {
         + script.read_text(encoding="utf-8")
         + """
 const empty = JSON.parse(run());
-apps.push({processIdentifier: 7}, {processIdentifier: 8});
+apps.push({processIdentifier: 7}, {processIdentifier: 8}, {processIdentifier: 9});
 console.log(JSON.stringify({empty, open: JSON.parse(run()), queried}));
 """,
         encoding="utf-8",
@@ -186,8 +196,9 @@ console.log(JSON.stringify({empty, open: JSON.parse(run()), queried}));
     )
     result = json.loads(run.stdout)
     assert result["empty"] == []
-    assert result["queried"] == [7, 8]
-    first, busy = result["open"]
+    assert result["queried"] == [7, 8, 9]
+    first, busy, closed = result["open"]
+    assert closed["books"] == []
     assert first["front"] and busy["books"] is None
     unsaved, synced = first["books"]
     assert unsaved["active"] and unsaved["location"] == ""
@@ -213,7 +224,7 @@ def test_memory_snapshot_matches_two_workbook_check_and_evicts(tmp_path):
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {checkSaved} from "./ui/report.js";
-import {Cache} from "./ui/session.js";
+import {Cache, matchingReport} from "./ui/session.js";
 const before = new Uint8Array(readFileSync(process.argv[2] + "/before.xlsx"));
 const after = new Uint8Array(readFileSync(process.argv[2] + "/after.xlsx"));
 const first = await checkSaved(null, before, {retain: true});
@@ -221,7 +232,10 @@ const fresh = await checkSaved(before, after);
 const cached = await checkSaved(null, after, {previous: first.next, retain: true});
 assert.deepEqual(cached.report, fresh.report);
 assert.ok(cached.report.findings.some(f => f.kind === "formula_replaced"));
-const again = await checkSaved(null, after, {previous: cached.next});
+const again = await checkSaved(null, after, {previous: cached.next, retain: true});
+const prior = new TextEncoder().encode(JSON.stringify({review: cached.review}));
+assert.deepEqual(matchingReport(cached.next, again.next, prior).review, JSON.parse(JSON.stringify(cached.review)));
+assert.equal(matchingReport(cached.next, first.next, prior), null);
 assert.equal(again.report.direct_edits.length, 0);
 const store = new Cache(first.next.length);
 assert.ok(store.set("one", first.next));
@@ -344,4 +358,96 @@ assert.equal(run(["/missing/Plan.xlsx","Cash ","H12"]),"missing");
 assert.equal(run(["/b/Plan.xlsx","Cash ","H12"]),"selected");
 assert.deepEqual(selected,[["/b","Cash ","H12"]]);
 """,
+    )
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_desktop_shifted_range_alert_and_resolution(tmp_path):
+    import xlsxwriter
+
+    for version, region, result in [("ok", "A2:A5", 5600), ("bad", "A3:A6", 2400)]:
+        with xlsxwriter.Workbook(tmp_path / f"{version}.xlsx") as workbook:
+            sheet = workbook.add_worksheet("Sales")
+            sheet.write_column("A2", ["North", "North", "South", "South", "South"])
+            sheet.write_column("B2", [2400, 3200, 1200, 1800, 600])
+            sheet.write_formula("E2", f'=SUMIFS(B2:B5,{region},"North")', None, result)
+    subprocess.run(["node", str(DESKTOP / "scripts" / "sync-core.mjs")], check=True, capture_output=True)
+    subprocess.run(
+        ["node", "--input-type=module", "-", str(tmp_path)], cwd=DESKTOP, text=True, check=True,
+        input="""
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {fullCheck} from "./ui/report.js";
+import {describeReview, recognizeRestoration} from "./ui/review.js";
+import {renderReview} from "./ui/review-view.js";
+const run = (name, previous) => fullCheck(new Uint8Array(readFileSync(process.argv[2] + "/" + name + ".xlsx")),
+  previous?.next, "Sales.xlsx");
+const initial = await run("ok");
+const bad = await run("bad", initial);
+const alert = describeReview(bad.review, new Set());
+assert.equal(alert.headline, "1 new issue");
+assert.equal(alert.problems.length, 1);
+assert.equal(alert.problems[0].location, "Sales!E2");
+const html = renderReview({...bad,checkedLabel:"now"}, new Set(), [], true);
+assert.ok(html.includes("Related observations"));
+assert.ok(html.includes("<mark>A3:A6</mark>"));
+assert.deepEqual(bad.review.items[0].results, [5600, 2400]);
+assert.ok(!html.includes("make the ranges") && !html.includes("Check whether"));
+const fixed = await run("ok", bad);
+recognizeRestoration(fixed.review, bad.review);
+const status = describeReview(fixed.review, new Set());
+assert.equal(status.headline, "1 issue resolved");
+assert.equal(fixed.review.items.filter(f => f.section === "resolved").length, 1);
+assert.equal(status.issues, 0);
+assert.equal(status.problems.length, 0);
+""",
+    )
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_desktop_error_chains_and_quiet_opening():
+    subprocess.run(["node", str(DESKTOP / "scripts" / "sync-core.mjs")], check=True, capture_output=True)
+    subprocess.run(
+        ["node", "--input-type=module", "-"], cwd=DESKTOP, check=True,
+        input="""
+import assert from "node:assert/strict";
+import {circular} from "./ui/vendor/attestory-core.mjs";
+import {errorReview} from "./ui/error-review.js";
+import {buildReview,describeReview} from "./ui/review.js";
+import {renderReview} from "./ui/review-view.js";
+import {pack,unpack} from "./ui/session.js";
+import {resultLabel} from "./ui/freshness.js";
+const sheets = ["Input","Output"];
+const cell = (formula,value="#REF!") => ({formula,value,value_type:"error"});
+const snapshot = {sheets,cells:{
+  "Output!A1":cell("=Input!A1+1"), "Output!A2":cell("=SUM(A1)"),
+  "Input!A1":cell("=#REF!+2"), "Output!B1":cell("=IF(FALSE,A1,1/0)","#DIV/0!"),
+  "Output!C1":cell('=IF(TRUE,A1,"#REF!")'), "Output!D1":cell("=A1+C1"),
+}};
+const report = {checks:[],findings:[],direct_edits:[]};
+const lint = {...report,checks:[{id:"ERR006",status:"failed"}],
+ findings:Object.keys(snapshot.cells).map(location=>({code:"ERR006",kind:"error_shown",
+ location,severity:"blocking",title:"Error"}))};
+const current = errorReview(snapshot,lint);
+const opening = buildReview(lint,current,null,null,snapshot);
+const root = opening.items.find(i=>i.broken);
+assert.equal(root.location,"Input!A1");
+assert.deepEqual(root.affected,["Output!A1","Output!A2"]);
+assert.ok(opening.items.filter(i=>!i.broken).every(i=>i.severity==="review"));
+const status = describeReview(opening,new Set());
+assert.equal(resultLabel(status),"Broken reference detected");
+assert.equal(status.problems.length,0);
+assert.equal(describeReview(opening,new Set([root.signature])).outcome,"PASS");
+const html = renderReview({review:{...opening, formulas:6}},new Set(),[],true);
+assert.ok(html.includes("Dependent cells (2)") && html.includes('data-sheet="Output"'));
+const prior = unpack(pack(snapshot,lint,current));
+const same = buildReview(report,current,prior.reviewLint,prior.snapshot,snapshot);
+assert.equal(describeReview(same,new Set()).outcome,"FAIL");
+assert.equal(describeReview(same,new Set()).problems.length,0);
+const edits = Object.keys(snapshot.cells).map(location=>({location,kind:"new_error",severity:"blocking"}));
+const fresh = buildReview({...report,findings:edits},current,report,{sheets,cells:{}},snapshot);
+assert.equal(describeReview(fresh,new Set()).problems.length,1);
+assert.deepEqual(circular({sheets,cells:{"Input!B9":{formula:"=SUM(B5:OFFSET(B9,-1,))"},
+ "Input!C9":{formula:"=SUM(C5:C9)"}}}),[["Input!C9"]]);
+""", text=True,
     )

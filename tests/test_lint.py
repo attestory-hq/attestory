@@ -2305,6 +2305,14 @@ def test_position_only_references_are_not_loops():
     assert _found(build, "ERR007") == []
 
 
+def test_dynamic_endpoint_anchor_is_not_a_circular_input():
+    def build(book, s):
+        s["B9"] = "=SUM(B5:OFFSET(B9,-1,))"
+        s["C9"] = "=SUM(C5:C9)"
+
+    assert _found(build, "ERR007") == [("ERR007", "circular_reference", "Model!C9")]
+
+
 def test_a_lookup_over_its_own_column_is_a_loop():
     def build(book, s):
         _column(s, "A", ["x", "y", "z"])

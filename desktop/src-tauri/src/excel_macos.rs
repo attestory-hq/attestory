@@ -79,6 +79,7 @@ pub fn start(send: impl Fn(Snapshot) -> bool + Send + 'static) {
         let mut discovery = Discovery::default();
         let mut snapshot = Snapshot::default();
         loop {
+            let started = std::time::Instant::now();
             let result = Command::new("/usr/bin/osascript")
                 .args(["-l", "JavaScript", "-e", include_str!("excel_macos.js")])
                 .output()
@@ -92,7 +93,11 @@ pub fn start(send: impl Fn(Snapshot) -> bool + Send + 'static) {
             if !send(snapshot.clone()) {
                 break;
             }
-            std::thread::sleep(Duration::from_millis(850));
+            // Slow or busy Excel instances need breathing room between queries.
+            let base = Duration::from_millis(850);
+            let delay = if snapshot.disconnected { Duration::from_secs(2) }
+                else { started.elapsed().saturating_mul(2).clamp(base, Duration::from_secs(3)) };
+            std::thread::sleep(delay);
         }
     });
 }

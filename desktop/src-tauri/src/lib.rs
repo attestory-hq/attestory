@@ -56,10 +56,12 @@ pub struct Settings {
     pub locations: Option<Vec<String>>,
     /// "Pause Checking" in the tray.
     pub paused_all: bool,
-    /// How long saves must stop before a workbook is checked (default 30 s).
+    /// How long saves must stop before a workbook is checked (default 3 s).
     pub quiet_seconds: Option<u64>,
     /// The first-run window was shown.
     pub welcomed: bool,
+    pub alerts_muted: bool,
+    pub private_alerts: bool,
     /// Pinned workbooks: checked whenever they change, open or not, against
     /// the last version that passed.
     pub pinned: Vec<String>,
@@ -79,7 +81,7 @@ impl Settings {
 
     /// The quiet period, between 2 seconds and 10 minutes.
     pub fn quiet(&self) -> std::time::Duration {
-        std::time::Duration::from_secs(self.quiet_seconds.unwrap_or(30).clamp(2, 600))
+        std::time::Duration::from_secs(self.quiet_seconds.unwrap_or(3).clamp(2, 600))
     }
 }
 
@@ -109,6 +111,8 @@ pub fn parse_settings(text: &str) -> Settings {
         locations: strings(map.get("locations")),
         paused_all: map.get("paused_all").and_then(Value::as_bool).unwrap_or(false),
         quiet_seconds: map.get("quiet_seconds").and_then(Value::as_u64),
+        alerts_muted: map.get("alerts_muted").and_then(Value::as_bool).unwrap_or(false),
+        private_alerts: map.get("private_alerts").and_then(Value::as_bool).unwrap_or(false),
         welcomed: map.get("welcomed").and_then(Value::as_bool).unwrap_or(false),
         pinned: strings(map.get("pinned")).unwrap_or_default(),
         pinned_only_alerts: map.get("pinned_only_alerts").and_then(Value::as_bool).unwrap_or(false),
@@ -262,6 +266,9 @@ pub fn read_workbook_file(path: &Path) -> Result<Vec<u8>, String> {
 #[derive(Serialize)]
 pub struct SettingsView {
     paused: bool,
+    welcomed: bool,
+    alerts_muted: bool,
+    private_alerts: bool,
     /// windows, macos or linux.
     platform: &'static str,
 }
@@ -269,6 +276,9 @@ pub struct SettingsView {
 fn settings_view(settings: &Settings) -> SettingsView {
     SettingsView {
         paused: settings.paused_all,
+        welcomed: settings.welcomed,
+        alerts_muted: settings.alerts_muted,
+        private_alerts: settings.private_alerts,
         platform: std::env::consts::OS,
     }
 }
@@ -282,6 +292,17 @@ fn changed(app: &AppHandle, change: impl FnOnce(Settings) -> Settings) -> Result
 #[tauri::command]
 fn get_settings(app: AppHandle) -> Result<SettingsView, String> {
     Ok(settings_view(&load_settings(&settings_path(&app)?)))
+}
+
+#[tauri::command]
+fn set_preferences(app: AppHandle, welcomed: Option<bool>, alerts_muted: Option<bool>, private_alerts: Option<bool>) -> Result<SettingsView, String> {
+    let settings = update(&app, |mut s| {
+        if let Some(value) = welcomed { s.welcomed = value; }
+        if let Some(value) = alerts_muted { s.alerts_muted = value; }
+        if let Some(value) = private_alerts { s.private_alerts = value; }
+        s
+    })?;
+    Ok(settings_view(&settings))
 }
 
 #[tauri::command]
@@ -332,6 +353,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_settings,
             set_paused,
+            set_preferences,
             checker::pending_checks,
             checker::check_bytes,
             checker::inflate_entry,
@@ -493,6 +515,8 @@ mod tests {
             paused_all: true,
             quiet_seconds: Some(12),
             welcomed: true,
+            alerts_muted: true,
+            private_alerts: true,
             pinned: vec!["/w/Budget.xlsx".into()],
             pinned_only_alerts: true,
             old_folders: vec![],
@@ -507,6 +531,7 @@ mod tests {
         for text in ["", "not json", "[]", "null", "{\"paused_all\": \"yes\", \"quiet_seconds\": -4, \"locations\": 7}", "{\"folders\": 3}", "{\"folders\": [1, null, {}]}"] {
             let settings = parse_settings(text);
             assert_eq!((settings.paused_all, settings.locations.clone(), settings.quiet_seconds), (false, None, None), "{text}");
+            assert_eq!(settings.quiet().as_secs(), 3);
             assert!(settings.old_folders.is_empty(), "{text}");
         }
         let settings = parse_settings("{\"quiet_seconds\": 45, \"welcomed\": true, \"future\": {\"x\": 1}}");

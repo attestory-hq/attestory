@@ -14,7 +14,8 @@ const ui = new URL("../ui/", import.meta.url);
 const read = name => readFileSync(new URL(name, ui), "utf8");
 const page = read("popover.html").replace("<head>", `<head><base href="${ui.href}">`)
   .replace('src="popover.js"', "");
-const script = read("popover.js").replace('import {coalesced} from "./redraw.js";', read("redraw.js"));
+const script = read("popover.js").replace('import {coalesced} from "./redraw.js";', read("redraw.js"))
+  .replace('import {timestamp, startClock, savePhase, canCheck, stableRows, resultLabel} from "./freshness.js";', read("freshness.js"));
 const mock = `
 let count = 1;
 window.__TAURI__ = {
@@ -26,11 +27,14 @@ window.__TAURI__ = {
     if (name !== "tray_summary") throw Error(name);
     return {light: "fail", label: "Needs review", workbooks: Array.from({length: count}, () => ({
       name: "Quarterly forecast for the whole financial year with a very long filename.xlsx",
-      label: "Active in Excel", last: {report: true, checked_ms: Date.now(), summary: "2 errors · 121 warnings"}
+      label: "Active in Excel", last: {issues: 123, outcome: "FAIL", report: true, checked_ms: Date.now(), summary: "2 errors · 121 warnings"}
     }))};
   }}
 };
 `;
+const moduleUrl = code => "data:text/javascript;base64," + Buffer.from(code).toString("base64");
+const review = moduleUrl(read("review.js"));
+const view = moduleUrl(read("review-view.js").replace("./review.js", review));
 const test = `
 document.body.style.width = "380px";
 await document.fonts.ready;
@@ -39,7 +43,7 @@ for (count of [1, 6]) {
   const card = document.querySelector(".card");
   const height = card.offsetHeight;
   const scrolls = $("lists").scrollHeight > $("lists").clientHeight;
-  if ($("login").hidden || scrolls !== (count === 6) || height > 480 ||
+  if (!$("settings") || scrolls !== (count === 6) || height > 480 ||
       (count === 1 && height >= 320) || document.querySelectorAll(".link").length !== count)
     throw Error("Incorrect height, scrolling or controls");
   for (const item of document.querySelectorAll("button, .name, .detail")) {
@@ -48,6 +52,22 @@ for (count of [1, 6]) {
   }
   if ($("open").getBoundingClientRect().bottom > height) throw Error("Footer clipped");
 }
+const sample = {name: "Book.xlsx", path: "/Book.xlsx", last: {outcome: "PASS", checked_ms: Date.now() - 10000}};
+if (!row(sample, true).includes("Checked") || age(1000, 11000) !== "10s ago") throw Error("Freshness");
+const pending = row({...sample, settling: true}, true);
+if (!pending.includes("Save detected") || pending.includes("Checked") || !pending.includes("Check now")) throw Error("Settling");
+if (row({...sample, checking: true}, true).includes("Check now") || row(sample, false).includes("Check now")) throw Error("Check availability");
+const {renderReview, revealFinding} = await import("${view}");
+const report = document.createElement("div");
+document.body.append(report);
+const items = ["A1", "A2"].map(cell => ({
+  location: "Sales!" + cell, code: "ERR001", title: "Range", severity: "blocking", section: "existing", signature: cell
+}));
+const data = {items, compared: true, edits: 0, stopped: [], formulas: 2, checks: 1, sheets: 1, ms: 10};
+report.innerHTML = renderReview({review: data, checkedLabel:"now", html:""}, new Set(), [], true);
+if (!revealFinding(report, data, JSON.stringify(["ERR001", "Sales!A2"])) ||
+    document.activeElement.dataset.finding !== "1" || report.querySelector("details.group:not([open])") ||
+    revealFinding(report, data, "stale")) throw Error("Notification target");
 document.body.dataset.result = "passed";
 `;
 try {

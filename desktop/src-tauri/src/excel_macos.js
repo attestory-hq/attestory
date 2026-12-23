@@ -13,7 +13,10 @@ function run(args) {
     const instance = {pid, front: pid === front, books: null};
     try {
       const excel = Application(pid);
-      const books = excel.workbooks();
+      // Excel 2016 can return null after the last window closes. Confirm
+      // the count before treating an automation failure as a close.
+      const inventory = excel.workbooks();
+      const books = inventory === null && excel.workbooks.length === 0 ? [] : inventory;
       let active = null;
       try { active = excel.activeWorkbook.name(); } catch (_) { /* No active window. */ }
       instance.books = books.map(book => {
