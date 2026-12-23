@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `ERR007` no longer reports a loop for a range that ends in `OFFSET` or
+  `INDIRECT`, such as `B9: =SUM(B5:OFFSET(B9,-1,))`: the cell named inside
+  `OFFSET` only anchors the range, and its value isn't read.
 - `ERR001` no longer reports ranges of the same size that share no row (no
   column, for ranges across a row), such as amounts in `B10:B12` summed by
   the regions in `A2:A4`, or a table on another sheet (#267–#271): a table

@@ -3914,7 +3914,9 @@ function formulaInputs(sheet, formula, sheets, names, changed, boxes, ignoreInsi
         name = token.value.toUpperCase();
         if (name.startsWith("_XLFN.")) name = name.slice(6);
       }
-      if (INDIRECT_FUNCTIONS.has(name)) return null;
+      // The tokenizer can return a single function token for B5:OFFSET(.
+      const endpoint = name?.slice(name.lastIndexOf(":") + 1).replace(/^_XLFN[.]/, "");
+      if (INDIRECT_FUNCTIONS.has(endpoint)) return null;
       calls.push(name);
       continue;
     }
