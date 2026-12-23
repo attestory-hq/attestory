@@ -6140,16 +6140,29 @@ function orientation(b) {
   return null;
 }
 
+// Port of attestory.core.lint._laid_out_apart: as read, the ranges cover no
+// row in common (no column, for ranges across a row), and as written
+// ([first, other]) they're the same size, or the other is SUMIF's single cell.
+function laidOutApart(first, box, written, shape) {
+  const [low, high] = shape === "row" ? [0, 2] : [1, 3];
+  if (Math.max(first[low], box[low]) <= Math.min(first[high], box[high])) return false;
+  const [w, h] = [written[1][2] - written[1][0], written[1][3] - written[1][1]];
+  return (w === written[0][2] - written[0][0] && h === written[0][3] - written[0][1]) || (w === 0 && h === 0);
+}
+
 // Port of attestory.core.lint._misalignments: each range out of line with the
-// first, as [first, other, how, count, direction, other's area].
-function misalignments(areas) {
+// first, as [first, other, how, count, direction, other's area]. Ranges the
+// same size on separate rows (or columns), a table laid out apart, aren't
+// compared. written: each range's box as written (default: as read).
+function misalignments(areas, written = null) {
   const [firstText, [, first]] = areas[0];
   const shape = orientation(first);
   if (shape === null) return [];
+  const asWritten = written || areas.map(([, area]) => area[1]);
   const found = [];
-  for (const [text, area] of areas.slice(1)) {
+  for (const [index, [text, area]] of areas.slice(1).entries()) {
     const b = area[1];
-    if (orientation(b) !== shape) continue;
+    if (orientation(b) !== shape || laidOutApart(first, b, [asWritten[0], asWritten[index + 1]], shape)) continue;
     if ((shape === "column" || shape === "block") && b[1] !== first[1]) {
       const offset = b[1] - first[1];
       const rows = Math.abs(offset);
@@ -6228,9 +6241,10 @@ function misalignedRanges(snapshot, parsed) {
         if (pairs[0][1] === null) continue;
         const areas = pairs.filter(([, area]) => area !== null);
         if (areas.length < 2) continue;
+        const written = areas.map(([, area]) => area[1]);
         if (fn === "SUMIF" || fn === "AVERAGEIF") areas[1] = [areas[1][0], sumRangeAsRead(areas[0][1], areas[1][1])];
         if (fn === "INDEX/MATCH" && orientation(areas[0][1][1]) === "block") continue;
-        for (const [first, other, how, count, direction, otherArea] of misalignments(areas)) {
+        for (const [first, other, how, count, direction, otherArea] of misalignments(areas, written)) {
           const at = splitCellId(location.slice(location.lastIndexOf("!") + 1));
           const shape = at ? relativeForm(cell.normalized_formula || "", at[0], at[1], true) : location;
           const id = JSON.stringify([sheet, shape, fn, how, count, direction]);

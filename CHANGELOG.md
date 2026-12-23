@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- `ERR001` no longer reports ranges of the same size that share no row (no
+  column, for ranges across a row), such as amounts in `B10:B12` summed by
+  the regions in `A2:A4`, or a table on another sheet (#267–#271): a table
+  laid out apart from its criteria is deliberate. `compare` no longer fails
+  an edit that adds such a formula. Ranges that share a row (`B3:B10` with
+  `A2:A9`) and a SUMIF sum range written at another size are still reported.
+  On the lab's corpus this removes 171 of 2,425 findings (847 of 28,683
+  cells), in 25 workbooks, none of them an offset of one or two rows.
 - A workbook of many long formulas no longer needs gigabytes of memory: what
   is worked out per formula (its tokens, calls and references) is kept for at
   most about 4 million characters of formulas per kind, not 65,536 formulas.
