@@ -66,5 +66,9 @@ for (const action of ["open", "settings"]) {
   $(action).addEventListener("click", () => invoke("tray_action", {action, path: null}).catch(fail));
 }
 // Drawn at most four times a second, however many saves come in (redraw.js).
-await listen("status-changed", coalesced(() => render().catch(fail)));
+const refresh = coalesced(() => {
+  if (!document.hidden) return render().catch(fail);
+});
+document.addEventListener("visibilitychange", refresh);
+await listen("status-changed", refresh);
 render().catch(fail);

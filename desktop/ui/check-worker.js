@@ -1,4 +1,4 @@
-// Each worker handles a single workbook and is terminated when it closes.
+// A worker processes successive saves of one workbook, one request at a time.
 // Older WebKit needs the main window to relay raw DEFLATE requests to Rust.
 import {fullCheck} from "./report.js";
 
@@ -18,7 +18,8 @@ self.onmessage = async ({data}) => {
     return;
   }
   try {
-    const result = await fullCheck(data.bytes, data.previous, data.name, inflate, phase => self.postMessage({phase}));
+    const result = await fullCheck(data.bytes, data.previous, data.name, inflate, phase => self.postMessage({phase}),
+      data.reuseHash, early => self.postMessage({early}), data.reviewOnly);
     self.postMessage({result}, result.next ? [result.next.buffer] : []);
   } catch (error) {
     self.postMessage({error: error.message ?? String(error)});

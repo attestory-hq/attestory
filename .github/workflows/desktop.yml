@@ -68,7 +68,7 @@ jobs:
           core=false
           desktop=false
           packaging=false
-          if grep -Eq '^(web/attestory-core\.mjs|src/attestory/core/|tests/(test_js|test_web|test_desktop)|scripts/build_web\.py)' changed.txt; then core=true; fi
+          if grep -Eq '^(web/attestory-core\.mjs|src/attestory/core/|tests/(test_js|test_web|test_desktop)|scripts/(build_web|benchmark_desktop)\.py|desktop/(ui/|scripts/benchmark-saves\.mjs))' changed.txt; then core=true; fi
           if grep -Eq '^desktop/' changed.txt; then desktop=true; fi
           if grep -Eq '^(desktop/(package(-lock)?\.json|src-tauri/(tauri\.conf\.json|Cargo\.toml|Cargo\.lock|capabilities/)|scripts/)|\.github/workflows/(desktop|desktop-release(-windows|-macos)?)\.yml)' changed.txt; then packaging=true; fi
           if [[ "$FULL_BUILD" == "true" ]]; then
@@ -112,6 +112,9 @@ jobs:
           node desktop/scripts/sync-core.mjs
           cmp web/attestory-core.mjs desktop/ui/vendor/attestory-core.mjs
           pytest -q tests/test_desktop.py
+      - name: Check desktop save performance and full-report parity
+        run: python scripts/benchmark_desktop.py --sizes 100 1000 --runs 3 | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
 
   rust:
     name: Desktop Rust tests (${{ matrix.os }})

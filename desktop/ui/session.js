@@ -1,6 +1,6 @@
 // Retain only the fields needed by audit and combine. The encoded byte count
 // is the cache budget, not an estimate of peak memory during a check.
-export function pack(snapshot, lint, current = lint) {
+export function pack(snapshot, lint, current = lint, sheetIndex) {
   const {cells, ...metadata} = snapshot;
   const rows = [];
   for (const address in cells) {
@@ -10,17 +10,17 @@ export function pack(snapshot, lint, current = lint) {
   const findings = lint.findings.map(({code, kind, location, severity, title}) => ({code, kind, location, severity, title}));
   const errors = current.findings.filter(f => f.kind === "error_shown")
     .map(({code, kind, location, severity, title}) => ({code, kind, location, severity, title}));
-  return new TextEncoder().encode(JSON.stringify({metadata, rows, findings, errors, checks: lint.checks}));
+  return new TextEncoder().encode(JSON.stringify({metadata, rows, findings, errors, sheetIndex, checks: lint.checks}));
 }
 
 export function unpack(bytes) {
-  const {metadata, rows, findings, errors, checks} = JSON.parse(new TextDecoder().decode(bytes));
+  const {metadata, rows, findings, errors, sheetIndex, checks} = JSON.parse(new TextDecoder().decode(bytes));
   const cells = {};
   for (const [address, formula, formula_kind, normalized_formula, value, value_type] of rows) {
     cells[address] = {formula, formula_kind, normalized_formula, value, value_type};
   }
   const reviewLint = errors && {checks, findings: findings.filter(f => f.kind !== "error_shown").concat(errors)};
-  return {snapshot: {...metadata, cells}, lint: {findings, checks}, reviewLint};
+  return {snapshot: {...metadata, cells}, lint: {findings, checks}, reviewLint, sheetIndex};
 }
 
 export class Cache {
@@ -53,4 +53,20 @@ export function matchingReport(previous, next, cached) {
   }
   const entry = JSON.parse(new TextDecoder().decode(cached));
   return entry.review && !entry.review.incomplete ? entry : null;
+}
+
+// Compare every checker input, including cached results and workbook-wide
+// settings. ZIP timestamps and other container-only changes are irrelevant.
+export function sameWorkbook(before, after) {
+  if (before === after) return true;
+  const metadata = ({sha256, cells, ...rest}) => JSON.stringify(rest);
+  if (metadata(before) !== metadata(after)) return false;
+  const keys = Object.keys(before.cells);
+  const other = Object.keys(after.cells);
+  return keys.length === other.length && keys.every((key, i) => {
+    if (key !== other[i]) return false;
+    const a = before.cells[key], b = after.cells[key];
+    return a.formula === b.formula && a.formula_kind === b.formula_kind &&
+      a.normalized_formula === b.normalized_formula && a.value_type === b.value_type && Object.is(a.value, b.value);
+  });
 }

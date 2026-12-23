@@ -95,6 +95,7 @@ const TOKEN_CACHE = new TextCache();
 function forgetTokens() {
   TOKEN_CACHE.clear();
   BOX_CACHE.clear();
+  RELATIVE_CACHE.clear();
 }
 
 /** openpyxl.formula.Tokenizer's items, worked out once per formula text. */
@@ -517,13 +518,20 @@ function readZip(bytes, inflate = inflateRaw) {
     const commentLength = view.getUint16(offset + 32, true);
     const local = view.getUint32(offset + 42, true);
     const name = decoder.decode(bytes.subarray(offset + 46, offset + 46 + nameLength));
-    entries.set(name, async () => {
+    const payload = () => {
       const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
-      const data = bytes.subarray(start, start + size);
+      return bytes.subarray(start, start + size);
+    };
+    const read = async () => {
+      const data = payload();
       if (method === 0) return data;
       if (method === 8) return inflate(data);
       throw new WorkbookReadError(`Not a readable .xlsx workbook: unsupported compression in ${name}`);
-    });
+    };
+    // A compressed entry match proves the same XML without a WebKit
+    // decompression round trip. A different encoding is a safe cache miss.
+    read.digest = async () => method + ":" + await sha256Hex(payload());
+    entries.set(name, read);
     offset += 46 + nameLength + extraLength + commentLength;
   }
   return entries;
@@ -873,14 +881,33 @@ async function sha256Hex(bytes) {
 }
 
 /** Port of attestory.core.read_workbook: bytes -> snapshot. */
-export async function readWorkbook(input, {inflate} = {}) {
+export async function readWorkbook(input, {inflate, reuse, timings} = {}) {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+  const sha256 = await sha256Hex(bytes);
+  const prior = reuse?.previous;
+  if (prior && prior.sha256 === sha256) {
+    reuse.index = reuse.previousIndex;
+    reuse.hits = prior.sheets.length;
+    return prior;
+  }
   const entries = readZip(bytes, inflate);
   const decoder = new TextDecoder();
+  const readPart = async entry => {
+    const started = timings && performance.now();
+    const data = await entry();
+    if (timings) timings.inflateMs += performance.now() - started;
+    return data;
+  };
+  const parse = data => {
+    const started = timings && performance.now();
+    const doc = parseXml(decoder.decode(data));
+    if (timings) timings.xmlMs += performance.now() - started;
+    return doc;
+  };
   const xml = async (name) => {
     const entry = entries.get(name);
     if (!entry) return null;
-    return parseXml(decoder.decode(await entry()));
+    return parse(await readPart(entry));
   };
   const rels = async (part) => {
     const slash = part.lastIndexOf("/");
@@ -949,9 +976,41 @@ export async function readWorkbook(input, {inflate} = {}) {
 
   const cells = new Map();
   const external = new Set();
-  for (const sheet of worksheets) {
-    const doc = await xml(sheet.rel.target);
-    if (!doc) continue;
+  // A sheet's XML alone cannot identify its values. Style interpretation,
+  // shared strings, the date system and external link normalization matter.
+  const bySheet = new Map();
+  const oldExternal = new Set(prior?.external_references);
+  if (reuse) {
+    const context = await sha256Hex(new TextEncoder().encode(JSON.stringify(
+      [strings, [...dateStyles], [...timedeltaStyles], mac, [...links]])));
+    reuse.index = {context, digests: []};
+    reuse.hits = 0;
+    if (prior && reuse.previousIndex?.context === context && new Set(prior.sheets).size === prior.sheets.length) {
+      for (const key of Object.keys(prior.cells)) {
+        const name = key.slice(0, key.lastIndexOf("!"));
+        if (!bySheet.has(name)) bySheet.set(name, []);
+        bySheet.get(name).push(key);
+      }
+    }
+  }
+  for (const [i, sheet] of worksheets.entries()) {
+    const entry = entries.get(sheet.rel.target);
+    if (!entry) continue;
+    if (reuse) {
+      const digest = await entry.digest();
+      reuse.index.digests[i] = digest;
+      if (bySheet.has(sheet.name) && prior.sheets[i] === sheet.name &&
+          reuse.previousIndex.digests[i] === digest) {
+        for (const key of bySheet.get(sheet.name)) {
+          const [row, col] = coordinateToTuple(key.slice(key.lastIndexOf("!") + 1));
+          cells.set(key, {...prior.cells[key], _sort: [i, sheet.name, row, col]});
+          if (oldExternal.has(key)) external.add(key);
+        }
+        reuse.hits++;
+        continue;
+      }
+    }
+    const doc = parse(await readPart(entry));
     for (const cell of readSheet(doc.children[0], ctx)) {
       const key = `${sheet.name}!${cell.coordinate}`;
       let value;
@@ -1001,7 +1060,7 @@ export async function readWorkbook(input, {inflate} = {}) {
   const names = [...entries.keys()];
   return {
     format: SNAPSHOT_FORMAT,
-    sha256: await sha256Hex(bytes),
+    sha256,
     sheets: worksheets.map((s) => s.name),
     cells: snapshotCells,
     defined_names: definedNames,
@@ -2248,8 +2307,16 @@ function narrowedRanges(oldFormula, newFormula) {
   return narrowed;
 }
 
-// Port of attestory.core.align.relative_form, including its absolute option.
+// Alignment, sort detection and lint all ask for the same copied formula.
+// Only position and the normalized text determine this representation.
+const RELATIVE_CACHE = new TextCache(1_000_000);
 function relativeForm(normFormula, col, row, absolute = false) {
+  if (!normFormula) return normFormula;
+  const key = `${absolute ? 1 : 0}:${col}:${row}:${normFormula}`;
+  return RELATIVE_CACHE.get(key, () => copiedFormula(normFormula, col, row, absolute));
+}
+
+function copiedFormula(normFormula, col, row, absolute) {
   const part = (index, anchored, own, axis) => (absolute && anchored ? `${axis}${index}` : `${axis}[${index - own}]`);
   return rewriteFormula(normFormula, (sheet, parsed) => parsed.map(([kind, m]) => {
     if (kind === "cell") return part(Number(m[4]), m[3], row, "R") + part(columnIndex(m[2]), m[1], col, "C");
@@ -5790,7 +5857,29 @@ export function audit(baseline, candidate, rules = null, options = {}) {
   try { return auditSnapshots(baseline, candidate, rules, options); } finally { forgetTokens(); }
 }
 
-function auditSnapshots(baseline, candidate, rules = null, {artifact = null, changeList = null} = {}) {
+// Run both passes under one bounded token cache. Only reuse lint findings
+// when the comparison sees exactly the saved (not recalculated) snapshot.
+export function analyzeSave(before, after, options, limit, timings, early) {
+  const started = performance.now();
+  let linted;
+  const check = () => {
+    const t = performance.now();
+    linted = lintSnapshot(after, null, null, limit, "error", timings.rules);
+    timings.lintMs = performance.now() - t;
+    return linted;
+  };
+  try {
+    const compared = before ? auditSnapshots(before, after, null, options, {
+      early, lint: candidate => candidate === after ? check() : null,
+    }) : null;
+    timings.compareMs = performance.now() - started - (timings.lintMs || 0);
+    return {compared, linted: linted ?? check()};
+  } finally {
+    forgetTokens();
+  }
+}
+
+function auditSnapshots(baseline, candidate, rules = null, {artifact = null, changeList = null} = {}, save = null) {
   const findings = [];
   const checks = [];
   const state = requestState(baseline, candidate, changeList);
@@ -5821,6 +5910,8 @@ function auditSnapshots(baseline, candidate, rules = null, {artifact = null, cha
     const comparison = compare(layout, candidate).filter((f) => !onList(state, f.location) && !inBlocks(f.location, sortedBlocks));
     for (const [sheet, first, last] of sortedBlocks) comparison.push(finding("rows_reordered", `${sheet}!${first}:${last}`, INFO));
     const broken = comparison.filter((f) => f.kind === "formula_replaced" || f.kind === "formula_removed");
+    const critical = broken[0] ?? comparison.find(f => f.kind === "range_narrowed" && f.severity === BLOCKING);
+    if (critical) save?.early?.(critical.kind);
     checks.push({id: "formulas_kept", label: "No formulas replaced or deleted", status: broken.length ? "failed" : "passed",
       required: true, detail: broken.length ? `${count(broken.length, "formula was", "formulas were")} replaced or deleted.` : ""});
     const retyped = comparison.filter((f) => f.kind === "number_stored_as_text");
@@ -5845,7 +5936,9 @@ function auditSnapshots(baseline, candidate, rules = null, {artifact = null, cha
     const allEdits = edits(layout, candidate);
     // An uncalculated formula the edit can't reach gives the result it gave
     // before, so it can't hold a new error.
-    reachable = reached(baseline, candidate, [...allEdits[0], ...allEdits[1]]);
+    if (Object.values(candidate.cells).some(uncalculated)) {
+      reachable = reached(baseline, candidate, [...allEdits[0], ...allEdits[1]]);
+    }
     [direct, knockOn] = allEdits.map((list) => list.filter((l) => !onList(state, l) && !inBlocks(l, sortedBlocks)));
     requestOutcome = requestResults(state, candidate, direct);
     markRequested(comparison, requestOutcome[2]);
@@ -5881,7 +5974,10 @@ function auditSnapshots(baseline, candidate, rules = null, {artifact = null, cha
   if (cellsTwice) twiceParts.push(`${count(cellsTwice, "sum adds", "sums add")} some cells twice.`);
   checks.push({id: "totals_count_once", label: "Totals don't count subtotals twice", status: twiceParts.length ? "failed" : "passed",
     required: true, detail: twiceParts.join(" ")});
-  const mistakes = lintFindings(layout, candidate, findings);
+  if (brokenReferences || newErrors.some(f => candidate.cells[f.location]?.value === "#REF!")) {
+    save?.early?.("reference_error");
+  }
+  const mistakes = lintFindings(layout, candidate, findings, save?.lint(candidate));
   pushAll(findings, mistakes);
   const newMistakes = mistakes.filter((f) => f.severity === BLOCKING).length;
   checks.push({id: "no_new_formula_mistakes",
@@ -6540,8 +6636,11 @@ function errorCauses(snapshot, locations, parents = null) {
 // Additional evidence for interactive review. Keep the public lint report intact.
 export function traceErrors(snapshot, locations) {
   const parents = new Map();
-  const causes = errorCauses(snapshot, locations, parents);
-  return {parents, causes};
+  try {
+    return {parents, causes: errorCauses(snapshot, locations, parents)};
+  } finally {
+    forgetTokens();
+  }
 }
 
 // ERR007
@@ -7623,7 +7722,7 @@ export function lint(snapshot, select = null, ignore = null, timeLimit = null, f
   try { return lintSnapshot(snapshot, select, ignore, timeLimit, failOn); } finally { forgetTokens(); }
 }
 
-function lintSnapshot(snapshot, select = null, ignore = null, timeLimit = null, failOn = "error") {
+function lintSnapshot(snapshot, select = null, ignore = null, timeLimit = null, failOn = "error", times = null) {
   const failing = new Set(FAIL_ON[failOn]);
   // A check counts toward the outcome when its rule is required or can produce findings that fail.
   // Coverage rules (what couldn't be checked) never count and never fail.
@@ -7658,6 +7757,7 @@ function lintSnapshot(snapshot, select = null, ignore = null, timeLimit = null, 
   const stopped = [];
   for (const code of codes) {
     let found;
+    const start = times && performance.now();
     try {
       found = withLimit(timeLimit, runners[code]);
     } catch (error) {
@@ -7666,6 +7766,8 @@ function lintSnapshot(snapshot, select = null, ignore = null, timeLimit = null, 
       checks.push({id: code, label: labels[code], status: "incomplete", required: counts(code),
         detail: `Stopped after ${formatSeconds(timeLimit)} s: the workbook is too large to finish this rule in time.`});
       continue;
+    } finally {
+      if (times) times[code] = performance.now() - start;
     }
     for (const f of found) f.code = code;
     pushAll(findings, found);
@@ -7731,10 +7833,14 @@ export async function lintFile(bytes, select = null, ignore = null, failOn = "er
 // Not STR002, off by default (see audit.AUDIT_LINT_RULES).
 const AUDIT_LINT_RULES = ["ERR001", "ERR005"];
 
-function lintFindings(layout, candidate, reported) {
+function lintFindings(layout, candidate, reported, linted) {
   const asText = new Set(reported.filter((f) => f.kind === "number_stored_as_text").map((f) => f.location));
   const found = [];
-  for (let f of lintSnapshot(candidate, AUDIT_LINT_RULES).findings) {
+  const complete = linted && AUDIT_LINT_RULES.every(code =>
+    linted.checks.some(c => c.id === code && c.status !== "incomplete"));
+  const results = complete ? linted.findings.filter(f => AUDIT_LINT_RULES.includes(f.code))
+    : lintSnapshot(candidate, AUDIT_LINT_RULES).findings;
+  for (let f of results) {
     if (f.kind === "numbers_stored_as_text" && (f.locations || []).some((l) => asText.has(l))) {
       const kept = f.locations.filter((l) => !asText.has(l));
       if (!kept.length) continue;
@@ -7758,13 +7864,9 @@ function lintFindings(layout, candidate, reported) {
       earlier.get(key).push(f);
     }
   }
-  for (const f of found) {
-    if (alreadyThere(f, earlier)) {
-      f.severity = INFO;
-      f.explanation += " The original workbook already had this.";
-    }
-  }
-  return found;
+  // Never downgrade the standalone lint result shared with desktop review.
+  return found.map(f => alreadyThere(f, earlier)
+    ? {...f, severity: INFO, explanation: f.explanation + " The original workbook already had this."} : f);
 }
 
 const SEVERITY_RANK = {[INFO]: 0, [REVIEW]: 1, [BLOCKING]: 2};

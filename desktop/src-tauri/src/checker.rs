@@ -125,6 +125,7 @@ pub fn start(app: &AppHandle, mut show_after_poll: bool) {
         let scope = Scope::default();
         let mut connected = false;
         let mut last_inventory = Instant::now();
+        let mut last_poll = Instant::now();
         let mut observed = crate::watch::excel::SavedFiles::default();
         let mut sources = {
             let mut excel = crate::watch::excel::Excel::default();
@@ -137,6 +138,10 @@ pub fn start(app: &AppHandle, mut show_after_poll: bool) {
             });
             Sources::new(vec![Box::new(excel)])
         };
+        // Scope the macOS activity to outstanding checks. Idle monitoring
+        // should not prevent App Nap or keep the machine awake.
+        #[cfg(target_os = "macos")]
+        let mut activity = None;
         let mut pipeline = Pipeline::new();
         let mut settings = Settings::default();
         // Capture Calc's active frame before taking focus on Linux.
@@ -165,6 +170,7 @@ pub fn start(app: &AppHandle, mut show_after_poll: bool) {
                 show_after_poll = false;
                 crate::show_main_window(&app);
             }
+            let mut inventory_ack = None;
             match received {
                 Ok(Msg::Excel(snapshot, ack)) => {
                     last_inventory = Instant::now();
@@ -188,24 +194,8 @@ pub fn start(app: &AppHandle, mut show_after_poll: bool) {
                                 let _ = app.emit_to("main", "check-requested", request);
                             }
                         }
-                        for (path, available) in observed.poll(&snapshot, fingerprint) {
-                            if !available {
-                                pipeline.debouncer.forget(&path);
-                                checker.active.lock().unwrap().cancel_checks(&path);
-                                unreadable(&app, &path, "The saved file is missing or inaccessible.");
-                                continue;
-                            }
-                            let mut active = checker.active.lock().unwrap();
-                            if let Some(book) = active.books.get_mut(&path) {
-                                match book.copy {
-                                    crate::active::Copy::Failed(_) if book.seen.is_none() => book.copy = crate::active::Copy::Wanted(0),
-                                    crate::active::Copy::Wanted(_) => {}
-                                    _ => pipeline.debouncer.record(&path, Instant::now()),
-                                }
-                            }
-                        }
                     }
-                    let _ = ack.send(());
+                    inventory_ack = Some(ack);
                 }
                 Ok(Msg::CheckNow(path)) => {
                     let checker = app.state::<Checker>();
@@ -226,13 +216,39 @@ pub fn start(app: &AppHandle, mut show_after_poll: bool) {
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => break,
             }
-            let now = Instant::now();
             // A hung automation call must not leave an old green check up.
             if connected && last_inventory.elapsed() > Duration::from_secs(10) {
                 connected = false;
                 app.state::<Checker>().excel.lock().unwrap().disconnected = true;
                 refresh(&app);
             }
+            // Discovery (COM / Apple Events) can take seconds. Between inventories,
+            // poll only the already open files. Never hold the Excel mutex over I/O.
+            if connected && settings.watching() && (inventory_ack.is_some() || last_poll.elapsed() >= TICK) {
+                let checker = app.state::<Checker>();
+                let snapshot = checker.excel.lock().unwrap().clone();
+                for (path, available) in observed.poll(&snapshot, fingerprint) {
+                    #[cfg(debug_assertions)]
+                    eprintln!("Attestory: save observed at {}", now_ms());
+                    if !available {
+                        pipeline.debouncer.forget(&path);
+                        checker.active.lock().unwrap().cancel_checks(&path);
+                        unreadable(&app, &path, "The saved file is missing or inaccessible.");
+                        continue;
+                    }
+                    let mut active = checker.active.lock().unwrap();
+                    if let Some(book) = active.books.get_mut(&path) {
+                        match book.copy {
+                            crate::active::Copy::Failed(_) if book.seen.is_none() => book.copy = crate::active::Copy::Wanted(0),
+                            crate::active::Copy::Wanted(_) => {}
+                            _ => pipeline.debouncer.record(&path, Instant::now()),
+                        }
+                    }
+                }
+                last_poll = Instant::now();
+            }
+            if let Some(ack) = inventory_ack { let _ = ack.send(()); }
+            let now = Instant::now();
             let updates = if connected || !settings.watching() { sources.tick(now) } else { Vec::new() };
             apply(&app, &mut pipeline, updates);
             if connected && settings.watching() {
@@ -256,6 +272,22 @@ pub fn start(app: &AppHandle, mut show_after_poll: bool) {
                 }
             }
             timeouts(&app);
+            #[cfg(target_os = "macos")]
+            {
+                use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
+                let pending = app.state::<Checker>().active.lock().unwrap().has_pending_checks();
+                if pending && activity.is_none() {
+                    activity = Some(NSProcessInfo::processInfo().beginActivityWithOptions_reason(
+                        NSActivityOptions::UserInitiatedAllowingIdleSystemSleep,
+                        &NSString::from_str("Checking a saved workbook"),
+                    ));
+                } else if !pending {
+                    if let Some(token) = activity.take() {
+                        // SAFETY: this is the token returned above, consumed exactly once.
+                        unsafe { NSProcessInfo::processInfo().endActivity(&token) };
+                    }
+                }
+            }
             let forgotten = {
                 let checker = app.state::<Checker>();
                 let mut active = checker.active.lock().unwrap();
@@ -662,6 +694,8 @@ pub async fn check_bytes(app: AppHandle, id: u64) -> Result<Response, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let checker = app.state::<Checker>();
         let path = checker.active.lock().unwrap().start_read(id).ok_or("Check cancelled")?;
+        #[cfg(debug_assertions)]
+        eprintln!("Attestory: check {id} reading at {}", now_ms());
         let old = checker.snapshots.lock().unwrap().get(&path).cloned();
         let mut retries = 0;
         loop {
@@ -676,7 +710,11 @@ pub async fn check_bytes(app: AppHandle, id: u64) -> Result<Response, String> {
                 }
             }
             let live = || checker.active.lock().unwrap().request_of(id).is_some();
+            #[cfg(debug_assertions)]
+            let scan_started = Instant::now();
             let result = stream::scan(&path, old.as_deref(), &live);
+            #[cfg(debug_assertions)]
+            eprintln!("Attestory: check {id} scan_us={}", scan_started.elapsed().as_micros());
             if !live() { return Err("Check cancelled".into()); }
             if stamp.is_none() || fingerprint(&path) != stamp || (result.as_ref().is_err_and(|e| !e.contains("limit reached") && !e.contains("exceeds")) && retries < 2) {
                 retries += 1;
@@ -751,12 +789,19 @@ pub fn finish_check(
     issues: u32,
     report: Option<String>,
     checked_label: String,
+    profile: Option<[u64; 11]>,
 ) -> Result<(), String> {
+    // Numeric counters only. Never log workbook data or paths for profiling.
+    if cfg!(debug_assertions) {
+        if let Some([queue, file, bridge, unpack, read, inflate, xml, lint, compare, review, calls]) = profile {
+            eprintln!("Attestory: check {id} ms queue={queue} file={file} bridge={bridge} unpack={unpack} read={read} inflate={inflate} xml={xml} lint={lint} compare={compare} review={review} inflate_calls={calls}");
+        }
+    }
     #[cfg(debug_assertions)]
     if outcome == "ERROR" {
         eprintln!("Attestory: check {id} failed: {headline}");
     } else {
-        eprintln!("Attestory: check {id} returned {outcome} ({issues} findings)");
+        eprintln!("Attestory: check {id} returned {outcome} ({issues} findings) at {}", now_ms());
     }
     let checker = app.state::<Checker>();
     let ms = now_ms();
