@@ -460,5 +460,5 @@ assert.equal(naStatus.outcome,"FAIL");
 assert.equal(naStatus.problems.length,0);
 assert.deepEqual(circular({sheets,cells:{"Input!B9":{formula:"=SUM(B5:OFFSET(B9,-1,))"},
  "Input!C9":{formula:"=SUM(C5:C9)"}}}),[["Input!C9"]]);
-""", text=True,
+""", encoding="utf-8",
     )
