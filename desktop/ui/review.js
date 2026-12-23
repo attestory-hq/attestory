@@ -7,12 +7,39 @@ const identity = c => c?.formula ? ["formula", c.formula] : [c?.value_type ?? "e
 const same = (a, b) => JSON.stringify(identity(a)) === JSON.stringify(identity(b));
 const count = (n, word) => n + " " + word + (n === 1 ? "" : "s");
 
+// The desktop review already shows the cell and the formulas. For a
+// misaligned range keep the pairing explanation without the next step.
+function evidence(f) {
+  if (f.kind === "formula_changed") return "";
+  if (f.kind === "ranges_misaligned") {
+    const description = (f.explanation ?? "").replace(/ Check whether that offset is intentional[.]$/, "");
+    const start = description.lastIndexOf("Each value is matched");
+    if (start >= 0) return description.slice(start);
+    return f.detail ? `The two ranges ${f.detail}.` : "";
+  }
+  if (f.stale) return f.explanation + " Saved results also differ at " + f.stale.join(", ") + ".";
+  return f.explanation;
+}
+
+function savedResults(old, current) {
+  if (old?.formula && current?.formula && old.value_type === "number" && current.value_type === "number" &&
+      Number.isFinite(old.value) && Number.isFinite(current.value) && old.value !== current.value) {
+    return [old.value, current.value];
+  }
+}
+
 export function buildReview(report, lint, previousLint, before, after) {
   const prior = new Map((previousLint?.findings ?? []).filter(actionable).map(f => [key(f), f]));
   const live = new Map(lint.findings.filter(actionable).map(f => [key(f), f]));
   const stopped = new Set([...lint.checks, ...(previousLint?.checks ?? [])]
     .filter(c => c.status === "incomplete").map(c => c.id));
   const findings = new Map(live);
+  const covered = new Set();
+  for (const f of live.values()) {
+    if (f.code === "ERR006" || f.code === "ERR004") {
+      for (const address of f.locations ?? [f.location]) covered.add(address);
+    }
+  }
   // A loop can also make its own cached results stale. Show that evidence
   // under the loop, without turning unchanged members into new alerts.
   const loops = new Map();
@@ -31,8 +58,8 @@ export function buildReview(report, lint, previousLint, before, after) {
       continue;
     }
     // Keep the specific Excel error from lint, including the dedicated spill rule.
-    if (f.kind === "new_error" && ["ERR004", "ERR006"].some(code =>
-      live.has(key({code, location: f.location})))) continue;
+    if (f.kind === "new_error" && covered.has(f.location)) continue;
+    if (f.kind === "error_shown" && f.code === "ERR006") continue;
     if (actionable(f) && !findings.has(key(f))) findings.set(key(f), f);
   }
   const items = [];
@@ -47,15 +74,21 @@ export function buildReview(report, lint, previousLint, before, after) {
     const signature = JSON.stringify([id, f.severity, identity(current), members.map(addr => [addr, identity(after.cells[addr])])]);
     items.push({
       section: existing ? "existing" : "new", signature,
-      code: f.code || f.kind, location: f.location, severity: f.severity,
-      title: f.title, text: f.stale ? f.explanation + " Saved results also differ at " + f.stale.join(", ") + "." : f.explanation, action: f.next_step,
+      kind: f.kind, code: f.code || f.kind, location: f.location, severity: f.severity,
+      title: f.title, text: evidence(f),
+      broken: f.broken || f.kind === "deleted_reference_hidden", chain: f.chain, notify: f.notify ?? true,
+      affected: f.kind === "error_shown" && members.length > 1 ? members.slice(1) : undefined,
+      results: savedResults(old, current),
       from: before ? content(f.before ?? old) : null, to: content(f.after ?? current),
       changed: !!before && !same(f.before ?? old, f.after ?? current),
     });
   }
   for (const [id, f] of prior) {
     if (!live.has(id) && !stopped.has(f.code) && lint.checks.some(c => c.id === f.code && c.status !== "incomplete")) {
-      items.push({section: "resolved", code: f.code, location: f.location, title: f.title, severity: f.severity});
+      const old = before?.cells[f.location], current = after.cells[f.location];
+      items.push({section: "resolved", code: f.code, location: f.location, title: f.title, severity: f.severity,
+        changed: !same(old, current), from: content(old), to: content(current),
+        results: savedResults(old, current)});
     }
   }
   const locations = new Set(items.filter(i => i.changed).map(i => i.location));
@@ -67,23 +100,79 @@ export function buildReview(report, lint, previousLint, before, after) {
   }
   return {items, compared: !!before, edits: report.direct_edits.length, sheets: after.sheets.length,
     incomplete: report.outcome === "INCOMPLETE" || lint.checks.some(c => c.status === "incomplete"),
+    coverage: report.checks.map(({id, label, status}) => ({label: label || id, status})),
+    excluded: report.not_inspected ?? [],
     checks: report.checks.length, stopped: [...stopped]};
 }
 
+// A generic change warning accompanying an error on the same edit is
+// supporting evidence. Other independent rules keep their own controls.
+export function consolidate(items) {
+  const primary = new Map();
+  for (const f of items) {
+    if (f.signature && f.severity === "blocking" && f.changed && !f.ignored) primary.set(f.location, {...f, related: []});
+  }
+  return items.filter(f => {
+    const error = primary.get(f.location);
+    if (!error || f.ignored || f.kind !== "formula_changed" || f.section !== error.section || f.severity !== "review" ||
+        !f.changed || f.from !== error.from || f.to !== error.to) return true;
+    error.related.push(f);
+    return false;
+  }).map(f => {
+    const error = primary.get(f.location);
+    return error && error.signature === f.signature ? error : f;
+  });
+}
+
+// A comparison can flag the reverse edit too. Only recognize a restoration
+// when the exact formula returned and the same cell has no live lint error.
+export function recognizeRestoration(review, previous) {
+  if (!previous || review.incomplete || previous.incomplete || !review.compared) return;
+  const old = new Map(previous.items.filter(f => f.changed && f.section === "new" &&
+    f.kind === "formula_changed").map(f => [f.location, f]));
+  const live = new Set(review.items.filter(f => f.signature && f.kind !== "formula_changed").map(f => f.location));
+  const cleared = new Map(review.items.filter(f => f.section === "resolved").map(f => [f.location, f]));
+  for (const f of review.items) {
+    const prior = old.get(f.location);
+    if (!prior || live.has(f.location) || f.severity !== "review" || f.kind !== "formula_changed" || f.section !== "new" ||
+        f.from !== prior.to || f.to !== prior.from || typeof f.to !== "string") continue;
+    const resolved = cleared.get(f.location);
+    if (resolved) {
+      Object.assign(resolved, {changed: true, from: f.from, to: f.to});
+      f.restored = true;
+      continue;
+    }
+    f.section = "resolved";
+    f.title = "Previous formula restored";
+    delete f.signature;
+    delete f.text;
+
+  }
+  review.items = review.items.filter(f => !f.restored);
+}
+
+export const alertKey = f => JSON.stringify([f.code, f.location]);
+
 export function describeReview(review, ignored) {
-  const open = review.items.filter(f => f.signature && !ignored.has(f.signature));
+  const open = consolidate(review.items.filter(f => f.signature && !ignored.has(f.signature)));
   const fresh = open.filter(f => f.section === "new");
   const errors = open.filter(f => f.severity === "blocking");
   const warnings = open.length - errors.length;
+  const resolved = new Set(review.items.filter(f => f.section === "resolved").map(f => f.location)).size;
+  const broken = errors.filter(f => f.broken).length;
   const headline = review.incomplete ? "Some checks could not finish"
-    : !review.compared ? "Opening check" : fresh.length ? count(fresh.length, "new issue") : "No new issues";
+    : review.compared && fresh.length ? count(fresh.length, "new issue")
+    : broken ? "Broken reference detected"
+    : !review.compared ? "Opening check"
+    : resolved ? count(resolved, "issue") + " resolved" : "No new issues";
   const summary = [review.compared ? count(review.edits, "cell edit") : null,
     count(errors.length, "error"), count(warnings, "warning")].filter(Boolean).join(" · ");
-  const problems = fresh.filter(f => f.severity === "blocking")
-    .map(f => ({key: f.signature, title: f.title, severity: f.severity, location: f.location}));
-  // Opening checks cover the whole workbook. Later verdicts cover changes,
-  // while the summary and existing section still include inherited findings.
-  const failed = review.compared ? problems.length > 0 : errors.length > 0;
+  const freshErrors = fresh.filter(f => f.severity === "blocking");
+  // The verdict counts every error. Notifications leave out those that shouldn't interrupt.
+  const problems = freshErrors.filter(f => f.notify !== false)
+    .map(f => ({key: alertKey(f), title: f.title, severity: f.severity, location: f.location}));
+  // Explicit broken references keep the indicator active without repeating a notification.
+  const failed = broken > 0 || (review.compared ? freshErrors.length > 0 : errors.length > 0);
   return {outcome: review.incomplete ? "INCOMPLETE" : failed ? "FAIL" : "PASS",
     headline, summary, issues: open.length, problems};
 }
@@ -92,7 +181,7 @@ export function groupFindings(items) {
   const groups = new Map();
   for (const item of items) {
     const sheet = item.location.slice(0, item.location.lastIndexOf("!"));
-    const id = JSON.stringify([sheet, item.code, item.severity]);
+    const id = JSON.stringify([sheet, item.code, item.severity, item.code === "ERR006" ? item.title : null]);
     if (!groups.has(id)) groups.set(id, {sheet, rows: []});
     groups.get(id).rows.push(item);
   }

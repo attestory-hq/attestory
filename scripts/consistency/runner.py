@@ -125,6 +125,7 @@ def run(cases, root):
         elif uri.hostname == "desktop.test" and uri.path == "/":
             route.fulfill(body="<body></body>", content_type="text/html")
         elif uri.hostname == "desktop.test" and uri.path in (
+            "/error-review.js",
             "/review.js",
             "/review-view.js",
             "/report.js",

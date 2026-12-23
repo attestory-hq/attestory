@@ -44,24 +44,37 @@ retries.
 
 The desktop app only checks workbooks reported open by the spreadsheet
 application. No folder selection, recursive scanning, pinning, manual file
-selection or agent inbox is involved. Closing a workbook cancels pending
-checks, including saves still waiting for the quiet period. Wait for the
-result before closing if you need the last save checked. If the connection
+selection or agent inbox is involved. When an observed workbook closes, Attestory compares its last observed size
+and modification time with the file on disk once more. A changed or pending
+save skips the quiet period. A check already running can finish. A workbook
+opened and closed between discovery polls may never be seen. Files changed
+without a size or timestamp change cannot be distinguished by polling.
+Wait for a completed result before sending a critical file or quitting Attestory. If the connection
 to Excel is lost, its last reported list may be stale. Checks pause until discovery recovers.
 
-The app automatically waits for saves to settle (30 seconds by default).
-Pause or resume from the menu bar or system tray. Closing the window keeps the app in the menu bar. Use
+The app automatically waits for saves to settle (3 seconds by default).
+Hover over a workbook or tab to its actions for **Check now** and **Review**.
+A new issue keeps Review visible. Press Escape to dismiss the tray or leave a review.
+Open **Settings** from the tray or main window to pause, resume, mute critical
+alerts, hide workbook details in new notifications or quit. Closing the window keeps the app in the menu bar. Use
 Quit Attestory to stop it. Set `ATTESTORY_APP_DIR` to an isolated directory
 for development settings.
 
 ## Reviewing a save
 
 Select **Review** in the window or menu bar. The opening check lists existing
-findings and fails on blocking errors. Later checks fail on new blocking
-issues. An unchanged error remains in the summary and the existing issues
-section even if the latest edit passes. A new #SPILL! counts once, under
-the blocked array rule. Expand a group to see its cells. The full checker report
-keeps the original findings and coverage. A resolved issue means a lint
+findings without sending a notification. An explicit broken reference keeps
+the tray indicator active across saves until resolved or marked intentional.
+Other existing findings remain in the review. Only new blocking findings
+can trigger a notification. Saved error values are errors, as in the CLI and
+the browser; a new `#N/A`, often deliberate, never notifies. A formula
+containing a broken reference is stronger evidence. When a single error input can be traced through arithmetic or SUM,
+expand **Dependent cells** to see where the same error appears. The full
+lint report retains its own severity and grouping. A new #SPILL! counts once, under
+the blocked array rule. Expand a group to see its cells. Check details lists the checks and their coverage.
+Where both saved versions include different numeric formula results, the review
+shows those cached numbers. Excel may not have recalculated them. Attestory
+highlights changed cell references and leaves editing decisions to you. A resolved issue means a lint
 rule ran again and no longer reported that location. A change in layout
 can move a finding to another address.
 
@@ -75,7 +88,7 @@ trigger notifications. Large-workbook checks have a separate limited report.
 and macOS. Attestory matches the full workbook path and sheet name. Finish
 editing in Excel before clicking it.
 
-**Launch at login** in the taskbar or menu bar is opt-in. It registers the
+**Launch at login** in Settings is opt-in. It registers the
 current executable for your account using the Windows Run key or a macOS
 LaunchAgent. The app starts in the background. Enable this from the installed
 app and turn it off before moving or removing the executable.
@@ -83,7 +96,12 @@ app and turn it off before moving or removing the executable.
 ## Memory and coverage
 
 The desktop app queues paths and checks one workbook at a time. New reports
-and comparison data stay in memory. Closing a workbook drops its session.
+and comparison data stay in memory. Closing a workbook drops its session after any final check.
+If that check finds issues or cannot finish, the app keeps a notice with
+the file path and result summary in memory for up to five minutes or until
+the workbook reopens. It does not retain the closed workbook report.
+Clicking a live notification opens its finding if still available. Windows
+only reports clicks on the visible toast with the current notification plugin.
 Older builds may have left reports on disk. A restart, window reload or
 cache eviction can leave a workbook without a comparison baseline. In that
 case the next report says that it checked the current version on its own.
@@ -135,7 +153,7 @@ For an isolated run from `desktop/` use
 
 ## Manual test checklist
 
-Allow 30 seconds after saving for the default quiet period, then wait for checking to finish.
+Look for **Save detected** after saving. Checking starts three seconds after the last detected save by default. **Check now** skips the wait and reads the saved file, excluding unsaved edits. The time beside each result updates automatically.
 
 ### Excel on Windows and macOS, LibreOffice Calc on Linux
 
