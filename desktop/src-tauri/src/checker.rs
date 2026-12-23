@@ -138,6 +138,10 @@ pub fn start(app: &AppHandle, mut show_after_poll: bool) {
             });
             Sources::new(vec![Box::new(excel)])
         };
+        // Scope the macOS activity to outstanding checks. Idle monitoring
+        // should not prevent App Nap or keep the machine awake.
+        #[cfg(target_os = "macos")]
+        let mut activity = None;
         let mut pipeline = Pipeline::new();
         let mut settings = Settings::default();
         // Capture Calc's active frame before taking focus on Linux.
@@ -268,6 +272,22 @@ pub fn start(app: &AppHandle, mut show_after_poll: bool) {
                 }
             }
             timeouts(&app);
+            #[cfg(target_os = "macos")]
+            {
+                use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
+                let pending = app.state::<Checker>().active.lock().unwrap().has_pending_checks();
+                if pending && activity.is_none() {
+                    activity = Some(NSProcessInfo::processInfo().beginActivityWithOptions_reason(
+                        NSActivityOptions::UserInitiatedAllowingIdleSystemSleep,
+                        &NSString::from_str("Checking a saved workbook"),
+                    ));
+                } else if !pending {
+                    if let Some(token) = activity.take() {
+                        // SAFETY: this is the token returned above, consumed exactly once.
+                        unsafe { NSProcessInfo::processInfo().endActivity(&token) };
+                    }
+                }
+            }
             let forgotten = {
                 let checker = app.state::<Checker>();
                 let mut active = checker.active.lock().unwrap();
@@ -690,7 +710,11 @@ pub async fn check_bytes(app: AppHandle, id: u64) -> Result<Response, String> {
                 }
             }
             let live = || checker.active.lock().unwrap().request_of(id).is_some();
+            #[cfg(debug_assertions)]
+            let scan_started = Instant::now();
             let result = stream::scan(&path, old.as_deref(), &live);
+            #[cfg(debug_assertions)]
+            eprintln!("Attestory: check {id} scan_us={}", scan_started.elapsed().as_micros());
             if !live() { return Err("Check cancelled".into()); }
             if stamp.is_none() || fingerprint(&path) != stamp || (result.as_ref().is_err_and(|e| !e.contains("limit reached") && !e.contains("exceeds")) && retries < 2) {
                 retries += 1;
@@ -765,7 +789,14 @@ pub fn finish_check(
     issues: u32,
     report: Option<String>,
     checked_label: String,
+    profile: Option<[u64; 11]>,
 ) -> Result<(), String> {
+    // Numeric counters only. Never log workbook data or paths for profiling.
+    if cfg!(debug_assertions) {
+        if let Some([queue, file, bridge, unpack, read, inflate, xml, lint, compare, review, calls]) = profile {
+            eprintln!("Attestory: check {id} ms queue={queue} file={file} bridge={bridge} unpack={unpack} read={read} inflate={inflate} xml={xml} lint={lint} compare={compare} review={review} inflate_calls={calls}");
+        }
+    }
     #[cfg(debug_assertions)]
     if outcome == "ERROR" {
         eprintln!("Attestory: check {id} failed: {headline}");

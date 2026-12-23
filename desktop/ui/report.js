@@ -87,13 +87,17 @@ export function combine(compared, lintSaved, lintOpened) {
 export async function checkSaved(opened, saved, {artifact = null, changeList = null, previous, retain = false, fallback, phase, reuseHash, early} = {}) {
   const started = performance.now();
   // Earlier macOS WebKit lacks raw DEFLATE streams. Use the local Rust decoder there.
+  const timings = {inflateMs: 0, xmlMs: 0, rules: {}, inflateCalls: 0};
   let inflate;
   try {
     new DecompressionStream("deflate-raw");
   } catch {
-    inflate = fallback ?? (async data => new Uint8Array(await window.__TAURI__.core.invoke("inflate_entry", data.slice().buffer)));
+    const decode = fallback ?? (async data => new Uint8Array(await window.__TAURI__.core.invoke("inflate_entry", data.slice().buffer)));
+    inflate = data => {
+      timings.inflateCalls++;
+      return decode(data);
+    };
   }
-  const timings = {inflateMs: 0, xmlMs: 0, rules: {}};
   const cached = previous ? unpack(previous) : null;
   const before = cached?.snapshot ?? (opened?.byteLength ? await readWorkbook(opened, {inflate}) : null);
   timings.unpackMs = performance.now() - started;

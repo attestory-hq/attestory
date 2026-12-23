@@ -545,7 +545,22 @@ for (const name of ["cached-value", "iterative", "date", "name", "style"]) {
   const result = await check(name,hash);
   assert.ok(result.review, name);
   assert.ok(result.review.timings.rules.ERR006 >= 0);
-  assert.equal(result.review.timings.reusedSheets, ["name","iterative"].includes(name) ? 1 : 0);
+  // The iterative fixture stores the same sheet without compression.
+  assert.equal(result.review.timings.reusedSheets, name === "name" ? 1 : 0);
 }
+globalThis.DecompressionStream = undefined;
+const {inflateRawSync} = await import("node:zlib");
+let calls = 0;
+const decode = async bytes => {
+  calls++;
+  return new Uint8Array(inflateRawSync(bytes));
+};
+const original = await fullCheck(read("original"), null, "test", decode);
+const coldCalls = calls;
+calls = 0;
+const renamed = await fullCheck(read("name"), original.next, "test", decode);
+assert.equal(renamed.review.timings.reusedSheets, 1);
+assert.equal(calls, coldCalls - 1);
+assert.equal(renamed.review.timings.inflateCalls, calls);
 """,
     )

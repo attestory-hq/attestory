@@ -298,7 +298,10 @@ async function checkSave({id, path, name}, queued) {
     const fits = data.byteLength <= reports.limit;
     if (!fits) status.summary += " · Report exceeds memory limit";
     if (next && next.byteLength > snapshots.limit) status.summary += " · Snapshot too large to retain";
-    await invoke("finish_check", {...status, id, checkedLabel, report: fits ? path : null});
+    const t = review?.timings;
+    const profile = t && [t.queueMs, t.fileMs, t.bridgeMs, t.unpackMs, t.readMs, t.inflateMs,
+      t.xmlMs, t.lintMs, t.compareMs, t.reviewMs, t.inflateCalls].map(ms => Math.max(0, Math.round(ms || 0)));
+    await invoke("finish_check", {...status, id, checkedLabel, profile, report: fits ? path : null});
     if (!live()) return;
     exceptions.set(path, ignored);
     remember(path, status, checkedLabel);
@@ -443,7 +446,10 @@ document.addEventListener("keydown", event => {
 await listen("show-settings", () => openSettings().catch(showError));
 
 // Drawn at most four times a second, however many saves come in (redraw.js).
-const statusChanged = coalesced(() => renderActive().catch(showError));
+const statusChanged = coalesced(() => {
+  if (!document.hidden) return renderActive().catch(showError);
+});
+document.addEventListener("visibilitychange", statusChanged);
 await listen("status-changed", statusChanged);
 await listen("check-requested", (event) => enqueue(event.payload));
 for (const request of await invoke("pending_checks")) enqueue(request);

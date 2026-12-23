@@ -95,6 +95,7 @@ const TOKEN_CACHE = new TextCache();
 function forgetTokens() {
   TOKEN_CACHE.clear();
   BOX_CACHE.clear();
+  RELATIVE_CACHE.clear();
 }
 
 /** openpyxl.formula.Tokenizer's items, worked out once per formula text. */
@@ -517,13 +518,20 @@ function readZip(bytes, inflate = inflateRaw) {
     const commentLength = view.getUint16(offset + 32, true);
     const local = view.getUint32(offset + 42, true);
     const name = decoder.decode(bytes.subarray(offset + 46, offset + 46 + nameLength));
-    entries.set(name, async () => {
+    const payload = () => {
       const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
-      const data = bytes.subarray(start, start + size);
+      return bytes.subarray(start, start + size);
+    };
+    const read = async () => {
+      const data = payload();
       if (method === 0) return data;
       if (method === 8) return inflate(data);
       throw new WorkbookReadError(`Not a readable .xlsx workbook: unsupported compression in ${name}`);
-    });
+    };
+    // A compressed entry match proves the same XML without a WebKit
+    // decompression round trip. A different encoding is a safe cache miss.
+    read.digest = async () => method + ":" + await sha256Hex(payload());
+    entries.set(name, read);
     offset += 46 + nameLength + extraLength + commentLength;
   }
   return entries;
@@ -988,9 +996,8 @@ export async function readWorkbook(input, {inflate, reuse, timings} = {}) {
   for (const [i, sheet] of worksheets.entries()) {
     const entry = entries.get(sheet.rel.target);
     if (!entry) continue;
-    const data = await readPart(entry);
     if (reuse) {
-      const digest = await sha256Hex(data);
+      const digest = await entry.digest();
       reuse.index.digests[i] = digest;
       if (bySheet.has(sheet.name) && prior.sheets[i] === sheet.name &&
           reuse.previousIndex.digests[i] === digest) {
@@ -1003,7 +1010,7 @@ export async function readWorkbook(input, {inflate, reuse, timings} = {}) {
         continue;
       }
     }
-    const doc = parse(data);
+    const doc = parse(await readPart(entry));
     for (const cell of readSheet(doc.children[0], ctx)) {
       const key = `${sheet.name}!${cell.coordinate}`;
       let value;
@@ -2300,8 +2307,16 @@ function narrowedRanges(oldFormula, newFormula) {
   return narrowed;
 }
 
-// Port of attestory.core.align.relative_form, including its absolute option.
+// Alignment, sort detection and lint all ask for the same copied formula.
+// Only position and the normalized text determine this representation.
+const RELATIVE_CACHE = new TextCache(1_000_000);
 function relativeForm(normFormula, col, row, absolute = false) {
+  if (!normFormula) return normFormula;
+  const key = `${absolute ? 1 : 0}:${col}:${row}:${normFormula}`;
+  return RELATIVE_CACHE.get(key, () => copiedFormula(normFormula, col, row, absolute));
+}
+
+function copiedFormula(normFormula, col, row, absolute) {
   const part = (index, anchored, own, axis) => (absolute && anchored ? `${axis}${index}` : `${axis}[${index - own}]`);
   return rewriteFormula(normFormula, (sheet, parsed) => parsed.map(([kind, m]) => {
     if (kind === "cell") return part(Number(m[4]), m[3], row, "R") + part(columnIndex(m[2]), m[1], col, "C");
@@ -5921,7 +5936,9 @@ function auditSnapshots(baseline, candidate, rules = null, {artifact = null, cha
     const allEdits = edits(layout, candidate);
     // An uncalculated formula the edit can't reach gives the result it gave
     // before, so it can't hold a new error.
-    reachable = reached(baseline, candidate, [...allEdits[0], ...allEdits[1]]);
+    if (Object.values(candidate.cells).some(uncalculated)) {
+      reachable = reached(baseline, candidate, [...allEdits[0], ...allEdits[1]]);
+    }
     [direct, knockOn] = allEdits.map((list) => list.filter((l) => !onList(state, l) && !inBlocks(l, sortedBlocks)));
     requestOutcome = requestResults(state, candidate, direct);
     markRequested(comparison, requestOutcome[2]);

@@ -209,3 +209,9 @@ from checker time. Read time includes decompression and XML parsing.
 Rule timings are included in lint time. The first signal is relative to
 checker start. Timings stay in memory with the review. Debug builds also
 log event times and check IDs for end-to-end measurements.
+The debug log includes native archive scan time in microseconds and
+fallback decompression call counts. Bridge time includes worker scheduling
+and message handling, so it cannot isolate IPC cost. On older WebKit,
+matching worksheet compression methods and compressed payload hashes
+let the checker skip a Rust decoder call when reuse is safe. Re-encoding
+a worksheet can cause a cache miss even if its XML is unchanged.

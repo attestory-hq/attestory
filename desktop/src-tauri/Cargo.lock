@@ -215,6 +215,7 @@ dependencies = [
  "flate2",
  "gio",
  "notify",
+ "objc2-foundation",
  "percent-encoding",
  "quick-xml",
  "serde",

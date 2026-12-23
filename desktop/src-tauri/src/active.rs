@@ -223,6 +223,11 @@ impl Active {
         self.pending.retain(|_, pending| pending.path != path);
     }
 
+    #[cfg(target_os = "macos")]
+    pub(crate) fn has_pending_checks(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
     pub fn checking(&self, path: &Path) -> bool {
         self.pending.values().any(|p| p.path == path)
     }
