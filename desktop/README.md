@@ -66,9 +66,9 @@ Select **Review** in the window or menu bar. The opening check lists existing
 findings without sending a notification. An explicit broken reference keeps
 the tray indicator active across saves until resolved or marked intentional.
 Other existing findings remain in the review. Only new blocking findings
-can trigger a notification. The desktop review treats saved error values
-alone as warnings. A formula containing a broken reference is stronger
-evidence. When a single error input can be traced through arithmetic or SUM,
+can trigger a notification. Saved error values are errors, as in the CLI and
+the browser; a new `#N/A`, often deliberate, never notifies. A formula
+containing a broken reference is stronger evidence. When a single error input can be traced through arithmetic or SUM,
 expand **Dependent cells** to see where the same error appears. The full
 lint report retains its own severity and grouping. A new #SPILL! counts once, under
 the blocked array rule. Expand a group to see its cells. Check details lists the checks and their coverage.
