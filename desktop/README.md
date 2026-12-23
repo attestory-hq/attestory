@@ -52,7 +52,16 @@ without a size or timestamp change cannot be distinguished by polling.
 Wait for a completed result before sending a critical file or quitting Attestory. If the connection
 to Excel is lost, its last reported list may be stale. Checks pause until discovery recovers.
 
-The app automatically waits for saves to settle (3 seconds by default).
+The app automatically waits for saves to settle (500 ms by default).
+During a comparison the window can show a preliminary formula change or
+reference error. Notifications wait for the completed review. A complete
+review can be reused for identical bytes or identical parsed workbook data.
+When a workbook changes, the checker reuses parsing for unchanged sheets
+only if the relevant workbook settings, shared strings, styles and links
+still match. Rules still run across the workbook, including dependencies
+between sheets. The in-memory worker can stay warm for up to one minute
+between saves of the same workbook.
+
 Hover over a workbook or tab to its actions for **Check now** and **Review**.
 A new issue keeps Review visible. Press Escape to dismiss the tray or leave a review.
 Open **Settings** from the tray or main window to pause, resume, mute critical
@@ -153,7 +162,7 @@ For an isolated run from `desktop/` use
 
 ## Manual test checklist
 
-Look for **Save detected** after saving. Checking starts three seconds after the last detected save by default. **Check now** skips the wait and reads the saved file, excluding unsaved edits. The time beside each result updates automatically.
+Look for **Save detected** after saving. The default settling time is half a second after the last detected change. Open files are checked for changes between Excel discovery polls. **Check now** skips the wait and reads the saved file, excluding unsaved edits. The time beside each result updates automatically.
 
 ### Excel on Windows and macOS, LibreOffice Calc on Linux
 
@@ -183,3 +192,20 @@ Look for **Save detected** after saving. Checking starts three seconds after the
    should show a message and never open a second copy.
 4. Enable **Launch at login**, sign out and back in, and check that Attestory
    starts in the tray. Disable it and verify it stays off after signing in.
+
+## Measuring desktop saves
+
+From the repository root with the development dependencies and Node 22,
+run `python scripts/benchmark_desktop.py`. Use `--sizes 100 1000 5000 25000 100000`
+for a longer local run. The script uses synthetic workbooks, validates
+edited reports against standalone checks and prints median checker times.
+CI runs the smaller cases. These times exclude Excel, discovery, IPC and
+the settling period. The large synthetic cases exercise the full engine,
+even when the app would choose its limited streaming check.
+
+For a local timing breakdown inspect `review.timings` in the desktop
+window debugger. File reads, queueing and bridge overhead are separate
+from checker time. Read time includes decompression and XML parsing.
+Rule timings are included in lint time. The first signal is relative to
+checker start. Timings stay in memory with the review. Debug builds also
+log event times and check IDs for end-to-end measurements.

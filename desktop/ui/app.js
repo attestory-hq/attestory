@@ -2,7 +2,7 @@
 // saved workbooks run here. The checks are web/attestory-core.mjs, copied in
 // unchanged at build time (scripts/sync-core.mjs): the same checks, and the
 // same report, as the browser checker.
-import {Cache, matchingReport} from "./session.js";
+import {Cache} from "./session.js";
 import {coalesced} from "./redraw.js";
 import {fullCheck} from "./report.js";
 import {esc, renderReview, jumpButton, revealFinding} from "./review-view.js";
@@ -48,28 +48,54 @@ let visible = null;
 let queue = Promise.resolve();
 let running;
 
-async function analyze(path, bytes, previous, name) {
-  // Transfer the archive only after the WebView confirms module worker support.
+// The queue is serial. Keep at most one warm worker for consecutive saves
+// of the same workbook, without retaining its message handlers or buffers.
+let idle;
+function discardIdle() {
+  if (!idle) return;
+  clearTimeout(idle.timer);
+  idle.worker.terminate();
+  idle = null;
+}
+
+async function analyze(path, bytes, previous, name, reuseHash) {
+  const early = kind => {
+    const label = {formula_replaced: "Formula replaced", formula_removed: "Formula removed",
+      range_narrowed: "Range shortened", reference_error: "Reference error"}[kind];
+    if (label) progress(path, label + " · Checking remaining formulas…");
+  };
+  if (idle && idle.path !== path) discardIdle();
+  const warm = !!idle;
   let worker;
-  try {
-    worker = new Worker("./check-worker.js", {type: "module"});
-  } catch {
-    return fullCheck(bytes, previous, name);
+  if (idle) {
+    clearTimeout(idle.timer);
+    worker = idle.worker;
+    idle = null;
+  } else {
+    try {
+      worker = new Worker("./check-worker.js", {type: "module"});
+    } catch {
+      return fullCheck(bytes, previous, name, undefined, undefined, reuseHash, early, true);
+    }
   }
+  let reusable = false;
   try {
     return await new Promise((resolve, reject) => {
       running = {path, cancel: () => reject(new Error("Check cancelled"))};
-      let ready = false;
+      let ready = warm;
+      const send = () => worker.postMessage({bytes, previous, name, reuseHash, reviewOnly: true}, [bytes.buffer]);
       worker.onerror = () => {
         if (ready) reject(new Error("Workbook worker stopped unexpectedly"));
-        else resolve(fullCheck(bytes, previous, name));
+        else resolve(fullCheck(bytes, previous, name, undefined, undefined, reuseHash, early, true));
       };
       worker.onmessage = async ({data}) => {
-        if (data.phase) {
+        if (data.early) {
+          early(data.early);
+        } else if (data.phase) {
           progress(path, data.phase);
         } else if (data.ready) {
           ready = true;
-          worker.postMessage({bytes, previous, name}, [bytes.buffer]);
+          send();
         } else if (data.inflate) {
           try {
             const inflated = await invoke("inflate_entry", data.inflate);
@@ -78,11 +104,19 @@ async function analyze(path, bytes, previous, name) {
             worker.postMessage({error: String(error)});
           }
         } else if (data.error) reject(new Error(data.error));
-        else resolve(data.result);
+        else {
+          reusable = true;
+          resolve(data.result);
+        }
       };
+      if (warm) send();
     });
   } finally {
-    worker.terminate();
+    if (reusable) {
+      worker.onmessage = null;
+      worker.onerror = discardIdle;
+      idle = {path, worker, timer: setTimeout(discardIdle, 60000)};
+    } else worker.terminate();
     running = null;
   }
 }
@@ -97,6 +131,7 @@ function closeReport() {
 }
 $("close-report").addEventListener("click", closeReport);
 await listen("forget-workbook", ({payload: path}) => {
+  if (idle?.path === path) discardIdle();
   current.delete(path);
   historyByPath.delete(path);
   exceptions.delete(path);
@@ -192,7 +227,8 @@ function enqueue(request) {
   current.set(path, id);
   progress(path, "Queued");
   if (running?.path === path) running.cancel();
-  queue = queue.then(() => checkSave(request)).catch(showError);
+  const queued = performance.now();
+  queue = queue.then(() => checkSave(request, queued)).catch(showError);
 }
 
 function limited(scan) {
@@ -209,12 +245,14 @@ function limited(scan) {
   return {outcome: "INCOMPLETE", headline, summary, html, issues: errors + overwritten + deleted, problems: []};
 }
 
-async function checkSave({id, path, name}) {
+async function checkSave({id, path, name}, queued) {
   const live = () => current.get(path) === id;
   if (!live()) return;
   try {
     progress(path, "Reading workbook…");
+    const started = performance.now();
     const bytes = new Uint8Array(await invoke("check_bytes", {id}));
+    const loaded = performance.now();
     if (!live()) return;
     let result;
     let next;
@@ -224,18 +262,20 @@ async function checkSave({id, path, name}) {
     } else {
       progress(path, "Opening worksheets…");
       const previous = snapshots.get(path);
-      const checked = await analyze(path, bytes, previous, name);
-      ({next, ...result} = checked);
-      const context = previous ? "Compared with the previous completed check." : "No previous snapshot. Checked this workbook on its own.";
-      result.html = `<p class="muted">${context}</p>${result.html}`;
       const lastReport = reports.get(path);
-      const prior = matchingReport(previous, next, lastReport);
-      if (prior) {
-        result.review = {...prior.review, ms: result.review.ms};
-        result.html = prior.html;
-      } else if (previous && lastReport && result.review.items.some(f => f.kind === "formula_changed")) {
-        recognizeRestoration(result.review, JSON.parse(new TextDecoder().decode(lastReport)).review);
+      const last = previous && lastReport ? JSON.parse(new TextDecoder().decode(lastReport)) : null;
+      const reuseHash = last?.review && !last.review.incomplete ? last.review.sha256 : null;
+      const checked = await analyze(path, bytes, previous, name, reuseHash);
+      next = checked.next;
+      const review = checked.unchanged ? {...last.review, ...checked.facts} : checked.review;
+      Object.assign(review.timings, {
+        queueMs: started - queued, fileMs: loaded - started,
+        bridgeMs: Math.max(0, performance.now() - loaded - review.ms),
+      });
+      if (!checked.unchanged && previous && last && review.items.some(f => f.kind === "formula_changed")) {
+        recognizeRestoration(review, last.review);
       }
+      result = {review};
     }
     if (!live()) return;
     progress(path, "Preparing report…");

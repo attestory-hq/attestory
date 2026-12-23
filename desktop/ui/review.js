@@ -105,17 +105,37 @@ export function buildReview(report, lint, previousLint, before, after) {
     checks: report.checks.length, stopped: [...stopped]};
 }
 
-// A generic change warning accompanying an error on the same edit is
-// supporting evidence. Other independent rules keep their own controls.
+// Lint and comparison can both diagnose the same edit. Preserve independent
+// rules and cells, preferring the blocking diagnosis for a matching pair.
 export function consolidate(items) {
-  const primary = new Map();
+  const diagnoses = new Map();
+  const duplicates = new Set();
   for (const f of items) {
-    if (f.signature && f.severity === "blocking" && f.changed && !f.ignored) primary.set(f.location, {...f, related: []});
+    if (!f.signature || !f.kind || !f.changed || f.ignored) continue;
+    const id = JSON.stringify([f.location, f.section, f.kind]);
+    const other = diagnoses.get(id);
+    if (other && other.from === f.from && other.to === f.to && other.code !== f.code) {
+      if (other.severity === "blocking" || f.severity !== "blocking") {
+        duplicates.add(f);
+        continue;
+      }
+      duplicates.add(other);
+    }
+    diagnoses.set(id, f);
   }
-  return items.filter(f => {
+  const unique = items.filter(f => !duplicates.has(f));
+  const primary = new Map();
+  for (const f of unique) {
+    if (f.signature && f.severity === "blocking" && f.changed && !f.ignored) {
+      primary.set(f.location, {...f, related: []});
+    }
+  }
+  return unique.filter(f => {
     const error = primary.get(f.location);
-    if (!error || f.ignored || f.kind !== "formula_changed" || f.section !== error.section || f.severity !== "review" ||
+    if (!error || f.ignored || f.section !== error.section || f.severity !== "review" ||
         !f.changed || f.from !== error.from || f.to !== error.to) return true;
+    const pattern = error.kind === "cell_counted_twice" && f.kind === "inconsistent_with_neighbours";
+    if (!pattern && f.kind !== "formula_changed") return true;
     error.related.push(f);
     return false;
   }).map(f => {
@@ -129,7 +149,7 @@ export function consolidate(items) {
 export function recognizeRestoration(review, previous) {
   if (!previous || review.incomplete || previous.incomplete || !review.compared) return;
   const old = new Map(previous.items.filter(f => f.changed && f.section === "new" &&
-    f.kind === "formula_changed").map(f => [f.location, f]));
+    (f.kind === "formula_changed" || f.kind === "range_narrowed")).map(f => [f.location, f]));
   const live = new Set(review.items.filter(f => f.signature && f.kind !== "formula_changed").map(f => f.location));
   const cleared = new Map(review.items.filter(f => f.section === "resolved").map(f => [f.location, f]));
   for (const f of review.items) {

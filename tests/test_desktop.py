@@ -264,11 +264,19 @@ assert.equal(messages.shift().ready, true);
 await self.onmessage({data: {name: "after.xlsx", bytes: after, previous: first.next}});
 assert.equal(messages.shift().phase, "Checking formulas…");
 assert.equal(messages.shift().phase, "Comparing changes…");
+assert.equal(messages.shift().early, "formula_replaced");
 const {result, error} = messages.shift();
 assert.equal(error, undefined);
 assert.equal(result.outcome, fresh.report.outcome);
 assert.ok(result.html.includes("receipt"));
 assert.ok(result.next.length > 0);
+// A warm worker must start a fresh comparison using the supplied snapshot.
+await self.onmessage({data: {name: "after.xlsx", bytes: after, previous: result.next}});
+assert.equal(messages.shift().phase, "Checking formulas…");
+assert.equal(messages.shift().phase, "Comparing changes…");
+const repeated = messages.shift().result;
+assert.equal(repeated.review.edits,0);
+assert.equal(repeated.review.items.some(i=>i.section==="new"),false);
 """, encoding="utf-8", check=True,
     )
 
@@ -279,7 +287,7 @@ def test_review_groups_suppression_resolution_and_navigation():
         ["node", "--input-type=module", "-"], cwd=DESKTOP, text=True, check=True,
         input="""
 import assert from "node:assert/strict";
-import {buildReview, describeReview, groupFindings} from "./ui/review.js";
+import {buildReview, consolidate, describeReview, groupFindings, recognizeRestoration} from "./ui/review.js";
 import {renderReview} from "./ui/review-view.js";
 const location = "Plan!Q1!A1";
 const f = {code:"ERR006", location, severity:"blocking", title:"Error", explanation:"<script>bad</script>"};
@@ -323,6 +331,32 @@ const repeat = buildReview({...report,findings:[stale]},lint([loop]),lint([loop]
 assert.equal(repeat.items.length, 1);
 assert.equal(repeat.items[0].section, "existing");
 assert.equal(describeReview(repeat,new Set()).problems.length,0);
+// The comparison and lint passes can report the same double count and
+// pattern break with different codes. Keep one issue plus distinct evidence.
+const observation = (kind,code,severity="review") => ({
+  kind,code,severity,location,section:"new",signature:code,changed:true,
+  from:"=SUM(A1:A4)",to:"=SUM(A1:A4)+A3",
+});
+const double = observation("cell_counted_twice","cell_counted_twice","blocking");
+const observations = [observation(double.kind,"ERR002"),observation("inconsistent_with_neighbours","STR001"),
+  double,observation("formula_changed","formula_changed"),
+  observation("inconsistent_with_neighbours","inconsistent_with_neighbours")];
+for (const items of [observations, observations.slice().reverse()]) {
+  const rows = consolidate(items);
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].severity,"blocking");
+  assert.equal(rows[0].related.length,2);
+  const result = describeReview({items,compared:true,edits:1},new Set());
+  assert.equal(result.issues,1);
+  assert.equal(result.problems.length,1);
+}
+assert.equal(consolidate([...observations,observation("other","ERR005")]).length,2);
+assert.equal(consolidate([double,{...observations[0],section:"existing"}]).length,2);
+assert.equal(consolidate([double,{...observations[0],to:"=SUM(B1:B3)"}]).length,2);
+const previous = {items:[{...double,kind:"range_narrowed",from:"=SUM(A1:A5)",to:"=SUM(A1:A4)"}]};
+const reverse = {compared:true,items:[{...observations[3],from:"=SUM(A1:A4)",to:"=SUM(A1:A5)"}]};
+recognizeRestoration(reverse,previous);
+assert.equal(reverse.items[0].section,"resolved");
 const html = renderReview({review:{...changed,formulas:1,ms:10}, html:"", checkedLabel:"now"},ignored,[],true);
 assert.ok(html.includes("=1/0") && html.includes("=2/0"));
 assert.ok(html.includes('data-sheet="Plan!Q1"') && html.includes('data-cell="A1"'));
@@ -467,4 +501,51 @@ assert.equal(naStatus.problems.length,0);
 assert.deepEqual(circular({sheets,cells:{"Input!B9":{formula:"=SUM(B5:OFFSET(B9,-1,))"},
  "Input!C9":{formula:"=SUM(C5:C9)"}}}),[["Input!C9"]]);
 """, encoding="utf-8",
+    )
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_reuse_requires_matching_complete_review_and_all_checker_inputs(tmp_path):
+    import xlsxwriter
+
+    for variant in ("original", "cached-value", "iterative", "date", "name", "style"):
+        with xlsxwriter.Workbook(tmp_path / f"{variant}.xlsx", {"date_1904": variant == "date"}) as book:
+            page = book.add_worksheet("Model")
+            page.write_number(0, 0, 2, book.add_format({"num_format": "yyyy-mm-dd" if variant == "style" else "0"}))
+            page.write_formula("B1", "=A1*2", None, 99 if variant == "cached-value" else 4)
+            if variant == "name":
+                book.define_name("Units", "=Model!$A$1")
+
+    from zipfile import ZipFile
+
+    with ZipFile(tmp_path / "original.xlsx") as src, ZipFile(tmp_path / "iterative.xlsx", "w") as dst:
+        for entry in src.namelist():
+            data = src.read(entry)
+            if entry == "xl/workbook.xml":
+                data = data.replace(b"<calcPr ", b'<calcPr iterate="1" ')
+            dst.writestr(entry, data)
+    subprocess.run(["node", "scripts/sync-core.mjs"], cwd=DESKTOP, check=True)
+    subprocess.run(
+        ["node", "--input-type=module", "-", str(tmp_path)], cwd=DESKTOP, text=True, check=True,
+        input="""
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {fullCheck} from "./ui/report.js";
+const read = name => new Uint8Array(readFileSync(process.argv[2] + "/" + name + ".xlsx"));
+const first = await fullCheck(read("original"), null, "test");
+const check = (name, hash, prior=first.next) => fullCheck(read(name), prior, "test", null, null, hash, null, true);
+const hash = first.review.sha256;
+assert.ok(hash);
+assert.equal((await check("original", hash)).unchanged, true);
+assert.ok((await check("original", "wrong")).review);
+const incomplete = JSON.parse(new TextDecoder().decode(first.next));
+incomplete.checks[0].status = "incomplete";
+assert.ok((await check("original",hash,new TextEncoder().encode(JSON.stringify(incomplete)))).review);
+for (const name of ["cached-value", "iterative", "date", "name", "style"]) {
+  const result = await check(name,hash);
+  assert.ok(result.review, name);
+  assert.ok(result.review.timings.rules.ERR006 >= 0);
+  assert.equal(result.review.timings.reusedSheets, ["name","iterative"].includes(name) ? 1 : 0);
+}
+""",
     )

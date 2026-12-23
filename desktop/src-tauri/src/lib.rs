@@ -81,7 +81,9 @@ impl Settings {
 
     /// The quiet period, between 2 seconds and 10 minutes.
     pub fn quiet(&self) -> std::time::Duration {
-        std::time::Duration::from_secs(self.quiet_seconds.unwrap_or(3).clamp(2, 600))
+        self.quiet_seconds.map_or(std::time::Duration::from_millis(500), |seconds| {
+            std::time::Duration::from_secs(seconds.clamp(2, 600))
+        })
     }
 }
 
@@ -531,11 +533,12 @@ mod tests {
         for text in ["", "not json", "[]", "null", "{\"paused_all\": \"yes\", \"quiet_seconds\": -4, \"locations\": 7}", "{\"folders\": 3}", "{\"folders\": [1, null, {}]}"] {
             let settings = parse_settings(text);
             assert_eq!((settings.paused_all, settings.locations.clone(), settings.quiet_seconds), (false, None, None), "{text}");
-            assert_eq!(settings.quiet().as_secs(), 3);
+            assert_eq!(settings.quiet().as_millis(), 500);
             assert!(settings.old_folders.is_empty(), "{text}");
         }
         let settings = parse_settings("{\"quiet_seconds\": 45, \"welcomed\": true, \"future\": {\"x\": 1}}");
         assert_eq!((settings.quiet_seconds, settings.welcomed), (Some(45), true));
+        assert_eq!(settings.quiet().as_secs(), 45);
     }
 
     #[test]
