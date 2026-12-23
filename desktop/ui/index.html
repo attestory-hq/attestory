@@ -7,19 +7,34 @@
   <title>Attestory</title>
   <link rel="stylesheet" href="brand.css">
   <link rel="stylesheet" href="style.css">
-  <link rel="stylesheet" href="vendor/receipt.css">
   <script type="module" src="app.js"></script>
 </head>
 <body>
   <header class="masthead">
-    <img src="attestory.svg" width="170" height="30" alt="Attestory">
-    <span class="eyebrow" id="monitoring">Checking locally</span>
+    <img src="attestory.svg" width="132" height="24" alt="Attestory">
+    <span id="monitoring" role="status">Checking locally</span>
+    <button id="settings" aria-expanded="false" aria-controls="preferences">Settings</button>
   </header>
   <main>
     <p id="active-status" role="status"></p>
+    <section id="preferences" hidden>
+      <h2 tabindex="-1">Settings</h2>
+      <label id="login-row" hidden>Launch at login<input id="login" type="checkbox"></label>
+      <label>Alert me to new critical errors<input id="alerts" type="checkbox"></label>
+      <label>Hide workbook details in alerts<input id="private" type="checkbox"></label>
+      <details><summary>Local checking</summary><p>Attestory checks saved files on this computer. Unsaved edits are excluded. A final check can finish after you close a workbook.</p></details>
+      <div class="lineup"><button id="done" class="primary">Done</button><button id="pause">Pause checking</button><button id="quit">Quit Attestory</button></div>
+    </section>
+    <div id="workspace">
     <section id="workbooks-section">
-      <h2>Open workbooks</h2>
-      <p id="guidance" class="muted" hidden>Save to check your changes. Checking stops when you close the workbook.</p>
+      <div id="welcome" hidden>
+        <h2>Your spreadsheets, checked.</h2>
+        <p>Attestory checks open workbooks when you save them. Your spreadsheets stay on this computer.</p>
+        <p id="where-to-find"></p>
+        <button class="primary" id="dismiss-welcome">Got it</button>
+      </div>
+      <div class="lineup"><h2 id="books-title">Open workbooks</h2><span class="muted">Checked locally</span></div>
+      <p id="guidance" class="muted" hidden>Save to check your changes. Checking stops when you close the workbook, after any final save is checked.</p>
       <ul id="active" class="rows"></ul>
     </section>
     <section id="details" hidden>
@@ -27,6 +42,7 @@
       <h2 id="report-name" tabindex="-1"></h2>
       <div id="report"></div>
     </section>
+    </div>
   </main>
 </body>
 </html>

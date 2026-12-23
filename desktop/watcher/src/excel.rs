@@ -117,6 +117,24 @@ impl WorkbookSource for Excel {
 pub struct SavedFiles(BTreeMap<PathBuf, Option<(u64, u64)>>);
 
 impl SavedFiles {
+    /// Consume the last observation only once, on a confirmed close.
+    pub fn take_closed(&mut self, snapshot: &Snapshot) -> BTreeMap<PathBuf, Option<(u64, u64)>> {
+        if snapshot.disconnected { return BTreeMap::new(); }
+        let open: BTreeSet<_> = snapshot.books.iter().filter_map(|b| b.file.as_ref().ok()).collect();
+        let mut closed = BTreeMap::new();
+        self.0.retain(|path, stamp| {
+            if open.contains(path) { return true; }
+            closed.insert(path.clone(), *stamp);
+            false
+        });
+        closed
+    }
+
+    /// A manual check can precede the next inventory poll.
+    pub fn record_manual(&mut self, path: PathBuf, stamp: Option<(u64, u64)>) {
+        self.0.insert(path, stamp);
+    }
+
     pub fn poll(
         &mut self,
         snapshot: &Snapshot,
@@ -162,6 +180,27 @@ mod tests {
         let closed = instances.merge(vec![(7, Some(vec![a]))]);
         assert_eq!(closed.books.len(), 1);
         assert_eq!(closed.books[0].name, "A.xlsx");
+    }
+
+    #[test]
+    fn close_only_consumes_the_last_stamp_once_after_reconnect() {
+        let mut files = SavedFiles::default();
+        files.record_manual("test.xlsx".into(), Some((42, 1)));
+        assert!(files.take_closed(&Snapshot { disconnected: true, books: vec![] }).is_empty());
+        assert_eq!(files.take_closed(&Snapshot::default())[&PathBuf::from("test.xlsx")], Some((42, 1)));
+        assert!(files.take_closed(&Snapshot::default()).is_empty());
+    }
+
+    #[test]
+    fn manual_check_consumes_only_the_version_it_read() {
+        let mut files = SavedFiles::default();
+        let view = Snapshot {
+            books: vec![book("test.xlsx")],
+            disconnected: false,
+        };
+        files.record_manual("test.xlsx".into(), Some((100, 2)));
+        assert!(files.poll(&view, |_| Some((100, 2))).is_empty());
+        assert_eq!(files.poll(&view, |_| Some((100, 3))), vec![("test.xlsx".into(), true)]);
     }
 
     #[test]

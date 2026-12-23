@@ -48,13 +48,17 @@ const ICON_FAIL: &[u8] = tray_asset!("fail");
 const TICK: Duration = Duration::from_millis(500);
 
 pub enum Msg {
-    Excel(crate::watch::excel::Snapshot),
+    CheckNow(PathBuf),
+    Excel(crate::watch::excel::Snapshot, Sender<()>),
     /// Pause or the quiet period changed.
     Settings,
 }
 
 pub struct Checker {
     store: Store,
+    // Short-lived notices only. No workbook contents or full reports.
+    alerts: Mutex<BTreeMap<i32, (PathBuf, String)>>,
+    notices: Mutex<BTreeMap<PathBuf, (Instant, String)>>,
     snapshots: Mutex<BTreeMap<PathBuf, Arc<Snapshot>>>,
     active: Mutex<Active>,
     excel: std::sync::Arc<Mutex<crate::watch::excel::Snapshot>>,
@@ -85,6 +89,8 @@ impl Checker {
     pub fn new(app: &AppHandle) -> Result<Checker, String> {
         let dir = data_dir(app)?;
         Ok(Checker {
+            alerts: Default::default(),
+            notices: Default::default(),
             store: Store::open(&dir),
             snapshots: Default::default(),
             active: Mutex::new(Active::new()),
@@ -104,17 +110,31 @@ impl Checker {
 // ------------------------------------------------------------------ the watching thread
 
 pub fn start(app: &AppHandle, mut show_after_poll: bool) {
+    let handle = app.clone();
+    let _ = app.notification().on_action(move |action| {
+        if action.action_id() != "tap" { return; }
+        let checker = handle.state::<Checker>();
+        let target = action.notification().and_then(|n| checker.alerts.lock().unwrap().get(&n.id()).cloned());
+        crate::show_main_window(&handle);
+        let _ = handle.emit_to("main", "show-finding", target);
+    });
     let (tx, rx) = channel::<Msg>();
     *app.state::<Checker>().tx.lock().unwrap() = Some(tx.clone());
     let app = app.clone();
     std::thread::spawn(move || {
         let scope = Scope::default();
         let mut connected = false;
+        let mut last_inventory = Instant::now();
         let mut observed = crate::watch::excel::SavedFiles::default();
         let mut sources = {
             let mut excel = crate::watch::excel::Excel::default();
             excel.snapshot = app.state::<Checker>().excel.clone();
-            crate::excel::start(move |snapshot| tx.send(Msg::Excel(snapshot)).is_ok());
+            // Backpressure discovery when a slow disk or network path stalls
+            // fingerprinting. Never build a backlog of redundant Excel calls.
+            crate::excel::start(move |snapshot| {
+                let (ack, done) = channel();
+                tx.send(Msg::Excel(snapshot, ack)).is_ok() && done.recv().is_ok()
+            });
             Sources::new(vec![Box::new(excel)])
         };
         let mut pipeline = Pipeline::new();
@@ -129,29 +149,49 @@ pub fn start(app: &AppHandle, mut show_after_poll: bool) {
                 settings = settings_path(&app).map(|p| load_settings(&p)).unwrap_or_default();
                 let updates = sources.start(&scope, Instant::now());
                 apply(&app, &mut pipeline, updates);
+                // Resume only after the next inventory. Mark pending saves
+                // unseen so they get checked again if still open.
                 if !settings.watching() {
+                    connected = false;
+                    for path in app.state::<Checker>().active.lock().unwrap().books.keys() {
+                        if pipeline.debouncer.contains(path) { observed.record_manual(path.clone(), None); }
+                    }
                     pipeline.debouncer.clear();
                 }
                 refresh(&app);
             }
             let received = rx.recv_timeout(TICK);
-            if show_after_poll && (matches!(received, Ok(Msg::Excel(_))) || Instant::now() >= show_deadline) {
+            if show_after_poll && (matches!(received, Ok(Msg::Excel(..))) || Instant::now() >= show_deadline) {
                 show_after_poll = false;
                 crate::show_main_window(&app);
             }
             match received {
-                Ok(Msg::Excel(snapshot)) => {
+                Ok(Msg::Excel(snapshot, ack)) => {
+                    last_inventory = Instant::now();
                     let checker = app.state::<Checker>();
                     // Publish names before touching possibly slow network files.
                     let mut current = checker.excel.lock().unwrap();
                     let changed = *current != snapshot;
                     if changed { current.clone_from(&snapshot); }
                     drop(current);
-                    if changed { redraw(&app); }
-                    connected = !snapshot.disconnected;
+                    if changed { refresh(&app); }
+                    connected = !snapshot.disconnected && settings.watching();
+                    if !settings.watching() && !snapshot.disconnected {
+                        observed.take_closed(&snapshot);
+                    }
                     if connected && settings.watching() {
+                        for (path, previous) in observed.take_closed(&snapshot) {
+                            let stamp = fingerprint(&path);
+                            let changed = stamp != previous || pipeline.debouncer.contains(&path);
+                            let mut active = checker.active.lock().unwrap();
+                            if let Some(request) = active.close_save(&path, changed, stamp, Instant::now(), now_ms()) {
+                                let _ = app.emit_to("main", "check-requested", request);
+                            }
+                        }
                         for (path, available) in observed.poll(&snapshot, fingerprint) {
                             if !available {
+                                pipeline.debouncer.forget(&path);
+                                checker.active.lock().unwrap().cancel_checks(&path);
                                 unreadable(&app, &path, "The saved file is missing or inaccessible.");
                                 continue;
                             }
@@ -165,13 +205,35 @@ pub fn start(app: &AppHandle, mut show_after_poll: bool) {
                             }
                         }
                     }
+                    let _ = ack.send(());
+                }
+                Ok(Msg::CheckNow(path)) => {
+                    let checker = app.state::<Checker>();
+                    if connected && settings.watching() && sources.holder(&path).is_some() {
+                        let stamp = fingerprint(&path);
+                        let mut active = checker.active.lock().unwrap();
+                        if !active.checking(&path) {
+                            if let Some(request) = active.saved(&path, Vec::new(), stamp, Instant::now()) {
+                                observed.record_manual(path.clone(), stamp);
+                                pipeline.debouncer.forget(&path);
+                                let _ = app.emit_to("main", "check-requested", request);
+                            }
+                        }
+                    }
+                    refresh(&app);
                 }
                 Ok(Msg::Settings) => reload = true,
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => break,
             }
             let now = Instant::now();
-            let updates = sources.tick(now);
+            // A hung automation call must not leave an old green check up.
+            if connected && last_inventory.elapsed() > Duration::from_secs(10) {
+                connected = false;
+                app.state::<Checker>().excel.lock().unwrap().disconnected = true;
+                refresh(&app);
+            }
+            let updates = if connected || !settings.watching() { sources.tick(now) } else { Vec::new() };
             apply(&app, &mut pipeline, updates);
             if connected && settings.watching() {
                 let checker = app.state::<Checker>();
@@ -192,15 +254,38 @@ pub fn start(app: &AppHandle, mut show_after_poll: bool) {
                         }
                     }
                 }
-            } else {
-                pipeline.debouncer.clear();
             }
             timeouts(&app);
             let forgotten = {
                 let checker = app.state::<Checker>();
                 let mut active = checker.active.lock().unwrap();
+                for (path, book) in &mut active.books {
+                    let settling = pipeline.debouncer.contains(path);
+                    if book.settling != settling {
+                        book.settling = settling;
+                        refresh(&app);
+                    }
+                }
+                let mut notices = checker.notices.lock().unwrap();
+                let count = notices.len();
+                notices.retain(|_, (since, _)| since.elapsed() < Duration::from_secs(300));
+                if notices.len() != count { refresh(&app); }
+                for (path, book) in &active.books {
+                    if !book.closing || !book.final_check || active.checking(path) { continue; }
+                    let result = match &book.last {
+                        Some(c) if c.outcome == "PASS" && c.issues == 0 => continue,
+                        Some(c) if c.outcome == "FAIL" || c.outcome == "PASS" => format!("{} · {}", c.headline, c.summary),
+                        _ => "Final save could not be fully checked".into(),
+                    };
+                    notices.insert(path.clone(), (now, format!("{} (closed) · {result}", name_of(path))));
+                }
                 active.sweep(&checker.store, |p| pipeline.debouncer.contains(p))
             };
+            for path in &forgotten {
+                app.state::<Checker>().alerts.lock().unwrap().retain(|_, (p, _)| p != path);
+                app.state::<Checker>().snapshots.lock().unwrap().remove(path);
+                let _ = app.emit_to("main", "forget-workbook", path);
+            }
             if !forgotten.is_empty() {
                 refresh(&app);
             }
@@ -223,14 +308,13 @@ fn apply(app: &AppHandle, pipeline: &mut Pipeline, updates: Vec<Update>) {
         for update in updates {
             match &update {
                 Update::Active(claim) => {
-                    eprintln!("Attestory: {} — {}", claim.path.display(), claim.label);
+                    checker.notices.lock().unwrap().remove(&claim.path);
                 }
                 Update::Inactive(path) => {
-                    eprintln!("Attestory: {} — no longer in use", path.display());
                     pipeline.debouncer.forget(path);
-                    active.cancel_checks(path);
-                    checker.snapshots.lock().unwrap().remove(path);
-                    let _ = app.emit_to("main", "forget-workbook", path);
+                    if !active.books.get(path).is_some_and(|b| b.final_check) {
+                        active.cancel_checks(path);
+                    }
                 }
                 Update::Moved { from, .. } => pipeline.debouncer.forget(from),
             }
@@ -292,6 +376,7 @@ pub struct BookStatus {
     label: String,
     since_ms: u64,
     checking: bool,
+    settling: bool,
     last: Option<Check>,
     pinned: bool,
     /// The comparison with the pinned baseline, when it differed from the one above.
@@ -312,6 +397,7 @@ fn statuses(active: &Active) -> Vec<BookStatus> {
             label: book.label.to_string(),
             since_ms: book.since_ms,
             checking: active.checking(path),
+            settling: book.settling,
             last: book.last.clone(),
             pinned: book.pinned,
             last_pinned: book.last_pinned.clone(),
@@ -335,7 +421,7 @@ fn display(checker: &Checker) -> (Vec<BookStatus>, Option<&'static str>) {
                 .unwrap_or_else(|_| book.location.clone());
             let mut row = sessions.iter().find(|s| s.path == path).cloned().unwrap_or_else(|| BookStatus {
                 name: book.name.clone(), path, label: String::new(), since_ms: now_ms(),
-                excel: true, unavailable: None, checking: false, last: None,
+                excel: true, unavailable: None, checking: false, settling: false, last: None,
                 pinned: false, last_pinned: None, pin_since_ms: None,
             });
             row.excel = true;
@@ -345,6 +431,14 @@ fn display(checker: &Checker) -> (Vec<BookStatus>, Option<&'static str>) {
             row.label = format!("{} in {app}", if book.active { "Active" } else { "Open" });
             if book.read_only { row.label.push_str(" • Read-only"); }
             rows.push(row);
+        }
+        for mut row in sessions {
+            if !row.checking || rows.iter().any(|r| r.path == row.path) { continue; }
+            row.label = "Closed · Final check".into();
+            rows.push(row);
+        }
+        if snapshot.disconnected {
+            for row in &mut rows { row.unavailable = Some("Monitoring interrupted · Reconnecting…".into()); }
         }
         let message = if snapshot.disconnected {
             if cfg!(target_os = "macos") {
@@ -372,6 +466,14 @@ fn worst(book: &BookStatus) -> Option<&Check> {
     }
 }
 
+fn overall(books: &[BookStatus], paused: bool, recent: bool) -> (Light, String) {
+    let result = light(books, paused, false);
+    if !paused && recent && matches!(result.0, Light::Pass | Light::Idle) {
+        return (Light::Fail, "Attestory — Review a closed workbook".into());
+    }
+    result
+}
+
 /// The tray icon and its hover text. With `pinned_only`, only pinned
 /// workbooks count ("Only alert me about pinned workbooks").
 pub fn light(books: &[BookStatus], paused: bool, pinned_only: bool) -> (Light, String) {
@@ -383,11 +485,19 @@ pub fn light(books: &[BookStatus], paused: bool, pinned_only: bool) -> (Light, S
     if let Some(book) = books.iter().find(|b| b.checking) {
         return (Light::Busy, format!("Attestory — Checking {}…", book.name));
     }
+    if let Some(book) = books.iter().find(|b| b.settling) {
+        return (Light::Busy, format!("Attestory — Save detected • {}", book.name));
+    }
     let checked: Vec<(&BookStatus, &Check)> = books.iter().filter_map(|b| worst(b).map(|c| (b, c))).collect();
     if let Some((book, check)) = checked.iter().find(|(_, c)| c.needs_attention()) {
         let more = checked.iter().filter(|(_, c)| c.needs_attention()).count() - 1;
         let more = if more > 0 { format!(" (+{more} more)") } else { String::new() };
         return (Light::Fail, format!("Attestory — {} • {}{more} • {}", outcome_label(check), book.name, check.checked_label));
+    }
+    if books.iter().any(|b| b.unavailable.is_some() || worst(b).is_none()) {
+        return (Light::Idle, if books.len() == 1 && books[0].unavailable.is_none() {
+            "Attestory — 1 workbook in use".into()
+        } else { "Attestory — Some workbooks have not been checked".into() });
     }
     if let Some((book, check)) = checked.first() {
         return (Light::Pass, format!("Attestory — {} • {} • {}", outcome_label(check), book.name, check.checked_label));
@@ -448,7 +558,9 @@ fn calc_menu(app: &AppHandle, items: &TrayItems, books: &[BookStatus], message: 
     let mut rows = items.rows.lock().unwrap();
     let mut labels: Vec<_> = message.filter(|s| !s.is_empty()).map(str::to_owned).into_iter().collect();
     for book in books.iter().filter(|b| b.excel) {
-        let state = if book.checking {
+        let state = if book.settling {
+            "Save detected".to_string()
+        } else if book.checking {
             "Checking…".to_string()
         } else if let Some(reason) = &book.unavailable {
             reason.clone()
@@ -478,7 +590,7 @@ fn redraw(app: &AppHandle) {
     let settings = settings_path(app).map(|p| load_settings(&p)).unwrap_or_default();
     let checker = app.state::<Checker>();
     let (books, message) = display(&checker);
-    let (state, tooltip) = light(&books, !settings.watching(), false);
+    let (state, tooltip) = overall(&books, !settings.watching(), !checker.notices.lock().unwrap().is_empty());
     let tooltip = match message {
         Some(msg) if !msg.is_empty() && state == Light::Idle && settings.watching() => format!("Attestory — {msg}"),
         _ => tooltip,
@@ -557,6 +669,12 @@ pub async fn check_bytes(app: AppHandle, id: u64) -> Result<Response, String> {
                 return Err("Check cancelled".to_string());
             }
             let stamp = fingerprint(&path);
+            {
+                let active = checker.active.lock().unwrap();
+                if active.books.get(&path).is_some_and(|b| b.final_check && b.seen != stamp) {
+                    return Err("File changed after closing. Reopen it to check the latest save.".into());
+                }
+            }
             let live = || checker.active.lock().unwrap().request_of(id).is_some();
             let result = stream::scan(&path, old.as_deref(), &live);
             if !live() { return Err("Check cancelled".into()); }
@@ -646,11 +764,34 @@ pub fn finish_check(
     let note = None;
     let check = Check { outcome, headline, summary: summary.unwrap_or_default(), issues, report, checked_ms: ms, checked_label, note };
     let problems = problems.unwrap_or_default();
-    let finished = checker.active.lock().unwrap().finish(id, check, &problems, Instant::now());
+    let finished = {
+        let mut active = checker.active.lock().unwrap();
+        let done = active.finish(id, check, &problems, Instant::now());
+        if let Some(done) = &done {
+            if let Some(book) = active.books.get(&done.path) {
+                checker.alerts.lock().unwrap().retain(|_, (path, key)| path != &done.path || book.known.contains(key));
+            }
+        }
+        done
+    };
     if let Some(finished) = finished {
+        let settings = settings_path(&app).map(|p| load_settings(&p))?;
+        if !settings.watching() || settings.alerts_muted {
+            refresh(&app);
+            return Ok(());
+        }
         let alerts: Vec<_> = finished.new.into_iter().filter(|p| p.severity == "blocking").collect();
         if let Some((title, body)) = notification(&name_of(&finished.path), &alerts) {
-            let _ = app.notification().builder().title(title).body(body).show();
+            let (title, body) = if settings.private_alerts {
+                ("Attestory".to_string(), "A workbook needs your attention.".to_string())
+            } else { (title, body) };
+            let token = id as i32;
+            {
+                let mut targets = checker.alerts.lock().unwrap();
+                if targets.len() >= 64 { targets.pop_first(); }
+                targets.insert(token, (finished.path, alerts[0].key.clone()));
+            }
+            let _ = app.notification().builder().id(token).title(title).body(body).show();
         }
     }
     refresh(&app);
@@ -705,8 +846,13 @@ pub async fn go_to_cell(app: AppHandle, path: String, sheet: String, cell: Strin
     }).await.map_err(|e| e.to_string())?
 }
 
+fn notices(app: &AppHandle) -> Vec<String> {
+    app.state::<Checker>().notices.lock().unwrap().values().map(|(_, text)| text.clone()).collect()
+}
+
 #[derive(Serialize)]
 pub struct ActiveStatus {
+    notices: Vec<String>,
     excel_message: Option<&'static str>,
     paused: bool,
     workbooks: Vec<BookStatus>,
@@ -716,7 +862,7 @@ pub struct ActiveStatus {
 pub fn active_status(app: AppHandle) -> ActiveStatus {
     let settings = settings_path(&app).map(|p| load_settings(&p)).unwrap_or_default();
     let (workbooks, excel_message) = display(&app.state::<Checker>());
-    ActiveStatus { excel_message, paused: !settings.watching(), workbooks }
+    ActiveStatus { notices: notices(&app), excel_message, paused: !settings.watching(), workbooks }
 }
 
 /// A workbook's latest report; `pinned` for its comparison with the pinned baseline.
@@ -736,6 +882,7 @@ pub fn open_report(app: AppHandle, path: String, pinned: Option<bool>) -> Result
 /// What the tray popover shows.
 #[derive(Serialize)]
 pub struct TraySummary {
+    notices: Vec<String>,
     excel_message: Option<&'static str>,
     /// idle, busy, pass or fail: the tray icon's state.
     light: &'static str,
@@ -750,9 +897,11 @@ pub struct TraySummary {
 pub fn tray_summary(app: AppHandle) -> TraySummary {
     let settings = settings_path(&app).map(|p| load_settings(&p)).unwrap_or_default();
     let (all, excel_message) = display(&app.state::<Checker>());
-    let (state, _) = light(&all, !settings.watching(), false);
+    let notices = notices(&app);
+    let (state, _) = overall(&all, !settings.watching(), !notices.is_empty());
     let headline = all.iter().filter_map(worst).find(|c| c.needs_attention()).or_else(|| all.iter().find_map(worst));
     let label = match (state, headline) {
+        (Light::Busy, _) if !all.iter().any(|b| b.checking) => "Save detected".to_string(),
         (Light::Busy, _) => "Checking…".to_string(),
         (Light::Idle, _) if !settings.watching() => "Paused".to_string(),
         (_, Some(check)) if check.outcome == "INCOMPLETE" => "Limited coverage".to_string(),
@@ -760,9 +909,12 @@ pub fn tray_summary(app: AppHandle) -> TraySummary {
         (Light::Fail, _) => "Needs review".to_string(),
         (Light::Pass, _) if all.iter().any(|b| worst(b).is_some_and(|c| c.issues > 0)) => "Review available".to_string(),
         (Light::Pass, _) => "Up to date".to_string(),
+        (Light::Idle, _) if all.iter().any(|b| b.unavailable.is_some()) => "Monitoring limited".to_string(),
+        (Light::Idle, _) if !all.is_empty() => "Waiting for check".to_string(),
         _ => "Ready".to_string(),
     };
     TraySummary {
+        notices,
         excel_message,
         light: match state {
             Light::Idle => "idle",
@@ -819,12 +971,27 @@ pub async fn fit_popover(window: tauri::WebviewWindow, height: u32) -> Result<()
 /// The popover's buttons.
 #[tauri::command]
 pub fn tray_action(app: AppHandle, action: String, path: Option<String>) -> Result<(), String> {
+    if action == "check" {
+        let checker = app.state::<Checker>();
+        let snapshot = checker.excel.lock().unwrap();
+        let file = snapshot.books.iter().filter_map(|book| book.file.as_ref().ok())
+            .find(|file| Some(file.to_string_lossy().as_ref()) == path.as_deref())
+            .filter(|_| !snapshot.disconnected)
+            .ok_or("Workbook is no longer available.")?;
+        checker.send(Msg::CheckNow(file.clone()));
+        return Ok(());
+    }
     if let Some(popover) = app.get_webview_window("popover") {
         let _ = popover.hide();
     }
     match (action.as_str(), path) {
         ("report", Some(path)) => open_report(app, path, None),
         ("report", None) => open_latest_report(&app),
+        ("dismiss", None) => Ok(()),
+        ("settings", None) => {
+            crate::show_main_window(&app);
+            app.emit_to("main", "show-settings", ()).map_err(|e| e.to_string())
+        }
         ("quit", None) => {
             app.exit(0);
             Ok(())
@@ -873,6 +1040,24 @@ pub fn popover_position(icon: (f64, f64, f64, f64), popover: (f64, f64), screen:
 mod tests {
     use super::*;
 
+    #[test]
+    fn incomplete_inventory_cannot_be_green() {
+        let pass = book("A", false, Some(("PASS", 0, 1)));
+        let mut missing = pass.clone();
+        missing.unavailable = Some("Offline".into());
+        assert_eq!(light(&[pass.clone(), missing], false, false).0, Light::Idle);
+        assert_eq!(overall(&[pass], false, true).0, Light::Fail);
+    }
+
+    #[test]
+    fn pending_save_supersedes_previous_pass() {
+        let mut row = book("A.xlsx", false, Some(("PASS", 0, 1)));
+        row.settling = true;
+        let (light, label) = light(&[row], false, false);
+        assert_eq!(light, Light::Busy);
+        assert!(label.contains("Save detected"));
+    }
+
     fn book(name: &str, checking: bool, last: Option<(&str, u32, u64)>) -> BookStatus {
         BookStatus {
             excel: false,
@@ -882,6 +1067,7 @@ mod tests {
             label: "Open in Excel".into(),
             since_ms: 1,
             checking,
+            settling: false,
             pinned: false,
             last_pinned: None,
             pin_since_ms: None,

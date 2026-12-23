@@ -2,11 +2,15 @@
 // saved workbooks run here. The checks are web/attestory-core.mjs, copied in
 // unchanged at build time (scripts/sync-core.mjs): the same checks, and the
 // same report, as the browser checker.
-import {Cache} from "./session.js";
+import {Cache, matchingReport} from "./session.js";
 import {coalesced} from "./redraw.js";
 import {fullCheck} from "./report.js";
-import {esc, renderReview, jumpButton} from "./review-view.js";
-import {describeReview} from "./review.js";
+import {esc, renderReview, jumpButton, revealFinding} from "./review-view.js";
+import {alertKey, describeReview, recognizeRestoration} from "./review.js";
+
+import {timestamp, startClock, savePhase, canCheck, stableRows, resultLabel} from "./freshness.js";
+startClock();
+let order = [];
 
 const {invoke} = window.__TAURI__.core;
 const {listen} = window.__TAURI__.event;
@@ -111,13 +115,22 @@ function showReport(path, keepPosition = false) {
     return;
   }
   const entry = JSON.parse(new TextDecoder().decode(data));
+  const preserve = visible === path && keepPosition;
+  const scroll = window.scrollY;
+  const sections = new Map(preserve ? [...$("report").querySelectorAll("[data-section]")].map(d => [d.dataset.section, d.open]) : []);
   visible = path;
   $("report-name").textContent = entry.name;
+  $("report-name").removeAttribute("data-phase");
   $("report").innerHTML = renderReview(entry, exceptions.get(path) ?? new Set(), historyByPath.get(path) ?? [], canNavigate);
+  for (const section of $("report").querySelectorAll("[data-section]")) {
+    if (sections.has(section.dataset.section)) section.open = sections.get(section.dataset.section);
+  }
   $("workbooks-section").hidden = true;
   $("details").hidden = false;
   $("active-status").textContent = "";
+  if (preserve) window.scrollTo(0, scroll);
   if (!keepPosition) {
+    closeSettings();
     $("report-name").focus({preventScroll: true});
     window.scrollTo(0, 0);
   }
@@ -157,6 +170,21 @@ $("report").addEventListener("click", async event => {
 });
 
 await listen("show-report", ({payload: path}) => showReport(path));
+
+await listen("show-finding", ({payload}) => {
+  const [path, key] = payload ?? [];
+  const data = reports.get(path);
+  if (!data) {
+    closeReport();
+    showError("This report is no longer available. Reopen the workbook to check it again.");
+    return;
+  }
+  showReport(path);
+  const {review} = JSON.parse(new TextDecoder().decode(data));
+  if (!revealFinding($("report"), review, key)) {
+    showError("The alert is no longer in the latest report.");
+  }
+});
 
 function enqueue(request) {
   const {path, id} = request;
@@ -200,6 +228,14 @@ async function checkSave({id, path, name}) {
       ({next, ...result} = checked);
       const context = previous ? "Compared with the previous completed check." : "No previous snapshot. Checked this workbook on its own.";
       result.html = `<p class="muted">${context}</p>${result.html}`;
+      const lastReport = reports.get(path);
+      const prior = matchingReport(previous, next, lastReport);
+      if (prior) {
+        result.review = {...prior.review, ms: result.review.ms};
+        result.html = prior.html;
+      } else if (previous && lastReport && result.review.items.some(f => f.kind === "formula_changed")) {
+        recognizeRestoration(result.review, JSON.parse(new TextDecoder().decode(lastReport)).review);
+      }
     }
     if (!live()) return;
     progress(path, "Preparing report…");
@@ -210,8 +246,15 @@ async function checkSave({id, path, name}) {
       const prior = exceptions.get(path);
       ignored = new Set(review.items.map(i => i.signature).filter(k => k && prior?.has(k)));
       Object.assign(status, describeReview(review, ignored));
+      // Keep unresolved keys even on unrelated saves. Only new blocking
+      // findings may notify. The payload never includes formula contents.
+      for (const f of review.items) {
+        if (f.section === "existing" && f.severity === "blocking") {
+          status.problems.push({key: alertKey(f), severity: "existing", location: f.location, title: f.title});
+        }
+      }
     }
-    const data = new TextEncoder().encode(JSON.stringify({name, html, review, checkedLabel}));
+    const data = new TextEncoder().encode(JSON.stringify({name, html: review ? "" : html, review, checkedLabel}));
     const fits = data.byteLength <= reports.limit;
     if (!fits) status.summary += " · Report exceeds memory limit";
     if (next && next.byteLength > snapshots.limit) status.summary += " · Snapshot too large to retain";
@@ -240,31 +283,48 @@ async function checkSave({id, path, name}) {
 }
 // ------------------------------------------------------------------ workbooks in use
 
-function row(w, i) {
+function row(w, i, monitoring) {
   const last = w.last;
-  const phase = phases.get(w.path) ?? (w.checking ? "Checking…" : "");
-  const tone = phase ? "busy" : w.unavailable || !last ? "idle" :
+  const phase = w.settling ? savePhase(w) : phases.get(w.path) || savePhase(w);
+  const tone = !monitoring || w.unavailable ? "idle" : phase ? "busy" : !last ? "idle" :
     last.outcome === "PASS" && last.issues ? "review" : last.outcome.toLowerCase();
-  const title = w.unavailable || phase || last?.headline || "Waiting for the first check";
-  const sub = phase ? '<span class="progress"></span>' : last?.summary ? `<div class="muted">${esc(last.summary)}</div>` : "";
-  return `<li class="${tone}"><span class="dot"></span><div class="grow">
+  const message = w.unavailable || phase || resultLabel(last);
+  const time = last && !phase && !w.unavailable ? timestamp(last, monitoring) : "";
+  const check = canCheck(w, monitoring) && !phases.has(w.path);
+  return `<li class="${tone}"><div class="grow">
     <b class="filename" title="${esc(w.path)}">${esc(w.name)}</b>
-    <div class="state">${esc(title)}</div>${sub}
-    <div class="where">${esc(w.label)}${last && !phase ? " · " + esc(last.checked_label) : ""}</div></div>
-    ${last?.report && !w.unavailable && !phase ? `<button type="button" data-report="${i}">Review →</button>` : ""}
+    ${message ? `<div class="state">${esc(message)}</div>` : ""}
+    <div class="where">${esc(w.label)}${time ? " · " + time : ""}</div></div>
+    ${check ? `<button class="${phase ? "" : "context"}" data-check="${i}" title="Check the saved file on disk">Check now</button>` : ""}
+    ${last?.report && !w.unavailable && !phase ? `<button class="${message ? "primary" : "context"}" data-report="${i}">Review</button>` : ""}
     </li>`;
 }
 
 async function renderActive() {
   const status = await invoke("active_status");
   const list = status.workbooks;
-  $("guidance").hidden = list.length > 0 || status.paused;
-  $("monitoring").textContent = status.paused ? "Paused" : phases.size ? "Checking…" : "Monitoring";
-  if (visible) $("report-name").setAttribute("data-phase", phases.get(visible) ?? "");
+  order = stableRows(list, order);
+  const focus = document.activeElement;
+  const focusedPath = focus.closest("#active li")?.querySelector(".filename")?.title;
+  $("pause").textContent = status.paused ? "Resume checking" : "Pause checking";
+  $("guidance").hidden = list.length > 0 || status.paused || !!status.excel_message;
+  $("monitoring").textContent = status.paused ? "Paused" : status.excel_message ? "Waiting" :
+    list.some(w => w.unavailable) ? "Monitoring limited" : phases.size ? "Checking…" : "Monitoring";
+  if (visible) {
+    const book = list.find(w => w.path === visible);
+    $("report-name").setAttribute("data-phase", status.paused ? "Paused · Previous result" :
+      book?.unavailable || (book && savePhase(book)) || phases.get(visible) || "");
+  }
   const message = status.excel_message ? `<li class="muted">${esc(status.excel_message)}</li>` : "";
-  $("active").innerHTML = message + list.map(row).join("");
+  $("active").innerHTML = message + status.notices.map(n => `<li role="status">${esc(n)}</li>`).join("") + list.map((w, i) => row(w, i, !status.paused && !status.excel_message)).join("");
+  for (const button of $("active").querySelectorAll("[data-check]")) {
+    const {path} = list[Number(button.dataset.check)];
+    if (path === focusedPath && focus.hasAttribute("data-check")) button.focus({preventScroll: true});
+    button.addEventListener("click", () => invoke("tray_action", {action: "check", path}).catch(showError));
+  }
   for (const button of $("active").querySelectorAll("[data-report]")) {
     const {path} = list[Number(button.dataset.report)];
+    if (path === focusedPath && focus.hasAttribute("data-report")) button.focus({preventScroll: true});
     button.addEventListener("click", () => showReport(path));
   }
 }
@@ -275,10 +335,72 @@ function showError(error) {
 }
 
 async function displayPlatform() {
-  const {platform} = await invoke("get_settings");
+  const {platform, welcomed} = await invoke("get_settings");
+  $("welcome").hidden = welcomed !== false;
+  $("where-to-find").textContent = platform === "macos" ? "Find Attestory in the menu bar." : "Find Attestory in the system tray.";
   canNavigate = platform === "macos" || platform === "windows";
-  $("workbooks-section").querySelector("h2").textContent = platform === "linux" ? "Open in LibreOffice Calc" : "Open in Excel";
+  $("books-title").textContent = platform === "linux" ? "Open in LibreOffice Calc" : "Open in Excel";
 }
+
+function closeSettings() {
+  if ($("preferences").hidden) return;
+  $("preferences").hidden = true;
+  $("workspace").hidden = false;
+  $("settings").setAttribute("aria-expanded", "false");
+  $("settings").focus();
+}
+
+async function openSettings() {
+  const settings = await invoke("get_settings");
+  $("alerts").checked = !settings.alerts_muted;
+  $("private").checked = settings.private_alerts;
+  $("private").disabled = settings.alerts_muted;
+  $("pause").textContent = settings.paused ? "Resume checking" : "Pause checking";
+  $("preferences").hidden = false;
+  $("workspace").hidden = true;
+  $("settings").setAttribute("aria-expanded", "true");
+  $("preferences").querySelector("h2").focus();
+  if (["macos", "windows"].includes(settings.platform)) {
+    $("login").checked = await invoke("launch_at_login", {enabled: null});
+    $("login-row").hidden = false;
+  }
+}
+
+$("settings").onclick = () => $("preferences").hidden ? openSettings().catch(showError) : closeSettings();
+$("done").onclick = closeSettings;
+$("quit").onclick = () => invoke("tray_action", {action: "quit", path: null}).catch(showError);
+$("pause").onclick = async () => {
+  $("pause").disabled = true;
+  try {
+    const {paused} = await invoke("get_settings");
+    await invoke("set_paused", {paused: !paused});
+    await renderActive();
+  } catch (error) { showError(error); }
+  finally { $("pause").disabled = false; }
+};
+$("dismiss-welcome").onclick = async () => {
+  try {
+    await invoke("set_preferences", {welcomed: true});
+    $("welcome").hidden = true;
+  } catch (error) { showError(error); }
+};
+for (const id of ["alerts", "private", "login"]) {
+  const box = $(id);
+  box.onchange = async () => {
+    box.disabled = true;
+    try {
+      if (id === "login") box.checked = await invoke("launch_at_login", {enabled: box.checked});
+      else await invoke("set_preferences", id === "alerts" ? {alertsMuted: !box.checked} : {privateAlerts: box.checked});
+    } catch (error) { box.checked = !box.checked; showError(error); }
+    finally { box.disabled = false; $("private").disabled = !$("alerts").checked; }
+  };
+}
+document.addEventListener("keydown", event => {
+  if (event.key !== "Escape") return;
+  if (!$("preferences").hidden) closeSettings();
+  else if (visible) closeReport();
+});
+await listen("show-settings", () => openSettings().catch(showError));
 
 // Drawn at most four times a second, however many saves come in (redraw.js).
 const statusChanged = coalesced(() => renderActive().catch(showError));

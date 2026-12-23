@@ -1,34 +1,24 @@
-* { box-sizing: border-box; }
-html, body { margin: 0; overflow: hidden; }
-body { font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; user-select: none; }
-.card { display: flex; flex-direction: column; max-height: 100vh; padding: 0 12px 12px; }
+body { font-size: 14px; overflow: hidden; background: white; user-select: none; }
+.card { display: flex; flex-direction: column; max-height: 100vh; }
 .card.fit { max-height: 480px; }
-.top, .name, .controls, .buttons { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.top { padding: 16px 4px 14px; }
-.top img { width: 110px; height: auto; }
-.pill { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
-.pill::before { content: ""; width: 7px; height: 7px; background: currentColor; border-radius: 50%; }
-.pass { color: var(--pass); }
-.fail { color: var(--fail); }
-.busy { color: var(--warn); }
-#lists { overflow-y: auto; background: var(--paper); border-radius: 12px; border: 1px solid #dedfd6; }
-.books { list-style: none; margin: 0; padding: 0 14px; }
-.books li { padding: 14px 0; }
-.books li + li { border-top: 1px solid #e6e7df; }
-.name b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; letter-spacing: -.2px; }
-.meta { font-size: 12px; margin-top: 2px; }
-.detail { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 11px; font-weight: 550; }
-.detail span { overflow-wrap: anywhere; }
-.muted, #quit { color: var(--muted); }
-button { border: none; background: transparent; padding: 8px; font-weight: 550; }
-button:hover:enabled { background: #e6e8de; }
-button.link { flex: none; background: var(--lime); padding: 6px 11px; font-size: 12px; }
-button.link:hover:enabled { background: #d5ed22; }
-.controls { padding: 5px 0; }
-.controls button { font-size: 12px; font-weight: 500; padding: 8px 6px; }
-#login::after { content: ""; float: right; margin-left: 8px; width: 26px; height: 16px; border-radius: 9px;
-  background: radial-gradient(circle at 8px 8px, white 5.5px, transparent 6px), #797b73; }
-#login[aria-checked="true"]::after { background: radial-gradient(circle at 18px 8px, var(--lime) 5.5px, transparent 6px), var(--ink); }
-#open { flex: 1; padding: 9px; }
-#quit { padding-inline: 14px; }
-#empty { margin: 0; padding: 6px; max-height: 54px; overflow: auto; color: var(--fail); }
+.top,.buttons,.book { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.top { padding: 19px 21px; border-bottom: 1px solid var(--line); }
+.pill { font-size:13px; color: var(--muted); }
+.pill::before { display:inline-block; content:""; background:currentColor; width:6px; height:6px; border-radius:50%; margin:0 7px 2px 0; }
+.fail,.critical,#empty { color: var(--fail); }
+#lists { overflow-y:auto; }
+.books { list-style:none; margin:0; padding:0 21px; }
+.books li { padding:15px 0; overflow-wrap:anywhere; }
+.books li + li { border-top:1px solid #e5e6de; }
+.book { min-height:84px; }
+.name { min-width:0; }
+.name b { display:block; font-size:15px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.detail,.meta { margin-top:3px; font-size:13px; }
+.detail:not(.critical) { color: var(--muted); }
+.actions { display:grid; flex:none; gap:2px; }
+button { font-size:13px; padding:6px 9px; }
+.link:not(.context) { background:var(--ink); color:white; }
+.link:not(.context):hover:enabled { background:#33362e; }
+.buttons { padding:10px 12px; background:#fbfbf8; border-top:1px solid var(--line); }
+#settings,.check { color:var(--muted); }
+#empty { margin:0; padding:8px 18px; max-height:64px; overflow:auto; }

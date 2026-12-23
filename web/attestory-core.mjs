@@ -6468,13 +6468,15 @@ function errorCells(snapshot) {
 
 // For each error cell: "pasted", "lost_reference", "carried" or null (the
 // error arises in the cell, or where it comes from can't be told).
-function errorCauses(snapshot, locations) {
+function errorCauses(snapshot, locations, parents = null) {
+  const addresses = new Map();
   const rowsByColumn = new Map();
   const columns = new Map();
   for (const location of locations) {
     const point = splitLocation(location);
     if (point === null) continue;
     const key = `${point[0]}\u0000${point[1]}`;
+    if (parents) addresses.set(key + ":" + point[2], location);
     if (!rowsByColumn.has(key)) {
       rowsByColumn.set(key, []);
       if (!columns.has(point[0])) columns.set(point[0], []);
@@ -6484,16 +6486,17 @@ function errorCauses(snapshot, locations) {
   }
   for (const rows of rowsByColumn.values()) rows.sort((a, b) => a - b);
   for (const cols of columns.values()) cols.sort((a, b) => a - b);
-  const showsError = (sheet, [c1, r1, c2, r2], own) => {
+  function* errorInputs(sheet, [c1, r1, c2, r2], own) {
     const present = columns.get(sheet) || [];
-    for (const col of present.slice(bisectLeft(present, c1), bisectRight(present, c2))) {
-      const rows = rowsByColumn.get(`${sheet}\u0000${col}`);
-      for (const row of rows.slice(bisectLeft(rows, r1), bisectRight(rows, r2))) {
-        if (own === null || sheet !== own[0] || col !== own[1] || row !== own[2]) return true;
+    for (let i = bisectLeft(present, c1); i < present.length && present[i] <= c2; i++) {
+      const col = present[i], key = sheet + "\u0000" + col;
+      const rows = rowsByColumn.get(key);
+      for (let j = bisectLeft(rows, r1); j < rows.length && rows[j] <= r2; j++) {
+        if (own && sheet === own[0] && col === own[1] && rows[j] === own[2]) continue;
+        yield parents ? addresses.get(key + ":" + rows[j]) : true;
       }
     }
-    return false;
-  };
+  }
   const sheets = new Set(snapshot.sheets.map((name) => name.toUpperCase()));
   const names = upperNames(snapshot);
   const boxes = new Map();
@@ -6517,10 +6520,28 @@ function errorCauses(snapshot, locations) {
     }
     const point = splitLocation(location);
     const inputs = point === null ? null : formulaInputs(point[0], cell.formula, sheets, names, new Set(), boxes, POSITION_ONLY);
-    const carried = (inputs || []).some(([sheet, box]) => showsError(sheet, box, point));
-    causes.set(location, carried ? "carried" : null);
+    // Trace only unambiguous arithmetic chains. Lookups, conditional
+    // branches and error handlers can refer to an error without using it.
+    const trace = parents && !tokens.some(t => t.type === T.FUNC && t.subtype === T.OPEN && t.value.toUpperCase() !== "SUM(");
+    let first = null, ambiguous = false;
+    scan: for (const [sheet, box] of inputs || []) {
+      for (const input of errorInputs(sheet, box, point)) {
+        if (first && first !== input) { ambiguous = true; break scan; }
+        first = input;
+        if (!trace) break scan;
+      }
+    }
+    if (trace && first && !ambiguous && snapshot.cells[first].value === cell.value) parents.set(location, first);
+    causes.set(location, first ? "carried" : null);
   }
   return causes;
+}
+
+// Additional evidence for interactive review. Keep the public lint report intact.
+export function traceErrors(snapshot, locations) {
+  const parents = new Map();
+  const causes = errorCauses(snapshot, locations, parents);
+  return {parents, causes};
 }
 
 // ERR007

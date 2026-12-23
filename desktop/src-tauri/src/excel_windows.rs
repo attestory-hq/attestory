@@ -25,6 +25,7 @@ pub fn start(send: impl Fn(Snapshot) -> bool + Send + 'static) {
         let mut instances = Instances::default();
         let mut snapshot = Snapshot::default();
         loop {
+            let started = std::time::Instant::now();
             match poll(&mut instances) {
                 Ok(next) => snapshot = next,
                 Err(_) => snapshot.disconnected = true,
@@ -32,7 +33,11 @@ pub fn start(send: impl Fn(Snapshot) -> bool + Send + 'static) {
             if !send(snapshot.clone()) {
                 break;
             }
-            std::thread::sleep(Duration::from_millis(650));
+            // Slow or busy Excel instances need breathing room between queries.
+            let base = Duration::from_millis(650);
+            let delay = if snapshot.disconnected { Duration::from_secs(2) }
+                else { started.elapsed().saturating_mul(2).clamp(base, Duration::from_secs(3)) };
+            std::thread::sleep(delay);
         }
         unsafe { CoUninitialize() };
     });

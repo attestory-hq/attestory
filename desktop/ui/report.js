@@ -6,6 +6,7 @@
 
 import {RECEIPT_CSS, audit, lint, readWorkbook, receiptBody, receiptPage} from "./vendor/attestory-core.mjs";
 
+import {errorReview} from "./error-review.js";
 import {buildReview} from "./review.js";
 import {pack, unpack} from "./session.js";
 export {RECEIPT_CSS as REPORT_CSS};
@@ -98,11 +99,15 @@ export async function checkSaved(opened, saved, {artifact = null, changeList = n
   phase?.("Checking formulas…");
   const linted = lint(after, null, null, LINT_TIME_LIMIT);
   if (before) phase?.("Comparing changes…");
+  const prior = cached?.lint ?? (before ? lint(before, null, null, LINT_TIME_LIMIT) : null);
   const report = before
-    ? combine(audit(before, after, null, {artifact, changeList}), linted, cached?.lint ?? lint(before, null, null, LINT_TIME_LIMIT))
+    ? combine(audit(before, after, null, {artifact, changeList}), linted, prior)
     : linted;
   const formulas = Object.values(after.cells).filter((cell) => cell.formula).length;
-  return {report, review: retain ? buildReview(report, linted, cached?.lint, before, after) : null, next: retain ? pack(after, linted) : null, facts: {formulas, ms: Math.max(1, Math.round(performance.now() - started))}};
+  const current = retain ? errorReview(after, linted) : null;
+  const previousReview = retain && before ? cached?.reviewLint ?? errorReview(before, prior) : null;
+  return {report, review: retain ? buildReview(report, current, previousReview, before, after) : null,
+    next: retain ? pack(after, linted, current) : null, facts: {formulas, ms: Math.max(1, Math.round(performance.now() - started))}};
 }
 
 /** Problems and things worth a look, for the tray and the list. */
