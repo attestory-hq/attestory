@@ -1829,6 +1829,22 @@ def test_str003_formula_rows_built_like_the_rows_summed():
     assert "but D10, right above it, holds 408 and isn't included" in report.findings[0].explanation
 
 
+def test_str003_quiet_when_the_cell_left_out_is_a_total_of_the_rows_above():
+    # A part-period subtotal under a total line: E10 holds 360, the sum of
+    # E2:E9 typed as a value, and E11 (the last three months) leaves it out as
+    # written: adding it would count those rows twice. H10 is an ordinary
+    # amount, left out.
+    def build(book, s):
+        for col in "BEH":
+            _column(s, col, [10, 20, 30, 40, 50, 60, 70, 80], start=2)  # rows 2-9
+        s["B10"], s["E10"], s["H10"] = "=SUM(B2:B9)", 360, 90  # B10: the full-period total
+        s["B11"], s["E11"], s["H11"] = "=SUM(B7:B9)", "=SUM(E7:E9)", "=SUM(H7:H9)"
+        book.results = {"Model!B10": 360, "Model!B11": 210, "Model!E11": 210, "Model!H11": 210}
+
+    report = lint(_snapshot(build), select=["STR003"])
+    assert [(f.location, f.references) for f in report.findings] == [("Model!H11", ["Model!H10"])]
+
+
 # ------------------------------------------------------------------ STR004
 
 

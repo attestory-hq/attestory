@@ -29,6 +29,9 @@
 - `STR003` also reports a total that leaves out rows of formulas built like
   the rows it adds up (`=SUM(D2:D9)` above `D10: =B10*C10`), not only typed
   numbers.
+- `STR003` no longer reports a total that leaves out a sub-total: a row
+  left out whose number equals the sum of the numbers above it
+  (`E16: =SUM(E7:E14)`, where `E15` already holds the total of `E7:E14`).
 - `compare` reports rows a sort reordered as one `rows_reordered` finding
   (information), not each moved cell as an edit: a block of rows holding the
   same rows before and after in another order, each row unchanged. Formulas
