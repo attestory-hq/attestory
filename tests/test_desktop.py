@@ -21,6 +21,12 @@ def test_sync_copies_the_core_byte_for_byte():
     assert vendored.read_bytes() == (ROOT / "web" / "attestory-core.mjs").read_bytes()
 
 
+def test_monterey_webkit_can_load_checker_without_regex_lookbehind():
+    # Older WebKit rejects the whole module before the window can start monitoring.
+    source = (ROOT / "web" / "attestory-core.mjs").read_text(encoding="utf-8")
+    assert "(?<!" not in source and "(?<=" not in source
+
+
 def test_the_core_is_never_committed_as_a_copy():
     ignored = (DESKTOP / ".gitignore").read_text(encoding="utf-8").split()
     assert "ui/vendor/" in ignored

@@ -7211,7 +7211,7 @@ function ahead(position, pos, step) {
 // the line, on its own sheet and on its own, not as a corner of a range.
 function readsPrevious(form, step) {
   const previous = `R[${-step[1]}]C[${-step[0]}]`.replace(/[[\]-]/g, "\\$&");
-  return new RegExp(`(?<![!\\]\\w:])${previous}(?![\\w:])`).test(form);
+  return new RegExp(`(?:^|[^!\\]\\w:])${previous}(?![\\w:])`).test(form);
 }
 
 // Port of lint._seeds_a_series: the cell starts a series whose formulas
@@ -7224,8 +7224,9 @@ function seedsASeries(cells, cache, position, neighbours, pattern) {
   return !(cells.has(at(...before)) && plainSpelling(formAt(cells, before, cache)) === plainSpelling(pattern));
 }
 
+// Preserve the prefix instead of using lookbehind (older macOS WebKit).
 // A typed number in a position-independent form: not part of R[-1]C[0] or R3C2.
-const SERIES_NUMBER = /(?<![\w[.-])\d+(?:\.\d+)?(?![\w\].])/g;
+const SERIES_NUMBER = /(^|[^\w[.-])\d+(?:\.\d+)?(?![\w\].])/g;
 
 // Port of lint._date_step: a date in a series of dates (each reads the date
 // before it) that steps by another number of days; the formulas differ only
@@ -7234,7 +7235,7 @@ function dateStep(cell, own, pattern, position, neighbours) {
   if (cell.value_type !== "date") return false;
   const step = axisStep(position, neighbours);
   if (!(readsPrevious(own, step) && readsPrevious(pattern, step))) return false;
-  return plainSpelling(own).replace(SERIES_NUMBER, "#") === plainSpelling(pattern).replace(SERIES_NUMBER, "#");
+  return plainSpelling(own).replace(SERIES_NUMBER, "$1#") === plainSpelling(pattern).replace(SERIES_NUMBER, "$1#");
 }
 
 // Port of lint._follows_past_gap: on the side away from the neighbours, the
