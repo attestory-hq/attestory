@@ -50,7 +50,7 @@ export function resultLabel(last) {
   if (last.outcome === "ERROR") return last.headline || "Check failed";
   if (last.outcome === "INCOMPLETE") return "Not fully checked";
   if (last.headline === "Broken reference detected") return last.headline;
-  if (last.headline?.endsWith(" resolved")) return last.headline;
+  if (last.headline?.endsWith(" resolved") || last.headline?.endsWith(" still open")) return last.headline;
   if (last.issues || last.outcome === "FAIL") {
     if (last.headline?.includes("new issue")) return last.headline;
     return last.summary || "Needs review";

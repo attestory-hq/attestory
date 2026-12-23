@@ -790,6 +790,7 @@ pub fn finish_check(
     report: Option<String>,
     checked_label: String,
     profile: Option<[u64; 11]>,
+    compared_outcome: Option<String>,
 ) -> Result<(), String> {
     // Numeric counters only. Never log workbook data or paths for profiling.
     if cfg!(debug_assertions) {
@@ -807,7 +808,8 @@ pub fn finish_check(
     let ms = now_ms();
     let outcome = known_outcome(outcome);
     let note = None;
-    let check = Check { outcome, headline, summary: summary.unwrap_or_default(), issues, report, checked_ms: ms, checked_label, note };
+    let check = Check { outcome, headline, summary: summary.unwrap_or_default(), issues, report, checked_ms: ms, checked_label, note,
+        compared_outcome: compared_outcome.map(known_outcome) };
     let problems = problems.unwrap_or_default();
     let finished = {
         let mut active = checker.active.lock().unwrap();

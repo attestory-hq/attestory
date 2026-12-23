@@ -70,11 +70,21 @@ pub struct Check {
     /// Why there was nothing to compare with, when there wasn't.
     #[serde(default)]
     pub note: Option<String>,
+    /// The comparison's own verdict, when the window sends one. `outcome` is
+    /// the saved workbook's state; a pinned baseline moves on only when the
+    /// edits since it passed, as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compared_outcome: Option<String>,
 }
 
 impl Check {
     pub fn error(headline: impl Into<String>, checked_ms: u64) -> Check {
         Check { outcome: "ERROR".into(), headline: headline.into(), checked_ms, ..Check::default() }
+    }
+
+    /// Whether the edits it compared passed (the verdict, when no comparison verdict was sent).
+    pub fn changes_passed(&self) -> bool {
+        self.compared_outcome.as_deref().unwrap_or(&self.outcome) == "PASS"
     }
 
     /// Whether the tray should show it in red.
@@ -557,8 +567,8 @@ impl Active {
         if !limited {
             book.known = found.iter().map(|p| p.key.clone()).collect();
         }
-        let passed = (plan.primary_is_pin && check.outcome == "PASS")
-            || pinned.as_ref().is_some_and(|(c, _)| c.outcome == "PASS");
+        let passed = (plan.primary_is_pin && check.changes_passed())
+            || pinned.as_ref().is_some_and(|(c, _)| c.changes_passed());
         let outcome = check.outcome.clone();
         book.last = Some(check);
         book.last_pinned = pinned.map(|(c, _)| c);
@@ -1045,6 +1055,24 @@ mod tests {
         // Incomplete isn't a pass either.
         let unsure = active.saved(&path, b"unsure".to_vec(), None, t).unwrap();
         assert_eq!(active.finish(unsure.id, check("INCOMPLETE"), &[], t).unwrap().new_baseline, None);
+    }
+
+    #[test]
+    fn the_baseline_moves_when_the_edits_pass_even_if_old_errors_keep_the_workbook_failing() {
+        let path = PathBuf::from("/w/Budget.xlsx");
+        let (_store, mut active) = pinned_setup("pinstate", &path, b"v1");
+        active.update(pin_claim("/w/Budget.xlsx"), 1);
+        let t = Instant::now();
+        // The workbook still shows an error it already had: it fails, but the edits passed.
+        let carried = Check { compared_outcome: Some("PASS".into()), ..check("FAIL") };
+        let save = active.saved(&path, b"v2".to_vec(), None, t).unwrap();
+        let finished = active.finish(save.id, carried, &[], t).unwrap();
+        assert_eq!(finished.outcome, "FAIL");
+        assert_eq!(finished.new_baseline.as_deref(), Some(&b"v2"[..]));
+        // Edits that fail never move it, whatever else.
+        let broken = Check { compared_outcome: Some("FAIL".into()), ..check("FAIL") };
+        let save = active.saved(&path, b"v3".to_vec(), None, t).unwrap();
+        assert_eq!(active.finish(save.id, broken, &[], t).unwrap().new_baseline, None);
     }
 
     #[test]
