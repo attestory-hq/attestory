@@ -337,7 +337,24 @@ def _orientation(box) -> str | None:
     return None
 
 
-def _misalignments(areas) -> list:
+def _laid_out_apart(first, box, written, shape: str) -> bool:
+    """Whether two ranges are a table laid out apart on purpose: as read, they
+    cover no row in common (no column, when ``shape`` is "row"), and as
+    written they're the same size. ``written`` holds both as written: SUMIF's
+    sum range is read at the criteria's size, so B$2:D13 with B8:B13 is no
+    layout but a copy that went wrong. A single cell there is SUMIF's own
+    shorthand for a range of that size."""
+    low, high = (0, 2) if shape == "row" else (1, 3)
+    if max(first[low], box[low]) <= min(first[high], box[high]):
+        return False
+
+    def size(b):
+        return b[2] - b[0], b[3] - b[1]
+
+    return size(written[1]) in {size(written[0]), (0, 0)}
+
+
+def _misalignments(areas, written=None) -> list:
     """Each range that doesn't start on the same row (or column) as the first:
     (first range, other range, "start 1 row apart", offset, direction, other's
     area), in the order of the arguments. The offset is how many rows (or columns) the other range starts
@@ -347,15 +364,22 @@ def _misalignments(areas) -> list:
     Ranges of different sizes that start together still pair the right cells
     (SUMIF resizes its sum range; MATCH's positions still match INDEX's), so
     only an offset is reported.
+
+    Ranges the same size on separate rows (columns, for ranges across a row)
+    aren't compared: B3:B10 with A2:A9 is one row out, a slip; B10:B12 with
+    A2:A4, below it or on another sheet, is a table laid out apart on purpose.
+    ``written`` is each range's box as the formula writes it (default: as
+    read); only SUMIF and AVERAGEIF read theirs at another size.
     """
     (first_text, (_, first)), rest = areas[0], areas[1:]
     shape = _orientation(first)
     if shape is None:
         return []
+    written = written or [area[1] for _, area in areas]
     found = []
-    for text, area in rest:
+    for index, (text, area) in enumerate(rest, 1):
         box = area[1]
-        if _orientation(box) != shape:
+        if _orientation(box) != shape or _laid_out_apart(first, box, (written[0], written[index]), shape):
             continue
         if shape in {"column", "block"} and box[1] != first[1]:
             offset = box[1] - first[1]
@@ -458,11 +482,12 @@ def _misaligned_ranges(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Find
                 areas = [pair for pair in areas if pair[1] is not None]
                 if len(areas) < 2:
                     continue
+                written = [area[1][1] for area in areas]
                 if function in {"SUMIF", "AVERAGEIF"}:
                     areas[1] = (areas[1][0], _sum_range_as_read(areas[0][1], areas[1][1]))
                 if function == "INDEX/MATCH" and _orientation(areas[0][1][1]) == "block":
                     continue  # a table read by row and column
-                for first, other, how, count, direction, other_area in _misalignments(areas):
+                for first, other, how, count, direction, other_area in _misalignments(areas, written):
                     at = split_cell_id(location.rpartition("!")[2])
                     shape = relative_form(cell.normalized_formula or "", *at, absolute=True) if at else location
                     copies = found.setdefault((sheet, shape, function, how, count, direction), [])

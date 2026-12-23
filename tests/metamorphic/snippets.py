@@ -141,6 +141,17 @@ def sumifs_aligned(col, row):
     return _sums(col, row, f'=SUMIFS({b}{row}:{b}{row + 3},{a}{row}:{a}{row + 3},"East")')
 
 
+def sumifs_apart(col, row):
+    """Amounts in a block of their own below their regions, the same size: a
+    layout, not a slip (LINT.md, ERR001). No finding."""
+    a, b = get_column_letter(col), get_column_letter(col + 1)
+    block = Block()
+    _column(block, col, row, ["East", "West"])
+    _column(block, col + 1, row + 4, [12, 23])
+    block.cells[_ref(col + 3, row)] = f'=SUMIFS({b}{row + 4}:{b}{row + 5},{a}{row}:{a}{row + 1},"East")'
+    return block
+
+
 def _totals(col, row, total):
     block = Block()
     c = get_column_letter(col)
@@ -216,7 +227,7 @@ SNIPPETS = {
     f.__name__: f
     for f in (
         lookup_heading, lookup_unsorted, lookup_sorted, lookup_pair, loop_if, loop_firm, loop_fixed,
-        sumifs_misaligned, sumifs_aligned, total_twice, total_once, error_na, error_div,
+        sumifs_misaligned, sumifs_aligned, sumifs_apart, total_twice, total_once, error_na, error_div,
         pattern_break, pattern_kept, sheet_in_text,
     )
 }

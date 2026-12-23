@@ -333,6 +333,52 @@ def test_err001_index_match_over_ranges_that_dont_line_up():
     assert _found(build, "ERR001") == [("ERR001", "ranges_misaligned", "Model!D2")]
 
 
+def _separate_blocks(formula, sheet="Model", at="D2", amounts_on=None, amounts_at=10, result=None):
+    """The layout of #267-#271: regions in A2:A4, their amounts in a block of
+    their own lower down (on another sheet when ``amounts_on``), and the
+    formula's saved ``result`` if given."""
+
+    def build(book, s):
+        s.title = sheet
+        _column(s, "A", ["North", "South", "East"])
+        data = book.create_sheet(amounts_on) if amounts_on else s
+        _column(data, "B", [100, 250, 300], start=amounts_at)
+        s[at] = formula
+        if result is not None:
+            book.results = {f"{sheet}!{at}": result}
+
+    return build
+
+
+SEPARATE_BLOCKS = {
+    "267_sumifs": _separate_blocks('=SUMIFS(B10:B12,A2:A4,"*")', sheet="Sheet"),
+    "268_sumifs_other_sheet": _separate_blocks(
+        '=SUMIFS(Data!B10:B12,A2:A4,"North")', sheet="Lookup", amounts_on="Data"
+    ),
+    "269_index_match": _separate_blocks('=INDEX(B10:B12,MATCH("North",A2:A4,0))', sheet="Sheet"),
+    "270_averageifs": _separate_blocks('=AVERAGEIFS(B20:B22,A2:A4,"North")', "Main", "Z1", amounts_at=20),
+    "271_countifs": _separate_blocks('=COUNTIFS(A2:A4,"North",B20:B22,">0")', "Main", "Z1", amounts_at=20),
+}
+
+
+@pytest.mark.parametrize("name", SEPARATE_BLOCKS)
+def test_err001_leaves_ranges_on_separate_rows_alone(name):
+    report = lint(_snapshot(SEPARATE_BLOCKS[name]))
+    assert [f.code for f in report.findings if f.code == "ERR001"] == []
+    assert report.outcome == "PASS"
+
+
+def test_compare_passes_a_sum_rewritten_over_ranges_on_separate_rows():
+    # #267: the same total, now by region. Nothing broke.
+    import attestory
+
+    before = _bytes(_separate_blocks("=SUM(B10:B12)", sheet="Sheet", result=650))
+    after = _bytes(_separate_blocks('=SUMIFS(B10:B12,A2:A4,"*")', sheet="Sheet", result=650))
+    report = attestory.compare_workbooks(before, after)
+    assert not [f for f in report["findings"] if f["kind"] == "ranges_misaligned"]
+    assert report["outcome"] == "PASS"
+
+
 # Each formula goes in F2 of the same small sheet: criteria A2:A4 = 3, 1, 2 and
 # amounts B2:B5 = 30, 10, 20, 40, and the same across rows 7 and 8. Expected:
 # None, or the finding's (detail, direction), where the second range lies
@@ -371,6 +417,28 @@ ERR001_EXAMPLES = {
     "sumifs_two_groups_skipped": ("=SUMIFS((B3:B5)+(B3:B5),A2:A4,1)", None),
     "sumifs_union_skipped": ("=SUMIFS((B3:B5,C3:C5),A2:A4,1)", None),
     "sumifs_function_call_skipped": ("=SUMIFS((OFFSET(B2,1,0,3,1)),A2:A4,1)", None),
+    # Only ranges that share a row are compared: ranges on separate rows are a
+    # table laid out apart on purpose (#267-#271), not a slip.
+    "sumifs_sharing_one_row": ("=SUMIFS(B4:B6,A2:A4,1)", ("start 2 rows apart", "above")),
+    "sumifs_on_the_next_rows": ("=SUMIFS(B5:B7,A2:A4,1)", None),
+    "sumifs_separate_rows": ("=SUMIFS(B10:B12,A2:A4,1)", None),
+    "sumifs_separate_rows_above": ("=SUMIFS(B2:B4,A10:A12,1)", None),
+    "averageifs_separate_rows": ("=AVERAGEIFS(B20:B22,A2:A4,1)", None),
+    "countifs_separate_rows": ('=COUNTIFS(A2:A4,1,B20:B22,">0")', None),
+    "index_match_separate_rows": ("=INDEX(B10:B12,MATCH(1,A2:A4,0))", None),
+    "sumif_anchor_separate_rows": ("=SUMIF(A2:A4,1,B10)", None),
+    "sumif_anchor_across_separate_columns": ("=SUMIF(A7:C7,1,E8)", None),
+    "sumif_anchor_across_sharing_a_column": ("=SUMIF(A7:C7,1,C8)", ("start 2 columns apart", "right")),
+    # ...but a sum range written at another size isn't a layout: SUMIF reads
+    # it at the criteria's size, as a copy that went wrong does (B$2:D13 with
+    # B8:B13).
+    "sumif_separate_rows_written_longer": ("=SUMIF(A2:A4,1,B10:B13)", ("start 8 rows apart", "below")),
+    # One criterion apart doesn't hide another that's a row out.
+    "sumifs_one_out_one_apart": ("=SUMIFS(B3:B5,A2:A4,1,C20:C22,1)", ("start 1 row apart", "above")),
+    # Another sheet's rows are compared by number, like this sheet's: a sheet
+    # laid out like this one, read a row out, is still reported.
+    "sumifs_other_sheet_one_row_below": ("=SUMIFS('Q (1)'!B3:B5,A2:A4,1)", ("start 1 row apart", "above")),
+    "sumifs_other_sheet_separate_rows": ("=SUMIFS('Q (1)'!B10:B12,A2:A4,1)", None),
 }
 
 
@@ -457,7 +525,7 @@ def test_err001_offset_below_and_several_rows():
     def build(book, s):
         _regions(s)
         s["D2"] = '=SUMIFS(B2:B4,A3:A5,"North")'  # criteria start lower: below
-        s["D3"] = '=SUMIFS(B5:B6,A2:A3,"North")'  # three rows apart, above
+        s["D3"] = '=SUMIFS(B5:B8,A2:A5,"North")'  # three rows apart, above, sharing row 5
 
     below, several = _err001(build)
     assert (below.direction, below.header) == ("below", "Region")
@@ -472,7 +540,7 @@ def test_err001_ranges_across_a_row_name_the_row_label_and_columns():
         for col, (quarter, sales) in zip("BCDE", [("Q1", 1), ("Q2", 2), ("Q3", 3), ("Q4", 4)], strict=True):
             s[f"{col}1"], s[f"{col}2"] = quarter, sales
         s["A4"] = '=SUMIFS(C2:E2,B1:D1,"Q1")'  # criteria one column to the left
-        s["A5"] = '=SUMIFS(B2:C2,D1:E1,"Q1")'  # two columns to the right
+        s["A5"] = '=SUMIFS(B2:D2,D1:F1,"Q1")'  # two columns to the right, sharing column D
 
     left, right = _err001(build)
     assert (left.header, left.direction, left.detail) == ("Quarter", "left", "start 1 column apart")

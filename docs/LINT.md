@@ -159,9 +159,14 @@ month compared with the one before.
     =SUMIF(A2:A100, "North", B2:B90)        not flagged: SUMIF resizes from B2
     =SUMIF(A2:A100, "North", B3)            flagged: SUMIF adds from B3:B101
     =SUMIFS((C3:C100), A2:A99, "North")     flagged, like the first
+    =SUMIFS(B10:B12, A2:A4, "North")        not flagged: a table of its own
+    =SUMIFS(B4:B6, A2:A4, "North")          flagged: they share row 4
+    =SUMIF(A2:A4, "North", B10:B13)         flagged: a sum range of another size
 
 Ranges of different sizes that start together still pair the right cells, so
-they aren't reported. `SUMIF` and `AVERAGEIF` read their sum range from its
+they aren't reported. Nor are ranges of the same size that share no row (no
+column, for ranges across a row): a table laid out apart from its criteria,
+lower down or on another sheet, is deliberate. `SUMIF` and `AVERAGEIF` read their sum range from its
 first cell, as many cells as the criteria range, so a single cell there is
 checked as that range. Parentheses around a range or MATCH and unary plus
 on MATCH leave the pairing intact, as does adding or subtracting literal zero.
