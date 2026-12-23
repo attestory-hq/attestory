@@ -76,7 +76,7 @@ export function buildReview(report, lint, previousLint, before, after) {
       section: existing ? "existing" : "new", signature,
       kind: f.kind, code: f.code || f.kind, location: f.location, severity: f.severity,
       title: f.title, text: evidence(f),
-      broken: f.broken || f.kind === "deleted_reference_hidden", chain: f.chain,
+      broken: f.broken || f.kind === "deleted_reference_hidden", chain: f.chain, notify: f.notify ?? true,
       affected: f.kind === "error_shown" && members.length > 1 ? members.slice(1) : undefined,
       results: savedResults(old, current),
       from: before ? content(f.before ?? old) : null, to: content(f.after ?? current),
@@ -167,10 +167,12 @@ export function describeReview(review, ignored) {
     : resolved ? count(resolved, "issue") + " resolved" : "No new issues";
   const summary = [review.compared ? count(review.edits, "cell edit") : null,
     count(errors.length, "error"), count(warnings, "warning")].filter(Boolean).join(" · ");
-  const problems = fresh.filter(f => f.severity === "blocking")
+  const freshErrors = fresh.filter(f => f.severity === "blocking");
+  // The verdict counts every error. Notifications leave out those that shouldn't interrupt.
+  const problems = freshErrors.filter(f => f.notify !== false)
     .map(f => ({key: alertKey(f), title: f.title, severity: f.severity, location: f.location}));
   // Explicit broken references keep the indicator active without repeating a notification.
-  const failed = broken > 0 || (review.compared ? problems.length > 0 : errors.length > 0);
+  const failed = broken > 0 || (review.compared ? freshErrors.length > 0 : errors.length > 0);
   return {outcome: review.incomplete ? "INCOMPLETE" : failed ? "FAIL" : "PASS",
     headline, summary, issues: open.length, problems};
 }

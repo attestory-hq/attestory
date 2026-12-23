@@ -417,6 +417,7 @@ const snapshot = {sheets,cells:{
   "Output!A1":cell("=Input!A1+1"), "Output!A2":cell("=SUM(A1)"),
   "Input!A1":cell("=#REF!+2"), "Output!B1":cell("=IF(FALSE,A1,1/0)","#DIV/0!"),
   "Output!C1":cell('=IF(TRUE,A1,"#REF!")'), "Output!D1":cell("=A1+C1"),
+  "Output!E1":cell("=VLOOKUP(9,A1:A2,1,FALSE)","#N/A"),
 }};
 const report = {checks:[],findings:[],direct_edits:[]};
 const lint = {...report,checks:[{id:"ERR006",status:"failed"}],
@@ -427,11 +428,17 @@ const opening = buildReview(lint,current,null,null,snapshot);
 const root = opening.items.find(i=>i.broken);
 assert.equal(root.location,"Input!A1");
 assert.deepEqual(root.affected,["Output!A1","Output!A2"]);
-assert.ok(opening.items.filter(i=>!i.broken).every(i=>i.severity==="review"));
+// Grouping changes how errors are shown, not the verdict: every saved error stays an error.
+assert.ok(opening.items.every(i=>i.severity==="blocking"));
 const status = describeReview(opening,new Set());
 assert.equal(resultLabel(status),"Broken reference detected");
-assert.equal(status.problems.length,0);
-assert.equal(describeReview(opening,new Set([root.signature])).outcome,"PASS");
+assert.equal(status.outcome,"FAIL");
+// #N/A counts toward the verdict but never notifies (the opening check itself is silent in Rust).
+const na = opening.items.find(i=>i.title==="Saved error · #N/A");
+assert.equal(na.notify,false);
+assert.ok(!status.problems.some(p=>p.location===na.location));
+assert.equal(describeReview(opening,new Set([root.signature])).outcome,"FAIL");
+assert.equal(describeReview(opening,new Set(opening.items.map(i=>i.signature))).outcome,"PASS");
 const html = renderReview({review:{...opening, formulas:6}},new Set(),[],true);
 assert.ok(html.includes("Dependent cells (2)") && html.includes('data-sheet="Output"'));
 const prior = unpack(pack(snapshot,lint,current));
@@ -440,7 +447,17 @@ assert.equal(describeReview(same,new Set()).outcome,"FAIL");
 assert.equal(describeReview(same,new Set()).problems.length,0);
 const edits = Object.keys(snapshot.cells).map(location=>({location,kind:"new_error",severity:"blocking"}));
 const fresh = buildReview({...report,findings:edits},current,report,{sheets,cells:{}},snapshot);
-assert.equal(describeReview(fresh,new Set()).problems.length,1);
+const freshStatus = describeReview(fresh,new Set());
+// One notification per root cause: the #REF! chain, the #DIV/0!, the other #REF! cells; not the #N/A.
+assert.deepEqual(freshStatus.problems.map(p=>p.location),["Input!A1","Output!B1","Output!C1"]);
+assert.equal(freshStatus.outcome,"FAIL");
+// A new #N/A alone: an error in the verdict, with nothing to notify.
+const onlyNa = {sheets,cells:{"Output!E1":snapshot.cells["Output!E1"]}};
+const naLint = {...report,checks:[{id:"ERR006",status:"failed"}],
+ findings:[{code:"ERR006",kind:"error_shown",location:"Output!E1",severity:"blocking",title:"Error"}]};
+const naStatus = describeReview(buildReview(report,errorReview(onlyNa,naLint),report,{sheets,cells:{}},onlyNa),new Set());
+assert.equal(naStatus.outcome,"FAIL");
+assert.equal(naStatus.problems.length,0);
 assert.deepEqual(circular({sheets,cells:{"Input!B9":{formula:"=SUM(B5:OFFSET(B9,-1,))"},
  "Input!C9":{formula:"=SUM(C5:C9)"}}}),[["Input!C9"]]);
 """, text=True,

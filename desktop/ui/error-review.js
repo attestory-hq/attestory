@@ -3,6 +3,9 @@ import {traceErrors} from "./vendor/attestory-core.mjs";
 
 export function errorReview(snapshot, lint) {
   const errors = lint.findings.filter(f => f.kind === "error_shown");
+  // Grouping changes how errors are shown, not how serious they are: the
+  // verdict stays lint's, as in the CLI and the browser.
+  const severities = new Map(errors.flatMap(f => (f.locations ?? [f.location]).map(at => [at, f.severity])));
   if (!errors.length) return lint;
   const cells = errors.flatMap(f => f.locations ?? [f.location]);
   const {parents, causes} = traceErrors(snapshot, cells);
@@ -39,8 +42,9 @@ export function errorReview(snapshot, lint) {
     const detail = chain
       ? " " + (n - 1) + " dependent " + (n === 2 ? "cell shows" : "cells show") + " the same error."
       : n > 1 ? " " + n + " cells on this sheet have the same issue." : "";
+    // #N/A is often deliberate (lookups, gaps in charts): still an error, never a notification.
     findings.push({code: "ERR006", kind: "error_shown", title, location, locations, broken, chain,
-      severity: broken ? "blocking" : "review", explanation: evidence + detail});
+      notify: error !== "#N/A", severity: severities.get(location) ?? "blocking", explanation: evidence + detail});
   }
   return {...lint, findings};
 }

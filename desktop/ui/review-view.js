@@ -76,7 +76,8 @@ export function renderReview({review, html, checkedLabel}, ignored, history, can
   const body = buckets.filter(b => b.rows.length).map(({id, title, rows}) => {
     const expand = id === "new" || (id === "resolved" && !buckets[0].rows.length) || (id === "existing" && !review.compared) || (id === "other" && !buckets[0].rows.length && !buckets[1].rows.length);
     if (expand && rows.length === 1 && ["new", "resolved", "existing"].includes(id)) {
-      return finding(rows[0], canNavigate);
+      // One finding needs no panel. Keep its section for the page and tests.
+      return finding(rows[0], canNavigate).replace("<article ", `<article data-section="${id}" `);
     }
     return `<details class="panel" data-section="${id}" ${expand ? "open" : ""}>
       <summary>${title} <b>${rows.length}</b></summary>

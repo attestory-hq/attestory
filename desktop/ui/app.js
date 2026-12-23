@@ -249,7 +249,7 @@ async function checkSave({id, path, name}) {
       // Keep unresolved keys even on unrelated saves. Only new blocking
       // findings may notify. The payload never includes formula contents.
       for (const f of review.items) {
-        if (f.section === "existing" && f.severity === "blocking") {
+        if (f.section === "existing" && f.severity === "blocking" && f.notify !== false) {
           status.problems.push({key: alertKey(f), severity: "existing", location: f.location, title: f.title});
         }
       }
