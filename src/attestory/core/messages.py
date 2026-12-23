@@ -722,6 +722,23 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
                 f"Each value is matched with {f'the {header}' if header else 'its criteria'} "
                 f"{span} {_SIDES[direction or 'above']} it."
             )
+        spread = data.get("spread")
+        if spread:
+            # Copies whose ranges slide apart: one range anchored where its pair isn't.
+            unit = "column" if across else "row"
+            return (
+                f"{function} ranges slide apart in copies",
+                (
+                    f"{_upper_first(where)} has the formula {after.get('formula')}. {role}, but "
+                    f"the two start {span} apart here, and {spread[0]} to {spread[1]} {unit}s "
+                    "apart across the copies. One range is anchored with $ where the other "
+                    "isn't, so they slide apart as the formula is copied."
+                ),
+                (
+                    f"Anchor both ranges the same way, with $ on the same {unit}s or on "
+                    "neither, then copy the formula again."
+                ),
+            )
         return (
             f"{function} ranges don't line up",
             (

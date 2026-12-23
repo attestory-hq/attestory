@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- `ERR001` reports copies of a formula whose ranges slide further apart from
+  copy to copy, because one range is anchored with `$` and its pair isn't
+  (`=SUMIF(A3:A6,"East",B$2:B6)` copied down), as one finding: "SUMIF ranges
+  slide apart in copies", with how far apart they get (`start 1 to 30 rows
+  apart`) and the fix, to anchor both the same way. Each copy used to be a
+  finding of its own, one per offset. `compare` fails an edit that copies
+  such a formula further.
 - `ERR001` no longer reports ranges of the same size that share no row (no
   column, for ranges across a row), such as amounts in `B10:B12` summed by
   the regions in `A2:A4`, or a table on another sheet (#267–#271): a table

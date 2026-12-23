@@ -333,6 +333,46 @@ def test_err001_index_match_over_ranges_that_dont_line_up():
     assert _found(build, "ERR001") == [("ERR001", "ranges_misaligned", "Model!D2")]
 
 
+def test_err001_copies_that_slide_apart_are_one_finding():
+    def build(book, s):
+        _column(s, "A", ["East", "West", "East", "North", "East", "West", "East"])
+        _column(s, "B", [12, 23, 34, 45, 56, 67, 78])
+        for r in range(2, 7):  # D2 lines up; each copy below is a row further out
+            s[f"D{r}"] = _SLIDING.format(row=r, end=r + 3)
+        s["G3"] = '=SUMIFS(B3:B6,A2:A5,"East")'  # one row out: a mistake of its own
+
+    findings = _err001(build)
+    assert [(f.location, f.detail) for f in findings] == [
+        ("Model!D3", "start 1 to 4 rows apart"), ("Model!G3", "start 1 row apart"),
+    ]
+    slide = findings[0]
+    assert slide.locations == [f"Model!D{r}" for r in range(3, 7)]
+    assert slide.title == "SUMIF ranges slide apart in copies"
+    assert slide.explanation == (
+        '4 formulas on the Model sheet (D3, D4, D5, D6) are built the same way; D3 has '
+        'the formula =SUMIF(A3:A6,"East",B$2:B6). SUMIF pairs A3:A6 with B$2:B6 cell by cell, but the '
+        "two start one row apart here, and 1 to 4 rows apart across the copies. One range is anchored "
+        "with $ where the other isn't, so they slide apart as the formula is copied."
+    )
+    assert slide.next_step == (
+        "Anchor both ranges the same way, with $ on the same rows or on neither, then copy the formula again."
+    )
+    assert findings[1].title == "SUMIFS ranges don't line up"
+
+
+def test_err001_copies_out_of_line_alike_dont_slide():
+    # Copied across, each copy one row out: one offset, the usual finding.
+    def build(book, s):
+        _column(s, "A", ["a", "b", "c", "d"])
+        for col in "BCD":
+            _column(s, col, [1, 2, 3, 4])
+            s[f"{col}8"] = f'=SUMIF($A$2:$A$5,"a",{col}3:{col}6)'
+
+    [finding] = _err001(build)
+    assert (finding.detail, finding.title) == ("start 1 row apart", "SUMIF ranges don't line up")
+    assert finding.locations == ["Model!B8", "Model!C8", "Model!D8"]
+
+
 def _separate_blocks(formula, sheet="Model", at="D2", amounts_on=None, amounts_at=10, result=None):
     """The layout of #267-#271: regions in A2:A4, their amounts in a block of
     their own lower down (on another sheet when ``amounts_on``), and the
@@ -2212,8 +2252,38 @@ _OFF_BY_ONE = '=SUMIFS(B3:B6,A2:A5,"East")'
 # The criteria start one row above the sum range, and one row below it.
 _TWO_OFFSETS = '=SUMIFS(B3:B6,A2:A5,"East",A4:A7,"East")'
 _COPIED = "=SUMIFS($B$3:$B$6,$A$2:$A$5,C{row})"  # copied down: one finding for the copies
+# Copied down from D2, where it lines up: the sum range is anchored at B$2,
+# the criteria move, so each copy is a row further out than the one above.
+_SLIDING = '=SUMIF(A{row}:A{end},"East",B$2:B{end})'
+
+
+def _sliding(rows, *, note="Notes", fixed=False):
+    # Fixed as the finding says: both anchored at row 2, running totals.
+    results = {2: 46, 3: 102, 4: 102, 5: 180} if fixed else {2: 46, 3: 79, 4: 57, 5: 79, 6: 57}
+    formula = '=SUMIF(A$2:A{end},"East",B$2:B{end})' if fixed else _SLIDING
+    return _sums_by_region(
+        {f"D{r}": formula.format(row=r, end=r + 3) for r in rows}, {f"D{r}": results[r] for r in rows}, note=note
+    )
+
 
 EVIDENCE_PAIRS = {
+    # Copies that slide apart: one finding, the original's when the edit is elsewhere.
+    "ranges_slide_unchanged": (
+        _sliding(range(2, 6)), _sliding(range(2, 6), note="Checked"),
+        "PASS", [("ERR001", "Model!D3", "info")],
+    ),
+    # One more copy, further out: a new copy of the mistake.
+    "ranges_slide_copied_further": (
+        _sliding(range(2, 6)), _sliding(range(2, 7)),
+        "FAIL", [("ERR001", "Model!D3", "blocking")],
+    ),
+    # One copy out of line, copied down: now they slide apart.
+    "ranges_slide_from_one_copy": (
+        _sliding(range(2, 4)), _sliding(range(2, 6)),
+        "FAIL", [("ERR001", "Model!D3", "blocking")],
+    ),
+    # Both ranges anchored alike, copied again: fixed.
+    "ranges_slide_fixed": (_sliding(range(2, 6)), _sliding(range(2, 6), fixed=True), "PASS", []),
     # WARNING -> ERROR at the same place: the edit made the keys unsorted.
     "lookup_heading_to_unsorted": (
         _rates(_HEADED_KEYS, 3), _rates(_UNSORTED_KEYS, 2),

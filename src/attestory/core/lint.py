@@ -33,7 +33,7 @@ from __future__ import annotations
 import datetime as dt
 import re
 from bisect import bisect_left, bisect_right
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 
 from openpyxl.formula.tokenizer import TokenizerError
@@ -460,9 +460,19 @@ def _misaligned_ranges(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Find
     Every range out of line in a call is checked: one finding per offset, so
     ranges out of line the same way are one finding, and one further out isn't
     hidden behind the first. Findings are listed by cell, then offset, not in
-    the order the formula is written."""
+    the order the formula is written.
+
+    Copies whose offset changes from copy to copy are one finding too: one
+    range is anchored where its pair isn't ($A$2:$A$9 with B3:B10), so the
+    pair slides apart as the formula is copied, one mistake however many
+    copies."""
     found: dict[tuple, list] = {}
+    # (sheet, form, function, which call of it, which range) -> the offsets
+    # found for it, in order. Copies of a formula share each; two calls in one
+    # formula don't.
+    lanes: dict[tuple, list] = {}
     for location, sheet, cell in _formulas(snapshot):
+        calls = Counter()
         for name, arguments in parsed.calls(cell.formula):
             groups = []
             ranges = _paired_ranges(name, arguments)
@@ -475,6 +485,7 @@ def _misaligned_ranges(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Find
                     if match and len(match) >= 2:
                         groups.append(("INDEX/MATCH", [arguments[0], match[1]]))
             for function, texts in groups:
+                calls[function] += 1
                 areas = [(t, _area(_unwrapped(t), sheet, snapshot)) for t in texts]
                 # Keep the anchor fixed. An opaque criterion cannot hide another known pair.
                 if areas[0][1] is None:
@@ -490,32 +501,60 @@ def _misaligned_ranges(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Find
                 for first, other, how, count, direction, other_area in _misalignments(areas, written):
                     at = split_cell_id(location.rpartition("!")[2])
                     shape = relative_form(cell.normalized_formula or "", *at, absolute=True) if at else location
-                    copies = found.setdefault((sheet, shape, function, how, count, direction), [])
+                    key = (sheet, shape, function, how, count, direction)
+                    lane = lanes.setdefault(
+                        (sheet, shape, function, calls[function], [t for t, _ in areas].index(other)), []
+                    )
+                    if key not in lane:
+                        lane.append(key)
+                    copies = found.setdefault(key, [])
                     if copies and copies[-1][0] == location:
                         continue  # the same offset again in this formula: already listed
                     header = _range_label(snapshot, other_area, direction in {"left", "right"})
                     copies.append((location, cell, first, other, header, other_area))
+    # Each group: [(key, copy)], its first copy first.
+    groups, taken = [], set()
+    for keys in lanes.values():
+        keys = [key for key in keys if key not in taken]
+        if len(keys) < 2:
+            continue  # one offset: copies built alike, out of line alike
+        taken.update(keys)
+        merged = {}
+        for key in keys:
+            for copy in found[key]:
+                merged.setdefault(copy[0], (key, copy))
+        groups.append(sorted(merged.values(), key=lambda pair: _sort_location(pair[1][0], snapshot)))
+    groups += [[(key, copy) for copy in copies] for key, copies in found.items() if key not in taken]
     sheets = {name: index for index, name in enumerate(snapshot.sheets)}
 
     def place(group):
-        (_, _, function, _, count, direction), copies = group
-        other_sheet, box = copies[0][5]
+        (_, _, function, _, count, direction), copy = group[0]
+        other_sheet, box = copy[5]
         return (
-            _sort_location(copies[0][0], snapshot), count, direction, function,
+            _sort_location(copy[0], snapshot), count, direction, function,
             sheets.get(other_sheet, len(sheets)), *box,
         )
 
     findings = []
-    for (_, _, function, how, count, direction), copies in sorted(found.items(), key=place):
-        location, cell, first, other, header, _ = copies[0]
+    for group in sorted(groups, key=place):
+        (_, _, function, how, count, direction), (location, cell, first, other, header, _) = group[0]
+        offsets = {(key[4], key[5]) for key, _ in group}
+        spread = None
+        if len(offsets) > 1:
+            unit = how.split()[2].rstrip("s")
+            spread = (min(c for c, _ in offsets), max(c for c, _ in offsets))
+            how = f"start {spread[0]} to {spread[1]} {unit}s apart"
         finding = make_finding(
             "ranges_misaligned", location, BLOCKING, after=cell_state(cell),
             range=first, references=[other], function=function, detail=how,
-            count=count, direction=direction, header=header,
-            locations=[copy[0] for copy in copies] if len(copies) > 1 else None,
+            count=count, direction=direction, header=header, spread=spread,
+            locations=[copy[0] for _, copy in group] if len(group) > 1 else None,
         )
         # How far out of line, and which way: further apart is another mistake.
-        finding.evidence = Evidence((function, count, direction))
+        # Copies that slide apart: each copy's offset, so a copy further out is new.
+        finding.evidence = (
+            Evidence((function, "slides"), frozenset(offsets)) if spread else Evidence((function, count, direction))
+        )
         findings.append(finding)
     return findings
 

@@ -175,6 +175,11 @@ When the first range is known, each other
 plain range is still checked even if another criterion uses a name,
 an expression such as OFFSET or an external workbook. Copies of one
 misaligned formula on a sheet (as Excel copies it, across or down) are one finding that lists every copy.
+So are copies whose ranges slide further apart from copy to copy, as when one
+range is anchored and its pair isn't: copied down from D2, where they line up,
+`=SUMIF(A2:A5, "East", B$2:B5)` becomes `=SUMIF(A3:A6, "East", B$2:B6)`, one
+row apart, then two, then three. That's one mistake, a missing `$`, reported
+once with how far apart the copies get (`start 1 to 3 rows apart`).
 
 Every range in a call is compared with the first, and each different offset
 is its own finding: in `=SUMIFS(C2:C9, A3:A10, "North", B5:B12, ">0")` the

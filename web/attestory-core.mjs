@@ -1537,6 +1537,13 @@ function describe(kind, location, data) {
         role = `${fn} pairs ${pyStr(data.range)} with ${other} cell by cell`;
         pairing = `Each value is matched with ${header ? `the ${header}` : "its criteria"} ${span} ${MISALIGNED_SIDES[direction || "above"]} it.`;
       }
+      if (data.spread) {
+        // Copies whose ranges slide apart: one range anchored where its pair isn't.
+        const unit = across ? "column" : "row";
+        return [`${fn} ranges slide apart in copies`,
+          `${upperFirst(where)} has the formula ${get(after, "formula")}. ${role}, but the two start ${span} apart here, and ${data.spread[0]} to ${data.spread[1]} ${unit}s apart across the copies. One range is anchored with $ where the other isn't, so they slide apart as the formula is copied.`,
+          `Anchor both ranges the same way, with $ on the same ${unit}s or on neither, then copy the formula again.`];
+      }
       return [`${fn} ranges don't line up`,
         `${upperFirst(where)} has the formula ${get(after, "formula")}. ${role}, but the two ${data.detail}. ${pairing} Check whether that offset is intentional.`,
         "If it isn't intentional, make the ranges start and end on the same rows (or columns)."];
@@ -6225,7 +6232,9 @@ function matchInside(argument, parsed) {
 // (lint._misaligned_ranges).
 function misalignedRanges(snapshot, parsed) {
   const found = new Map();
+  const lanes = new Map();
   for (const [location, sheet, cell] of formulaCells(snapshot)) {
+    const calls = new Map();  // which call of each function: copies share it, two calls don't
     for (const [name, args] of parsed.calls(cell.formula)) {
       const groups = [];
       const ranges = pairedRanges(name, args);
@@ -6237,6 +6246,7 @@ function misalignedRanges(snapshot, parsed) {
         }
       }
       for (const [fn, texts] of groups) {
+        calls.set(fn, (calls.get(fn) || 0) + 1);
         const pairs = texts.map((t) => [t, lintArea(unwrapped(t), sheet, snapshot)]);
         if (pairs[0][1] === null) continue;
         const areas = pairs.filter(([, area]) => area !== null);
@@ -6248,6 +6258,10 @@ function misalignedRanges(snapshot, parsed) {
           const at = splitCellId(location.slice(location.lastIndexOf("!") + 1));
           const shape = at ? relativeForm(cell.normalized_formula || "", at[0], at[1], true) : location;
           const id = JSON.stringify([sheet, shape, fn, how, count, direction]);
+          // (sheet, form, function, which range) -> its offsets, in order (lint._misaligned_ranges).
+          const laneId = JSON.stringify([sheet, shape, fn, calls.get(fn), areas.map(([t]) => t).indexOf(other)]);
+          if (!lanes.has(laneId)) lanes.set(laneId, []);
+          if (!lanes.get(laneId).includes(id)) lanes.get(laneId).push(id);
           if (!found.has(id)) found.set(id, []);
           const copies = found.get(id);
           // The same offset again in this formula: the cell is already listed.
@@ -6272,14 +6286,41 @@ function misalignedRanges(snapshot, parsed) {
     for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
     return 0;
   };
-  const groups = [...found.values()].map((copies) => [place(copies), copies]);
+  // Port of lint._sort_location: sheet, then row, then column.
+  const cellOrder = (location) => {
+    const bang = location.lastIndexOf("!");
+    const [col, row] = splitCellId(location.slice(bang + 1)) || [0, 0];
+    return [sheetIndex(location.slice(0, bang)), row, col];
+  };
+  // Copies whose offset changes from copy to copy: one finding (lint._misaligned_ranges).
+  const merged = [];
+  const taken = new Set();
+  for (const ids of lanes.values()) {
+    const keys = ids.filter((id) => !taken.has(id));
+    if (keys.length < 2) continue;
+    for (const id of keys) taken.add(id);
+    const byCell = new Map();
+    for (const id of keys) for (const copy of found.get(id)) if (!byCell.has(copy[0])) byCell.set(copy[0], copy);
+    merged.push([...byCell.values()].sort((a, b) => compare(cellOrder(a[0]), cellOrder(b[0]))));
+  }
+  const all = [...merged, ...[...found.entries()].filter(([id]) => !taken.has(id)).map(([, copies]) => copies)];
+  const groups = all.map((copies) => [place(copies), copies]);
   return groups.sort((a, b) => compare(a[0], b[0])).map(([, copies]) => {
     const [location, cell, first, other, header, fn, how, count, direction] = copies[0];
+    const offsets = new Map(copies.map((c) => [`${c[7]}|${c[8]}`, c[7]]));
+    let detail = how;
+    let spread = null;
+    if (offsets.size > 1) {
+      const counts = [...offsets.values()];
+      spread = [Math.min(...counts), Math.max(...counts)];
+      detail = `start ${spread[0]} to ${spread[1]} ${how.split(" ")[2].replace(/s$/, "")}s apart`;
+    }
     const f = finding("ranges_misaligned", location, BLOCKING,
-      {after: state(cell), range: first, references: [other], function: fn, detail: how,
-       count, direction, header, locations: copies.length > 1 ? copies.map((c) => c[0]) : null});
+      {after: state(cell), range: first, references: [other], function: fn, detail,
+       count, direction, header, spread, locations: copies.length > 1 ? copies.map((c) => c[0]) : null});
     // How far out of line, and which way: further apart is another mistake.
-    EVIDENCE.set(f, evidence([fn, count, direction]));
+    // Copies that slide apart: each copy's offset, so a copy further out is new.
+    EVIDENCE.set(f, spread ? evidence([fn, "slides"], [...offsets.keys()]) : evidence([fn, count, direction]));
     return f;
   });
 }
