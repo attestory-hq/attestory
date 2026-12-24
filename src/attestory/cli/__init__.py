@@ -9,7 +9,7 @@ from attestory.cli.lint import lint_command
 from attestory.cli.notify import notify_command
 
 app = typer.Typer(
-    help="Attestory: deterministic checks for AI-edited Excel workbooks.",
+    help="Attestory: catch Excel mistakes before they become expensive.",
     no_args_is_help=True,
 )
 
@@ -27,12 +27,13 @@ def main(
         help="Show the version and exit.",
     ),
 ) -> None:
-    """Attestory: deterministic checks for AI-edited Excel workbooks."""
+    """Attestory: catch Excel mistakes before they become expensive."""
 
 
 app.command("compare")(compare_command)
 app.command("lint")(lint_command)
-app.command("notify")(notify_command)
+# Kept for older scripts and hidden from --help: use `attestory compare`.
+app.command("notify", hidden=True)(notify_command)
 app.command("demo")(demo_command)
 
 __all__ = ["app"]

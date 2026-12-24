@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- `attestory notify` is hidden from `--help` and the docs now use
+  `attestory compare` for agents that edit the file on disk. The desktop app
+  stopped reading its inbox when it moved to the workbooks open in Excel, so
+  `notify` only ran the check. It still works, with the same exit codes, for
+  existing scripts.
+- `attestory --help` uses the shared tagline: "Catch Excel mistakes before
+  they become expensive."
 - Feedback by email: hello@getattestory.com is in the website footer, the
   README and the issue forms, for anyone without a GitHub account. A rule's
   finding in the browser checker and the desktop app has "Report a false
@@ -303,7 +310,7 @@ attestory notify edited.xlsx --before original.xlsx --source claude
   source="agent")` returns whether the app was told. It runs no check.
 - `ATTESTORY_APP_DIR` sets the app's data folder, for the app and `notify`.
 - The request and heartbeat formats are in
-  [docs/JSON.md](docs/JSON.md#desktop-app). [AI tools](docs/AI_TOOLS.md)
+  [docs/JSON.md in 0.5.0](https://github.com/attestory-hq/attestory/blob/v0.5.0/docs/JSON.md#desktop-app). [AI tools](docs/AI_TOOLS.md)
   and the [change list skill](skills/claude-excel/SKILL.md) now have agents
   that edit files on disk keep a copy before editing and run `notify` after
   saving.

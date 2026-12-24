@@ -60,7 +60,7 @@ cd attestory
 python -m venv .venv
 source .venv/bin/activate            # Windows: .venv\Scripts\activate
 python -m pip install -e ".[dev]"
-pytest -q                            # about a minute
+pytest -q                            # a few minutes
 ```
 
 If the summary says tests were **skipped**, read why (`pytest -rs`): the
@@ -80,7 +80,7 @@ share, which parity can't. For a change to a rule, also run more seeds:
 | `src/attestory/core/` | The checks, in Python. `lint.py` holds the lint rules, `audit.py` compares two versions, `messages.py` writes every finding's words, `workbook.py` reads `.xlsx` files, `formulas.py` and `align.py` parse formulas and references. |
 | `src/attestory/cli/` | The `attestory lint`, `compare` and `demo` commands (Typer). `api.py` beside it is the Python library: `lint_workbook` and `compare_workbooks`. |
 | `web/` | `attestory-core.mjs`, the JavaScript port of `core/`, and the browser checker's page. `scripts/build_web.py` builds the page into one HTML file. |
-| `desktop/` | The desktop app (Tauri, Rust): it watches workbooks and checks each save with `web/attestory-core.mjs`, copied in by `npm run sync-core`. See [desktop/README](desktop/README.md). |
+| `desktop/` | The desktop app (Tauri, Rust): it checks the workbooks open in Excel on each save with `web/attestory-core.mjs`, copied in by `npm run sync-core`. See [desktop/README](desktop/README.md). |
 | `docs/` | User docs: [Lint rules](docs/LINT.md), [compare coverage](docs/EXCEL_AUDIT.md), [JSON output](docs/JSON.md), the [roadmap](docs/ROADMAP.md), and the contributor guides. |
 | `tests/` | `pytest` suites; `tests/js/parity_driver.mjs` runs the JavaScript core for them; `tests/fixtures/corpus/cases.yaml` is the labelled corpus of good and bad edits. |
 | `skills/` | Guidance for Claude for Excel to write a change list. |

@@ -117,11 +117,10 @@ This applies only if you work on the workbook's file and can run commands
    `cp Model.xlsx /tmp/Model-before.xlsx`. Never edit the copy.
 2. Edit and save the workbook, following steps 1 to 4.
 3. **After saving**, run:
-   `attestory notify Model.xlsx --before /tmp/Model-before.xlsx --source claude`
+   `attestory compare /tmp/Model-before.xlsx Model.xlsx`
 4. Report its result line to the user as it is, and act on the exit code:
    0 passed, 1 failed (say which cells, from its output), 3 not fully
-   checked, 2 couldn't run. If it says "Sent to the Attestory app", the
-   user sees the same check in the desktop app.
+   checked, 2 couldn't run.
 
 The result is Attestory's, not yours: quote it, don't restate it as your
 own verification.

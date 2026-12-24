@@ -101,6 +101,9 @@ def main(argv: list[str] | None = None) -> int:
     arguments.out.write_text(build_page(), encoding="utf-8")
     shutil.copyfile(ROOT / "web" / "social-preview.svg", arguments.out.parent / "social-preview.svg")
     shutil.copyfile(ROOT / "web" / "social-preview.png", arguments.out.parent / "social-preview.png")
+    # The demo video and its poster: the page's policy allows media and images from its own site only.
+    for name in ("board-forecast.mp4", "board-forecast-poster.jpg"):
+        shutil.copyfile(ROOT / "web" / name, arguments.out.parent / name)
     print(f"Wrote {arguments.out} ({arguments.out.stat().st_size / 1024:.0f} KB)")
     return 0
 

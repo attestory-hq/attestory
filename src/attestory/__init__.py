@@ -1,10 +1,9 @@
-"""Attestory: deterministic checks for AI-edited Excel workbooks.
+"""Attestory: catch Excel mistakes before they become expensive.
 
     import attestory
 
     attestory.lint_workbook("Model.xlsx")                       # like `attestory lint`
     attestory.compare_workbooks("Model-before.xlsx", "Model.xlsx")  # like `attestory compare`
-    attestory.notify_app("Model.xlsx", before="Model-before.xlsx")  # tell the desktop app
 """
 
 from importlib import import_module

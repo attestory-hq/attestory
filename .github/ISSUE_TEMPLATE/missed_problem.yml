@@ -47,6 +47,6 @@ body:
     id: version
     attributes:
       label: Version
-      placeholder: attestory 0.5.0
+      placeholder: "attestory --version shows it; command line / Python / browser checker / desktop app"
     validations:
       required: true

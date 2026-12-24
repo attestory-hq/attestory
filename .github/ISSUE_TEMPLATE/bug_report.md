@@ -13,7 +13,7 @@ or the openpyxl code that builds one, is the most useful reproduction.
 <!-- One or two sentences: what happened, and why it's wrong. -->
 
 ### Environment
-- Attestory version: <!-- `pip show attestory`, or the commit if installed from a checkout -->
+- Attestory version: <!-- `attestory --version`, the version in the desktop app's Settings or the browser checker's footer, or the commit if installed from a checkout -->
 - Interface: <!-- CLI / Python API / browser checker / desktop app / Claude for Excel skill -->
 - OS and Python version:
 - Last saved by: <!-- Excel, LibreOffice, openpyxl or another script, Google Sheets... -->
