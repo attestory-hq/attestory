@@ -26,7 +26,6 @@ function tier(score, total, seconds, clock, saved) {
     badge: "🏆 Excel master",
     title: "Flawless. You’re a true Excel master.",
     line: "You got all " + total + " right. So did Attestory, in under a second: it would have saved you about " + saved + ". Masters delegate.",
-    cta: "Save yourself the " + clock(seconds) + " next time →",
   };
   if (score === total - 1) return {
     button: "Bet your team can’t beat it",
@@ -35,7 +34,6 @@ function tier(score, total, seconds, clock, saved) {
     badge: "🥈 Nearly a master",
     title: "So close. One slipped through.",
     line: "That’s the one that ends up in the board pack. Attestory got all " + total + " right in under a second.",
-    cta: "Get a second pair of eyes →",
   };
   if (score * 2 >= total) return {
     button: "Dare your team",
@@ -44,7 +42,6 @@ function tier(score, total, seconds, clock, saved) {
     badge: "🤔 Excel optimist",
     title: score + " out of " + total + ". Brave.",
     line: "Some of these would have reached your CFO. Attestory got every one right, in under a second.",
-    cta: "Get a second pair of eyes →",
   };
   return {
     button: "Dare your team to do worse",
@@ -54,7 +51,6 @@ function tier(score, total, seconds, clock, saved) {
     title: score + " out of " + total + ". We won’t tell your manager.",
     line: "Good news: there’s a tool for exactly this. Attestory got all " + total + " right in under a second" +
       (score ? ", including the " + (total - score) + " you missed." : ". None for you, but admitting it is the first step."),
-    cta: "Check your workbooks before anyone else does →",
   };
 }
 

@@ -245,7 +245,6 @@ function next() {
   el("headline").textContent = v.title;
   el("line").textContent = v.line;
   el("scale").textContent = COVERAGE;
-  el("cta").textContent = v.cta;
   el("you").textContent = score + " / " + total;
   el("youtime").textContent = "in " + time(took);
   const url = location.origin + location.pathname + (daily ? "?d=" + day : "");
