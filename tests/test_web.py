@@ -56,7 +56,10 @@ def test_page_is_complete_and_makes_no_network_request(page: str):
     [video] = re.findall(r"<video\b.*?</video>", page, re.IGNORECASE | re.DOTALL)
     assert 'preload="none"' in video and "autoplay" not in video
     assert re.findall(r'(?:src|poster)="([^"]+)"', video) == ["./board-forecast-poster.jpg", "./board-forecast.mp4"]
-    assert not re.search(r'<link\b(?![^>]*rel="icon"[^>]*href="data:image/svg\+xml)', page, re.IGNORECASE)
+    # The icon is inline; the canonical link only names the page's address and loads nothing.
+    links = re.findall(r"<link\b[^>]*>", page, re.IGNORECASE)
+    assert links[1:] == ['<link rel="canonical" href="https://getattestory.com/">']
+    assert re.match(r'<link rel="icon" href="data:image/svg\+xml', links[0])
     assert not re.search(r"<script[^>]*\bsrc=", page, re.IGNORECASE)
     assert not re.search(r"@import|url\(\s*['\"]?(https?:)?//", page, re.IGNORECASE)
     # Nothing to send.
@@ -68,7 +71,11 @@ def test_page_is_complete_and_makes_no_network_request(page: str):
     assert "https://github.com/attestory-hq/attestory" in addresses
     assert all(address in (
         "https://github.com/attestory-hq/attestory",
+        "https://getattestory.com/",
         "https://getattestory.com/?challenge=sumifs-misaligned",
+        # Labels in the structured data for search engines, not requests.
+        "https://schema.org",
+        "https://www.apache.org/licenses/LICENSE-2.0",
         "https://getattestory.com/social-preview.png",
         "https://github.com/attestory-hq/attestory#quick-start",
         "https://pypi.org/project/attestory/",
@@ -286,3 +293,21 @@ def test_demo_video_ships_with_the_page(tmp_path):
     build_web.main(["--out", str(tmp_path / "index.html")])
     for name in ("board-forecast.mp4", "board-forecast-poster.jpg"):
         assert (tmp_path / name).read_bytes() == (ROOT / "web" / name).read_bytes()
+
+
+def test_search_engines_get_a_title_canonical_sitemap_and_description(tmp_path):
+    import json
+
+    build_web.main(["--out", str(tmp_path / "index.html")])
+    page = (tmp_path / "index.html").read_text(encoding="utf-8")
+    assert "<title>Attestory — free, open-source Excel formula checker</title>" in page
+    assert '<link rel="canonical" href="https://getattestory.com/">' in page
+    # Structured data is a data block, not code: the policy still forbids loading or sending anything.
+    [data] = re.findall(r'<script type="application/ld\+json">(.*?)</script>', page, re.DOTALL)
+    app = json.loads(data)
+    assert app["@type"] == "SoftwareApplication" and app["offers"]["price"] == "0"
+    assert app["softwareVersion"] == build_web._attestory_version()
+    sitemap = (tmp_path / "sitemap.xml").read_text(encoding="utf-8")
+    assert re.findall(r"<loc>(.*?)</loc>", sitemap) == ["https://getattestory.com/", "https://getattestory.com/quick/"]
+    robots = (tmp_path / "robots.txt").read_text(encoding="utf-8")
+    assert "Sitemap: https://getattestory.com/sitemap.xml" in robots and "Disallow" not in robots
