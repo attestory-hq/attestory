@@ -11,12 +11,11 @@ workbooks inside Excel, starting with Claude for Excel. It runs no code
 
 When an agent edits the file on disk instead (Claude Code, a script), the
 skill also has it keep a copy before editing and run
-`attestory notify edited.xlsx --before original.xlsx --source claude` after
-saving, which checks the edit and shows it in the desktop app if it's
-running.
+`attestory compare original.xlsx edited.xlsx` after saving, which checks the
+edit.
 
 Attestory then checks the saved file against that list: in the
-[browser checker](https://attestory-hq.github.io/attestory/), with `attestory compare`, or in the desktop app
+[browser checker](https://getattestory.com/), with `attestory compare`, or in the desktop app
 (in preview) as you save.
 
 ## Install

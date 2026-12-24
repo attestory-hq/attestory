@@ -39,7 +39,7 @@ def notify_command(
         False, "--json", help="Print the report as JSON (docs/JSON.md), with sent_to_app."
     ),
 ):
-    """Check an edit, and tell the Attestory desktop app about it if it's running.
+    """Check an edit. Kept for older scripts: use `attestory compare` instead.
 
     With --before, checks like `attestory compare BEFORE AFTER`; without, like
     `attestory lint AFTER` with the default rules (settings files aren't

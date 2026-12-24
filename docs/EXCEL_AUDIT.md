@@ -3,7 +3,7 @@
 `attestory compare BEFORE AFTER` reads both workbooks (`.xlsx` or `.xlsm`)
 and compares their worksheets, cells, formulas, saved results, defined names
 and Excel errors. Supply the original workbook on each run. The
-[browser checker](https://attestory-hq.github.io/attestory/) and desktop
+[browser checker](https://getattestory.com/) and desktop
 full checks share the default comparison logic with Python.
 
 Only the CLI and Python API offer [optional LibreOffice Calc recalculation](INTEGRATIONS.md#unattended-recalculation).

@@ -47,8 +47,15 @@ def test_page_is_complete_and_makes_no_network_request(page: str):
     policy = re.search(r'http-equiv="Content-Security-Policy" content="([^"]+)"', page).group(1)
     assert "default-src 'none'" in policy and "connect-src 'none'" in policy
     assert "form-action 'none'" in policy
-    # Nothing to load: no style sheet, script, frame or image from a URL.
-    assert not re.search(r"<(iframe|img|object|embed|audio|video)\b", page, re.IGNORECASE)
+    # Images and media only from the page's own site (the demo video and its
+    # poster), never from another one.
+    assert "img-src data: 'self';" in policy and "media-src 'self';" in policy
+    assert not re.search(r"(img|media)-src[^;]*(https?:|\*)", policy)
+    # Nothing else to load: no style sheet, script, frame or image from a URL.
+    assert not re.search(r"<(iframe|img|object|embed|audio)\b", page, re.IGNORECASE)
+    [video] = re.findall(r"<video\b.*?</video>", page, re.IGNORECASE | re.DOTALL)
+    assert 'preload="none"' in video and "autoplay" not in video
+    assert re.findall(r'(?:src|poster)="([^"]+)"', video) == ["./board-forecast-poster.jpg", "./board-forecast.mp4"]
     assert not re.search(r'<link\b(?![^>]*rel="icon"[^>]*href="data:image/svg\+xml)', page, re.IGNORECASE)
     assert not re.search(r"<script[^>]*\bsrc=", page, re.IGNORECASE)
     assert not re.search(r"@import|url\(\s*['\"]?(https?:)?//", page, re.IGNORECASE)
@@ -63,7 +70,7 @@ def test_page_is_complete_and_makes_no_network_request(page: str):
         "https://github.com/attestory-hq/attestory",
         "https://getattestory.com/?challenge=sumifs-misaligned",
         "https://getattestory.com/social-preview.png",
-        "https://github.com/attestory-hq/attestory#command-line-and-python",
+        "https://github.com/attestory-hq/attestory#quick-start",
         "https://pypi.org/project/attestory/",
         "https://github.com/attestory-hq/attestory/blob/main/docs/LINT.md",
         build_web.DESKTOP_RELEASE,
@@ -270,3 +277,12 @@ def test_homepage_offers_the_same_desktop_preview_as_the_readme(page: str):
         assert f"]({address})" in readme
     for command in ("pip install attestory", "uv tool install attestory"):
         assert f'data-copy="{command}"' in page
+
+
+def test_demo_video_ships_with_the_page(tmp_path):
+    # Small enough for a phone on a slow connection; the poster shows first.
+    assert (ROOT / "web" / "board-forecast.mp4").stat().st_size < 5_000_000
+    assert (ROOT / "web" / "board-forecast-poster.jpg").stat().st_size < 200_000
+    build_web.main(["--out", str(tmp_path / "index.html")])
+    for name in ("board-forecast.mp4", "board-forecast-poster.jpg"):
+        assert (tmp_path / name).read_bytes() == (ROOT / "web" / name).read_bytes()

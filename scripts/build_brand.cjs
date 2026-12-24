@@ -108,8 +108,9 @@ async function captures() {
 async function main() {
   syncHeaders();
   await desktopIcons();
-  const banner = svg("1536 512", `<rect width="1536" height="512" fill="#e5fa39"/>
-    <g transform="translate(105 139) scale(6.5)">${placedLogo}</g>`);
+  // A slim banner (4.8:1) so the README's install command shows on the first screen.
+  const banner = svg("1536 320", `<rect width="1536" height="320" fill="#e5fa39"/>
+    <g transform="translate(360 88) scale(4)">${placedLogo}</g>`);
   await raster(banner,1536).jpeg({quality:98,chromaSubsampling:"4:4:4"}).toFile("docs/assets/attestory-banner.jpg");
   await captures();
 }

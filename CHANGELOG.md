@@ -115,6 +115,18 @@ The Python package 0.6.0 and the desktop preview 0.3.0 check workbooks with the 
   and "No workbook data was uploaded by Attestory".
 - `attestory --version` shows the installed version.
 
+### Command line and docs
+
+- `attestory notify` is hidden from `--help` and the docs now use
+  `attestory compare` for agents that edit the file on disk. The desktop app
+  stopped reading its inbox when it moved to the workbooks open in Excel, so
+  `notify` only ran the check. It still works, with the same exit codes, for
+  existing scripts.
+- `attestory --help` uses the shared tagline: "Catch Excel mistakes before
+  they become expensive."
+- The README leads with the install for people arriving from GitHub, and the
+  website shows a 40-second demo of the desktop app.
+
 ### Development
 
 - The version benchmark's Excel column reorder writes ranges as Excel saves

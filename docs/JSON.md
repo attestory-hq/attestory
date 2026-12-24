@@ -33,9 +33,6 @@ verdict rather than counting findings.
 | 2 | couldn't run: a file is missing, isn't an Excel workbook (`.xlsx`, `.xlsm`) or can't be read; the rules or change list file is invalid; the HTML report can't be written; or an option is wrong | a workbook can't be read or its HTML report written, the lint settings are invalid, or an option is wrong |
 | 3 | INCOMPLETE: a required check or requested recalculation could not finish | nothing failed, but a required rule stopped at the time limit |
 
-`attestory notify` exits like `compare` with `--before`, and like `lint` on
-one workbook without it.
-
 With `--json`, a run that ends with code 2 because of a file still prints
 JSON: `compare` prints the [error output](#compare-error), and `lint` lists
 the workbook it couldn't read with an `error` (see [lint result](#lint-result)).
@@ -180,20 +177,6 @@ a report with no findings covers these and nothing more.
 | `rules_run` | array of strings | always | The rules that ran to the end. |
 | `rules_stopped` | array of strings | always | The rules that stopped at the time limit. |
 
-### notify
-
-What `notify --json` prints: with `--before`, every field of
-[compare](#compare); without, every field of a [lint result](#lint-result),
-`format_version` included. Plus:
-
-| Field | Type | Present | Meaning |
-|---|---|---|---|
-| `sent_to_app` | boolean | always | Whether a [request](#desktop-app-request) was written into the desktop app's inbox: the check ran and the app was running. |
-
-When the check can't run (exit code 2) it prints `format_version`, `after`,
-`before` (with `--before`) and `error`, as [compare error](#compare-error)
-does, and sends nothing.
-
 ### finding
 
 | Field | Type | Present | Meaning |
@@ -302,62 +285,6 @@ See [the change list format](CHANGE_LIST.md).
 | `expected` | any | always | The expected value, as written. |
 | `result` | string | always | `passed`, `failed` or `unknown`. |
 | `detail` | string | always | Why it failed or couldn't be checked. |
-
-## Desktop app
-
-`attestory notify` and `attestory.notify_app` tell the
-[desktop app](../desktop/README.md) about an edit through files in its data
-folder; nothing goes over a network. The folder is `ATTESTORY_APP_DIR` when
-set, else:
-
-| System | Folder |
-|---|---|
-| Windows | `%APPDATA%\io.github.attestory-hq.attestory` |
-| macOS | `~/Library/Application Support/io.github.attestory-hq.attestory` |
-| Linux | `$XDG_DATA_HOME/io.github.attestory-hq.attestory`, or `~/.local/share/io.github.attestory-hq.attestory` |
-
-Any tool may write requests itself; `notify_app` is the reference.
-
-### desktop app request
-
-One JSON file in the folder's `inbox/`, named `*.json`. Write it under a name
-starting with `.` and rename it when it's complete: the app skips names
-starting with `.`, so it never reads half a request. The app reads each
-request within about 2 seconds, deletes it, copies `before` at once (it can
-be deleted afterwards), and checks `after`: compared with `before` and the
-change list, or on its own without `before`. The workbook stays listed, as
-"Edited by" its `source`, until 5 minutes after the request or its last
-write. A request about a workbook a program just wrote turns that entry into
-the comparison; a workbook open in Excel stays Excel's, compared with the
-version as opened.
-
-| Field | Type | Present | Meaning |
-|---|---|---|---|
-| `format_version` | integer | always | `1`. |
-| `after` | string | always | Absolute path of the edited workbook (`.xlsx` or `.xlsm`). |
-| `before` | string | when there is one | Absolute path of a copy of the workbook from before the edit. |
-| `change_list` | object | with `before`, when there is one | The [change list](CHANGE_LIST.md) itself, as `--change-list` reads it from YAML, not a path. |
-| `source` | string | always | Who made the edit, such as `claude` or `script`; shown as "Edited by claude". At most 40 characters are shown. |
-| `created_at` | string | always | When the request was made, in RFC 3339 with a zone: `2026-12-08T10:15:30Z`. |
-
-A request the app can't use (not JSON, an unknown `format_version`, a missing
-or relative path, a file that isn't `.xlsx` or `.xlsm` or is over 200 MB, a
-`change_list` without `before`, a `created_at` more than 10 minutes ago) is
-moved to `inbox/rejected/`, with the reason in `<name>.reason.txt` beside it.
-The newest 50 are kept.
-
-### desktop app heartbeat
-
-`app-running.json`, written by the app every 30 seconds while it runs and
-deleted when it quits. `notify` counts the app as running when `updated_at`
-is less than 90 seconds old.
-
-| Field | Type | Present | Meaning |
-|---|---|---|---|
-| `format_version` | integer | always | `1`. |
-| `updated_at` | string | always | When it was written, RFC 3339 in UTC. |
-| `version` | string | always | The app's version. |
-| `pid` | integer | always | The app's process id. |
 
 ## Finding kinds
 

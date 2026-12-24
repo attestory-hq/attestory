@@ -2,8 +2,8 @@
 
 **Catch Excel mistakes before they become expensive.**
 
-A small app for Windows, macOS and Linux that checks the Excel
-workbooks you have open each time they are saved. Large workbooks use a
+A small app for Windows and macOS that checks the Excel workbooks you
+have open each time they are saved. Large workbooks use a
 limited streaming check. For full checks, the app loads
 [`web/attestory-core.mjs`](../web/attestory-core.mjs), copied in unchanged
 when the app is built. No Python is needed on the user's computer, and the
@@ -24,8 +24,9 @@ or your device requires signed software, use the
 
 ## What it checks
 
-Open Attestory and your spreadsheet app in either order. Use Excel on
-Windows or macOS and LibreOffice Calc on Linux. The workbook list shows
+Open Attestory and Excel in either order. (Built from source on Linux, it
+works with LibreOffice Calc; no Linux package is offered in this preview.)
+The workbook list shows
 the active workbook first and includes read-only workbooks. A new
 workbook says “Waiting for first save” until you save it. Attestory checks
 the first readable saved version of each .xlsx or .xlsm immediately and
@@ -138,7 +139,7 @@ Run the synthetic benchmark from `desktop/src-tauri` with
 
 ## Build it
 
-You need [Node.js](https://nodejs.org/) 20 or newer, [Rust](https://rustup.rs/)
+You need [Node.js](https://nodejs.org/) 22 or newer, [Rust](https://rustup.rs/)
 and, on Linux, the WebKitGTK libraries:
 
 ```sh

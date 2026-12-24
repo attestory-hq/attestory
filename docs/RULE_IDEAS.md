@@ -1,6 +1,6 @@
 # Rule ideas
 
-Lint rules nobody has built yet. Each catches a mistake that Excel shows no
+Lint rules waiting to be built (two are done and kept here for reference). Each catches a mistake that Excel shows no
 error for, and none repeats an [existing rule](LINT.md). To build one, follow
 [Writing a lint rule](WRITING_A_RULE.md) and say on its issue that you're on
 it. The codes are suggestions; the next free code is taken when a rule is
