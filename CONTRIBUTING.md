@@ -10,6 +10,9 @@ Reports are just as welcome: a
 or a [missed problem](https://github.com/attestory-hq/attestory/issues/new?template=missed_problem.yml)
 with one formula is often enough to fix a rule.
 
+Questions, feedback, or something you'd rather not post in public? Email
+[hello@getattestory.com](mailto:hello@getattestory.com).
+
 ## Report a wrong result
 
 You can help without writing code. Report a [missed mistake](https://github.com/attestory-hq/attestory/issues/new?template=missed_problem.yml)

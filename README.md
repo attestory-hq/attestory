@@ -118,6 +118,7 @@ One formula is enough. Use invented names and numbers in public reports.
 
 - **Use Excel?** [Share a missed mistake](https://github.com/attestory-hq/attestory/issues/new?template=missed_problem.yml) or [report a false alarm](https://github.com/attestory-hq/attestory/issues/new?template=false_alarm.yml). Include the cell and expected result.
 - **Test spreadsheets?** [Suggest a check](https://github.com/attestory-hq/attestory/issues/new?template=rule_idea.yml) with two examples, one that should trigger it and one that should pass.
+- **Prefer email?** Write to [hello@getattestory.com](mailto:hello@getattestory.com), no GitHub account needed. Use invented examples, not client workbooks.
 - **Write Python?** Pick a [starter rule](https://github.com/attestory-hq/attestory/blob/main/docs/RULE_IDEAS.md) and [build it step by step](https://github.com/attestory-hq/attestory/blob/main/docs/WRITING_A_RULE.md).
 
 ## Documentation

@@ -162,13 +162,17 @@ def _compare(f: dict) -> str:
     )
 
 
+def _code_attr(f: dict) -> str:
+    return f' data-code="{_esc(f["code"])}"' if f.get("code") else ""
+
+
 def _card(f: dict) -> str:
     moved = f" (was {split_sheet(f['moved_from'])[1]})" if f.get("moved_from") else ""
     where = (f"{f['code']} • " if f.get("code") else "") + (
         f"{f['count']} cells from {f['location']}" if f.get("count") else f["location"] + moved
     )
     return (
-        f'<article class="card {_esc(f["severity"])}"><h4>{_level(f["severity"])}{_esc(f["title"])} <span class="where">• {_esc(where)}</span></h4>'
+        f'<article class="card {_esc(f["severity"])}"{_code_attr(f)}><h4>{_level(f["severity"])}{_esc(f["title"])} <span class="where">• {_esc(where)}</span></h4>'
         + ("" if f.get("count") else _compare(f))
         + f"<p>{_esc(f['explanation'])}</p>"
         + (f'<p class="next">What to do: {_esc(f["next_step"])}</p>' if f.get("next_step") else "")
@@ -400,6 +404,7 @@ def receipt_page(report, meta: dict | None = None) -> str:
         + (f'<p class="meta">{"<br>".join(_esc(x) for x in lines)}</p>' if lines else "")
         + receipt_body(report, meta)
         + "</main>"
-        "<footer>Checked on this computer by Attestory • Nothing was uploaded • Keep this report with the exact file whose SHA-256 is shown above</footer>"
+        '<footer>Checked locally with Attestory · getattestory.com<br>'
+        "No workbook data was uploaded by Attestory. Keep this report with the exact file whose SHA-256 is shown above.</footer>"
         "</body></html>"
     )

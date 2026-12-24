@@ -578,3 +578,43 @@ assert.equal(calls, coldCalls - 1);
 assert.equal(renamed.review.timings.inflateCalls, calls);
 """,
     )
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_feedback_names_the_rule_never_the_workbook():
+    subprocess.run(["node", str(DESKTOP / "scripts" / "sync-core.mjs")], check=True, capture_output=True)
+    subprocess.run(
+        ["node", "--input-type=module", "-"], cwd=DESKTOP, check=True, encoding="utf-8",
+        input="""
+import assert from "node:assert/strict";
+import {feedbackEmail} from "./ui/vendor/attestory-core.mjs";
+import {renderReview} from "./ui/review-view.js";
+const read = url => { const u = new URL(url); return [u.pathname, u.searchParams.get("subject"), u.searchParams.get("body")]; };
+const [to, subject, body] = read(feedbackEmail("false_alarm", {rule: "STR003", version: "Desktop 0.2.0", platform: "macOS"}));
+assert.equal(to, "hello@getattestory.com");
+assert.equal(subject, "Attestory feedback — False alarm (STR003)");
+assert.ok(body.startsWith("Rule: STR003\\nVersion: Desktop 0.2.0\\nPlatform: macOS\\n"));
+assert.ok(body.includes("What happened?") && body.includes("invented examples"));
+// Only a rule code reaches the email: a sheet or cell name is dropped.
+assert.equal(read(feedbackEmail("false_alarm", {rule: "Project Phoenix!B7"}))[1], "Attestory feedback — False alarm");
+assert.ok(!read(feedbackEmail("false_alarm", {rule: "Project Phoenix!B7"}))[2].includes("Phoenix"));
+assert.equal(read(feedbackEmail("general"))[1], "Attestory feedback");
+
+const item = (over) => ({section: "new", code: "STR003", kind: "x", location: "Project Phoenix!B7", title: "Shifted range",
+  severity: "review", signature: "s", text: "The formula uses a different range.", ...over});
+const review = (items) => ({items, compared: true, stopped: [], formulas: 3, sheets: 1, checks: 3, coverage: [], excluded: []});
+const found = renderReview({review: review([item(), item({code: "edit", section: "other", signature: null, location: "Project Phoenix!C1"})]), checkedLabel: "now"}, new Set(), [], true);
+assert.equal(found.match(/data-feedback="false_alarm"/g).length, 1);
+assert.ok(found.includes('data-rule="STR003"') && !/data-rule="[^"]*Phoenix/.test(found));
+// Nothing else asks for feedback: a clean review asks nothing.
+const clean = renderReview({review: review([]), checkedLabel: "now"}, new Set(), [], true);
+assert.ok(!clean.includes("data-feedback"));
+""",
+    )
+
+
+def test_desktop_opens_only_its_own_links():
+    links = (DESKTOP / "src-tauri" / "src" / "links.rs").read_text(encoding="utf-8")
+    app = (DESKTOP / "ui" / "app.js").read_text(encoding="utf-8")
+    for url in re.findall(r'"(https://[^"]+)"', app):
+        assert f'"{url}"' in links, url

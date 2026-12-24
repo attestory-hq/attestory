@@ -23,6 +23,9 @@ function diff(before, after) {
     v === parts[1-n][i] ? esc(v) : `<mark>${esc(v)}</mark>`).join(""));
 }
 
+// A lint rule's code: the only workbook-independent detail a feedback email carries.
+const RULE = /^[A-Z]{3}[0-9]{3}$/;
+
 function finding(f, canNavigate) {
   const [before, after] = f.changed ? diff(f.from, f.to) : [];
   const comparing = f.changed ? `<div class="diff">
@@ -45,6 +48,7 @@ function finding(f, canNavigate) {
       ${f.affected.map(address => `<div class="lineup">${esc(address)} ${jumpButton(address, canNavigate)}</div>`).join("")}</details>` : ""}
     <div class="lineup">${jumpButton(f.location, canNavigate)}
     ${f.signature ? `<button title="Applies until this cell changes or the workbook closes" data-toggle="${f.index}">${f.ignored ? "Restore finding" : "Mark as intentional"}</button>` : ""}</div>
+    ${RULE.test(f.code ?? "") && !resolved && f.section !== "other" ? `<p class="feedback"><button type="button" class="textlink" data-feedback="false_alarm" data-rule="${esc(f.code)}">Report a false alarm</button></p>` : ""}
     ${f.related?.length ? `<details><summary>Related observations (${f.related.length})</summary>
       ${f.related.map(item => finding(item, canNavigate)).join("")}</details>` : ""}
     </article>`;

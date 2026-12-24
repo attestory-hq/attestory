@@ -7995,7 +7995,7 @@ function receiptCompare(f) {
 function receiptCard(f) {
   const moved = f.moved_from ? ` (was ${splitSheet(f.moved_from)[1]})` : "";
   const where = (f.code ? `${f.code} • ` : "") + (f.count ? `${f.count} cells from ${f.location}` : f.location + moved);
-  return `<article class="card ${receiptEsc(f.severity)}"><h4>${receiptLevel(f.severity)}${receiptEsc(f.title)} <span class="where">• ${receiptEsc(where)}</span></h4>`
+  return `<article class="card ${receiptEsc(f.severity)}"${f.code ? ` data-code="${receiptEsc(f.code)}"` : ""}><h4>${receiptLevel(f.severity)}${receiptEsc(f.title)} <span class="where">• ${receiptEsc(where)}</span></h4>`
     + (f.count ? "" : receiptCompare(f)) + `<p>${receiptEsc(f.explanation)}</p>`
     + (f.next_step ? `<p class="next">What to do: ${receiptEsc(f.next_step)}</p>` : "") + "</article>";
 }
@@ -8168,6 +8168,31 @@ export function receiptBody(report, meta = {}) {
 }
 
 /** The standalone receipt page. It loads nothing. */
+// Feedback by email, for the browser checker and the desktop app. The email
+// carries the rule, the version and the platform, never a workbook, sheet,
+// cell or formula name: a sheet's name alone can be confidential. The person
+// sees the email before it is sent and adds what they choose.
+export const FEEDBACK_ADDRESS = "hello@getattestory.com";
+const FEEDBACK = {
+  false_alarm: ["False alarm", ["What happened?", "What did you expect?"]],
+  general: [null, ["Your feedback:"]],
+};
+
+export function feedbackEmail(kind, {rule = null, version = "", platform = ""} = {}) {
+  const [topic, questions] = FEEDBACK[kind] ?? FEEDBACK.general;
+  const code = /^[A-Z]{3}[0-9]{3}$/.test(rule ?? "") ? rule : null;
+  const subject = "Attestory feedback" + (topic ? ` — ${topic}${code ? ` (${code})` : ""}` : "");
+  const body = [
+    ...(code ? [`Rule: ${code}`] : []),
+    `Version: ${version}`,
+    `Platform: ${platform}`,
+    "",
+    ...questions.flatMap((q) => [q, "", "", ""]),
+    "Please use invented examples and avoid sharing confidential workbook information.",
+  ].join("\n");
+  return `mailto:${FEEDBACK_ADDRESS}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
+
 export function receiptPage(report, meta = {}) {
   const sha = report.candidate_sha256 || "";
   const lines = [meta.path, meta.checked_at ? `Checked ${meta.checked_at}` : null,
@@ -8183,6 +8208,7 @@ export function receiptPage(report, meta = {}) {
     + (sha ? `<span class="hash" title="SHA-256: ${receiptEsc(sha)}">sha256 ${receiptEsc(sha.slice(0, 4))}…${receiptEsc(sha.slice(-4))}</span>` : "")
     + `<span class="local">Checked on this computer${meta.duration_ms ? ` in ${meta.duration_ms} ms` : ""}</span></div></header>`
     + `<main>${lines.length ? `<p class="meta">${lines.map(receiptEsc).join("<br>")}</p>` : ""}${receiptBody(report, meta)}</main>`
-    + "<footer>Checked on this computer by Attestory • Nothing was uploaded • Keep this report with the exact file whose SHA-256 is shown above</footer>"
+    + '<footer>Checked locally with Attestory · getattestory.com<br>'
+    + "No workbook data was uploaded by Attestory. Keep this report with the exact file whose SHA-256 is shown above.</footer>"
     + "</body></html>";
 }

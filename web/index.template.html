@@ -59,6 +59,7 @@ button:disabled{opacity:.5;cursor:default}
 .meta{font-size:14px;color:var(--muted);border-top:1px solid var(--line);padding-top:14px;margin-top:8px}
 .meta code{font-size:13px;overflow-wrap:anywhere}
 .slipactions{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+.falsealarm{font-size:13px;margin:8px 0 0}.falsealarm a{color:#54574e}
 .error{border:2px solid var(--fail);padding:14px 16px;border-radius:6px;margin-top:16px;display:none}
 footer{color:var(--muted);font-size:14px}
 .offset{margin:0 0 20px;padding:14px 16px;border:1px solid var(--line);border-radius:6px}
@@ -338,6 +339,7 @@ a.btn:hover{background:#34372d;color:#fff}a.btn.main{background:var(--ink);color
 <footer class="band" style="padding-top:0">
   <div class="wrap">
     <p>Attestory __ATTESTORY_VERSION__. Checks run locally in your browser. A pass covers only the checks listed in the report. Reports are unsigned. <a href="https://github.com/attestory-hq/attestory">Source and licences</a>.</p>
+    <p>Questions or feedback: <a href="mailto:hello@getattestory.com">hello@getattestory.com</a></p>
   </div>
 </footer>
 
@@ -437,6 +439,16 @@ function foldDetails(slip) {
   slip.querySelector(".slipactions").before(more);
 }
 
+// "Report a false alarm" on each rule's finding, for a result from the
+// person's own workbook. The email names the rule, never the workbook or its cells.
+const mail = (kind, rule) => feedbackEmail(kind, {rule, version: "__ATTESTORY_VERSION__", platform: "Web"});
+
+function offerFalseAlarm(slip) {
+  for (const card of slip.querySelectorAll(".card[data-code]")) {
+    card.insertAdjacentHTML("beforeend", `<p class="falsealarm"><a href="${mail("false_alarm", card.dataset.code)}">Report a false alarm</a></p>`);
+  }
+}
+
 function render(report, meta) {
   current = {report, meta};
   const actions = [`<button class="primary" id="save">Save report</button>`, `<button id="copy">Copy summary</button>`];
@@ -461,6 +473,7 @@ function render(report, meta) {
   $("slip").hidden = !!meta.waiting;
   $("slip").querySelector(".pill").textContent = report.outcome;
   if (meta.example) foldDetails($("slip"));
+  if (meta.own) offerFalseAlarm($("slip"));
   $("save").addEventListener("click", saveReport);
   $("copy").addEventListener("click", copySummary);
   if ($("fixed")) $("fixed").addEventListener("click", trySampleFixed);

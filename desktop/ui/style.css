@@ -50,6 +50,14 @@ mark { border-radius:3px; color:#44473e; background:#eef0e7; font-weight:600; }
 button.jump { padding:11px 19px; background:var(--lime); }
 button.jump:hover:enabled { background:#d6ec23; }
 details { margin-top:18px; }
+button.textlink { padding:0; min-height:0; color:var(--muted); font-weight:400; text-decoration:underline; text-underline-offset:3px; }
+button.textlink:hover:enabled { background:none; color:var(--ink); }
+.feedback { font-size:14px; color:var(--muted); margin:14px 0 0; }
+.about { margin-top:24px; font-size:14px; }
+.about h3 { font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); margin-bottom:8px; }
+.about p { margin:0 0 10px; }
+.about .muted { color:var(--muted); }
+.about .links { display:flex; flex-wrap:wrap; gap:18px; }
 summary { color:var(--muted); cursor:pointer; font-size:14px; }
 .history li { padding:11px 0; display:flex; gap:20px; }
 .history time { font-size:13px; color:var(--muted); }
