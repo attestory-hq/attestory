@@ -308,6 +308,6 @@ def test_search_engines_get_a_title_canonical_sitemap_and_description(tmp_path):
     assert app["@type"] == "SoftwareApplication" and app["offers"]["price"] == "0"
     assert app["softwareVersion"] == build_web._attestory_version()
     sitemap = (tmp_path / "sitemap.xml").read_text(encoding="utf-8")
-    assert re.findall(r"<loc>(.*?)</loc>", sitemap) == ["https://getattestory.com/", "https://getattestory.com/quick/"]
+    assert re.findall(r"<loc>(.*?)</loc>", sitemap) == ["https://getattestory.com/", "https://getattestory.com/quiz/"]
     robots = (tmp_path / "robots.txt").read_text(encoding="utf-8")
     assert "Sitemap: https://getattestory.com/sitemap.xml" in robots and "Disallow" not in robots
