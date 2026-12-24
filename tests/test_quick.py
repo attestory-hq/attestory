@@ -88,11 +88,13 @@ def test_every_score_gets_a_verdict_and_only_a_perfect_one_the_title(tmp_path):
         "console.log(JSON.stringify(out));\n"), encoding="utf-8")
     out = json.loads(subprocess.run(["node", str(probe)], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
     for score, total, v in out:
-        assert all(v[k] for k in ("badge", "title", "line", "cta"))
+        assert all(v[k] for k in ("badge", "title", "line"))
         assert ("Excel master" in v["badge"]) == (score == total)
         assert "Attestory" in v["line"]
     perfect = next(v for score, total, v in out if score == total == 5)
-    assert "saved you about 0:51" in perfect["line"] and "0:52" in perfect["cta"]
+    assert "saved you about 0:51" in perfect["line"]
+    # Whatever the score, the button after a round says where it goes.
+    assert '<a class="btn primary" id="cta" href="../">What is Attestory? →</a>' in page(QUESTIONS)
 
 
 def test_the_ranges_are_outlined_only_after_answering():
@@ -119,8 +121,13 @@ def test_link_previews_show_the_games_own_image(tmp_path, monkeypatch):
     assert PREVIEW.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
     assert struct.unpack(">II", PREVIEW.read_bytes()[16:24]) == (1200, 630)
     html = page(QUESTIONS)
-    assert '<meta property="og:image" content="https://getattestory.com/quick/preview.png">' in html
-    out = tmp_path / "quick" / "index.html"
-    monkeypatch.setattr(sys, "argv", ["build_quick.py", "--out", str(out)])
+    assert '<meta property="og:image" content="https://getattestory.com/quiz/preview.png">' in html
+    out = tmp_path / "quiz" / "index.html"
+    old = tmp_path / "quick" / "index.html"
+    monkeypatch.setattr(sys, "argv", ["build_quick.py", "--out", str(out), "--redirect-from", str(old)])
     assert main() == 0
     assert (out.parent / "preview.png").read_bytes() == PREVIEW.read_bytes()
+    # The old /quick/ address sends visitors on, and asks search engines not to index it.
+    moved = old.read_text(encoding="utf-8")
+    assert '<meta http-equiv="refresh" content="0; url=https://getattestory.com/quiz/">' in moved
+    assert '<meta name="robots" content="noindex">' in moved and "<script" not in moved

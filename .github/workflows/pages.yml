@@ -46,7 +46,7 @@ jobs:
           # The JavaScript engine must match the Python one before it ships.
           python -m pytest -q tests/test_core.py tests/test_js_parity.py tests/test_web.py tests/test_score_badge.py tests/test_quick.py
           python scripts/build_web.py --out site/index.html
-          python scripts/build_quick.py --out site/quick/index.html
+          python scripts/build_quick.py --out site/quiz/index.html --redirect-from site/quick/index.html
           python scripts/benchmark_lint.py --out site/challenges
           python scripts/build_score_badge.py
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6

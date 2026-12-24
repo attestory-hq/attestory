@@ -1,6 +1,6 @@
 """Build the 60-second round from game/pool.json.
 
-    python scripts/build_quick.py --out site/quick/index.html
+    python scripts/build_quick.py --out site/quiz/index.html --redirect-from site/quick/index.html
 
 Five quick questions on the small Sales sheet, one tap each, the formula's
 ranges outlined only once answered; then the player's score next to
@@ -24,6 +24,18 @@ from game.generate import sales
 
 POOL = ROOT / "game" / "pool.json"
 TEMPLATE = ROOT / "web" / "quick.template.html"
+QUIZ_URL = "https://getattestory.com/quiz/"
+REDIRECT = f"""<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'">
+<meta name="robots" content="noindex">
+<meta http-equiv="refresh" content="0; url={QUIZ_URL}">
+<link rel="canonical" href="{QUIZ_URL}">
+<title>Attestory · Would you catch it?</title>
+<p>The quiz has moved to <a href="{QUIZ_URL}">getattestory.com/quiz</a>.</p>
+</html>
+"""
 PREVIEW = ROOT / "web" / "quick-preview.png"
 # A round: two at level 1, two at level 2, one at level 3.
 ROUND = (1, 1, 2, 2, 3)
@@ -90,13 +102,18 @@ def page(pool: list[dict]) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--out", type=Path, default=ROOT / "site" / "quick" / "index.html")
+    parser.add_argument("--out", type=Path, default=ROOT / "site" / "quiz" / "index.html")
+    parser.add_argument("--redirect-from", type=Path, help="Also write a page here that sends visitors to the quiz.")
     args = parser.parse_args()
     pool = json.loads(POOL.read_text(encoding="utf-8"))["questions"]
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(page(pool), encoding="utf-8")
     # The link preview, rendered by scripts/render_quick_preview.py.
     shutil.copyfile(PREVIEW, args.out.parent / "preview.png")
+    if args.redirect_from:
+        # The quiz used to be at /quick/: links shared before the move still arrive.
+        args.redirect_from.parent.mkdir(parents=True, exist_ok=True)
+        args.redirect_from.write_text(REDIRECT, encoding="utf-8")
     print(f"Wrote {args.out}")
     return 0
 

@@ -5,16 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <title>Attestory · Would you catch it? $size Excel formulas</title>
+<link rel="canonical" href="https://getattestory.com/quiz/">
 <meta name="description" content="$size Excel formulas that look right. Some aren’t. Can you tell which?">
 <meta property="og:title" content="Would you catch it? $size Excel formulas">
 <meta property="og:description" content="They all look right. Some aren’t. Can you tell which?">
 <meta property="og:type" content="website">
-<meta property="og:image" content="$origin/quick/preview.png">
+<meta property="og:image" content="$origin/quiz/preview.png">
 <meta property="og:image:alt" content="Would you catch it? A Sales.xlsx formula: right or wrong?">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:image" content="$origin/quick/preview.png">
+<meta name="twitter:image" content="$origin/quiz/preview.png">
 $favicon
 <style>
 $css
@@ -56,7 +57,7 @@ textarea{width:100%;font:14px/1.5 ui-monospace,monospace;border:1px solid var(--
 <body>
 <nav class="band mast"><div class="wrap">
 <a class="brand" href="../" aria-label="Attestory home">$logo</a>
-<div class="navlinks"><a href="../">Check your own workbook</a><a class="gh" href="https://github.com/attestory-hq/attestory">GitHub ↗</a></div>
+<div class="navlinks"><a href="../">What is Attestory?</a><a class="gh" href="https://github.com/attestory-hq/attestory">GitHub ↗</a></div>
 </div></nav>
 <header class="band hero" id="intro"><div class="wrap">
 <div>
@@ -104,7 +105,7 @@ textarea{width:100%;font:14px/1.5 ui-monospace,monospace;border:1px solid var(--
 </div>
 <textarea id="share" rows="4" readonly aria-label="Your result to share"></textarea>
 <div class="actions"><button class="lime" id="copy">Share my result</button>
-<a class="btn primary" id="cta" href="../">Check your own workbook →</a><button id="again">Another round</button></div>
+<a class="btn primary" id="cta" href="../">What is Attestory? →</a><button id="again">Another round</button></div>
 <small>Every answer was calculated in Microsoft Excel and LibreOffice. Nothing you do here leaves your browser.</small>
 </div>
 </div>
@@ -244,7 +245,6 @@ function next() {
   el("headline").textContent = v.title;
   el("line").textContent = v.line;
   el("scale").textContent = COVERAGE;
-  el("cta").textContent = v.cta;
   el("you").textContent = score + " / " + total;
   el("youtime").textContent = "in " + time(took);
   const url = location.origin + location.pathname + (daily ? "?d=" + day : "");

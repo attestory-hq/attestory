@@ -104,6 +104,9 @@ def main(argv: list[str] | None = None) -> int:
     # The demo video and its poster: the page's policy allows media and images from its own site only.
     for name in ("board-forecast.mp4", "board-forecast-poster.jpg"):
         shutil.copyfile(ROOT / "web" / name, arguments.out.parent / name)
+    # For search engines: what to crawl, and where the sitemap is.
+    for name in ("robots.txt", "sitemap.xml"):
+        shutil.copyfile(ROOT / "web" / name, arguments.out.parent / name)
     print(f"Wrote {arguments.out} ({arguments.out.stat().st_size / 1024:.0f} KB)")
     return 0
 
