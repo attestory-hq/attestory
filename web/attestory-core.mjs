@@ -4733,7 +4733,8 @@ function neighbourFindings(layout, candidate, findings) {
     const origin = `${columnLetter(nearest[0])}${nearest[1]}`;
     let expected;
     try { expected = translateFormula(candidate.cells[`${sheet}!${origin}`].formula, origin, ref); } catch (error) {
-      if (error instanceof TokenizerError) continue;
+      // As audit._formula_findings: no expected formula (translate() gives None).
+      if (error instanceof TokenizerError || error instanceof TranslatorError) continue;
       throw error;
     }
     const [dropped, numbers] = replacedReferences(normalizeFormula(expected), cell.normalized_formula);

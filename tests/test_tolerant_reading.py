@@ -188,3 +188,34 @@ def test_openpyxl_warnings_are_not_shown():
         snapshot = read_workbook(data)
     assert shown == []
     assert snapshot.cells["Model!A1"].value == 1
+
+
+def _filled_right_of_a_new_formula() -> tuple[bytes, bytes]:
+    # C2:F4 each read the cell two columns to their left, A2 has a formula of
+    # its own. A formula typed into B2 breaks the pattern, and the pattern
+    # written at B2 would read a column left of A.
+    rows = {f"{col}{row}": f"={left}{row}*2" for row in (2, 3, 4)
+            for col, left in zip("CDEF", "ABCD")}
+    return (_book({"Plan": {"A2": "=1+1", "B2": 5, **rows}}),
+            _book({"Plan": {"A2": "=1+1", "B2": "=7*2", **rows}}))
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_both_cores_compare_past_a_pattern_that_runs_off_the_sheet(tmp_path):
+    from test_js_parity import _first_difference
+
+    from attestory.core import audit
+
+    before, after = _filled_right_of_a_new_formula()
+    (tmp_path / "before.xlsx").write_bytes(before)
+    (tmp_path / "after.xlsx").write_bytes(after)
+    case = {"id": "edge", "original": str(tmp_path / "before.xlsx"), "edited": str(tmp_path / "after.xlsx"),
+            "rules": None, "artifact": None}
+    (tmp_path / "manifest.json").write_text(json.dumps({"cases": [case]}), encoding="utf-8")
+    run = subprocess.run(["node", str(DRIVER), str(tmp_path / "manifest.json"), str(tmp_path / "js.json")],
+                         capture_output=True, text=True, check=False)
+    assert run.returncode == 0, run.stderr
+    original, edited = read_workbook(before), read_workbook(after)
+    python = json.loads(json.dumps({"original": original.to_dict(), "edited": edited.to_dict(),
+                                    "report": audit(original, edited).to_dict()}))
+    assert _first_difference(python, json.loads((tmp_path / "js.json").read_text())["edge"]) is None
