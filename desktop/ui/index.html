@@ -23,6 +23,11 @@
       <label>Alert me to new critical errors<input id="alerts" type="checkbox"></label>
       <label>Hide workbook details in alerts<input id="private" type="checkbox"></label>
       <details><summary>Local checking</summary><p>Attestory checks saved files on this computer. Unsaved edits are excluded. A final check can finish after you close a workbook.</p></details>
+      <section class="about" aria-labelledby="about-title">
+        <h3 id="about-title">About</h3>
+        <p>Attestory <span id="version"></span><br><span class="muted">Checked locally. No workbook uploads.</span></p>
+        <p class="links"><button type="button" class="textlink" data-link="whats-new">What’s new</button><button type="button" class="textlink" data-link="feedback">Send feedback</button><button type="button" class="textlink" data-link="website">Visit website</button></p>
+      </section>
       <div class="lineup"><button id="done" class="primary">Done</button><button id="pause">Pause checking</button><button id="quit">Quit Attestory</button></div>
     </section>
     <div id="workspace">

@@ -11,6 +11,7 @@
 
 pub mod active;
 mod checker;
+mod links;
 #[cfg(target_os = "macos")]
 mod desktop_actions;
 #[cfg(windows)]
@@ -273,6 +274,7 @@ pub struct SettingsView {
     private_alerts: bool,
     /// windows, macos or linux.
     platform: &'static str,
+    version: &'static str,
 }
 
 fn settings_view(settings: &Settings) -> SettingsView {
@@ -282,6 +284,7 @@ fn settings_view(settings: &Settings) -> SettingsView {
         alerts_muted: settings.alerts_muted,
         private_alerts: settings.private_alerts,
         platform: std::env::consts::OS,
+        version: env!("CARGO_PKG_VERSION"),
     }
 }
 
@@ -369,7 +372,8 @@ pub fn run() {
             checker::open_report,
             checker::tray_summary,
             checker::fit_popover,
-            checker::tray_action
+            checker::tray_action,
+            links::open_link
         ])
         .setup(|app| {
             if let Err(e) = prepare(app.handle()) {

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Feedback by email: hello@getattestory.com is in the website footer, the
+  README and the issue forms, for anyone without a GitHub account. A rule's
+  finding in the browser checker and the desktop app has "Report a false
+  alarm", which opens an email naming only the rule, the version and the
+  platform, never the workbook, its sheets, cells or formulas. Desktop
+  Settings has an About section (version, what's new, send feedback,
+  website); the app opens only those pages and that address.
+- Saved reports end with "Checked locally with Attestory · getattestory.com"
+  and "No workbook data was uploaded by Attestory".
 - The in-browser checker and the desktop app load on Safari before 16.4 and
   the WebKit of older macOS: two patterns in the checker used regex
   lookbehind, which those browsers reject, so the whole checker failed to

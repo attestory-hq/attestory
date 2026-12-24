@@ -7,6 +7,7 @@ import {coalesced} from "./redraw.js";
 import {fullCheck} from "./report.js";
 import {esc, renderReview, jumpButton, revealFinding} from "./review-view.js";
 import {alertKey, describeReview, recognizeRestoration} from "./review.js";
+import {feedbackEmail} from "./vendor/attestory-core.mjs";
 
 import {timestamp, startClock, savePhase, canCheck, stableRows, resultLabel} from "./freshness.js";
 startClock();
@@ -175,10 +176,12 @@ $("report").addEventListener("click", async event => {
   const button = event.target.closest("button");
   const path = visible;
   if (!button || !path) return;
-  const {sheet, cell, toggle} = button.dataset;
+  const {sheet, cell, toggle, feedback, rule} = button.dataset;
   button.disabled = true;
   try {
-    if (cell) {
+    if (feedback) {
+      await invoke("open_link", {url: feedbackEmail(feedback, {rule, ...about})});
+    } else if (cell) {
       await invoke("go_to_cell", {path, sheet, cell});
     } else if (toggle !== undefined) {
       const data = reports.get(path);
@@ -377,8 +380,21 @@ function showError(error) {
   $("active-status").scrollIntoView({block: "nearest"});
 }
 
+// What a feedback email says about this app: its version and platform, nothing about a workbook.
+let about = {version: "", platform: ""};
+const LINKS = {
+  website: () => "https://getattestory.com/",
+  "whats-new": () => "https://github.com/attestory-hq/attestory/blob/main/CHANGELOG.md",
+  feedback: () => feedbackEmail("general", about),
+};
+for (const button of document.querySelectorAll("[data-link]")) {
+  button.onclick = () => invoke("open_link", {url: LINKS[button.dataset.link]()}).catch(showError);
+}
+
 async function displayPlatform() {
-  const {platform, welcomed} = await invoke("get_settings");
+  const {platform, welcomed, version} = await invoke("get_settings");
+  about = {version: `Desktop ${version}`, platform: {macos: "macOS", windows: "Windows", linux: "Linux"}[platform] ?? platform};
+  $("version").textContent = version;
   $("welcome").hidden = welcomed !== false;
   $("where-to-find").textContent = platform === "macos" ? "Find Attestory in the menu bar." : "Find Attestory in the system tray.";
   canNavigate = platform === "macos" || platform === "windows";
