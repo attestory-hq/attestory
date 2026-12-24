@@ -311,3 +311,10 @@ def test_search_engines_get_a_title_canonical_sitemap_and_description(tmp_path):
     assert re.findall(r"<loc>(.*?)</loc>", sitemap) == ["https://getattestory.com/", "https://getattestory.com/quiz/"]
     robots = (tmp_path / "robots.txt").read_text(encoding="utf-8")
     assert "Sitemap: https://getattestory.com/sitemap.xml" in robots and "Disallow" not in robots
+
+
+def test_text_on_the_dark_background_is_light_in_dark_mode():
+    # In dark mode the page turns dark; text sitting directly on it must turn light.
+    page = (ROOT / "web" / "index.template.html").read_text(encoding="utf-8")
+    dark = re.search(r"@media\(prefers-color-scheme:dark\)\{(.*?)\n\}", page, re.DOTALL).group(1)
+    assert ".report .status,.report .error,.film figcaption{color:#f6f6ef}" in dark
