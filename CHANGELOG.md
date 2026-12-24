@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-## 0.6.0 - 2026-12-23
+## 0.6.0 - 2026-12-24
 
 The Python package 0.6.0 and the desktop preview 0.3.0 check workbooks with the same rules.
 
