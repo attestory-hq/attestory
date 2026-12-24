@@ -247,12 +247,16 @@ jobs:
               ;;
           esac
           cd "$out"
+          # Write "<hash>  <name>" on every OS: Git Bash's sha256sum on Windows
+          # marks binary mode as "<hash> *<name>", which the release job's
+          # byte-for-byte comparison on Linux rejects.
           for file in *; do
             if command -v sha256sum >/dev/null; then
-              sha256sum "$file" > "$file.sha256"
+              hash=$(sha256sum "$file" | cut -d' ' -f1)
             else
-              shasum -a 256 "$file" > "$file.sha256"
+              hash=$(shasum -a 256 "$file" | cut -d' ' -f1)
             fi
+            printf '%s  %s\n' "$hash" "$file" > "$file.sha256"
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
