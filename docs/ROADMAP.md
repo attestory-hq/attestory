@@ -18,7 +18,8 @@ new lint rules are a good first change ([Writing a lint rule](WRITING_A_RULE.md)
   ([coverage](EXCEL_AUDIT.md), [change lists](CHANGE_LIST.md)).
 - **A stable JSON format** for agents and CI ([JSON output](JSON.md)).
 - **Desktop app preview** on the same JavaScript checks as the browser
-  checker, with a menu bar or tray icon, checks on save and notifications
+  checker: it checks the workbooks open in Excel on each save and shows what
+  changed since the file was opened, with a menu bar or tray icon and notifications
   that name the cell ([#119](https://github.com/attestory-hq/attestory/issues/119),
   [#120](https://github.com/attestory-hq/attestory/issues/120),
   [#121](https://github.com/attestory-hq/attestory/issues/121);
@@ -27,14 +28,12 @@ new lint rules are a good first change ([Writing a lint rule](WRITING_A_RULE.md)
 ## Now
 
 - **Docs that start with checking one workbook** (lint), then comparing.
-- **The browser checker live** at
-  [attestory-hq.github.io/attestory](https://attestory-hq.github.io/attestory/).
-- **0.5.0 on PyPI.**
+- **The website and browser checker** at
+  [getattestory.com](https://getattestory.com/).
+- **0.6.0 on PyPI** and the desktop preview 0.3.0 ([changelog](../CHANGELOG.md)).
 
 ## Next: the desktop app
 
-- **Tracking open files**: check the workbooks open in Excel on each save,
-  and show what changed since the file was opened.
 - **First-run setup** in about two minutes ([#122](https://github.com/attestory-hq/attestory/issues/122)).
 - **Signed installers**, automatic updates and MSI deployment for company IT
   ([#123](https://github.com/attestory-hq/attestory/issues/123)).
@@ -42,7 +41,7 @@ new lint rules are a good first change ([Writing a lint rule](WRITING_A_RULE.md)
 ## Later
 
 - **Version history** in the desktop app: the right previous copy suggested
-  for a comparison, watched folders, and versions marked reviewed.
+  for a comparison, and versions marked reviewed.
 - **Signed receipts** to send with a workbook ([#58](https://github.com/attestory-hq/attestory/issues/58)).
 - **Free verification** of a workbook and its receipt in the browser, for the
   person who receives them, with no account ([#59](https://github.com/attestory-hq/attestory/issues/59)).

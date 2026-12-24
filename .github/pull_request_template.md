@@ -9,7 +9,7 @@
 ## Checklist
 
 - [ ] **Python and JavaScript:** the change is in `src/attestory/core/` and its port in `web/attestory-core.mjs` (or neither is touched).
-- [ ] **Parity tests ran, not skipped:** `pytest tests/test_js_lint_parity.py tests/test_js_parity.py` (needs Node).
+- [ ] **Parity tests ran, not skipped:** `pytest tests/test_js_lint_parity.py tests/test_js_parity.py tests/test_js_receipt_parity.py` (needs Node).
 - [ ] **Fixture:** a test builds a workbook that shows the problem (and the look-alikes left alone), with openpyxl in the test; no `.xlsx` committed, no real workbooks.
 - [ ] **Detection bugs:** Link the issue, add a metamorphic example and a labelled benchmark case where applicable, and report before/after results. Explain omissions.
 - [ ] **Message style:** states the certain fact, leaves the author's intent open, ends with what to do ([guide](../docs/WRITING_A_RULE.md#3-the-message)).

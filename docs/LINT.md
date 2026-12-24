@@ -14,7 +14,7 @@ attestory lint Model.xlsx --html-report report.html
 ```
 
 No terminal? Drop a workbook on the
-[browser checker](https://attestory-hq.github.io/attestory/): it runs these rules in the page, with the same
+[browser checker](https://getattestory.com/): it runs these rules in the page, with the same
 results (the browser and Python engines are tested against each other).
 
 A workbook **fails** when a rule that decides the outcome finds an

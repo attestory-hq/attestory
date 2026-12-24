@@ -19,7 +19,7 @@
 <meta name="twitter:image:alt" content="Attestory Sales.xlsx puzzle with misaligned SUMIFS ranges">
 <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2048%2048%22%20fill%3D%22%23121410%22%3E%3Crect%20width%3D%2248%22%20height%3D%2248%22%20rx%3D%2210%22%20fill%3D%22%23e5fa39%22%2F%3E%3Cg%20transform%3D%22translate(6%2014.5)%22%3E%3Cpath%20d%3D%22M0%200h10v5H0zM12%200h10v5H12zM0%207h10v5H0zM12%207h10v5H12zM0%2014h10v5H0zM12%2014h10v5H12zM24%2014h10v5H24z%22%2F%3E%3Crect%20x%3D%2225%22%20y%3D%224%22%20width%3D%2210%22%20height%3D%225%22%20fill%3D%22%23ff4100%22%20transform%3D%22rotate(-16%2030%206.5)%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E">
 <!-- Everything is in this page: the browser refuses any request to load or send anything. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: 'self'; media-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'">
 <title>Attestory — Find the formulas that are quietly wrong.</title>
 <style>
 :root{--bg:#f6f6ef;--paper:#fff;--ink:#121410;--muted:#54574e;--line:#cecec6;--tray:#eef0e7;--fail:#ae310d;--lime:#e5fa39}
@@ -124,6 +124,7 @@ a.btn.big{min-height:52px;padding:13px 22px;font-size:17px}
 .also{margin:16px 0 0;font-size:15px}
 #browser .picker{max-width:none}#browser .tray{padding:14px 46px 14px 16px}
 .proof{padding-top:8px}
+.film{margin:0 0 32px}.film video{display:block;width:100%;max-width:960px;height:auto;border-radius:12px;background:#121410}.film figcaption{font-size:13px;margin-top:8px;opacity:.75}
 .catches{padding-top:56px}
 .report{padding-block:0}.report .slip{margin-top:44px}.report .status:not(:empty),.report .error{margin-top:24px}
 .catches h2{font-size:clamp(28px,3vw,40px);font-weight:850;line-height:1;letter-spacing:-.03em;margin:8px 0 24px}
@@ -270,13 +271,20 @@ a.btn:hover{background:#34372d;color:#fff}a.btn.main{background:var(--ink);color
   <div class="wrap">
     <div class="eyebrow">Why Attestory</div>
     <h2 id="proof-title">An Excel check that shows its work, save after save.</h2>
+    <figure class="film">
+      <video controls muted playsinline preload="none" width="1440" height="810" poster="./board-forecast-poster.jpg"
+        aria-label="40-second demo without sound: a board forecast gets six requested changes and one narrowed range; the desktop app flags the range when the workbook is saved, and the fix restores 19.2 million of value.">
+        <source src="./board-forecast.mp4" type="video/mp4">
+      </video>
+      <figcaption>Six requested changes, one slip. 40 seconds, no sound.</figcaption>
+    </figure>
     <div class="points">
       <div><h3>Every sheet, every row</h3><p>It reads every sheet, hidden ones included, and every row with data. If a workbook is too large to check fully, the report says so: never a quiet pass.</p></div>
       <div><h3>It shows what it checked</h3><p>Each finding names the cell, the rule and the reason. The report lists what it didn’t check and the exact file it read. Same file, same result.</p></div>
       <div><h3>Save after save</h3><p>Compare a workbook with its earlier version to see what an edit broke and what it fixed. The desktop app does it every time you save, on your device.</p></div>
     </div>
     <ul class="facts" aria-label="How Attestory is tested">
-      <li><b>1,000+</b> automated tests on every change, on Windows, Mac and Linux</li>
+      <li><b>1,000+</b> automated tests on every change on Windows and Linux, and daily on Mac</li>
       <li><b>2 engines</b>Python and the browser’s, checked against each other on every change</li>
       <li><b>Every week</b>thousands of generated workbooks stress-test the rules</li>
       <li><b>Open source</b> under the Apache 2.0 licence: read every line that checks your workbook</li>
@@ -330,7 +338,7 @@ a.btn:hover{background:#34372d;color:#fff}a.btn.main{background:var(--ink);color
         <p>Check it’s installed, then check a workbook:</p>
         <div class="cmd"><code>attestory --help</code><button type="button" data-copy="attestory --help">Copy</button></div>
         <div class="cmd"><code>attestory lint Budget.xlsx</code><button type="button" data-copy="attestory lint Budget.xlsx">Copy</button></div>
-        <small>pip says “No matching distribution found”? Your Python is older than 3.11: use uv, or install a newer Python.<br><a href="https://github.com/attestory-hq/attestory#command-line-and-python">Documentation ↗</a> · <a href="https://pypi.org/project/attestory/">PyPI ↗</a></small>
+        <small>pip says “No matching distribution found”? Your Python is older than 3.11: use uv, or install a newer Python.<br><a href="https://github.com/attestory-hq/attestory#quick-start">Documentation ↗</a> · <a href="https://pypi.org/project/attestory/">PyPI ↗</a></small>
       </div>
     </div>
   </div>
@@ -679,6 +687,13 @@ $("puzzle-fix").addEventListener("click", () => {
 });
 
 showExample(false);
+
+// The demo's poster shows a play button: a click anywhere on it starts the
+// video in browsers that don't already do so (Firefox does; Chrome doesn't).
+const demo = document.querySelector(".film video");
+demo.addEventListener("click", () => setTimeout(() => {
+  if (demo.paused && demo.currentTime === 0) demo.play();
+}));
 
 // First visit: the sample, already checked. Public challenge links restore only
 // the public example and never carry personal workbook data.

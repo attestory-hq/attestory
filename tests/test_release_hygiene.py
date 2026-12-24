@@ -69,14 +69,17 @@ def test_readme_has_no_install_warning():
     assert "attestory==0.3.2" not in readme
 
 
-def test_readme_leads_with_the_browser_demo():
+def test_readme_leads_with_the_install():
+    # GitHub readers are technical: the README starts with pip. People who
+    # don't use a terminal arrive at the website and its desktop downloads.
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert "Find the formulas that are quietly wrong." in readme
     intro = readme.split("\n## ", 1)[0]
-    assert intro.count("](https://attestory-hq.github.io/attestory/)") == 1
-    assert "Sales.xlsx" in intro
-    assert "No account. No upload." in readme
-    assert "Sales.xlsx browser example" in readme
+    assert "python -m pip install attestory" in intro
+    assert "attestory demo" in intro
+    assert "](https://getattestory.com/)" in intro
+    assert "No workbook uploads." in intro
+    assert "Sales.xlsx example" in readme
     assert "sales-checker.png" in readme
     assert "?challenge=sumifs-misaligned" in readme
     assert "desktop app is in **preview**" in readme
@@ -84,7 +87,7 @@ def test_readme_leads_with_the_browser_demo():
     assert "Download for Windows" in readme
     assert "Download for Mac" in readme
     assert "All downloads" in readme
-    assert "Formula replaced by a displayed value" in readme
+    assert "Formula replaced by a typed value" in readme
     assert "no finding reached the configured failure threshold" in readme.lower()
     assert "Linux users" in readme
     assert "not offered in this preview" in readme
