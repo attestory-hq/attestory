@@ -10,7 +10,7 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
 # The single source of the package version (read by hatch at build time).
-__version__ = "0.5.1"
+__version__ = "0.6.0"
 
 # Public names are loaded on first use, so lightweight modules such as
 # attestory.core can be imported without the CLI.

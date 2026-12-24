@@ -1,6 +1,6 @@
 [package]
 name = "attestory-desktop"
-version = "0.2.0"
+version = "0.3.0"
 description = "Checks saved workbooks with Attestory's checks, locally."
 license = "Apache-2.0"
 edition = "2021"

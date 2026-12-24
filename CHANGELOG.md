@@ -2,33 +2,53 @@
 
 ## Unreleased
 
-- `attestory notify` is hidden from `--help` and the docs now use
-  `attestory compare` for agents that edit the file on disk. The desktop app
-  stopped reading its inbox when it moved to the workbooks open in Excel, so
-  `notify` only ran the check. It still works, with the same exit codes, for
-  existing scripts.
-- `attestory --help` uses the shared tagline: "Catch Excel mistakes before
-  they become expensive."
-- Feedback by email: hello@getattestory.com is in the website footer, the
-  README and the issue forms, for anyone without a GitHub account. A rule's
-  finding in the browser checker and the desktop app has "Report a false
-  alarm", which opens an email naming only the rule, the version and the
-  platform, never the workbook, its sheets, cells or formulas. Desktop
-  Settings has an About section (version, what's new, send feedback,
-  website); the app opens only those pages and that address.
-- Saved reports end with "Checked locally with Attestory · getattestory.com"
-  and "No workbook data was uploaded by Attestory".
-- The in-browser checker and the desktop app load on Safari before 16.4 and
-  the WebKit of older macOS: two patterns in the checker used regex
-  lookbehind, which those browsers reject, so the whole checker failed to
-  load.
-- The in-browser and desktop `compare` no longer stops with "Formula out of
-  range" when a changed formula sits left of (or above) neighbours whose
-  pattern, written in its place, would reach past the edge of the sheet. It
-  skips that cell's expected formula, as the Python `compare` does.
-- `ERR007` no longer reports a loop for a range that ends in `OFFSET` or
-  `INDIRECT`, such as `B9: =SUM(B5:OFFSET(B9,-1,))`: the cell named inside
-  `OFFSET` only anchors the range, and its value isn't read.
+## 0.6.0 - 2026-12-24
+
+The Python package 0.6.0 and the desktop preview 0.3.0 check workbooks with the same rules.
+
+### New checks
+
+- **ERR009**: a date typed as text in a formula (`=B2-"01/02/2026"`), which Excel
+  reads by the computer's regional settings, so the result depends on who
+  opens the workbook. A warning, on by default.
+- `ERR002` also warns about a sum that adds some cells twice (`=C2+C3+C4+C3`,
+  or `=B6+B3+B4` where B6 already adds up B3 and B4), a new finding kind
+  `cell_counted_twice`.
+- `compare` fails an edit that makes a sum add some cells twice
+  (`cell_counted_twice`, the double count `ERR002` warns about), such as
+  `=B2+B3+B4+B3` or a subtotal added with cells it already adds up.
+- `STR003` also reports a total that leaves out rows of formulas built like
+  the rows it adds up (`=SUM(D2:D9)` above `D10: =B10*C10`), not only typed
+  numbers.
+- A `VLOOKUP` or `INDEX` that reads columns by position fails with
+  `lookup_columns_reordered` when columns inside its range were moved past
+  each other. Its formula is unchanged, but it matches on or returns another
+  column.
+- `ERR006` findings point at the cell where an error starts, not at the first
+  cell that shows it, and say how many of their cells use a cell showing an
+  error, refer to deleted cells or hold the error as a pasted value. The JSON
+  gives the counts as `causes`.
+
+### Comparing versions
+
+- Comparing a workbook whose columns were reordered in Excel no longer
+  reports its moved formulas as removed or changed (#261). Columns are
+  matched by content that occurs once on each side: the whole column, its
+  typed values, then its labels.
+- Formulas that moved with inserted or deleted rows are no longer reported
+  at their old addresses (#262).
+- `compare` reports rows a sort reordered as one `rows_reordered` finding
+  (information), not each moved cell as an edit: a block of rows holding the
+  same rows before and after in another order, each row unchanged. Formulas
+  elsewhere whose results changed, such as one still reading a moved row by
+  address, are still listed. A sort that brings the last row to the top is no
+  longer read as a row inserted above it.
+- `compare --recalculate` finds LibreOffice in its usual install folder when
+  `soffice` isn't on PATH: `/Applications/LibreOffice.app` on macOS,
+  `Program Files\LibreOffice` on Windows, `/opt/libreoffice*` on Linux.
+
+### Fewer false alarms
+
 - `ERR001` no longer reports ranges of the same size that share no row (no
   column, for ranges across a row), such as amounts in `B10:B12` summed by
   the regions in `A2:A4`, or a table on another sheet (#267–#271): a table
@@ -37,6 +57,29 @@
   `A2:A9`) and a SUMIF sum range written at another size are still reported.
   On the lab's corpus this removes 171 of 2,425 findings (847 of 28,683
   cells), in 25 workbooks, none of them an offset of one or two rows.
+- `STR001` reports fewer deliberate exceptions: the first cell of a series
+  that reads the cell before it, a date series that skips days, a cell in line
+  with the next block past a blank cell, and a whole row or column that differs
+  from the lines beside it the same way. On a corpus of 3,161 real workbooks
+  this removes 46% of its findings and none that the workbook's author later
+  fixed.
+- `STR001` no longer takes a subtotal under its block for a broken row
+  formula: `=SUM(D2:D5)` below a column of `=B*C` was reported with the
+  advice to change it to `=B11*C11`. `compare` gave the same advice for a
+  subtotal an edit added. A sum inside a run of the pattern is still reported.
+- `STR003` no longer reports a total that leaves out a sub-total: a row
+  left out whose number equals the sum of the numbers above it
+  (`E16: =SUM(E7:E14)`, where `E15` already holds the total of `E7:E14`).
+- `ERR007` no longer reports a loop for a range that ends in `OFFSET` or
+  `INDIRECT`, such as `B9: =SUM(B5:OFFSET(B9,-1,))`: the cell named inside
+  `OFFSET` only anchors the range, and its value isn't read.
+
+### Fixed
+
+- The in-browser checker and the desktop app load on Safari before 16.4 and
+  the WebKit of older macOS: two patterns in the checker used regex
+  lookbehind, which those browsers reject, so the whole checker failed to
+  load.
 - A workbook of many long formulas no longer needs gigabytes of memory: what
   is worked out per formula (its tokens, calls and references) is kept for at
   most about 4 million characters of formulas per kind, not 65,536 formulas.
@@ -49,60 +92,43 @@
   are still checked.
 - `ERR005` and `compare` read `TRUE` and `FALSE` as `MATCH`'s match type, as
   Excel does (1 and 0): `=MATCH(k,A2:A9,TRUE)` on unsorted data was missed.
-- `STR001` no longer takes a subtotal under its block for a broken row
-  formula: `=SUM(D2:D5)` below a column of `=B*C` was reported with the
-  advice to change it to `=B11*C11`. `compare` gave the same advice for a
-  subtotal an edit added. A sum inside a run of the pattern is still reported.
-- `STR003` also reports a total that leaves out rows of formulas built like
-  the rows it adds up (`=SUM(D2:D9)` above `D10: =B10*C10`), not only typed
-  numbers.
-- `STR003` no longer reports a total that leaves out a sub-total: a row
-  left out whose number equals the sum of the numbers above it
-  (`E16: =SUM(E7:E14)`, where `E15` already holds the total of `E7:E14`).
-- `compare` reports rows a sort reordered as one `rows_reordered` finding
-  (information), not each moved cell as an edit: a block of rows holding the
-  same rows before and after in another order, each row unchanged. Formulas
-  elsewhere whose results changed, such as one still reading a moved row by
-  address, are still listed. A sort that brings the last row to the top is no
-  longer read as a row inserted above it.
-- openpyxl's warnings about parts of a workbook it skips (a header or footer
-  it can't parse, a print area it can't set) no longer appear on stderr.
-- `attestory --version` shows the installed version.
 - `ERR005` and `compare` read `TRUE()` and `FALSE()`, as LibreOffice Calc
   saves a typed `TRUE`, as the values. An approximate lookup on unsorted data
   in a workbook last saved in Calc was missed.
-- `compare --recalculate` finds LibreOffice in its usual install folder when
-  `soffice` isn't on PATH: `/Applications/LibreOffice.app` on macOS,
-  `Program Files\LibreOffice` on Windows, `/opt/libreoffice*` on Linux.
-- `compare` fails an edit that makes a sum add some cells twice
-  (`cell_counted_twice`, the double count `ERR002` warns about), such as
-  `=B2+B3+B4+B3` or a subtotal added with cells it already adds up.
-- `ERR002` also warns about a sum that adds some cells twice (`=C2+C3+C4+C3`,
-  or `=B6+B3+B4` where B6 already adds up B3 and B4), a new finding kind
-  `cell_counted_twice`.
-- **ERR009**: a date typed as text in a formula (`=B2-"01/02/2026"`), which Excel
-  reads by the computer's regional settings, so the result depends on who
-  opens the workbook. A warning, on by default.
-- `ERR006` findings point at the cell where an error starts, not at the first
-  cell that shows it, and say how many of their cells use a cell showing an
-  error, refer to deleted cells or hold the error as a pasted value. The JSON
-  gives the counts as `causes`.
-- `STR001` reports fewer deliberate exceptions: the first cell of a series
-  that reads the cell before it, a date series that skips days, a cell in line
-  with the next block past a blank cell, and a whole row or column that differs
-  from the lines beside it the same way. On a corpus of 3,161 real workbooks
-  this removes 46% of its findings and none that the workbook's author later
-  fixed.
-- Comparing a workbook whose columns were reordered in Excel no longer
-  reports its moved formulas as removed or changed (#261). Columns are
-  matched by content that occurs once on each side: the whole column, its
-  typed values, then its labels.
-- Formulas that moved with inserted or deleted rows are no longer reported
-  at their old addresses (#262).
-- A `VLOOKUP` or `INDEX` that reads columns by position fails with
-  `lookup_columns_reordered` when columns inside its range were moved past
-  each other. Its formula is unchanged, but it matches on or returns another
-  column.
+- The in-browser and desktop `compare` no longer stops with "Formula out of
+  range" when a changed formula sits left of (or above) neighbours whose
+  pattern, written in its place, would reach past the edge of the sheet. It
+  skips that cell's expected formula, as the Python `compare` does.
+- openpyxl's warnings about parts of a workbook it skips (a header or footer
+  it can't parse, a print area it can't set) no longer appear on stderr.
+
+### Feedback and reports
+
+- Feedback by email: hello@getattestory.com is in the website footer, the
+  README and the issue forms, for anyone without a GitHub account. A rule's
+  finding in the browser checker and the desktop app has "Report a false
+  alarm", which opens an email naming only the rule, the version and the
+  platform, never the workbook, its sheets, cells or formulas. Desktop
+  Settings has an About section (version, what's new, send feedback,
+  website); the app opens only those pages and that address.
+- Saved reports end with "Checked locally with Attestory · getattestory.com"
+  and "No workbook data was uploaded by Attestory".
+- `attestory --version` shows the installed version.
+
+### Command line and docs
+
+- `attestory notify` is hidden from `--help` and the docs now use
+  `attestory compare` for agents that edit the file on disk. The desktop app
+  stopped reading its inbox when it moved to the workbooks open in Excel, so
+  `notify` only ran the check. It still works, with the same exit codes, for
+  existing scripts.
+- `attestory --help` uses the shared tagline: "Catch Excel mistakes before
+  they become expensive."
+- The README leads with the install for people arriving from GitHub, and the
+  website shows a 40-second demo of the desktop app.
+
+### Development
+
 - The version benchmark's Excel column reorder writes ranges as Excel saves
   them. Its new `lookup_columns_reordered_by_excel` regression swaps columns a
   lookup reads; the `columns_reordered_by_excel` control no longer does.
@@ -310,7 +336,7 @@ attestory notify edited.xlsx --before original.xlsx --source claude
   source="agent")` returns whether the app was told. It runs no check.
 - `ATTESTORY_APP_DIR` sets the app's data folder, for the app and `notify`.
 - The request and heartbeat formats are in
-  [docs/JSON.md in 0.5.0](https://github.com/attestory-hq/attestory/blob/v0.5.0/docs/JSON.md#desktop-app). [AI tools](docs/AI_TOOLS.md)
+  [docs/JSON.md](docs/JSON.md#desktop-app). [AI tools](docs/AI_TOOLS.md)
   and the [change list skill](skills/claude-excel/SKILL.md) now have agents
   that edit files on disk keep a copy before editing and run `notify` after
   saving.
