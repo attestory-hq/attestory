@@ -265,7 +265,7 @@ def test_publish_workflow_is_valid_yaml():
     assert workflow["jobs"]["pypi-publish"]["steps"][-1]["uses"].startswith(
         "pypa/gh-action-pypi-publish@"
     )
-    assert workflow["jobs"]["pypi-publish"]["needs"] == ["tests", "macos"]
+    assert workflow["jobs"]["pypi-publish"]["needs"] == "tests"
     assert workflow["jobs"]["tests"]["uses"] == "./.github/workflows/ci.yml"
 
 
@@ -278,9 +278,11 @@ def test_publish_fails_when_the_tag_differs_from_the_version():
     script = "\n".join(step.get("run", "") for step in check["steps"])
     assert "attestory.__version__" in script
     assert "exit 1" in script
-    # Publishing waits for the tests, which wait for the version check.
+    # Publishing waits for the tests, which wait for the version check. The
+    # macOS run reports but doesn't block: Mac runners can be unavailable for days.
     assert jobs["tests"]["needs"] == "version-check"
-    assert jobs["pypi-publish"]["needs"] == ["tests", "macos"]
+    assert jobs["pypi-publish"]["needs"] == "tests"
+    assert jobs["macos"]["needs"] == "version-check"
 
 
 def test_release_smoke_test_checks_what_the_demo_writes(tmp_path):
