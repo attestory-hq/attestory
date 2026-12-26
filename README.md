@@ -152,7 +152,7 @@ publisher. [Installation guide](https://github.com/attestory-hq/attestory/blob/m
 [![40-second demo: the desktop app flags a narrowed range in a board forecast as soon as the workbook is saved](https://github.com/attestory-hq/attestory/raw/main/docs/assets/board-forecast-play.jpg)](https://getattestory.com/board-forecast.mp4)
 
 [**Download for Windows**](https://github.com/attestory-hq/attestory/releases/download/desktop-windows-v0.3.0/attestory-windows-x64.exe) ·
-[**Download for Mac**](https://github.com/attestory-hq/attestory/releases/download/desktop-v0.2.0/Attestory-macos-universal.dmg) ·
+[**Download for Mac**](https://github.com/attestory-hq/attestory/releases/download/desktop-macos-v0.3.0/Attestory-macos-universal.dmg) ·
 [**All downloads**](https://github.com/attestory-hq/attestory/blob/main/desktop/README.md#install-the-preview)
 
 Linux users can use the CLI or the browser. A Linux desktop app is not offered in this preview.
