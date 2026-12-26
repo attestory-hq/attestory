@@ -35,12 +35,15 @@ jobs:
     uses: ./.github/workflows/ci.yml
 
   macos:
+    # Runs on every release but doesn't hold up publishing: GitHub's macOS
+    # runners can go unavailable for days, and the daily macOS run still
+    # reports Mac problems. Fix a Mac failure in a patch release.
     needs: version-check
     uses: ./.github/workflows/macos.yml
 
   pypi-publish:
     name: Build and publish to PyPI
-    needs: [tests, macos]
+    needs: tests
     runs-on: ubuntu-latest
     environment:
       name: pypi
