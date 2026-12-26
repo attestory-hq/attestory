@@ -107,10 +107,10 @@ def test_mac_jobs_fall_back_to_intel_when_no_runner_picks_them_up():
     assert jobs["rust-intel"]["strategy"]["matrix"]["include"][0]["target"] == "x86_64-apple-darwin"
     assert {"rust-intel", "package-intel"} <= set(jobs["summary"]["needs"])
     publish = JOBS["publish"]
-    # A build with an abandoned job reports failure; the summary job decides.
-    assert "needs.build.result == 'failure'" in publish["if"]
-    assert "needs.tests.result == 'success'" in publish["if"]
-    assert "needs.prepare.result == 'success'" in publish["if"]
+    # A build with an abandoned job doesn't report success; the summary job decides.
+    assert publish["if"] == (
+        "always() && needs.prepare.result == 'success' && needs.tests.result == 'success'"
+    )
     assert '-n "attestory-desktop-$PLATFORM"' in publish["steps"][1]["run"]
 
     mac = yaml.safe_load((WORKFLOWS / "macos.yml").read_text(encoding="utf-8"))["jobs"]
