@@ -19,8 +19,8 @@ Maintainers publish and verify public desktop assets in
 - **Windows:** download [`attestory-windows-x64.exe`](https://github.com/attestory-hq/attestory/releases/download/desktop-windows-v0.3.0/attestory-windows-x64.exe)
   ([release](https://github.com/attestory-hq/attestory/releases/tag/desktop-windows-v0.3.0)).
   It runs without installing or admin rights.
-- **Mac:** download [`Attestory-macos-universal.dmg`](https://github.com/attestory-hq/attestory/releases/download/desktop-v0.2.0/Attestory-macos-universal.dmg)
-  ([release](https://github.com/attestory-hq/attestory/releases/tag/desktop-v0.2.0)),
+- **Mac:** download [`Attestory-macos-universal.dmg`](https://github.com/attestory-hq/attestory/releases/download/desktop-macos-v0.3.0/Attestory-macos-universal.dmg)
+  ([release](https://github.com/attestory-hq/attestory/releases/tag/desktop-macos-v0.3.0)),
   for Apple silicon and Intel Macs, and drag the app anywhere, such as `~/Applications`.
 
 These builds are unsigned, so your computer warns you the first time you open the app:
