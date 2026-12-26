@@ -16,11 +16,22 @@ Maintainers publish and verify public desktop assets in
 
 ## Install the preview
 
-Download the [Windows or Mac installer](https://github.com/attestory-hq/attestory/releases/tag/desktop-v0.2.0).
-These builds are unsigned. Windows may show an unknown publisher warning
-and macOS may block the first launch. If you cannot verify the download
-or your device requires signed software, use the
-[browser checker](https://getattestory.com/).
+- **Windows:** download [`attestory-windows-x64.exe`](https://github.com/attestory-hq/attestory/releases/download/desktop-windows-v0.3.0/attestory-windows-x64.exe)
+  ([release](https://github.com/attestory-hq/attestory/releases/tag/desktop-windows-v0.3.0)).
+  It runs without installing or admin rights.
+- **Mac:** download [`Attestory-macos-universal.dmg`](https://github.com/attestory-hq/attestory/releases/download/desktop-v0.2.0/Attestory-macos-universal.dmg)
+  ([release](https://github.com/attestory-hq/attestory/releases/tag/desktop-v0.2.0)),
+  for Apple silicon and Intel Macs, and drag the app anywhere, such as `~/Applications`.
+
+These builds are unsigned, so your computer warns you the first time you open the app:
+
+- **Windows:** on "Windows protected your PC", click **More info**, then **Run anyway**.
+- **Mac:** open the app once and close the warning, then go to
+  **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
+
+Each release has a `.sha256` file with each download's SHA-256 checksum.
+If you cannot verify the download or your device requires signed software,
+use the [browser checker](https://getattestory.com/).
 
 ## What it checks
 

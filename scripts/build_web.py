@@ -65,9 +65,11 @@ def build_sample() -> dict:
 
 
 # The desktop preview the homepage offers. The README links the same release.
-DESKTOP_RELEASE = "https://github.com/attestory-hq/attestory/releases/tag/desktop-v0.2.0"
+# Windows and Mac are released separately (docs/DESKTOP_RELEASES.md), so each
+# links to its own latest preview; the guide says how to open an unsigned build.
+DESKTOP_RELEASE = "https://github.com/attestory-hq/attestory/blob/main/desktop/README.md#install-the-preview"
 DESKTOP_MAC = "https://github.com/attestory-hq/attestory/releases/download/desktop-v0.2.0/Attestory-macos-universal.dmg"
-DESKTOP_WINDOWS = "https://github.com/attestory-hq/attestory/releases/download/desktop-v0.2.0/attestory-windows-x64.exe"
+DESKTOP_WINDOWS = "https://github.com/attestory-hq/attestory/releases/download/desktop-windows-v0.3.0/attestory-windows-x64.exe"
 
 
 def _attestory_version() -> str:

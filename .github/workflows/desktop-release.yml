@@ -93,6 +93,7 @@ jobs:
           Attestory checks saved Excel workbooks locally and reports new findings after saves.
 
           This preview is unsigned. Your operating system may warn you about the publisher.
+          How to open it the first time: https://github.com/attestory-hq/attestory/blob/main/desktop/README.md#install-the-preview
           If your device requires signed software, use https://getattestory.com/ instead.
           EOF
           gh release create "$TAG" "release/$ASSET" "release/$ASSET.sha256" release/SHA256SUMS.txt \
