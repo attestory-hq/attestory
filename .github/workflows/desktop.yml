@@ -16,6 +16,10 @@ on:
         required: false
         default: true
         type: boolean
+    outputs:
+      validated:
+        description: Every selected job passed, on the first runner or its Intel fallback
+        value: ${{ jobs.summary.outputs.validated }}
   workflow_dispatch:
     inputs:
       full_build:
@@ -129,7 +133,7 @@ jobs:
     defaults:
       run:
         shell: bash
-    steps:
+    steps: &rust-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -145,10 +149,10 @@ jobs:
             ~/.cargo/git
             desktop/src-tauri/target
             desktop/watcher/target
-          key: cargo-${{ runner.os }}-${{ matrix.target }}-stable-${{ hashFiles('desktop/src-tauri/Cargo.lock', 'desktop/watcher/Cargo.lock', 'desktop/src-tauri/Cargo.toml', 'desktop/watcher/Cargo.toml') }}
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-stable-${{ hashFiles('desktop/src-tauri/Cargo.lock', 'desktop/watcher/Cargo.lock', 'desktop/src-tauri/Cargo.toml', 'desktop/watcher/Cargo.toml') }}
           restore-keys: |
-            cargo-${{ runner.os }}-${{ matrix.target }}-stable-
-            cargo-${{ runner.os }}-
+            cargo-${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-stable-
+            cargo-${{ runner.os }}-${{ runner.arch }}-
       - name: Install Linux libraries
         if: runner.os == 'Linux'
         run: |
@@ -169,6 +173,28 @@ jobs:
         run: cargo test
         working-directory: desktop/watcher
 
+  # GitHub gives up on a job it can't place on a runner ("not acquired") after
+  # about 15 minutes and reports it to later jobs as "abandoned" (the page shows
+  # "cancelled"). When that happens to a macOS arm64 job, rerun it on Intel: the
+  # app is universal, so either Mac builds and tests the same package. A job that
+  # ran and failed is not retried.
+  rust-intel:
+    name: Desktop Rust tests (macos-15-intel fallback)
+    needs: [changes, rust]
+    if: >-
+      always() && inputs.platform == 'macos' &&
+      (needs.rust.result == 'abandoned' || needs.rust.result == 'cancelled')
+    strategy:
+      matrix:
+        include:
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps: *rust-steps
+
   package:
     name: Desktop packages (${{ matrix.os }})
     needs: changes
@@ -183,12 +209,13 @@ jobs:
             rust_targets: ${{ inputs.platform == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || 'x86_64-pc-windows-msvc' }}
             target_dir: ${{ inputs.platform == 'macos' && 'target/universal-apple-darwin/release' || 'target/release' }}
             portable: ${{ inputs.platform == 'macos' && 'bundle/dmg/*.dmg=Attestory-macos-universal.dmg' || 'attestory-desktop.exe=attestory-windows-x64.exe' }}
+            artifact: ${{ inputs.platform == 'macos' && 'macos' || 'windows' }}
     runs-on: ${{ matrix.os }}
-    defaults:
+    defaults: &package-defaults
       run:
         shell: bash
         working-directory: desktop
-    steps:
+    steps: &package-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -204,10 +231,10 @@ jobs:
             ~/.cargo/git
             desktop/src-tauri/target
             desktop/watcher/target
-          key: cargo-${{ runner.os }}-${{ matrix.cache_target || 'x86_64' }}-stable-${{ hashFiles('desktop/src-tauri/Cargo.lock', 'desktop/watcher/Cargo.lock', 'desktop/src-tauri/Cargo.toml', 'desktop/watcher/Cargo.toml') }}
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cache_target || 'x86_64' }}-stable-${{ hashFiles('desktop/src-tauri/Cargo.lock', 'desktop/watcher/Cargo.lock', 'desktop/src-tauri/Cargo.toml', 'desktop/watcher/Cargo.toml') }}
           restore-keys: |
-            cargo-${{ runner.os }}-${{ matrix.cache_target || 'x86_64' }}-stable-
-            cargo-${{ runner.os }}-
+            cargo-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cache_target || 'x86_64' }}-stable-
+            cargo-${{ runner.os }}-${{ runner.arch }}-
       - name: Install Linux libraries
         if: runner.os == 'Linux'
         run: |
@@ -260,22 +287,48 @@ jobs:
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: attestory-desktop-${{ matrix.os }}
+          name: attestory-desktop-${{ matrix.artifact }}
           path: ${{ runner.temp }}/release/
           if-no-files-found: error
+
+  package-intel:
+    name: Desktop packages (macos-15-intel fallback)
+    needs: [changes, package]
+    if: >-
+      always() && inputs.platform == 'macos' &&
+      (needs.package.result == 'abandoned' || needs.package.result == 'cancelled')
+    strategy:
+      matrix:
+        include:
+          - os: macos-15-intel
+            bundles: app,dmg
+            cache_target: universal-apple-darwin
+            args: --target universal-apple-darwin
+            rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
+            target_dir: target/universal-apple-darwin/release
+            portable: bundle/dmg/*.dmg=Attestory-macos-universal.dmg
+            artifact: macos
+    runs-on: ${{ matrix.os }}
+    defaults: *package-defaults
+    steps: *package-steps
 
   summary:
     name: Desktop validation summary
     if: always()
-    needs: [changes, core, rust, package]
+    needs: [changes, core, rust, rust-intel, package, package-intel]
     runs-on: ubuntu-latest
+    outputs:
+      validated: ${{ steps.report.outputs.validated }}
     steps:
       - name: Report selected jobs and runner result
+        id: report
         env:
           SELECTION: ${{ needs.changes.result }}
           CORE_RESULT: ${{ needs.core.result }}
           RUST_RESULT: ${{ needs.rust.result }}
+          RUST_FALLBACK: ${{ needs.rust-intel.result }}
           PACKAGE_RESULT: ${{ needs.package.result }}
+          PACKAGE_FALLBACK: ${{ needs.package-intel.result }}
           CORE: ${{ needs.changes.outputs.core }}
           DESKTOP: ${{ needs.changes.outputs.desktop }}
           PACKAGING: ${{ needs.changes.outputs.packaging }}
@@ -287,9 +340,19 @@ jobs:
             echo "- $1 result $3 (expected $expected)" >> "$GITHUB_STEP_SUMMARY"
             if [[ "$3" != "$expected" ]]; then failed=1; fi
           }
+          # A job no runner picked up counts by its Intel fallback's result.
+          if [[ "$RUST_RESULT" =~ ^(abandoned|cancelled)$ && "$RUST_FALLBACK" != skipped ]]; then
+            echo "- Rust ran on the Intel fallback" >> "$GITHUB_STEP_SUMMARY"
+            RUST_RESULT=$RUST_FALLBACK
+          fi
+          if [[ "$PACKAGE_RESULT" =~ ^(abandoned|cancelled)$ && "$PACKAGE_FALLBACK" != skipped ]]; then
+            echo "- Packaging ran on the Intel fallback" >> "$GITHUB_STEP_SUMMARY"
+            PACKAGE_RESULT=$PACKAGE_FALLBACK
+          fi
           failed=0
           check Selection true "$SELECTION"
           check Parity "$CORE" "$CORE_RESULT"
           check Rust "$DESKTOP" "$RUST_RESULT"
           check Packaging "$PACKAGING" "$PACKAGE_RESULT"
+          if [[ "$failed" == 0 ]]; then echo "validated=true" >> "$GITHUB_OUTPUT"; fi
           exit "$failed"
