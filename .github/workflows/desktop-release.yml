@@ -62,12 +62,11 @@ jobs:
 
   publish:
     needs: [prepare, tests, build]
-    # When no Apple silicon runner picks up a Mac job, GitHub marks the build
-    # failed (and drops its outputs) even though the Intel fallback passed, so
-    # run after a failed build too and let its summary job decide below.
-    if: >-
-      always() && needs.prepare.result == 'success' && needs.tests.result == 'success' &&
-      (needs.build.result == 'success' || needs.build.result == 'failure')
+    # When no Apple silicon runner picks up a Mac job, GitHub reports the whole
+    # build as not passed (and drops its outputs) even though the Intel fallback
+    # passed. So whatever the build's result, the summary job decides below; it
+    # fails on any real failure, and a build that never ran has no summary.
+    if: always() && needs.prepare.result == 'success' && needs.tests.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       actions: read
