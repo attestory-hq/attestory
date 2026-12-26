@@ -70,7 +70,7 @@ jobs:
           packaging=false
           if grep -Eq '^(web/attestory-core\.mjs|src/attestory/core/|tests/(test_js|test_web|test_desktop)|scripts/(build_web|benchmark_desktop)\.py|desktop/(ui/|scripts/benchmark-saves\.mjs))' changed.txt; then core=true; fi
           if grep -Eq '^desktop/' changed.txt; then desktop=true; fi
-          if grep -Eq '^(desktop/(package(-lock)?\.json|src-tauri/(tauri\.conf\.json|Cargo\.toml|Cargo\.lock|capabilities/)|scripts/)|\.github/workflows/(desktop|desktop-release(-windows|-macos)?)\.yml)' changed.txt; then packaging=true; fi
+          if grep -Eq '^(desktop/(msix/|package(-lock)?\.json|src-tauri/(tauri\.conf\.json|Cargo\.toml|Cargo\.lock|capabilities/)|scripts/)|\.github/workflows/(desktop|desktop-release(-windows|-macos)?)\.yml)' changed.txt; then packaging=true; fi
           if [[ "$FULL_BUILD" == "true" ]]; then
             core=true
             desktop=true
@@ -224,6 +224,17 @@ jobs:
         working-directory: desktop/watcher
       - name: Build
         run: npx tauri build --bundles ${{ matrix.bundles }} ${{ matrix.args }}
+      - name: Build and verify the unsigned Store package
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./msix/build.ps1 -OutputDirectory "$env:RUNNER_TEMP/store"
+      - name: Save the Store candidate separately from portable downloads
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: attestory-store-x64
+          path: ${{ runner.temp }}/store/*.msix
+          if-no-files-found: error
       - name: Collect installers and portable files
         working-directory: desktop/src-tauri/${{ matrix.target_dir }}
         env:
