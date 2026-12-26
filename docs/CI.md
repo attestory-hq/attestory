@@ -76,8 +76,9 @@ Dispatch it manually to include the universal DMG build. Investigate failures
 in that workflow separately from ordinary pull requests. PyPI publication
 waits for core CI only; the macOS Python tests run with it but don't block it.
 
-GitHub cancels a job it can't place on a runner after about 15 minutes ("not
-acquired"). When that happens to a macOS arm64 job, the same job reruns on an
+GitHub gives up on a job it can't place on a runner after about 15 minutes
+("not acquired"; later jobs see it as `abandoned`). When that happens to a
+macOS arm64 job, the same job reruns on an
 Intel Mac (`macos-15-intel`). The Mac app is universal, so the Intel build
 produces the same DMG. A job that ran and failed is not retried.
 

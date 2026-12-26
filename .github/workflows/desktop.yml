@@ -173,14 +173,17 @@ jobs:
         run: cargo test
         working-directory: desktop/watcher
 
-  # GitHub cancels a job it can't place on a runner ("not acquired") after about
-  # 15 minutes. When that happens to a macOS arm64 job, rerun it on Intel: the
+  # GitHub gives up on a job it can't place on a runner ("not acquired") after
+  # about 15 minutes and reports it to later jobs as "abandoned" (the page shows
+  # "cancelled"). When that happens to a macOS arm64 job, rerun it on Intel: the
   # app is universal, so either Mac builds and tests the same package. A job that
   # ran and failed is not retried.
   rust-intel:
-    name: Desktop Rust tests (${{ matrix.os }} fallback)
+    name: Desktop Rust tests (macos-15-intel fallback)
     needs: [changes, rust]
-    if: always() && inputs.platform == 'macos' && needs.rust.result == 'cancelled'
+    if: >-
+      always() && inputs.platform == 'macos' &&
+      (needs.rust.result == 'abandoned' || needs.rust.result == 'cancelled')
     strategy:
       matrix:
         include:
@@ -289,9 +292,11 @@ jobs:
           if-no-files-found: error
 
   package-intel:
-    name: Desktop packages (${{ matrix.os }} fallback)
+    name: Desktop packages (macos-15-intel fallback)
     needs: [changes, package]
-    if: always() && inputs.platform == 'macos' && needs.package.result == 'cancelled'
+    if: >-
+      always() && inputs.platform == 'macos' &&
+      (needs.package.result == 'abandoned' || needs.package.result == 'cancelled')
     strategy:
       matrix:
         include:
@@ -336,11 +341,11 @@ jobs:
             if [[ "$3" != "$expected" ]]; then failed=1; fi
           }
           # A job no runner picked up counts by its Intel fallback's result.
-          if [[ "$RUST_RESULT" == cancelled && "$RUST_FALLBACK" != skipped ]]; then
+          if [[ "$RUST_RESULT" =~ ^(abandoned|cancelled)$ && "$RUST_FALLBACK" != skipped ]]; then
             echo "- Rust ran on the Intel fallback" >> "$GITHUB_STEP_SUMMARY"
             RUST_RESULT=$RUST_FALLBACK
           fi
-          if [[ "$PACKAGE_RESULT" == cancelled && "$PACKAGE_FALLBACK" != skipped ]]; then
+          if [[ "$PACKAGE_RESULT" =~ ^(abandoned|cancelled)$ && "$PACKAGE_FALLBACK" != skipped ]]; then
             echo "- Packaging ran on the Intel fallback" >> "$GITHUB_STEP_SUMMARY"
             PACKAGE_RESULT=$PACKAGE_FALLBACK
           fi

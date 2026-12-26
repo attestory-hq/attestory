@@ -92,9 +92,10 @@ def test_mac_jobs_fall_back_to_intel_when_no_runner_picks_them_up():
     for primary, fallback in (("rust", "rust-intel"), ("package", "package-intel")):
         job = jobs[fallback]
         assert job["needs"] == ["changes", primary]
-        # Only a job GitHub cancelled for lack of a runner; a failure is not retried.
+        # Only a job no runner picked up ("abandoned"); a failure is not retried.
         assert job["if"] == (
-            f"always() && inputs.platform == 'macos' && needs.{primary}.result == 'cancelled'"
+            "always() && inputs.platform == 'macos' && "
+            f"(needs.{primary}.result == 'abandoned' || needs.{primary}.result == 'cancelled')"
         )
         [entry] = job["strategy"]["matrix"]["include"]
         assert entry["os"] == "macos-15-intel"
@@ -115,7 +116,9 @@ def test_mac_jobs_fall_back_to_intel_when_no_runner_picks_them_up():
 
     mac = yaml.safe_load((WORKFLOWS / "macos.yml").read_text(encoding="utf-8"))["jobs"]
     assert mac["python-intel"]["runs-on"] == "macos-15-intel"
-    assert mac["python-intel"]["if"] == "always() && needs.python.result == 'cancelled'"
+    assert mac["python-intel"]["if"] == (
+        "always() && (needs.python.result == 'abandoned' || needs.python.result == 'cancelled')"
+    )
     assert mac["python-intel"]["steps"] == mac["python"]["steps"]
 
 
@@ -124,7 +127,9 @@ def test_mac_jobs_fall_back_to_intel_when_no_runner_picks_them_up():
     "rust,rust_fallback,package,package_fallback,validated",
     [
         ("success", "skipped", "success", "skipped", True),
+        ("abandoned", "success", "abandoned", "success", True),
         ("cancelled", "success", "cancelled", "success", True),
+        ("abandoned", "skipped", "abandoned", "skipped", False),
         ("cancelled", "failure", "success", "skipped", False),
         ("cancelled", "skipped", "success", "skipped", False),
         ("failure", "skipped", "success", "skipped", False),

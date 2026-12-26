@@ -21,11 +21,12 @@ jobs:
       - run: python -m pip install -e ".[dev]"
       - run: python -m pytest -v
 
-  # Rerun on Intel when GitHub cancels the arm64 job for lack of a runner.
+  # Rerun on Intel when no arm64 runner picks the job up: GitHub reports that as
+  # "abandoned" to later jobs.
   python-intel:
     name: macOS Python 3.12 (Intel fallback)
     needs: python
-    if: always() && needs.python.result == 'cancelled'
+    if: always() && (needs.python.result == 'abandoned' || needs.python.result == 'cancelled')
     runs-on: macos-15-intel
     steps: *python-steps
 
