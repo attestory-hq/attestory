@@ -45,6 +45,7 @@ def test_desktop_summary(tmp_path, selection, selected, result, success):
     env = dict(
         os.environ,
         GITHUB_STEP_SUMMARY=str(tmp_path / "summary"),
+        GITHUB_OUTPUT=str(tmp_path / "output"),
         SELECTION=selection,
         CORE=selected,
         CORE_RESULT=result,

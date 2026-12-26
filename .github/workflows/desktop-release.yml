@@ -22,7 +22,6 @@ jobs:
       contents: read
     outputs:
       version: ${{ steps.version.outputs.version }}
-      runner: ${{ steps.version.outputs.runner }}
       asset: ${{ steps.version.outputs.asset }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -36,11 +35,9 @@ jobs:
         run: |
           case "$PLATFORM" in
             windows)
-              echo "runner=windows-latest" >> "$GITHUB_OUTPUT"
               echo "asset=attestory-windows-x64.exe" >> "$GITHUB_OUTPUT"
               ;;
             macos)
-              echo "runner=macos-latest" >> "$GITHUB_OUTPUT"
               echo "asset=Attestory-macos-universal.dmg" >> "$GITHUB_OUTPUT"
               ;;
             *) exit 1 ;;
@@ -65,6 +62,11 @@ jobs:
 
   publish:
     needs: [prepare, tests, build]
+    # The build counts as passed when its summary validated every selected job,
+    # including a job that a runner never picked up but its Intel fallback passed.
+    if: >-
+      always() && needs.prepare.result == 'success' && needs.tests.result == 'success' &&
+      needs.build.outputs.validated == 'true'
     runs-on: ubuntu-24.04
     permissions:
       actions: read
@@ -74,13 +76,12 @@ jobs:
       GH_REPO: ${{ github.repository }}
       TAG: ${{ github.ref_name }}
       VERSION: ${{ needs.prepare.outputs.version }}
-      RUNNER_LABEL: ${{ needs.prepare.outputs.runner }}
       ASSET: ${{ needs.prepare.outputs.asset }}
       PLATFORM: ${{ inputs.platform }}
     steps:
       - name: Verify the selected package
         run: |
-          gh run download "$GITHUB_RUN_ID" -n "attestory-desktop-$RUNNER_LABEL" -D release
+          gh run download "$GITHUB_RUN_ID" -n "attestory-desktop-$PLATFORM" -D release
           cd release
           test -s "$ASSET"
           sha256sum "$ASSET" > SHA256SUMS.txt

@@ -15,8 +15,19 @@ git push origin desktop-macos-v0.3.0
 Each tag starts an independent prerelease. Core CI and validation for the
 selected desktop platform must pass before publishing its artifact, checksum
 and single-file SHA256SUMS.txt. Windows never waits for a Mac runner. Mac
-builds target both Apple silicon and Intel. Historical combined tags such as
-`desktop-v0.2.0` remain valid downloads but do not trigger new releases.
+builds target both Apple silicon and Intel; if no Apple silicon runner picks
+up the build, it runs on an Intel Mac instead ([CI](CI.md#macos-compatibility)).
+Historical combined tags such as `desktop-v0.2.0` remain valid downloads but
+do not trigger new releases.
+
+Rerunning a failed release run uses the workflow files from the tag's commit.
+To pick up a workflow fix, and only while that platform's release doesn't
+exist yet, move the tag to a commit that has the fix:
+
+```sh
+git tag -f desktop-macos-v0.3.0 <commit>
+git push -f origin desktop-macos-v0.3.0
+```
 
 After publication, verify the selected tag in an empty directory.
 
