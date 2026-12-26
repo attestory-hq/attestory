@@ -62,11 +62,12 @@ jobs:
 
   publish:
     needs: [prepare, tests, build]
-    # The build counts as passed when its summary validated every selected job,
-    # including a job that a runner never picked up but its Intel fallback passed.
+    # When no Apple silicon runner picks up a Mac job, GitHub marks the build
+    # failed (and drops its outputs) even though the Intel fallback passed, so
+    # run after a failed build too and let its summary job decide below.
     if: >-
       always() && needs.prepare.result == 'success' && needs.tests.result == 'success' &&
-      needs.build.outputs.validated == 'true'
+      (needs.build.result == 'success' || needs.build.result == 'failure')
     runs-on: ubuntu-24.04
     permissions:
       actions: read
@@ -79,6 +80,18 @@ jobs:
       ASSET: ${{ needs.prepare.outputs.asset }}
       PLATFORM: ${{ inputs.platform }}
     steps:
+      - name: Check that desktop validation passed
+        run: |
+          # The summary passes only when every selected job passed, on its first
+          # runner or its Intel fallback. Latest attempt of each job.
+          result=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" \
+            --jq '[.jobs[] | select(.name | endswith("Desktop validation summary")) | .conclusion] | join(",")')
+          if [[ "$result" != success ]]; then
+            echo "::error::Desktop validation summary: '${result:-not found}', expected 'success'."
+            exit 1
+          fi
+          echo "Desktop validation summary passed."
+
       - name: Verify the selected package
         run: |
           gh run download "$GITHUB_RUN_ID" -n "attestory-desktop-$PLATFORM" -D release

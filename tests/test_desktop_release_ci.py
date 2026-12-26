@@ -74,7 +74,7 @@ def test_release_rejects_corrupt_artifact(tmp_path):
     asset.write_bytes(b"original")
     checksum = subprocess.check_output(["sha256sum", asset.name], cwd=release)
     (release / "example.exe.sha256").write_bytes(checksum)
-    script = "gh() { return 0; }\n" + JOBS["publish"]["steps"][0]["run"]
+    script = "gh() { return 0; }\n" + JOBS["publish"]["steps"][1]["run"]
     env = dict(os.environ, ASSET=asset.name)
     subprocess.run(["bash", "-e", "-c", script], env=env, cwd=tmp_path, check=True)
     asset.write_bytes(b"changed")
@@ -106,13 +106,12 @@ def test_mac_jobs_fall_back_to_intel_when_no_runner_picks_them_up():
     assert mac["portable"].endswith("=Attestory-macos-universal.dmg")
     assert jobs["rust-intel"]["strategy"]["matrix"]["include"][0]["target"] == "x86_64-apple-darwin"
     assert {"rust-intel", "package-intel"} <= set(jobs["summary"]["needs"])
-    assert desktop[True]["workflow_call"]["outputs"]["validated"]["value"] == (
-        "${{ jobs.summary.outputs.validated }}"
-    )
     publish = JOBS["publish"]
-    assert "needs.build.outputs.validated == 'true'" in publish["if"]
+    # A build with an abandoned job reports failure; the summary job decides.
+    assert "needs.build.result == 'failure'" in publish["if"]
     assert "needs.tests.result == 'success'" in publish["if"]
-    assert '-n "attestory-desktop-$PLATFORM"' in publish["steps"][0]["run"]
+    assert "needs.prepare.result == 'success'" in publish["if"]
+    assert '-n "attestory-desktop-$PLATFORM"' in publish["steps"][1]["run"]
 
     mac = yaml.safe_load((WORKFLOWS / "macos.yml").read_text(encoding="utf-8"))["jobs"]
     assert mac["python-intel"]["runs-on"] == "macos-15-intel"
@@ -140,17 +139,32 @@ def test_summary_counts_a_fallback_in_place_of_the_cancelled_job(
 ):
     desktop = yaml.safe_load((WORKFLOWS / "desktop.yml").read_text(encoding="utf-8"))
     script = desktop["jobs"]["summary"]["steps"][0]["run"]
-    output = tmp_path / "output"
     env = dict(
         os.environ,
         SELECTION="success", CORE="false", CORE_RESULT="skipped",
         DESKTOP="true", RUST_RESULT=rust, RUST_FALLBACK=rust_fallback,
         PACKAGING="true", PACKAGE_RESULT=package, PACKAGE_FALLBACK=package_fallback,
-        GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY=str(tmp_path / "summary"),
+        GITHUB_STEP_SUMMARY=str(tmp_path / "summary"),
     )
     run = subprocess.run(["bash", "-c", script], env=env, check=False)
     assert (run.returncode == 0) == validated
-    assert ("validated=true" in (output.read_text() if output.exists() else "")) == validated
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Release jobs run under Bash on Linux")
+@pytest.mark.parametrize(
+    "conclusions,published",
+    [
+        ("success", True),
+        ("failure", False),
+        ("", False),
+        ("success,failure", False),
+    ],
+)
+def test_release_publishes_only_after_the_validation_summary_passed(conclusions, published):
+    # gh's --jq output stands in for the run's jobs.
+    script = f"gh() {{ printf '%s' '{conclusions}'; }}\n" + JOBS["publish"]["steps"][0]["run"]
+    run = subprocess.run(["bash", "-e", "-c", script], check=False, capture_output=True)
+    assert (run.returncode == 0) == published
 
 
 def test_desktop_tags_do_not_start_python_publication():
