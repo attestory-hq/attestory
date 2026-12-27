@@ -19,6 +19,7 @@ from attestory.cli.common import (
 )
 from attestory.cli.settings import SettingsError, find_settings, split_codes
 from attestory.core.lint import FAIL_ON, UnknownRuleError, selected_rules
+from attestory.core.receipt import no_formulas
 
 
 def lint_command(
@@ -131,10 +132,11 @@ def lint_command(
 def print_lint_report(entry: dict) -> None:
     """One workbook's outcome, then every finding."""
     colour = {"FAIL": "red", "INCOMPLETE": "yellow"}.get(entry["outcome"], "green")
+    label = "No formulas to check" if no_formulas(entry) else entry["outcome"]
+    detail = "" if no_formulas(entry) else ": " + escape_markup(entry["headline"])
     # Paths aren't wrapped, so they can be copied whole.
     console.print(
-        f"[bold {colour}]{entry['outcome']}[/bold {colour}] {escape_markup(entry['file'])}: "
-        f"{escape_markup(entry['headline'])}",
+        f"[bold {colour}]{label}[/bold {colour}] {escape_markup(entry['file'])}{detail}",
         soft_wrap=True,
     )
     counts = severity_counts(entry["findings"])

@@ -3125,3 +3125,14 @@ def test_err006_unknown_text_is_one_file_warning():
     assert len(warnings) == 1 and warnings[0].locations == ["Model!A1", "Other!A1"]
     assert "Excel" in warnings[0].next_step and "recalculate" in warnings[0].next_step
     assert {f.location for f in report.findings if f.severity == "blocking"} == {"Model!B1", "Other!B1"}
+
+
+def test_no_formulas_readable_only(tmp_path):
+    path = _save_book(tmp_path / "Values.xlsx", lambda book, s: s.append([1, 2, 3]))
+    html = tmp_path / "values.html"
+    result = runner.invoke(app, ["lint", str(path), "--html-report", str(html)])
+    assert result.exit_code == 0
+    assert "No formulas to check" in result.output and "PASS" not in result.output
+    assert "No formulas to check" in html.read_text(encoding="utf-8")
+    data = runner.invoke(app, ["lint", str(path), "--json"])
+    assert json.loads(data.output)["results"][0]["outcome"] == "PASS"

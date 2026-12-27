@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The CLI, desktop and web checker say “No formulas to check” for clean values-only workbooks.
+
 - ERR006 groups unrecognized error text from other spreadsheet programs into one warning per workbook.
 
 - STR001 is quieter on short lists of links and different measures. Compare still checks new and changed formulas.

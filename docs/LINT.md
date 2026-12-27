@@ -29,6 +29,10 @@ A rule fires where it shouldn't? [Report a false alarm](https://github.com/attes
 Want a rule that isn't here? See [Rule ideas](RULE_IDEAS.md), and
 [Writing a lint rule](WRITING_A_RULE.md) to add one.
 
+If the workbook contains only values and has no findings or stopped rules,
+the readable result says “No formulas to check”. JSON still reports `PASS`
+with zero formulas in coverage, and the exit code remains zero.
+
 ## Errors, warnings and advisories
 
 Every finding has a level, shown in words in the terminal, the HTML report,

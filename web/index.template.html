@@ -498,7 +498,7 @@ function render(report, meta) {
     `<div class="slipactions">${actions.join("")}</div>`;
   // The first visit's sample waits for "View report" or "See the fix": the example above shows the same mistake.
   $("slip").hidden = !!meta.waiting;
-  $("slip").querySelector(".pill").textContent = report.outcome;
+  if (!noFormulas(report)) $("slip").querySelector(".pill").textContent = report.outcome;
   if (meta.example) foldDetails($("slip"));
   if (meta.own) offerFalseAlarm($("slip"));
   $("save").addEventListener("click", saveReport);
@@ -510,7 +510,7 @@ function render(report, meta) {
 function summaryText() {
   const {report, meta} = current;
   const lines = meta.alone
-    ? [`Attestory check: ${STAMP[report.outcome]} — ${report.headline}`, `Workbook: ${meta.edited} (SHA-256 ${report.candidate_sha256})`]
+    ? [noFormulas(report) ? "Attestory check: No formulas to check" : `Attestory check: ${STAMP[report.outcome]} — ${report.headline}`, `Workbook: ${meta.edited} (SHA-256 ${report.candidate_sha256})`]
     : [`Attestory check: ${STAMP[report.outcome]} — ${report.headline}`, `Before: ${meta.original || "not provided"}`, `After: ${meta.edited} (SHA-256 ${report.candidate_sha256})`];
   if (report.edit_summary) lines.splice(1, 0, report.edit_summary);
   const list = report.change_list;
