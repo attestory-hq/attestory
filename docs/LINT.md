@@ -229,6 +229,11 @@ the same sheet is one too. Examples include `=B2+B3+B4`, `=SUM(B2:B3)+B4`,
 `=B2-B3`, or cells with a gap between them (`=B2+B4`), isn't taken for a
 subtotal.
 
+If the only overlaps come from single-cell copies like `=SUM(B5)`,
+`=SUM($B5)` or `=+SUM(B5)`, the finding is a warning. Repeating one
+amount may be intentional. An explicit range such as `SUM(B5:B5)`
+still counts as a subtotal, as does a multi-cell range.
+
     =SUM(B2:B5)            flagged: B5 is =SUM(B2:B4)
     =SUM(B2:B5)            flagged: B5 is =B2+B3+B4
     =SUM(B3:B5)            flagged: B3:B4 counted twice
@@ -262,7 +267,7 @@ proves the total adds it up exactly as often as it takes it out, so its value
 can't depend on the subtotal. Only these steps are followed: `+` and `-`,
 parentheses, a leading `-`, `SUM` and `SUBTOTAL(9, ...)`, and wrappers
 around parts that already cancel: `ROUND`, `ROUNDUP` or `ROUNDDOWN`,
-multiplying or dividing by a typed number, an `IF` whose condition doesn't
+multiplying by a separate cell, multiplying or dividing by a typed number, an `IF` whose condition doesn't
 use the subtotal and whose other branch doesn't add it up, and `MAX` or `MIN`
 (they return one of their arguments) when no argument adds it up.
 
@@ -278,6 +283,7 @@ use the subtotal and whose other branch doesn't add it up, and `MAX` or `MIN`
     =SUM(B2:B5)-ABS(B5)          flagged: equal only if B5 isn't negative
     =SUM(B2:B5)-IF(A1,B5,0)      flagged: B5 is taken out only sometimes
     =(SUM(B2:B5)-B5)/C1          flagged: divided by a cell, not a typed number
+    =(SUM(B2:B5)-B5)*C2          not flagged: B5 cancels before multiplication
     =SUM(B2:B5)-B5*0.5           flagged: half of B5 is still counted twice
 
 A sum that only adds (cells, ranges and `SUM` joined by `+`, with a leading

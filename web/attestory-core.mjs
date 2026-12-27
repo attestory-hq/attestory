@@ -1366,6 +1366,11 @@ function describe(kind, location, data) {
         "Restore the full range, or confirm the cells left out should be excluded."];
     case "subtotal_counted_twice":
     case "existing_subtotal_counted_twice": {
+      if (kind === "subtotal_counted_twice" && data.detail === "single_input") {
+        return ["A sum repeats a single input",
+          "The total includes both a cell and a SUM of that cell. The repeated amount may be intentional.",
+          "Check whether the repeated amount belongs in the total."];
+      }
       const locations = data.subtotal_locations || [];
       const many = locations.length !== 1;
       const listed = firstFew(locations.map((item) => splitSheet(item)[1]));
@@ -4983,8 +4988,22 @@ function ungroupSum(tokens) {
   return tokens;
 }
 
+function singleCellTerm(tokens) {
+  if (tokens?.length !== 1 || tokens[0].subtype !== T.RANGE) return false;
+  const part = splitOperand(tokens[0].value);
+  return !!(part && splitCellId(part[1].replaceAll("$", "")));
+}
+
+function singleSum(tokens) {
+  if (!tokens?.length) return false;
+  if (tokens[0].value === "+") tokens = tokens.slice(1);
+  return tokens.length === 3 && functionName(tokens[0]) === "SUM(" &&
+    tokens[2].subtype === T.CLOSE && singleCellTerm(tokens.slice(1, 2));
+}
+
 function subtotalOf(formula, ownSheet, tokens = addsUp(formula) ? sumTokens(formula) : null) {
   tokens = ungroupSum(tokens);
+  if (tokens?.[0]?.value === "+" && singleSum(tokens)) tokens = tokens.slice(1);
   if (!tokens || !tokens.length || tokens[0].type !== T.FUNC || tokens[tokens.length - 1].type !== T.FUNC) return null;
   let rounded = false;
   const inner = unrounded(tokens);
@@ -5157,12 +5176,13 @@ function subtotalTimes(tokens, ownSheet, point, subKind) {
     const factors = splitRuns(run, SCALING);
     if (factors === null) return null;
     if (factors.length > 1) {
-      // Nothing scaled by typed numbers stays nothing; B5*0.5 isn't proved.
+      // Only scale a proven cancellation. A cell divisor could be zero.
       for (const [before, factor] of factors) {
         const divides = before !== null && before.value === "/";
         if (mentions(factor)) {
           if (divides || times(factor) !== 0) return null;
         } else {
+          if (!divides && singleCellTerm(ungroupSum(factor))) continue;
           const value = typedNumber(factor);
           if (value === null || (divides && value === 0)) return null;
         }
@@ -5236,10 +5256,11 @@ function overlapText(text, [c1, r1, c2, r2]) {
 }
 
 // Port of attestory.core.subtotals.double_count_data.
-function doubleCountData(pairs) {
+function doubleCountData(pairs, formulas) {
   const first = new Map();
   for (const [, subtotal, overlap, rounded] of pairs) if (!first.has(subtotal)) first.set(subtotal, [overlap, rounded]);
   const data = {subtotal_locations: [...first.keys()], references: [...first.values()].map(([overlap]) => overlap)};
+  if ([...first.keys()].every(loc => singleSum(sumTokens(formulas[loc])))) data.detail = "single_input";
   if ([...first.values()].some(([, rounded]) => rounded)) data.detail = "rounded";
   return data;
 }
@@ -5480,8 +5501,10 @@ function doubleCountsOf(layout, candidate) {
     ];
     for (const [kind, severity, items] of groups) {
       if (!items.length) continue;
-      out.push(finding(kind, location, severity,
-        {after: state(candidate.cells[location]), range: items[0][0], ...doubleCountData(items)}));
+      const data = doubleCountData(items, formulas);
+      const level = severity === BLOCKING && data.detail === "single_input" ? REVIEW : severity;
+      out.push(finding(kind, location, level,
+        {after: state(candidate.cells[location]), range: items[0][0], ...data}));
     }
   }
   // Port of the cell_counted_twice part of audit._double_counts: sums the edit
@@ -6168,7 +6191,7 @@ function auditSnapshots(baseline, candidate, rules = null, {artifact = null, cha
       ? `${count(brokenReferences, "formula refers", "formulas refer")} to a sheet that doesn't exist.` : ""});
   const doubled = doubleCountsOf(layout, candidate);
   pushAll(findings, doubled);
-  const countedTwice = doubled.filter((f) => f.kind === "subtotal_counted_twice").length;
+  const countedTwice = doubled.filter((f) => f.kind === "subtotal_counted_twice" && f.severity === BLOCKING).length;
   const cellsTwice = doubled.filter((f) => f.kind === "cell_counted_twice").length;
   const twiceParts = [];
   if (countedTwice) twiceParts.push(`${count(countedTwice, "total adds", "totals add")} up a subtotal and the cells it already adds up.`);
@@ -6820,9 +6843,12 @@ function subtotalsCountedTwice(snapshot) {
   const formulas = {};
   for (const [location, , cell] of formulaCells(snapshot)) formulas[location] = inlineLet(cell.formula);
   const counted = doubleCounted(formulas, snapshot.cells);
-  const findings = [...counted].map(([location, pairs]) => finding("subtotal_counted_twice", location, BLOCKING, {
-    after: state(snapshot.cells[location]), range: pairs[0][0], ...doubleCountData(pairs),
-  }));
+  const findings = [...counted].map(([location, pairs]) => {
+    const data = doubleCountData(pairs, formulas);
+    return finding("subtotal_counted_twice", location, data.detail === "single_input" ? REVIEW : BLOCKING, {
+      after: state(snapshot.cells[location]), range: pairs[0][0], ...data,
+    });
+  });
   // Sums that only add, and add some cells twice: a warning, since one
   // such cell may be meant to count double.
   const sheets = new Map(snapshot.sheets.map((name) => [name.toUpperCase(), name]));

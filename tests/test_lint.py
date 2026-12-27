@@ -3149,3 +3149,41 @@ def test_err008_hidden_ratio_is_experimental():
     assert [(f.code, f.location) for f in lint(snapshot, select=["ERR008"]).findings] == [
         ("ERR008", "Model!R85"),
     ]
+
+
+def _err002_schedule(total, subtotal="=SUM(B2:B5)"):
+    def build(book, s):
+        _column(s, "B", [5, 6, 7, 8, subtotal, 2, total])
+        s["C1"], s["C2"] = 10, 2
+
+    return [f.severity for f in lint(_snapshot(build), select=["ERR002"]).findings if f.location == "Model!B8"]
+
+
+def test_err002_single_input_copy():
+    assert not _err002_schedule("=SUM(B2:B6)", "=B5")
+    for formula in ("=SUM(B5)", "=SUM($B5)", "=+SUM(B5)"):
+        assert _err002_schedule("=SUM(B2:B6)", formula) == ["review"], formula
+
+
+def test_err002_scaled_cancellation():
+    for formula in ("=SUM(B2:B7)-B6", "=MAX((SUM(B2:B7)-B6),C1)", "=(SUM(B2:B7)-B6)*C2",
+                    "=MAX((SUM(B2:B7)-B6),C1)*C2", "=C2*(SUM(B2:B7)-B6)"):
+        assert not _err002_schedule(formula), formula
+
+
+def test_err002_unsafe_scaling():
+    for formula in ("=SUM(B2:B7)", "=SUM(B2:B7)-B5", "=MAX(SUM(B2:B7),C1)-B6",
+                    "=(SUM(B2:B7)-B5)*C2", "=SUM(B2:B7)*C2-B6", "=(SUM(B2:B7)-B6)/C2",
+                    "=(SUM(B2:B7)-B6)*B6"):
+        assert _err002_schedule(formula) == ["blocking"], formula
+
+
+def test_err002_payment_column_and_horizontal_blocks():
+    def build(book, s):
+        _column(s, "B", [10] * 12 + ["=SUM(B2:B13)", "=SUM(B2:B14)"])
+        s["M6"], s["R6"], s["T6"] = "=SUM(H6:L6)", "=SUM(N6:Q6)", "=SUM(M6:S6)"
+
+    hits = lint(_snapshot(build), select=["ERR002"]).findings
+    assert {f.location: f.subtotal_locations for f in hits if f.severity == "blocking"} == {
+        "Model!B15": ["Model!B14"], "Model!T6": ["Model!R6"],
+    }

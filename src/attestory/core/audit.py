@@ -1871,6 +1871,9 @@ def _double_counts(layout: _Layout | None, candidate: WorkbookSnapshot) -> list[
         ):
             if not items:
                 continue
+            data = double_count_data(items, formulas)
+            if severity == BLOCKING and data.get("detail") == "single_input":
+                severity = REVIEW
             findings.append(
                 make_finding(
                     kind,
@@ -1878,7 +1881,7 @@ def _double_counts(layout: _Layout | None, candidate: WorkbookSnapshot) -> list[
                     severity,
                     after=cell_state(candidate.cells[location]),
                     range=items[0][0],
-                    **double_count_data(items),
+                    **data,
                 )
             )
     twice_now = added_twice(formulas, set(current))
@@ -2333,7 +2336,7 @@ def audit(
     )
     doubled = _double_counts(layout, candidate)
     findings.extend(doubled)
-    counted_twice = [f for f in doubled if f.kind == "subtotal_counted_twice"]
+    counted_twice = [f for f in doubled if f.kind == "subtotal_counted_twice" and f.severity == BLOCKING]
     cells_twice = [f for f in doubled if f.kind == "cell_counted_twice"]
     parts = []
     if counted_twice:

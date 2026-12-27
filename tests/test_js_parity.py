@@ -1090,6 +1090,8 @@ def _subtotal_cases() -> list[tuple]:
     summed = {**costs, "B5": "=SUBTOTAL(9,B2:B4)", "B8": "=SUBTOTAL(109,B6:B7)"}
     return [
         ("subtotal_two_blocks_half", book(costs), book({**costs, "B10": "=SUM(B2:B8)/2"}), None),
+        ("subtotal_scaled", book(costs), book({**costs, "D10": "=C1*(SUM(B2:B6)-B5)"}), None),
+        ("single_input_sum", book(lines), book({**lines, "B5": "=SUM(B4)"}), None),
         ("subtotal_new_total", book(costs), book({**costs, "D10": "=SUM(B:B)"}), None),
         ("subtotal_total_changed", book(costs), book({**costs, "B10": "=SUM(B2:B5)+B8"}), None),
         ("subtotal_added_inside", book(lines), book({**lines, "B5": "=SUM(B2:B4)"}), None),

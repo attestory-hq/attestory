@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- ERR002 treats single-cell SUM copies as review items and recognizes subtotal cancellation before multiplication by a separate cell.
+
 - The CLI, desktop and web checker say “No formulas to check” for clean values-only workbooks.
 
 - ERR006 groups unrecognized error text from other spreadsheet programs into one warning per workbook.

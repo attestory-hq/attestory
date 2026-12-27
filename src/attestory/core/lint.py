@@ -696,13 +696,14 @@ def _misaligned_ranges(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Find
 def _subtotals_counted_twice(snapshot: WorkbookSnapshot) -> list[Finding]:
     formulas = {loc: inline_let(cell.formula) for loc, _, cell in _formulas(snapshot)}
     counted = double_counted(formulas, snapshot.cells)
-    findings = [
-        make_finding(
-            "subtotal_counted_twice", location, BLOCKING,
-            after=cell_state(snapshot.cells[location]), range=pairs[0][0], **double_count_data(pairs),
-        )
-        for location, pairs in counted.items()
-    ]
+    findings = []
+    for location, pairs in counted.items():
+        data = double_count_data(pairs, formulas)
+        severity = REVIEW if data.get("detail") == "single_input" else BLOCKING
+        findings.append(make_finding(
+            "subtotal_counted_twice", location, severity,
+            after=cell_state(snapshot.cells[location]), range=pairs[0][0], **data,
+        ))
     # Sums that only add, and add some cells twice: a warning, since one
     # such cell may be meant to count double.
     sheets = {name.upper(): name for name in snapshot.sheets}

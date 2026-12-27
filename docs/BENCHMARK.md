@@ -28,6 +28,10 @@ including 1,050 for each equivalent B6 subtotal. No recalculation software
 is needed to replay the cases. Recalculate changed formulas independently
 before recording new values.
 
+The three `scaled-*` cases use the active flag (1) as a multiplier.
+Removing the 1,050 subtotal leaves 1,050. Removing the final sale
+instead leaves 2,100 − 400 = 1,700.
+
 The cases cover grouped MATCH, header adjustments, OFFSET criteria, split
 subtotals and exact half weights (#252–256), alongside aligned and incorrect
 controls. These examples were used during development. They measure regression
