@@ -716,6 +716,20 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
                 f"The value it returns is {span} {side} the matching "
                 f"{header if header else 'cell'}."
             )
+        elif function == "XLOOKUP":
+            line = "column" if across else "row"
+            role = f"XLOOKUP finds the key in {data.get('range')} and returns the value on the same {line} of {other}"
+            pairing = (
+                f"Each {header if header else 'value'} it returns is {span} "
+                f"{_SIDES[direction or 'below']} the key it matched."
+            )
+        elif function == "FILTER":
+            line = "column" if across else "row"
+            role = f"FILTER keeps the {line}s of {data.get('range')} where its test on {other} is true"
+            pairing = (
+                f"Each {line} is kept or left out by the {header if header else 'cell'} "
+                f"{span} {_SIDES[direction or 'below']} it."
+            )
         else:
             role = f"{function} pairs {data.get('range')} with {other} cell by cell"
             pairing = (

@@ -69,8 +69,10 @@ from attestory.core.audit import (
 from attestory.core.cycles import POSITION_ONLY, circular
 from attestory.core.deadline import OutOfTime, limit, tick
 from attestory.core.formulas import (
+    LOCAL_NAME,
     argument_at,
     function_calls,
+    inline_let,
     logical_literal,
     normalize_formula,
     replaced_references,
@@ -252,6 +254,14 @@ def _formulas(snapshot: WorkbookSnapshot):
             yield location, location.rpartition("!")[0], cell
 
 
+def _as_read(cell: Cell) -> str | None:
+    """The cell's normalized formula, a LET's variables written out as what
+    they hold (inline_let)."""
+    if cell.formula and LOCAL_NAME in cell.formula.upper():
+        return normalize_formula(inline_let(cell.formula))
+    return cell.normalized_formula
+
+
 class _Parsed:
     """Each formula's function calls and tokens, worked out once per lint."""
 
@@ -259,12 +269,18 @@ class _Parsed:
         # Bounded by formula text, not formulas: a long formula's calls and
         # tokens take hundreds of KB (see memo).
         self.function_calls = TextCache()
+        self.written_calls = TextCache()
         self.plain_tokens = TextCache()
 
     def calls(self, formula: str) -> list:
         """The formula's function calls, or [] when it calls none of the
-        functions the rules look at (_CALLED): those needn't be tokenized."""
-        return self.function_calls.get(formula, _calls_looked_at)
+        functions the rules look at (_CALLED): those needn't be tokenized.
+        A LET's variables are written out as what they hold (inline_let)."""
+        return self.function_calls.get(formula, lambda text: _calls_looked_at(inline_let(text)))
+
+    def calls_as_written(self, formula: str) -> list:
+        """The function calls as the formula spells them, LET included."""
+        return self.written_calls.get(formula, _calls_looked_at)
 
     def tokens(self, formula: str) -> list:
         return self.plain_tokens.get(formula, lambda text: plain_tokens(text) or [])
@@ -287,6 +303,105 @@ def _paired_ranges(name: str, arguments: list[str]) -> list[str]:
         return arguments[0::2]
     if name in {"SUMIF", "AVERAGEIF"} and len(arguments) >= 3 and arguments[2]:
         return [arguments[0], arguments[2]]
+    return []
+
+
+# Functions that work on each cell of a range on their own, so a range given
+# to them in a FILTER's test is still tested row by row with the array:
+# FILTER(B2:B9, ISNUMBER(SEARCH("x", A2:A9))). By argument (None: any).
+_CELL_BY_CELL = {
+    **dict.fromkeys(
+        ("ISNUMBER", "ISTEXT", "ISNONTEXT", "ISBLANK", "ISERROR", "ISERR", "ISNA", "ISLOGICAL", "ISEVEN",
+         "ISODD", "NOT", "LEFT", "RIGHT", "MID", "LEN", "UPPER", "LOWER", "PROPER", "TRIM", "CLEAN", "YEAR",
+         "MONTH", "DAY", "WEEKDAY", "WEEKNUM", "ISOWEEKNUM", "HOUR", "MINUTE", "ABS", "ROUND", "ROUNDUP",
+         "ROUNDDOWN", "INT", "TRUNC", "VALUE", "TEXT", "N", "EXACT", "SIGN", "MOD", "DATEVALUE", "IF",
+         "IFERROR", "IFNA"),
+        None,
+    ),
+    "SEARCH": {1}, "FIND": {1},  # the text searched, not the text looked for
+}
+
+
+def _tested_ranges(test: str) -> list[str]:
+    """The ranges a FILTER's test reads row by row with its array: in the
+    test itself, in parentheses or in functions that work cell by cell
+    (_CELL_BY_CELL), as in (A2:A9="North")*(C2:C9>5). A range given to any
+    other function (COUNTIF(list, A2:A9), MATCH(A2:A9, list, 0)) may be a
+    list to look in, not rows to test, so it's left out."""
+    try:
+        tokens = tokens_of("=" + test)
+    except TokenizerError:
+        return []
+    found = []
+    stack: list[list] = []  # [function name or None for a parenthesis, argument index]
+    for token in tokens:
+        if token.subtype == "OPEN" and token.type in {"FUNC", "PAREN"}:
+            name = token.value[:-1].upper().removeprefix("_XLFN.") if token.type == "FUNC" else None
+            stack.append([name, 0])
+        elif token.subtype == "CLOSE" and token.type in {"FUNC", "PAREN"}:
+            if stack:
+                stack.pop()
+        elif token.type == "SEP" and token.subtype == "ARG" and stack:
+            stack[-1][1] += 1
+        elif token.type == "OPERAND" and token.subtype == "RANGE" and all(
+            name is None or (name in _CELL_BY_CELL and (_CELL_BY_CELL[name] is None or arg in _CELL_BY_CELL[name]))
+            for name, arg in stack
+        ):
+            found.append(token.value)
+    return found
+
+
+def _range_operands(formula: str) -> list[str]:
+    try:
+        return [t.value for t in tokens_of(formula) if t.type == "OPERAND" and t.subtype == "RANGE"]
+    except TokenizerError:
+        return []
+
+
+_ROW_FIXED = re.compile(r"\$\d")
+_COLUMN_FIXED = re.compile(r"\$[A-Za-z]")
+
+
+def _fixed(text: str, across: bool) -> tuple[int, int]:
+    """How many of a range's ends have their row fixed with $ (their column,
+    ``across``), and how many ends it has: $K50:$K200 has no row fixed."""
+    reference = text.rpartition("!")[2]
+    ends = reference.split(":")
+    pattern = _COLUMN_FIXED if across else _ROW_FIXED
+    return sum(bool(pattern.search(end)) for end in ends), len(ends)
+
+
+def _neighbour_reading(ranges, first, other, direction: str) -> bool:
+    """Whether a range out of line is the neighbour of cells the formula also
+    reads in line: the same columns (rows, across a row) as a range that
+    starts and ends with ``first``, fixed with $ the same way.
+    =FILTER(B3:B9, B3:B9<>B2:B8) keeps the rows that differ from the one
+    above; =XLOOKUP(k, A8:A11, B7:B10) beside VLOOKUP(k, A8:B11, 2) reads
+    the row before. Neither is a slip. A range that moved with a copy while
+    the other kept its place (FILTER(B6:C38, $B$2:$B$34<=E6)) is reported."""
+    sheet, box = first
+    other_text, (other_sheet, (c1, r1, c2, r2)) = other
+    across = direction in {"left", "right"}
+    fixed = _fixed(other_text, across)
+    for text, (on, (d1, s1, d2, s2)) in ranges:
+        if on != other_sheet or on != sheet or _fixed(text, across) != fixed:
+            continue
+        if across and (d1, d2) == (box[0], box[2]) and s1 <= r1 and r2 <= s2:
+            return True
+        if not across and (s1, s2) == (box[1], box[3]) and d1 <= c1 and c2 <= d2:
+            return True
+    return False
+
+
+def _aligned_arguments(name: str, arguments: list[str]) -> list[str]:
+    """Modern functions' ranges that must line up row by row (column by
+    column, across a row): XLOOKUP's lookup and return ranges, a FILTER's
+    array and the ranges its test reads. The return range and the array may
+    be several columns wide (rows tall)."""
+    if name == "XLOOKUP" and len(arguments) >= 3:
+        return [arguments[1], arguments[2]]
+    if name == "FILTER" and len(arguments) >= 2:
+        return [arguments[0], *_tested_ranges(arguments[1])]
     return []
 
 
@@ -355,7 +470,24 @@ def _laid_out_apart(first, box, written, shape: str) -> bool:
     return size(written[1]) in {size(written[0]), (0, 0)}
 
 
-def _misalignments(areas, written=None) -> list:
+def _as_long(first, box, axis: str) -> bool:
+    """Whether two ranges are as long as each other along the axis (rows,
+    unless ``axis`` is "row"): XLOOKUP and FILTER show #VALUE! otherwise."""
+    low, high = (0, 2) if axis == "row" else (1, 3)
+    return first[high] - first[low] == box[high] - box[low]
+
+
+def _apart_along(first, box, axis: str) -> bool:
+    """Whether a column and a table (a row and a table, when ``axis`` is
+    "row") are laid out apart on purpose: as long as each other along the
+    axis, with no row (column) in common."""
+    low, high = (0, 2) if axis == "row" else (1, 3)
+    if max(first[low], box[low]) <= min(first[high], box[high]):
+        return False
+    return first[high] - first[low] == box[high] - box[low]
+
+
+def _misalignments(areas, written=None, wide=False) -> list:
     """Each range that doesn't start on the same row (or column) as the first:
     (first range, other range, "start 1 row apart", offset, direction, other's
     area), in the order of the arguments. The offset is how many rows (or columns) the other range starts
@@ -370,7 +502,10 @@ def _misalignments(areas, written=None) -> list:
     aren't compared: B3:B10 with A2:A9 is one row out, a slip; B10:B12 with
     A2:A4, below it or on another sheet, is a table laid out apart on purpose.
     ``written`` is each range's box as the formula writes it (default: as
-    read); only SUMIF and AVERAGEIF read theirs at another size.
+    read); only SUMIF and AVERAGEIF read theirs at another size. With
+    ``wide``, a column also lines up with a table several columns wide (a row
+    with one several rows tall): XLOOKUP's return range, a FILTER's array;
+    and only ranges as long as each other are compared.
     """
     (first_text, (_, first)), rest = areas[0], areas[1:]
     shape = _orientation(first)
@@ -380,14 +515,26 @@ def _misalignments(areas, written=None) -> list:
     found = []
     for index, (text, area) in enumerate(rest, 1):
         box = area[1]
-        if _orientation(box) != shape or _laid_out_apart(first, box, (written[0], written[index]), shape):
+        other = _orientation(box)
+        if other == shape:
+            if _laid_out_apart(first, box, (written[0], written[index]), shape):
+                continue
+            axis = shape
+            if wide and not _as_long(first, box, axis):
+                continue
+        elif wide and {shape, other} in ({"column", "block"}, {"row", "block"}):
+            # A column paired with a table several columns wide: rows line up.
+            axis = "row" if "row" in {shape, other} else "column"
+            if not _as_long(first, box, axis) or _apart_along(first, box, axis):
+                continue
+        else:
             continue
-        if shape in {"column", "block"} and box[1] != first[1]:
+        if axis in {"column", "block"} and box[1] != first[1]:
             offset = box[1] - first[1]
             rows = abs(offset)
             how = f"start {rows} row{'s' if rows != 1 else ''} apart"
             found.append((first_text, text, how, rows, "below" if offset > 0 else "above", area))
-        elif shape == "row" and box[0] != first[0]:
+        elif axis == "row" and box[0] != first[0]:
             offset = box[0] - first[0]
             cols = abs(offset)
             how = f"start {cols} column{'s' if cols != 1 else ''} apart"
@@ -464,11 +611,23 @@ def _misaligned_ranges(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Find
     the order the formula is written."""
     found: dict[tuple, list] = {}
     for location, sheet, cell in _formulas(snapshot):
+        known: list = []
+
+        def read_ranges(sheet=sheet, cell=cell, known=known):
+            """The ranges the formula reads, worked out once and only if needed."""
+            if not known:
+                known.append([(t, a) for t in _range_operands(inline_let(cell.formula))
+                              if (a := _area(t, sheet, snapshot)) is not None])
+            return known[0]
+
         for name, arguments in parsed.calls(cell.formula):
             groups = []
             ranges = _paired_ranges(name, arguments)
             if ranges:
                 groups.append((name, ranges))
+            modern = _aligned_arguments(name, arguments)
+            if len(modern) >= 2:
+                groups.append((name, modern))
             if name == "INDEX" and len(arguments) >= 2:
                 # INDEX(C2:C50, MATCH(k, A2:A50, 0)): the two ranges are read row by row.
                 for index in (1, 2):
@@ -488,7 +647,16 @@ def _misaligned_ranges(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Find
                     areas[1] = (areas[1][0], _sum_range_as_read(areas[0][1], areas[1][1]))
                 if function == "INDEX/MATCH" and _orientation(areas[0][1][1]) == "block":
                     continue  # a table read by row and column
-                for first, other, how, count, direction, other_area in _misalignments(areas, written):
+                wide = function in {"XLOOKUP", "FILTER"}
+                for first, other, how, count, direction, other_area in _misalignments(areas, written, wide):
+                    if wide and (
+                        _fixed(first, direction in {"left", "right"}) == _fixed(other, direction in {"left", "right"})
+                        or _neighbour_reading(read_ranges(), areas[0][1], (other, other_area), direction)
+                    ):
+                        # Both fixed alike: a layout read on purpose a row out (a label
+                        # beside its value) as often as a slip. Only one range that
+                        # moved with a copy while the other kept its place is reported.
+                        continue
                     at = split_cell_id(location.rpartition("!")[2])
                     shape = relative_form(cell.normalized_formula or "", *at, absolute=True) if at else location
                     copies = found.setdefault((sheet, shape, function, how, count, direction), [])
@@ -525,7 +693,7 @@ def _misaligned_ranges(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Find
 
 
 def _subtotals_counted_twice(snapshot: WorkbookSnapshot) -> list[Finding]:
-    formulas = {loc: cell.formula for loc, _, cell in _formulas(snapshot)}
+    formulas = {loc: inline_let(cell.formula) for loc, _, cell in _formulas(snapshot)}
     counted = double_counted(formulas)
     findings = [
         make_finding(
@@ -1400,11 +1568,12 @@ def _totals_short(snapshot: WorkbookSnapshot, grid) -> list[Finding]:
     summed: dict[str, list] = defaultdict(list)  # sheet -> boxes other formulas add up
     for location, sheet, cell in _formulas(snapshot):
         if "SUM" in cell.formula.upper():
-            for _, range_sheet, box, _ in summed_ranges(cell.formula, sheet):
+            for _, range_sheet, box, _ in summed_ranges(inline_let(cell.formula), sheet):
                 summed[range_sheet].append((location, box))
     findings = []
     for location, sheet, cell in _formulas(snapshot):
-        match = _COLUMN_SUM.match(cell.normalized_formula or "")
+        read = _as_read(cell)
+        match = _COLUMN_SUM.match(read or "")
         if not match or match.group(1) != match.group(3):
             continue
         at = split_cell_id(location.rpartition("!")[2])
@@ -1418,10 +1587,10 @@ def _totals_short(snapshot: WorkbookSnapshot, grid) -> list[Finding]:
             continue
         if any(cells[p].is_formula for p in gap) and not _lines_like(cells, (col, last), gap):
             continue  # a subtotal or another kind of line: left out as written
-        own = relative_form(cell.normalized_formula, col, row, absolute=True)
+        own = relative_form(read, col, row, absolute=True)
         if any(
             (neighbour := cells.get((col + step, row))) is not None and neighbour.normalized_formula
-            and relative_form(neighbour.normalized_formula, col + step, row, absolute=True) == own
+            and relative_form(_as_read(neighbour), col + step, row, absolute=True) == own
             for step in (-1, 1)
         ):
             continue
@@ -1643,7 +1812,7 @@ def _recent_functions(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Findi
     """Functions Excel 2019 and earlier don't have, one finding per sheet."""
     by_sheet: dict[str, tuple[list[str], list[str]]] = {}
     for location, sheet, cell in _formulas(snapshot):
-        used = [name for name, _ in parsed.calls(cell.formula) if name in RECENT_FUNCTIONS]
+        used = [name for name, _ in parsed.calls_as_written(cell.formula) if name in RECENT_FUNCTIONS]
         if used:
             locations, functions = by_sheet.setdefault(sheet, ([], []))
             locations.append(location)

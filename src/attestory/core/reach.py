@@ -26,7 +26,7 @@ from attestory.core.align import (
     split_cell_id,
     split_operand,
 )
-from attestory.core.formulas import tokens_of
+from attestory.core.formulas import LOCAL_NAME, tokens_of
 from attestory.core.locations import name_boxes
 from attestory.core.workbook import WorkbookSnapshot
 
@@ -88,6 +88,10 @@ def formula_inputs(
         if token.type != "OPERAND" or token.subtype != "RANGE":
             continue
         if calls and calls[-1] in ignore_inside:
+            continue
+        # A LET or LAMBDA variable (saved as _xlpm.name): its value comes from
+        # the formula's own other inputs, read here anyway, not from a cell.
+        if token.value[:6].upper() == LOCAL_NAME:
             continue
         split = split_operand(token.value)
         if split is None:

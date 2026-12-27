@@ -852,6 +852,7 @@ def _reach_cases() -> list[tuple]:
         "C4": "=ROUND(SUM(B:B),0)",  # a whole column
         "C5": '=INDIRECT("B2")',  # inputs unknown
         "C6": "=ROUND(Rate,2)",  # a defined name
+        "C7": "=_xlfn.LET(_xlpm.r,B2,_xlpm.r*2)",  # a LET variable is no input
     }
 
     def book(values, rate="$B$3"):
@@ -863,6 +864,7 @@ def _reach_cases() -> list[tuple]:
         ("reach_nothing_edited", book(cells), book(cells), None),
         ("reach_label_edited", book(cells), book({**cells, "A1": "Net revenue"}), None),
         ("reach_input_edited", book(cells), book({**cells, "B1": 120}), None),
+        ("reach_let_input_edited", book(cells), book({**cells, "B2": 250}), None),
         ("reach_name_redirected", book(cells), book(cells, rate="$B$2"), None),
     ]
 

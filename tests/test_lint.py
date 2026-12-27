@@ -439,6 +439,64 @@ ERR001_EXAMPLES = {
     # laid out like this one, read a row out, is still reported.
     "sumifs_other_sheet_one_row_below": ("=SUMIFS('Q (1)'!B3:B5,A2:A4,1)", ("start 1 row apart", "above")),
     "sumifs_other_sheet_separate_rows": ("=SUMIFS('Q (1)'!B10:B12,A2:A4,1)", None),
+    # XLOOKUP returns the value on the row where it finds the key: its lookup
+    # and return ranges line up row by row. The return range may be a table.
+    # An offset is reported where one range is fixed with $ and the other
+    # moved with a copy of the formula; both fixed alike, a label one row from
+    # its value is as often meant as not.
+    "xlookup_one_row_below": ("=_xlfn.XLOOKUP(1,$A$2:$A$4,B3:B5)", ("start 1 row apart", "below")),
+    "xlookup_fixed_return_moved_lookup": ("=_xlfn.XLOOKUP(1,A3:A5,$B$2:$B$4)", ("start 1 row apart", "above")),
+    "xlookup_one_row_below_both_free": ("=_xlfn.XLOOKUP(1,A2:A4,B3:B5)", None),
+    "xlookup_one_row_below_both_fixed": ("=_xlfn.XLOOKUP(1,$A$2:$A$4,$B$3:$B$5)", None),
+    "xlookup_columns_fixed_rows_free": ("=_xlfn.XLOOKUP(1,$A$2:$A$4,$B3:$B5)", ("start 1 row apart", "below")),
+    "xlookup_aligned": ("=_xlfn.XLOOKUP(1,$A$2:$A$4,B2:B4)", None),
+    "xlookup_table_one_row_below": ("=_xlfn.XLOOKUP(1,$A$2:$A$4,B3:C5)", ("start 1 row apart", "below")),
+    "xlookup_table_aligned": ("=_xlfn.XLOOKUP(1,$A$2:$A$4,B2:C4)", None),
+    "xlookup_across_one_column_right": ("=_xlfn.XLOOKUP(1,$A$7:$C$7,B8:D8)", ("start 1 column apart", "right")),
+    "xlookup_other_sheet_one_row_below": (
+        "=_xlfn.XLOOKUP(1,'Q (1)'!$A$2:$A$4,'Q (1)'!B3:B5)", ("start 1 row apart", "below"),
+    ),
+    "xlookup_separate_rows": ("=_xlfn.XLOOKUP(1,$A$2:$A$4,B10:B12)", None),
+    "xlookup_table_separate_rows": ("=_xlfn.XLOOKUP(1,$A$2:$A$4,B10:C12)", None),
+    "xlookup_other_length": ("=_xlfn.XLOOKUP(1,$A$2:$A$4,B3:B9)", None),  # Excel shows #VALUE!
+    # FILTER keeps the rows of its array whose test is true: ranges the test
+    # reads row by row line up with the array.
+    "filter_test_one_row_below": ("=SUM(_xlfn._xlws.FILTER($B$2:$B$4,A3:A5=1))", ("start 1 row apart", "below")),
+    "filter_test_one_row_below_both_free": ("=SUM(_xlfn._xlws.FILTER(B2:B4,A3:A5=1))", None),
+    "filter_aligned": ("=SUM(_xlfn._xlws.FILTER($B$2:$B$4,A2:A4=1))", None),
+    "filter_second_test_out": (
+        "=SUM(_xlfn._xlws.FILTER($B$2:$B$4,($A$2:$A$4>0)*(C3:C5>10)))", ("start 1 row apart", "below"),
+    ),
+    "filter_table_test_one_row_above": (
+        "=ROWS(_xlfn._xlws.FILTER(B3:C5,$A$2:$A$4=1))", ("start 1 row apart", "above"),
+    ),
+    # A column compared with its own next or previous row is deliberate, even
+    # when the array is fixed and the test isn't: the rows that grew on the one
+    # before, the row before an aligned lookup...
+    "filter_previous_row_skipped": ("=SUM(_xlfn._xlws.FILTER($B$3:$B$5,B3:B5>B2:B4))", None),
+    "xlookup_row_before_beside_aligned_skipped": (
+        "=_xlfn.XLOOKUP(1,$A$3:$A$5,B2:B4)+VLOOKUP(1,A3:B5,2,0)", None,
+    ),
+    # ...but not when the cells read in line are fixed and the others moved.
+    "filter_table_moved_test_fixed": ("=ROWS(_xlfn._xlws.FILTER(A3:B5,$A$2:$A$4=1))", ("start 1 row apart", "above")),
+    "filter_test_in_cell_by_cell_functions": (
+        '=SUM(_xlfn._xlws.FILTER($B$2:$B$4,ISNUMBER(SEARCH("1",A3:A5))))', ("start 1 row apart", "below"),
+    ),
+    "filter_across_one_column_right": (
+        "=SUM(_xlfn._xlws.FILTER($A$8:$C$8,B7:D7>0))", ("start 1 column apart", "right"),
+    ),
+    "filter_separate_rows": ("=SUM(_xlfn._xlws.FILTER($B$10:$B$12,A2:A4=1))", None),
+    "filter_other_length": ("=SUM(_xlfn._xlws.FILTER($B$2:$B$4,A3:A9=1))", None),  # Excel shows #VALUE!
+    # A range given to MATCH or COUNTIF in the test may be a list to look in.
+    "filter_match_list_skipped": ("=SUM(_xlfn._xlws.FILTER($B$2:$B$4,ISNUMBER(MATCH(A2:A4,B3:B5,0))))", None),
+    "filter_countif_list_skipped": ("=SUM(_xlfn._xlws.FILTER($B$2:$B$4,COUNTIF(B3:B5,A2:A4)))", None),
+    "filter_ranges_in_let": (
+        "=SUM(_xlfn.LET(_xlpm.t,A3:A5,_xlfn._xlws.FILTER($B$2:$B$4,_xlpm.t=1)))", ("start 1 row apart", "below"),
+    ),    # A LET that would write out past a few times its length is read as written,
+    # so its variables' ranges aren't seen: here 2**20 copies of v0.
+    "let_too_long_to_write_out": (
+        "=_xlfn.LET(_xlpm.k,A2:A4,_xlpm.v0,1,_xlpm.v1,_xlpm.v0+_xlpm.v0,_xlpm.v2,_xlpm.v1+_xlpm.v1,_xlpm.v3,_xlpm.v2+_xlpm.v2,_xlpm.v4,_xlpm.v3+_xlpm.v3,_xlpm.v5,_xlpm.v4+_xlpm.v4,_xlpm.v6,_xlpm.v5+_xlpm.v5,_xlpm.v7,_xlpm.v6+_xlpm.v6,_xlpm.v8,_xlpm.v7+_xlpm.v7,_xlpm.v9,_xlpm.v8+_xlpm.v8,_xlpm.v10,_xlpm.v9+_xlpm.v9,_xlpm.v11,_xlpm.v10+_xlpm.v10,_xlpm.v12,_xlpm.v11+_xlpm.v11,_xlpm.v13,_xlpm.v12+_xlpm.v12,_xlpm.v14,_xlpm.v13+_xlpm.v13,_xlpm.v15,_xlpm.v14+_xlpm.v14,_xlpm.v16,_xlpm.v15+_xlpm.v15,_xlpm.v17,_xlpm.v16+_xlpm.v16,_xlpm.v18,_xlpm.v17+_xlpm.v17,_xlpm.v19,_xlpm.v18+_xlpm.v18,_xlpm.v20,_xlpm.v19+_xlpm.v19,SUMIF(_xlpm.k,1,B3:B5)+_xlpm.v20)", None,
+    ),
 }
 
 
@@ -547,6 +605,30 @@ def test_err001_ranges_across_a_row_name_the_row_label_and_columns():
     assert "Each value is matched with the Quarter one column to the left of it." in left.explanation
     assert (right.direction, right.detail) == ("right", "start 2 columns apart")
     assert "the Quarter 2 columns to the right of it." in right.explanation
+
+
+def test_err001_xlookup_and_filter_say_how_their_ranges_pair():
+    def build(book, s):
+        _regions(s)
+        s["B1"] = "Amount"
+        s["D2"] = '=_xlfn.XLOOKUP("East",$A$2:$A$6,B3:B7)'  # returns from one row below
+        s["D3"] = '=SUM(_xlfn._xlws.FILTER($B$2:$B$5,A3:A6="North"))'  # tests the row below
+        s["D4"] = '=_xlfn.XLOOKUP("East",A3:A6,$B$2:$B$5)'  # returns from one row above
+
+    lookup, kept, above = _err001(build)
+    assert (lookup.function, lookup.header, lookup.direction) == ("XLOOKUP", "Amount", "below")
+    assert lookup.title == "XLOOKUP ranges don't line up"
+    assert (
+        "XLOOKUP finds the key in $A$2:$A$6 and returns the value on the same row of B3:B7, but the two start "
+        "1 row apart. Each Amount it returns is one row below the key it matched."
+    ) in lookup.explanation
+    assert (kept.function, kept.header, kept.direction) == ("FILTER", "Region", "below")
+    assert (
+        "FILTER keeps the rows of $B$2:$B$5 where its test on A3:A6 is true, but the two start 1 row apart. "
+        "Each row is kept or left out by the Region one row below it."
+    ) in kept.explanation
+    assert above.direction == "above" and "Each Amount it returns is one row above the key it matched." \
+        in above.explanation
 
 
 def test_err001_index_match_says_which_value_it_returns():
@@ -2397,6 +2479,20 @@ def test_dynamic_endpoint_anchor_is_not_a_circular_input():
     assert _found(build, "ERR007") == [("ERR007", "circular_reference", "Model!C9")]
 
 
+def test_a_let_formula_can_be_part_of_a_loop():
+    def build(book, s):
+        # Excel saves LET's variables as _xlpm.name. They hold values, not cells,
+        # so they don't hide the cells the formula reads.
+        s["A1"] = "=_xlfn.LET(_xlpm.rate,0.1,A1*_xlpm.rate)"  # reads itself
+        s["C1"] = "=_xlfn.LET(_xlpm.other,D1,_xlpm.other+1)"
+        s["D1"] = "=C1*2"
+        s["F1"] = "=_xlfn.LET(_xlpm.x,B1,_xlpm.x*2)"  # no loop
+
+    assert _found(build, "ERR007") == [
+        ("ERR007", "circular_reference", "Model!A1"), ("ERR007", "circular_reference", "Model!C1"),
+    ]
+
+
 def test_a_lookup_over_its_own_column_is_a_loop():
     def build(book, s):
         _column(s, "A", ["x", "y", "z"])
@@ -2813,3 +2909,50 @@ def test_lowercase_self_reference():
         sheet["D4"] = '="d4"'
 
     assert [f.location for f in lint(_snapshot(build), select=["ERR007"]).findings] == ["Model!D2"]
+
+
+# ------------------------------------------------------------------ LET
+
+# Excel saves LET as _xlfn.LET and its variables as _xlpm.name.
+def _let(*pairs_and_body):
+    return "=_xlfn.LET(" + ",".join(pairs_and_body) + ")"
+
+
+def test_rules_read_a_let_variable_as_what_it_holds():
+    def found(code, formulas, **values):
+        def build(book, s):
+            _column(s, "A", ["x", "y"] * 5)
+            _column(s, "B", list(range(10, 110, 10)))
+            for ref, value in {**values, **formulas}.items():
+                s[ref] = value
+
+        return [location for _, _, location in _found(build, code)]
+
+    # The ranges a SUMIF lines up, held in variables.
+    assert found("ERR001", {"E2": _let("_xlpm.k", "A2:A10", "_xlpm.v", "B3:B11", 'SUMIF(_xlpm.k,"x",_xlpm.v)')}) \
+        == ["Model!E2"]
+    # One cell, held in a variable, added twice.
+    assert found("ERR002", {"E2": _let("_xlpm.a", "B3", "B2+_xlpm.a+B4+_xlpm.a")}) == ["Model!E2"]
+    # An approximate lookup on a table that isn't sorted.
+    unsorted = {"C2": 5, "C3": 1, "C4": 9, "C5": 3}
+    assert found("ERR005", {"E2": _let("_xlpm.t", "C2:D5", "VLOOKUP(4,_xlpm.t,2,TRUE)")}, **unsorted) == ["Model!E2"]
+    # A total that stops short of the number above it.
+    assert found("STR003", {"B12": _let("_xlpm.r", "B2:B10", "SUM(_xlpm.r)")}) == ["Model!B12"]
+    assert found("PERF002", {"E2": _let("_xlpm.a", "A:A", "SUMPRODUCT((_xlpm.a=\"x\")*B:B)")}) == ["Model!E2"]
+    assert found("REF001", {"E2": _let("_xlpm.s", '"Model!B2"', "INDIRECT(_xlpm.s)")}) == ["Model!E2"]
+    # LET itself still needs Excel 2021.
+    assert found("COMP001", {"E2": _let("_xlpm.v", "B2", "_xlpm.v*2")}) == ["Model!E2"]
+    # A number given a name by LET is no longer typed beside a reference.
+    assert found("ERR003", {"E2": _let("_xlpm.rate", "1.2", "B2*_xlpm.rate")}) == []
+
+
+def test_let_variables_stay_inside_their_own_let():
+    def build(book, s):
+        _column(s, "A", ["x", "y"] * 5)
+        _column(s, "B", list(range(10, 110, 10)))
+        # The inner k is A3:A11: it doesn't line up with B2:B10.
+        s["E2"] = _let("_xlpm.k", "A2:A10", _let("_xlpm.k", "A3:A11", 'SUMIF(_xlpm.k,"x",B2:B10)'))
+        # A LAMBDA's own parameter k is not the outer LET's k.
+        s["E3"] = _let("_xlpm.k", "A3:A11", '_xlfn.LAMBDA(_xlpm.k,SUMIF(_xlpm.k,"x",B2:B10))(A2:A10)')
+
+    assert _found(build, "ERR001") == [("ERR001", "ranges_misaligned", "Model!E2")]

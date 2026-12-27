@@ -96,6 +96,7 @@ function forgetTokens() {
   TOKEN_CACHE.clear();
   BOX_CACHE.clear();
   RELATIVE_CACHE.clear();
+  LET_CACHE.clear();
 }
 
 /** openpyxl.formula.Tokenizer's items, worked out once per formula text. */
@@ -1592,6 +1593,14 @@ function describe(kind, location, data) {
         // The value INDEX returns lies the other way from the cell MATCH finds.
         const side = MISALIGNED_SIDES[MISALIGNED_OPPOSITE[direction] ?? "below"];
         pairing = `The value it returns is ${span} ${side} the matching ${header ? header : "cell"}.`;
+      } else if (fn === "XLOOKUP") {
+        const line = across ? "column" : "row";
+        role = `XLOOKUP finds the key in ${pyStr(data.range)} and returns the value on the same ${line} of ${other}`;
+        pairing = `Each ${header ? header : "value"} it returns is ${span} ${MISALIGNED_SIDES[direction || "below"]} the key it matched.`;
+      } else if (fn === "FILTER") {
+        const line = across ? "column" : "row";
+        role = `FILTER keeps the ${line}s of ${pyStr(data.range)} where its test on ${other} is true`;
+        pairing = `Each ${line} is kept or left out by the ${header ? header : "cell"} ${span} ${MISALIGNED_SIDES[direction || "below"]} it.`;
       } else {
         role = `${fn} pairs ${pyStr(data.range)} with ${other} cell by cell`;
         pairing = `Each value is matched with ${header ? `the ${header}` : "its criteria"} ${span} ${MISALIGNED_SIDES[direction || "above"]} it.`;
@@ -2960,6 +2969,109 @@ function loneNumber(tokens) {
   return null;
 }
 
+// Port of attestory.core.formulas.inline_let: each LET call replaced by its
+// last argument, its variables written out as what they hold
+// (=LET(r,B2:B9,SUM(r)) reads as =SUM(B2:B9)). A value or result of more
+// than one term goes in parentheses; LAMBDA's own parameters stay names.
+const LET_CACHE = new TextCache();
+
+function inlineLet(formula) {
+  if (!formula || !formula.startsWith("=") || !formula.toUpperCase().includes(LOCAL_NAME)) return formula;
+  return LET_CACHE.get(formula, (text) => {
+    let tokens;
+    try { tokens = tokenize(text); } catch (error) {
+      if (error instanceof TokenizerError) return text;
+      throw error;
+    }
+    // A tree: a token, or {opener, args: [[nodes]], seps, closer}.
+    const root = {opener: null, args: [[]], seps: [], closer: null};
+    const stack = [root];
+    for (const t of tokens) {
+      const top = stack[stack.length - 1];
+      if (t.subtype === T.OPEN) {
+        const node = {opener: t, args: [[]], seps: [], closer: null};
+        top.args.at(-1).push(node);
+        stack.push(node);
+      } else if (t.subtype === T.CLOSE) {
+        if (stack.length === 1) return text;
+        stack.pop().closer = t.value;
+      } else if (t.type === T.SEP && top.opener !== null) {
+        top.args.push([]);
+        top.seps.push(t.value);
+      } else {
+        top.args.at(-1).push(t);
+      }
+    }
+    if (stack.length !== 1) return text;
+    try {
+      return "=" + letRendered(root.args[0], new Map(), letBudget(text));
+    } catch (error) {
+      if (error === LET_TOO_LONG) return text;
+      throw error;
+    }
+  });
+}
+
+// Port of formulas._let_budget: past it, the formula is read as written.
+const letBudget = (formula) => 4 * formula.length + 256;
+const LET_TOO_LONG = new Error("LET written out too long");
+
+const letTerms = (nodes) => nodes.filter((n) => n.opener !== undefined || n.type !== T.WSPACE);
+
+function letLocal(nodes) {
+  const terms = letTerms(nodes);
+  const [only] = terms;
+  if (terms.length === 1 && only.opener === undefined && only.type === T.OPERAND
+      && only.value.slice(0, 6).toUpperCase() === LOCAL_NAME) return only.value.toUpperCase();
+  return null;
+}
+
+const letWrapped = (nodes, text) => (letTerms(nodes).length === 1 ? text : `(${text})`);
+
+function letRendered(nodes, held, budget) {
+  const out = [];
+  let size = 0;
+  const add = (text) => {
+    size += text.length;
+    if (size > budget) throw LET_TOO_LONG;
+    out.push(text);
+  };
+  const alone = letTerms(nodes).length === 1;  // a LET that is all of it needs no parentheses
+  for (const node of nodes) {
+    if (node.opener === undefined) {
+      const local = node.type === T.OPERAND ? node.value.toUpperCase() : null;
+      add(local !== null && held.has(local) ? held.get(local) : node.value);
+      continue;
+    }
+    const {opener, args, seps, closer} = node;
+    let name = null;
+    if (opener.type === T.FUNC) {
+      name = opener.value.toUpperCase();
+      if (name.startsWith("_XLFN.")) name = name.slice(6);
+    }
+    const names = args.slice(0, -1).filter((_, i) => i % 2 === 0).map(letLocal);
+    if (name === "LET(" && args.length >= 3 && args.length % 2 === 1 && names.every(Boolean)) {
+      const inner = new Map(held);
+      names.forEach((key, i) => {
+        const value = args[2 * i + 1];
+        inner.set(key, letWrapped(value, letRendered(value, inner, budget)));
+      });
+      const result = letRendered(args.at(-1), inner, budget);
+      add(alone ? result : letWrapped(args.at(-1), result));
+      continue;
+    }
+    let inside = held;
+    if (name === "LAMBDA(") {
+      // Its parameters are new names inside it, whatever outer LETs hold.
+      const own = new Set(args.slice(0, -1).map(letLocal));
+      inside = new Map([...held].filter(([key]) => !own.has(key)));
+    }
+    const parts = args.map((arg) => letRendered(arg, inside, budget));
+    add(opener.value + parts[0] + seps.map((sep, i) => sep + parts[i + 1]).join("") + closer);
+  }
+  return out.join("");
+}
+
 // Keys are `${function}\u0000${number}`, in the order they're found.
 // Port of attestory.core.formulas._calls / hidden_errors / approximate_lookups.
 function callsOf(formula) {
@@ -3964,6 +4076,9 @@ function canonical(value) {
   return JSON.stringify(value);
 }
 
+// How Excel saves the variables LET and LAMBDA define: =LET(_xlpm.rate,0.2,...).
+const LOCAL_NAME = "_XLPM.";
+
 // `boxes` keeps each name's boxes once worked out.
 // Ranges given straight to a function in `ignoreInside` ("ROWS(") are left out.
 function formulaInputs(sheet, formula, sheets, names, changed, boxes, ignoreInside = new Set()) {
@@ -3993,6 +4108,9 @@ function formulaInputs(sheet, formula, sheets, names, changed, boxes, ignoreInsi
     }
     if (token.type !== T.OPERAND || token.subtype !== T.RANGE) continue;
     if (calls.length && ignoreInside.has(calls[calls.length - 1])) continue;
+    // A LET or LAMBDA variable (saved as _xlpm.name): its value comes from
+    // the formula's own other inputs, read here anyway, not from a cell.
+    if (token.value.slice(0, 6).toUpperCase() === LOCAL_NAME) continue;
     const split = splitOperand(token.value);
     if (split === null) return null;
     const [namedSheet, reference] = split;
@@ -6168,17 +6286,31 @@ function* formulaCells(snapshot) {
   }
 }
 
+function lintCalls(text) {
+  const upper = text.toUpperCase();
+  return LINT_CALLED.some((name) => upper.includes(`${name}(`)) ? callsOf(text) || [] : [];
+}
+
+// Port of attestory.core.lint._as_read: the normalized formula, a LET's
+// variables written out as what they hold.
+function asRead(cell) {
+  if (cell.formula && cell.formula.toUpperCase().includes(LOCAL_NAME)) return normalizeFormula(inlineLet(cell.formula));
+  return cell.normalized_formula;
+}
+
 class Parsed {
   // Bounded by formula text, not formulas: a long formula's calls and tokens
   // take hundreds of KB (see TextCache).
-  constructor() { this.callCache = new TextCache(); this.tokenCache = new TextCache(); }
+  constructor() { this.callCache = new TextCache(); this.writtenCache = new TextCache(); this.tokenCache = new TextCache(); }
   // The formula's function calls, or [] when it calls none of the functions
-  // the rules look at (LINT_CALLED): those needn't be tokenized.
+  // the rules look at (LINT_CALLED): those needn't be tokenized. A LET's
+  // variables are written out as what they hold (inlineLet).
   calls(formula) {
-    return this.callCache.get(formula, (text) => {
-      const upper = text.toUpperCase();
-      return LINT_CALLED.some((name) => upper.includes(`${name}(`)) ? callsOf(text) || [] : [];
-    });
+    return this.callCache.get(formula, (text) => lintCalls(inlineLet(text)));
+  }
+  // The function calls as the formula spells them, LET included.
+  callsAsWritten(formula) {
+    return this.writtenCache.get(formula, lintCalls);
   }
   tokens(formula) {
     return this.tokenCache.get(formula, (text) => plainTokens(text) || []);
@@ -6192,6 +6324,86 @@ function pairedRanges(name, args) {
   }
   if (name === "COUNTIFS") return args.filter((_, i) => i % 2 === 0);
   if ((name === "SUMIF" || name === "AVERAGEIF") && args.length >= 3 && args[2]) return [args[0], args[2]];
+  return [];
+}
+
+// Port of attestory.core.lint._CELL_BY_CELL: functions that work on each cell
+// of a range on their own, by argument (null: any).
+const CELL_BY_CELL = new Map([
+  ...["ISNUMBER", "ISTEXT", "ISNONTEXT", "ISBLANK", "ISERROR", "ISERR", "ISNA", "ISLOGICAL", "ISEVEN",
+    "ISODD", "NOT", "LEFT", "RIGHT", "MID", "LEN", "UPPER", "LOWER", "PROPER", "TRIM", "CLEAN", "YEAR",
+    "MONTH", "DAY", "WEEKDAY", "WEEKNUM", "ISOWEEKNUM", "HOUR", "MINUTE", "ABS", "ROUND", "ROUNDUP",
+    "ROUNDDOWN", "INT", "TRUNC", "VALUE", "TEXT", "N", "EXACT", "SIGN", "MOD", "DATEVALUE", "IF",
+    "IFERROR", "IFNA"].map((name) => [name, null]),
+  ["SEARCH", new Set([1])], ["FIND", new Set([1])],  // the text searched, not the text looked for
+]);
+
+// Port of attestory.core.lint._tested_ranges: the ranges a FILTER's test
+// reads row by row with its array, in parentheses or functions that work
+// cell by cell; a range given to another function may be a list to look in.
+function testedRanges(test) {
+  let tokens;
+  try { tokens = tokenize(`=${test}`); } catch (error) {
+    if (error instanceof TokenizerError) return [];
+    throw error;
+  }
+  const found = [];
+  const stack = [];  // [function name or null for a parenthesis, argument index]
+  for (const t of tokens) {
+    if (t.subtype === T.OPEN && (t.type === T.FUNC || t.type === T.PAREN)) {
+      let name = null;
+      if (t.type === T.FUNC) {
+        name = t.value.slice(0, -1).toUpperCase();
+        if (name.startsWith("_XLFN.")) name = name.slice(6);
+      }
+      stack.push([name, 0]);
+    } else if (t.subtype === T.CLOSE && (t.type === T.FUNC || t.type === T.PAREN)) {
+      stack.pop();
+    } else if (t.type === T.SEP && t.subtype === T.ARG && stack.length) {
+      stack[stack.length - 1][1] += 1;
+    } else if (t.type === T.OPERAND && t.subtype === T.RANGE && stack.every(([name, arg]) =>
+      name === null || (CELL_BY_CELL.has(name) && (CELL_BY_CELL.get(name) === null || CELL_BY_CELL.get(name).has(arg))))) {
+      found.push(t.value);
+    }
+  }
+  return found;
+}
+
+function rangeOperands(formula) {
+  try {
+    return tokenize(formula).filter((t) => t.type === T.OPERAND && t.subtype === T.RANGE).map((t) => t.value);
+  } catch (error) {
+    if (error instanceof TokenizerError) return [];
+    throw error;
+  }
+}
+
+// Port of attestory.core.lint._fixed: how many of a range's ends have their
+// row fixed with $ (their column, across), and how many ends it has.
+function fixedEnds(text, across) {
+  const ends = text.slice(text.lastIndexOf("!") + 1).split(":");
+  const pattern = across ? /\$[A-Za-z]/ : /\$\d/;
+  return `${ends.filter((end) => pattern.test(end)).length}/${ends.length}`;
+}
+
+// Port of attestory.core.lint._neighbour_reading: a range out of line that
+// is the neighbour of cells the formula also reads in line, fixed alike.
+function neighbourReading(ranges, first, [otherText, [otherSheet, [c1, r1, c2, r2]]], direction) {
+  const [sheet, box] = first;
+  const across = direction === "left" || direction === "right";
+  const fixed = fixedEnds(otherText, across);
+  return ranges.some(([text, [on, [d1, s1, d2, s2]]]) => {
+    if (on !== otherSheet || on !== sheet || fixedEnds(text, across) !== fixed) return false;
+    if (across) return d1 === box[0] && d2 === box[2] && s1 <= r1 && r2 <= s2;
+    return s1 === box[1] && s2 === box[3] && d1 <= c1 && c2 <= d2;
+  });
+}
+
+// Port of attestory.core.lint._aligned_arguments: XLOOKUP's lookup and
+// return ranges, a FILTER's array and the ranges its test reads.
+function alignedArguments(name, args) {
+  if (name === "XLOOKUP" && args.length >= 3) return [args[1], args[2]];
+  if (name === "FILTER" && args.length >= 2) return [args[0], ...testedRanges(args[1])];
   return [];
 }
 
@@ -6249,11 +6461,27 @@ function laidOutApart(first, box, written, shape) {
   return (w === written[0][2] - written[0][0] && h === written[0][3] - written[0][1]) || (w === 0 && h === 0);
 }
 
+// Port of attestory.core.lint._as_long: as long as each other along the
+// axis (rows, unless "row"): XLOOKUP and FILTER show #VALUE! otherwise.
+function asLong(first, box, axis) {
+  const [low, high] = axis === "row" ? [0, 2] : [1, 3];
+  return first[high] - first[low] === box[high] - box[low];
+}
+
+// Port of attestory.core.lint._apart_along: a column and a table (a row and
+// a table, along "row") as long as each other, with no row (column) in common.
+function apartAlong(first, box, axis) {
+  const [low, high] = axis === "row" ? [0, 2] : [1, 3];
+  if (Math.max(first[low], box[low]) <= Math.min(first[high], box[high])) return false;
+  return first[high] - first[low] === box[high] - box[low];
+}
+
 // Port of attestory.core.lint._misalignments: each range out of line with the
 // first, as [first, other, how, count, direction, other's area]. Ranges the
 // same size on separate rows (or columns), a table laid out apart, aren't
-// compared. written: each range's box as written (default: as read).
-function misalignments(areas, written = null) {
+// compared. written: each range's box as written (default: as read). With
+// wide, a column also lines up with a table several columns wide.
+function misalignments(areas, written = null, wide = false) {
   const [firstText, [, first]] = areas[0];
   const shape = orientation(first);
   if (shape === null) return [];
@@ -6261,12 +6489,24 @@ function misalignments(areas, written = null) {
   const found = [];
   for (const [index, [text, area]] of areas.slice(1).entries()) {
     const b = area[1];
-    if (orientation(b) !== shape || laidOutApart(first, b, [asWritten[0], asWritten[index + 1]], shape)) continue;
-    if ((shape === "column" || shape === "block") && b[1] !== first[1]) {
+    const other = orientation(b);
+    let axis;
+    if (other === shape) {
+      if (laidOutApart(first, b, [asWritten[0], asWritten[index + 1]], shape)) continue;
+      axis = shape;
+      if (wide && !asLong(first, b, axis)) continue;
+    } else if (wide && other !== null && (shape === "block") !== (other === "block")) {
+      // A column paired with a table several columns wide: rows line up.
+      axis = shape === "row" || other === "row" ? "row" : "column";
+      if (!asLong(first, b, axis) || apartAlong(first, b, axis)) continue;
+    } else {
+      continue;
+    }
+    if ((axis === "column" || axis === "block") && b[1] !== first[1]) {
       const offset = b[1] - first[1];
       const rows = Math.abs(offset);
       found.push([firstText, text, `start ${rows} row${rows !== 1 ? "s" : ""} apart`, rows, offset > 0 ? "below" : "above", area]);
-    } else if (shape === "row" && b[0] !== first[0]) {
+    } else if (axis === "row" && b[0] !== first[0]) {
       const offset = b[0] - first[0];
       const cols = Math.abs(offset);
       found.push([firstText, text, `start ${cols} column${cols !== 1 ? "s" : ""} apart`, cols, offset > 0 ? "right" : "left", area]);
@@ -6325,10 +6565,21 @@ function matchInside(argument, parsed) {
 function misalignedRanges(snapshot, parsed) {
   const found = new Map();
   for (const [location, sheet, cell] of formulaCells(snapshot)) {
+    let known = null;
+    // The ranges the formula reads, worked out once and only if needed.
+    const readRanges = () => {
+      if (known === null) {
+        known = rangeOperands(inlineLet(cell.formula))
+          .map((t) => [t, lintArea(t, sheet, snapshot)]).filter(([, area]) => area !== null);
+      }
+      return known;
+    };
     for (const [name, args] of parsed.calls(cell.formula)) {
       const groups = [];
       const ranges = pairedRanges(name, args);
       if (ranges.length) groups.push([name, ranges]);
+      const modern = alignedArguments(name, args);
+      if (modern.length >= 2) groups.push([name, modern]);
       if (name === "INDEX" && args.length >= 2) {
         for (const index of [1, 2]) {
           const match = index < args.length ? matchInside(args[index], parsed) : null;
@@ -6343,7 +6594,14 @@ function misalignedRanges(snapshot, parsed) {
         const written = areas.map(([, area]) => area[1]);
         if (fn === "SUMIF" || fn === "AVERAGEIF") areas[1] = [areas[1][0], sumRangeAsRead(areas[0][1], areas[1][1])];
         if (fn === "INDEX/MATCH" && orientation(areas[0][1][1]) === "block") continue;
-        for (const [first, other, how, count, direction, otherArea] of misalignments(areas, written)) {
+        const wide = fn === "XLOOKUP" || fn === "FILTER";
+        for (const [first, other, how, count, direction, otherArea] of misalignments(areas, written, wide)) {
+          const across = direction === "left" || direction === "right";
+          // Both fixed alike: a layout read on purpose a row out as often as a
+          // slip. Only a range that moved with a copy while the other kept its
+          // place is reported (lint._misaligned_ranges).
+          if (wide && (fixedEnds(first, across) === fixedEnds(other, across)
+              || neighbourReading(readRanges(), areas[0][1], [other, otherArea], direction))) continue;
           const at = splitCellId(location.slice(location.lastIndexOf("!") + 1));
           const shape = at ? relativeForm(cell.normalized_formula || "", at[0], at[1], true) : location;
           const id = JSON.stringify([sheet, shape, fn, how, count, direction]);
@@ -6478,7 +6736,7 @@ function addedTwice(formulas, skip = new Set()) {
 // ERR002
 function subtotalsCountedTwice(snapshot) {
   const formulas = {};
-  for (const [location, , cell] of formulaCells(snapshot)) formulas[location] = cell.formula;
+  for (const [location, , cell] of formulaCells(snapshot)) formulas[location] = inlineLet(cell.formula);
   const counted = doubleCounted(formulas);
   const findings = [...counted].map(([location, pairs]) => finding("subtotal_counted_twice", location, BLOCKING, {
     after: state(snapshot.cells[location]), range: pairs[0][0], ...doubleCountData(pairs),
@@ -7053,7 +7311,7 @@ function wholeLines(snapshot, parsed) {
 function recentFunctions(snapshot, parsed) {
   const bySheet = new Map();
   for (const [location, sheet, cell] of formulaCells(snapshot)) {
-    const used = parsed.calls(cell.formula).map(([name]) => name).filter((name) => RECENT_FUNCTIONS.has(name));
+    const used = parsed.callsAsWritten(cell.formula).map(([name]) => name).filter((name) => RECENT_FUNCTIONS.has(name));
     if (!used.length) continue;
     if (!bySheet.has(sheet)) bySheet.set(sheet, [[], []]);
     const [locations, functions] = bySheet.get(sheet);
@@ -7548,14 +7806,15 @@ function totalsShort(snapshot, grid) {
   const summed = new Map();  // sheet -> [[location, box]] other formulas add up
   for (const [location, sheet, cell] of formulaCells(snapshot)) {
     if (!cell.formula.toUpperCase().includes("SUM")) continue;
-    for (const [, rangeSheet, box] of summedRanges(cell.formula, sheet)) {
+    for (const [, rangeSheet, box] of summedRanges(inlineLet(cell.formula), sheet)) {
       if (!summed.has(rangeSheet)) summed.set(rangeSheet, []);
       summed.get(rangeSheet).push([location, box]);
     }
   }
   const out = [];
   for (const [location, sheet, cell] of formulaCells(snapshot)) {
-    const match = COLUMN_SUM.exec(cell.normalized_formula || "");
+    const read = asRead(cell);
+    const match = COLUMN_SUM.exec(read || "");
     if (!match || match[1] !== match[3]) continue;
     const [col, row] = splitCellId(location.slice(location.lastIndexOf("!") + 1));
     const first = Number(match[2]);
@@ -7574,10 +7833,10 @@ function totalsShort(snapshot, grid) {
     const lastForm = formOf(col, last);
     const likeLast = lastForm !== null && gap.every(([c, r]) => formOf(c, r) === lastForm);
     if (gap.some(([c, r]) => cellAt(c, r).formula) && !likeLast) continue;  // a subtotal or another kind of line
-    const own = relativeForm(cell.normalized_formula, col, row, true);
+    const own = relativeForm(read, col, row, true);
     if ([-1, 1].some((step) => {
       const neighbour = cellAt(col + step, row);
-      return neighbour && neighbour.normalized_formula && relativeForm(neighbour.normalized_formula, col + step, row, true) === own;
+      return neighbour && neighbour.normalized_formula && relativeForm(asRead(neighbour), col + step, row, true) === own;
     })) continue;
     const boxes = summed.get(sheet.toUpperCase()) || [];
     if (gap.some(([c, r]) => boxes.some(([other, [c1, r1, c2, r2]]) => other !== location && c1 <= c && c <= c2 && r1 <= r && r <= r2))) continue;
