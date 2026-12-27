@@ -160,6 +160,7 @@ def test_uncalculated_formulas_count_only_where_the_edit_reaches():
         "C4": "=ROUND(SUM(B:B),0)",  # a whole column
         "C5": '=INDIRECT("B2")',  # inputs unknown: reached by any edit
         "C6": "=ROUND(Rate,2)",  # a defined name
+        "C7": "=_xlfn.LET(_xlpm.r,B2,_xlpm.r*2)",  # uses only B2: r is the formula's own variable
     }
 
     def book(values, rate="$B$3"):
@@ -177,6 +178,7 @@ def test_uncalculated_formulas_count_only_where_the_edit_reaches():
     assert reached(book(cells)) == ("PASS", [])
     assert reached(book({**cells, "A1": "Net revenue"})) == ("INCOMPLETE", ["C5"])
     assert reached(book({**cells, "B1": 120})) == ("INCOMPLETE", ["C1", "C2", "C4", "C5"])
+    assert reached(book({**cells, "B2": 250})) == ("INCOMPLETE", ["C3", "C4", "C5", "C7"])
     # The redirected name fails on its own; C6 uses it, so it may now be an error.
     assert reached(book(cells, rate="$B$2")) == ("FAIL", ["C5", "C6"])
     # A changed formula is reached even when its inputs aren't.
