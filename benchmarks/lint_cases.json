@@ -36,5 +36,9 @@
   {"id": "subtotal-wrapped", "rule": "ERR002", "formula": "=SUM(B2:B6)", "subtotal": "=SUM((B2:B5))", "value": 2100},
   {"id": "subtotal-round", "rule": "ERR002", "formula": "=SUM(B2:B6)", "subtotal": "=ROUND(SUM(B2:B5),0)", "value": 2100},
   {"id": "subtotal-split", "rule": "ERR002", "formula": "=SUM(B2:B6)", "subtotal": "=SUM(B2:B3,B4:B5)", "value": 2100},
-  {"id": "subtotal-currency", "rule": "ERR002", "formula": "=SUM(B2:B6)", "subtotal": "=SUM(B2:B5)+0", "value": 2100}
+  {"id": "subtotal-currency", "rule": "ERR002", "formula": "=SUM(B2:B6)", "subtotal": "=SUM(B2:B5)+0", "value": 2100},
+  {"id": "blocks-half", "rule": "ERR002", "formula": "=SUM(B2:B7)/2", "subtotal": "=SUM(B2:B3)", "second_subtotal": "=SUM(B5:B6)", "value": 1050},
+  {"id": "blocks-factor", "rule": "ERR002", "formula": "=0.5*SUM($B$2:$B$7)", "subtotal": "=SUM(B2:B3)", "second_subtotal": "=SUM(B5:B6)", "value": 1050},
+  {"id": "blocks-full", "rule": "ERR002", "formula": "=SUM(B2:B7)", "subtotal": "=SUM(B2:B3)", "second_subtotal": "=SUM(B5:B6)", "value": 2100},
+  {"id": "blocks-partial", "rule": "ERR002", "formula": "=SUM(B3:B7)/2", "subtotal": "=SUM(B2:B3)", "second_subtotal": "=SUM(B5:B6)", "value": 1000}
 ]

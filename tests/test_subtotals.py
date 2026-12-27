@@ -263,3 +263,7 @@ def test_split_subtotal_across_a_row_in_compare():
 def test_split_subtotal_uses_range_boundaries_for_large_spans():
     formulas = {"Sales!B1000001": "=SUM(B1:B500000,B500001:B1000000)", "Sales!E2": "=SUM(B1:B1000001)"}
     assert list(double_counted(formulas)) == ["Sales!E2"]
+
+
+def test_compare_half_of_two_blocks():
+    assert not doubled(audit_files(workbook(COSTS), workbook({**COSTS, "B10": "=SUM(B2:B8)/2"})))

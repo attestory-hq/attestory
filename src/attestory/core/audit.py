@@ -1849,7 +1849,7 @@ def _double_counts(layout: _Layout | None, candidate: WorkbookSnapshot) -> list[
     one the original already had is left to lint.
     """
     formulas = {location: cell.formula for location, cell in candidate.cells.items() if cell.formula}
-    current = double_counted(formulas)
+    current = double_counted(formulas, candidate.cells)
     original = (
         {
             location: f"={cell.normalized_formula}"
@@ -1859,7 +1859,7 @@ def _double_counts(layout: _Layout | None, candidate: WorkbookSnapshot) -> list[
         if layout
         else {}
     )
-    earlier = double_counted(original) if layout and current else {}
+    earlier = double_counted(original, layout.cells) if layout and current else {}
     findings = []
     for location, pairs in current.items():
         before = {pair[1] for pair in earlier.get(location, [])}
@@ -1884,7 +1884,7 @@ def _double_counts(layout: _Layout | None, candidate: WorkbookSnapshot) -> list[
     twice_now = added_twice(formulas, set(current))
     if not twice_now:
         return findings
-    twice_before = added_twice(original, set(double_counted(original))) if layout else {}
+    twice_before = added_twice(original, set(double_counted(original, layout.cells))) if layout else {}
     sheets = {name.upper(): name for name in candidate.sheets}
     for location, (subtotal, twice) in twice_now.items():
         if not any(holds_a_number(candidate.cells, sheets.get(sheet), box) for sheet, box, _ in twice):

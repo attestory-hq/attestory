@@ -5304,9 +5304,7 @@ function sameAddition(left, right, sheet, cells) {
 }
 
 // Port of _block_total. Fall back to the overlap check for partial coverage.
-function blockTotal(tokens, sheet, subtotals) {
-  if (tokens.length <= 3) return null;
-  const proof = blockWeights(tokens, sheet);
+function blockTotal(proof, sheet, subtotals) {
   if (!proof) return null;
   const [weights, divisor, areas] = proof;
   if (weights.size > 8) return null;
@@ -5335,7 +5333,41 @@ function blockTotal(tokens, sheet, subtotals) {
   return null;
 }
 
-function doubleCounted(formulas) {
+// Walk the overlaps in sheet order. A plain SUM must close each block.
+function separateBlocks([x, y, right, bottom], sheet, pairs, tokens, cells) {
+  if (x !== right && y !== bottom) return false;
+  const vertical = x === right;
+  const end = vertical ? bottom : right;
+  let cursor = vertical ? y : x, gapBudget = 4096;
+  const address = i => sheet + "!" + (vertical ? columnLetter(x) + i : columnLetter(i) + y);
+  // Cells start..stop-1 along the line are all absent.
+  const blank = (start, stop) => {
+    if (start === stop) return true;
+    gapBudget -= stop - start;
+    if (!cells || gapBudget < 0) return false;
+    for (let i = start; i < stop; i++) {
+      tick();
+      if (Object.hasOwn(cells, address(i))) return false;
+    }
+    return true;
+  };
+  for (const [, location] of pairs) {
+    tick();
+    const source = tokens.get(location);
+    const subtotal = source && subtotalOf("", sheet, source);
+    if (!subtotal || subtotal[0] !== "sum" || subtotal[1] !== sheet.toUpperCase() || subtotal[3]) return false;
+    const [left, top, last, low] = subtotal[2];
+    if (vertical ? left !== x || last !== x : top !== y || low !== y) return false;
+    const [start, stop] = vertical ? [top, low] : [left, last];
+    if (start < cursor || stop >= end || stop < start || !blank(cursor, start)) return false;
+    if (location !== address(stop + 1)) return false;
+    cursor = stop + 2;
+  }
+  // A total's range often runs on to the blank row above it.
+  return blank(cursor, end + 1);
+}
+
+function doubleCounted(formulas, cells = null) {
   const simple = new Map();
   // Subtotals by sheet and column, then by the sheet and columns they add up.
   const byColumn = new Map();
@@ -5382,8 +5414,10 @@ function doubleCounted(formulas) {
     tick();
     if (!formulaTokens) continue;
     const sheet = location.slice(0, location.lastIndexOf("!"));
-    const block = simple.size ? blockTotal(formulaTokens, sheet, simple) : null;
-    if (block && !block.length) continue;
+    const proof = simple.size && formulaTokens.length > 3 ? blockWeights(formulaTokens, sheet) : null;
+    const block = blockTotal(proof, sheet, simple);
+    const half = proof && proof[1] === 2 && proof[2].length === 1 ? proof[2][0] : null;
+    if (block && !block.length && !half) continue;
     const pairs = [];
     for (const [kind, rangeSheet, [c1, r1, c2, r2], text] of summedRanges("", sheet, formulaTokens)) {
       const cols = c2 - c1 < COLUMN_SCAN
@@ -5411,6 +5445,10 @@ function doubleCounted(formulas) {
       found.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
       for (const [, , subtotal, overlap, rounded] of found) pairs.push([text, subtotal, overlap, rounded]);
     }
+    if (half) {
+      if (pairs.length <= 1 && block && !block.length) continue;
+      if (pairs.length > 1 && separateBlocks(half, sheet, pairs, tokens, cells)) continue;
+    }
     if (pairs.length || block) result.set(location, pairs.length ? pairs : block);
   }
   return result;
@@ -5420,14 +5458,14 @@ function doubleCounted(formulas) {
 function doubleCountsOf(layout, candidate) {
   const formulas = {};
   for (const [location, cell] of Object.entries(candidate.cells)) if (cell.formula) formulas[location] = cell.formula;
-  const current = doubleCounted(formulas);
+  const current = doubleCounted(formulas, candidate.cells);
   const old = {};
   if (layout) {
     for (const [location, cell] of Object.entries(layout.cells)) {
       if (isFormula(cell) && cell.normalized_formula) old[location] = `=${cell.normalized_formula}`;
     }
   }
-  const earlier = layout && current.size ? doubleCounted(old) : new Map();
+  const earlier = layout && current.size ? doubleCounted(old, layout.cells) : new Map();
   const out = [];
   for (const [location, pairs] of current) {
     const before = new Set((earlier.get(location) ?? []).map(([, subtotal]) => subtotal));
@@ -5445,7 +5483,7 @@ function doubleCountsOf(layout, candidate) {
   // made add some cells twice; ones the original already had are left to lint.
   const twiceNow = addedTwice(formulas, new Set(current.keys()));
   if (!twiceNow.size) return out;
-  const twiceBefore = layout ? addedTwice(old, new Set(doubleCounted(old).keys())) : new Map();
+  const twiceBefore = layout ? addedTwice(old, new Set(doubleCounted(old, layout.cells).keys())) : new Map();
   const sheets = new Map(candidate.sheets.map((name) => [name.toUpperCase(), name]));
   for (const [location, [subtotal, twice]] of twiceNow) {
     if (!twice.some(([sheet, box]) => holdsANumber(candidate, sheets.get(sheet), box))) continue;
@@ -6776,7 +6814,7 @@ function addedTwice(formulas, skip = new Set()) {
 function subtotalsCountedTwice(snapshot) {
   const formulas = {};
   for (const [location, , cell] of formulaCells(snapshot)) formulas[location] = inlineLet(cell.formula);
-  const counted = doubleCounted(formulas);
+  const counted = doubleCounted(formulas, snapshot.cells);
   const findings = [...counted].map(([location, pairs]) => finding("subtotal_counted_twice", location, BLOCKING, {
     after: state(snapshot.cells[location]), range: pairs[0][0], ...doubleCountData(pairs),
   }));

@@ -695,7 +695,7 @@ def _misaligned_ranges(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Find
 
 def _subtotals_counted_twice(snapshot: WorkbookSnapshot) -> list[Finding]:
     formulas = {loc: inline_let(cell.formula) for loc, _, cell in _formulas(snapshot)}
-    counted = double_counted(formulas)
+    counted = double_counted(formulas, snapshot.cells)
     findings = [
         make_finding(
             "subtotal_counted_twice", location, BLOCKING,

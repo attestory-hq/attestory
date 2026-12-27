@@ -242,6 +242,13 @@ separate terms count the entire block twice. With `B5 = SUM(B2:B4)`:
     =SUM(B2:B5)-B2-B3-B4     passes: each detail is removed once
     =SUM(B2:B5)/2            passes: two copies divided by two
 
+A halved SUM can also cover several separate blocks along one row or
+column. Each block must end with a plain SUM of exactly its preceding
+details. Blank cells before, between or after the blocks are allowed (up
+to 4,096 cells checked).
+An extra amount, a partial block, overlapping subtotals or a nested grand
+total prevents this exception. Multiplying by 0.5 works on either side.
+
 This extra check covers direct cell references and SUM arguments combined
 with addition or subtraction, or a single SUM divided by two or multiplied by 0.5. For partial
 overlaps and more complex expressions the usual range check still applies.

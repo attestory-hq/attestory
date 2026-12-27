@@ -1591,9 +1591,9 @@ def test_str001_quiet_where_a_run_of_a_new_formula_starts():
             s[f"{col}7"] = (f"={col}5+{col}6" if col in "BCD" else f"={col}5+{col}6+{col}8" if col in "EF"
                             else f"={col}5+{col}6+{col}8+{col}9")
         # Row 11: two cells with another formula, then the pattern comes back:
-        # an island, still reported.
+        # an island, still reported. (=SUM(E9:E10) would add the same cells.)
         for col in "BCDEFGH":
-            s[f"{col}11"] = f"=SUM({col}9:{col}10)" if col in "EF" else f"={col}9+{col}10"
+            s[f"{col}11"] = f"={col}9*{col}10" if col in "EF" else f"={col}9+{col}10"
 
     assert _found(build, "STR001") == [
         ("STR001", "inconsistent_with_neighbours", "Model!E11"),
@@ -3024,3 +3024,36 @@ def test_compare_equivalent_additions():
 
         report = check_edit(book("=A5+B5"), book("=SUM(A5:B5)"))
         assert bool(findings(report, "inconsistent_with_neighbours")) == flagged
+
+
+def _check_blocks(total, flagged, **changes):
+    def build(book, sheet):
+        for i, value in enumerate((10, 20, "=SUM(B2:B3)", 5, 6, "=SUM(B5:B6)"), 2):
+            sheet[f"B{i}"] = value
+        for ref, value in changes.items():
+            sheet[ref] = value
+        sheet["B12"] = total
+
+    hits = lint(_snapshot(build), select=["ERR002"]).findings
+    assert any(f.location == "Model!B12" and f.severity == "blocking" for f in hits) == flagged, total
+
+
+def test_halved_disjoint_blocks():
+    _check_blocks("=SUM(B2:B7)/2", False)
+    _check_blocks("=SUM($B$2:$B$7)*0.5", False, B4="=SUM($B$2:$B$3)")
+    _check_blocks("=0.5*SUM(B2:B11)", False, B9=8, B10=3, B11="=SUM(B9:B10)")
+    # The range may run on to blank rows after the last block.
+    _check_blocks("=SUM(B2:B9)/2", False)
+
+
+def test_unsafe_halved_blocks():
+    _check_blocks("=SUM(B2:B7)", True)
+    _check_blocks("=SUM(B2:B8)/2", True, B8=1)
+    _check_blocks("=SUM(B2:B9)/2", True, B9=1)
+    _check_blocks("=SUM(B2:B7)/2", True, B7="=SUM(B5:B5)")
+    _check_blocks("=SUM(B3:B7)/2", True)
+    _check_blocks("=SUM(B2:B8)/2", True, B8="=SUM(B4,B7)")
+    _check_blocks("=SUM(B2:B8)/2", True, B8="=SUM(B2:B7)")
+    _check_blocks("=SUM(B2:B7)/3", True)
+    _check_blocks("=SUM(B2:B7)/2", True, B7="=SUM(B3:B6)")
+    _check_blocks("=SUM(B2:B11)/2", True, B8="=1", B9=8, B10=3, B11="=SUM(B9:B10)")

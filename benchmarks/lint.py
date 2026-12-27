@@ -20,7 +20,10 @@ def workbook(case):
     for row, (region, amount) in enumerate(zip(("North", "South", "East", "West"), AMOUNTS, strict=True), 2):
         cells.update({f"A{row}": region, f"B{row}": amount, f"C{row}": 1})
     results = {TARGET: case["value"]}
-    if "subtotal" in case:
+    if "second_subtotal" in case:
+        cells.update(B4=case["subtotal"], B5=AMOUNTS[2], B6=AMOUNTS[3], B7=case["second_subtotal"])
+        results.update({"Sales!B4": sum(AMOUNTS[:2]), "Sales!B7": sum(AMOUNTS[2:])})
+    elif "subtotal" in case:
         cells.update(A6="Total", B6=case["subtotal"])
         results["Sales!B6"] = sum(AMOUNTS)
     return {"Sales": cells}, results
