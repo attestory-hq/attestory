@@ -487,6 +487,17 @@ other cell either: a cell two or four away with the same formula shows it. Cells
 break their pattern the same way (the same formula where the neighbours have
 the same other one) are reported together, as one finding listing them all.
 
+When just two neighbours agree, lint looks for a close edit (at least
+60% shared tokens in order after translation), a new number of 1,000 or
+more, a broken alternating pattern, or a typed replacement other than
+zero, NA or a boolean. For simple links it checks for three consecutive
+matching links before reporting a changed link or a numeric adjustment.
+At the end of three or more matching calculations, lint also keeps
+unexpected calculations and formulas reduced to one of their inputs.
+Multiplication replacing an anchored link is also reported. Long expressions
+(over 64 tokens) keep the existing check. Compare uses the saved edit as
+evidence and does not apply this filter.
+
 ### STR002: numbers stored as text (off by default, experimental)
 
 Typed text that reads as a number (`"1,250"`, `"300"`) in a column that is

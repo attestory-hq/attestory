@@ -3057,3 +3057,54 @@ def test_unsafe_halved_blocks():
     _check_blocks("=SUM(B2:B7)/3", True)
     _check_blocks("=SUM(B2:B7)/2", True, B7="=SUM(B3:B6)")
     _check_blocks("=SUM(B2:B11)/2", True, B8="=1", B9=8, B10=3, B11="=SUM(B9:B10)")
+
+
+def _short_run(values):
+    def build(book, sheet):
+        book.create_sheet("Budget")
+        for address, formula in values.items():
+            sheet[address] = formula
+    return build
+
+
+def _pattern_hits(values):
+    return {f.location for f in lint(_snapshot(_short_run(values)), select=["STR001"]).findings}
+
+
+def test_str001_keep_planted_edits():
+    cases = [
+        ("D5", {"B5": "=A5*Budget!$B$2", "C5": "=B5*Budget!$B$2", "D5": "=C5*300"}),
+        ("E5", {**{c+"5": f"=Budget!{c}19" for c in "BCDEFG"}, "E5": "=Budget!E20"}),
+        ("I50", {"I49": "=A1", "I50": "=H50-H49-6404660", "I51": "=H51-H50", "I52": "=H52-H51"}),
+        ("I227", {**{f"I{r}": f"=H{r}-H{r-1}" for r in range(220, 231)}, "I227": "=(H227-H226-14911810)*-1"}),
+        ("O7", {**{f"O{r}": f"=SUM(C{r}:N{r})" for r in range(3, 11)}, "O7": "=SUM(C7:M7)"}),
+    ]
+    for formula in ("=Budget!N20", "=Budget!N19+1500"):
+        cases.append(("N5", {**{c+"5": f"=Budget!{c}19" for c in "BCDEFGHIJKLM"}, "N5": formula}))
+    for target, values in cases:
+        assert "Model!" + target in _pattern_hits(values), target
+
+
+def test_str001_dropped_operand_and_pasted_sum_at_long_edge():
+    run = {f"C{r}": f"=A{r}*B{r}" for r in range(2, 9)}
+    for edit in ("=A9", "=SUM(D9:G9)"):
+        assert _pattern_hits({**run, "C9": edit}) == {"Model!C9"}
+
+
+def test_str001_short_run_controls():
+    # The existing same-cell exception applies even when the anchors differ.
+    assert not _pattern_hits({"C17": "=B17/$B$19", "C18": "=B18/$B$19", "C19": "=B19/B19"})
+    assert not _pattern_hits({"B6": "=Budget!O19", "B7": "=Budget!O30", "B8": "=Budget!O31", "B9": "=Budget!B10"})
+    assert not _pattern_hits({"B26": "=A26", "B27": "=-(B10)", "B28": "=IRR(B26:G26)", "B29": "=IRR(B27:G27)"})
+    for formula in ("=C6", "=N6", "=0", "=NA()", "=TRUE()", "=FALSE()"):
+        assert not _pattern_hits({"M6": "=M2*M3", "N6": "=N2*N3", "O6": formula})
+    assert _pattern_hits({"M6": "=M2*M3", "N6": "=N2*N3", "O6": "=12500"}) == {"Model!O6"}
+
+
+def test_compare_keeps_short_link_evidence():
+    from edit_check import check_edit, findings
+
+    links = {"B7": "=Budget!O30", "B8": "=Budget!O31"}
+    before = _bytes(_short_run(links))
+    after = _bytes(_short_run({**links, "B9": "=Budget!B10"}))
+    assert findings(check_edit(before, after), "inconsistent_with_neighbours")

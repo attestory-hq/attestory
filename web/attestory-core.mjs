@@ -7731,6 +7731,53 @@ function lineBreaksToo(snapshot, sheet, cells, cache, position, [dc, dr], neighb
   return mine.length === theirsSorted.length && mine.every((n, i) => n[0] === theirsSorted[i][0] && n[1] === theirsSorted[i][1]);
 }
 
+function closeEdit(expected, actual) {
+  if (Math.max(expected.length, actual.length) > 64) return true;
+  const scores = new Array(actual.length + 1).fill(0);
+  for (const left of expected) {
+    let previous = 0;
+    for (let i = 1; i <= actual.length; i++) {
+      const right = actual[i - 1], old = scores[i];
+      const match = left.type === right.type && left.subtype === right.subtype && left.value === right.value;
+      scores[i] = match ? previous + 1 : Math.max(old, scores[i - 1]);
+      previous = old;
+    }
+  }
+  return 10 * scores[actual.length] >= 3 * (expected.length + actual.length);
+}
+
+function shortPattern(expected, actual, cells, cache, [x, y], neighbours, pattern) {
+  const left = plainTokens(expected), right = plainTokens(actual);
+  if (!left?.length || !right?.length) return true;
+  if (!right.some(t => t.subtype === T.RANGE)) {
+    return !["0", "NA()", "TRUE()", "FALSE()", "TRUE", "FALSE"].includes(plainSpelling(actual.slice(1).toUpperCase()));
+  }
+  function link(t) {
+    if (t.subtype !== T.RANGE) return false;
+    const parsed = parseReference(t.value.slice(t.value.lastIndexOf("!") + 1));
+    return parsed?.length === 1 && parsed[0][0] === "cell";
+  }
+  const longRun = neighbours.some(([col, row]) => {
+    const dx = col - x, dy = row - y;
+    if (Math.abs(dx) + Math.abs(dy) !== 1) return false;
+    const third = [x + 3 * dx, y + 3 * dy];
+    return neighbours.some(([c, r]) => c === x + 2 * dx && r === y + 2 * dy) &&
+      cells.has(at(...third)) && formAt(cells, third, cache) === pattern;
+  });
+  if (left.length !== 1 || !link(left[0])) {
+    if (longRun && (right.length > 1 || left.some(t => t.value === right[0].value))) return true;
+    if (closeEdit(left, right)) return true;
+    if (right.some(t => t.subtype === T.NUMBER && Number(t.value) >= 1000 && left.every(u => u.value !== t.value))) return true;
+    const [a, b] = neighbours.map(([c, r]) => [2 * c - x, 2 * r - y]);
+    return a[0] + b[0] === 2 * x && a[1] + b[1] === 2 * y && cells.has(at(...a)) && cells.has(at(...b)) &&
+      formAt(cells, a, cache) === formAt(cells, b, cache);
+  }
+  if (left[0].value.includes("$") && right.some(t => t.value === "*")) return true;
+  if (!link(right[0]) || !(right.length === 1 ||
+      (right.length === 3 && ["+", "-"].includes(right[1].value) && right[2].subtype === T.NUMBER))) return false;
+  return longRun;
+}
+
 function brokenPatterns(snapshot) {
   const grid = formulaGrid(snapshot.cells);
   const forms = new Map();
@@ -7775,6 +7822,7 @@ function brokenPatterns(snapshot) {
     if (expected.toUpperCase().includes("#REF!") || samePatternInputs(normalizeFormula(expected), cell.normalized_formula, sheet, snapshot.cells)) continue;
     // Typed values written as formulas (=24000/4 beside =0/4): no pattern to copy.
     if (readsNothing(cell.normalized_formula) && readsNothing(normalizeFormula(expected))) continue;
+    if (neighbours.length === 2 && !shortPattern(expected, cell.formula, cells, cache, position, neighbours, pattern)) continue;
     const [dropped, numbers] = replacedReferences(normalizeFormula(expected), cell.normalized_formula);
     const key = JSON.stringify([sheet, dropped.length > 0, own,
       relativeForm(normalizeFormula(expected), ...position, true), dropped, numbers]);

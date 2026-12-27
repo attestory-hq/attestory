@@ -1202,6 +1202,77 @@ def _lookup_class(keyed: list, descending: bool, wanted: int | None):
 # ------------------------------------------------------------------ STR001
 
 
+def _close_edit(expected, actual):
+    """At least 60% token similarity after translating to the same cell.
+    Bound the longest common subsequence work. Keep uncertain long formulas.
+    """
+    if max(len(expected), len(actual)) > 64:
+        return True
+    scores = [0] * (len(actual) + 1)
+    for left in expected:
+        previous = 0
+        for i, right in enumerate(actual, 1):
+            match = (left.type, left.subtype, left.value) == (right.type, right.subtype, right.value)
+            previous, scores[i] = scores[i], previous + 1 if match else max(scores[i], scores[i-1])
+    return 10 * scores[-1] >= 3 * (len(expected) + len(actual))
+
+
+def _short_pattern(expected, actual, cells, cache, position, neighbours, pattern):
+    """Lint has no edit history. Require extra evidence for a pair alone."""
+    left, right = plain_tokens(expected), plain_tokens(actual)
+    if not left or not right:
+        return True
+    if not any(t.subtype == "RANGE" for t in right):
+        return _plain_spelling(actual[1:].upper()) not in {"0", "NA()", "TRUE()", "FALSE()", "TRUE", "FALSE"}
+
+    def link(token):
+        if token.subtype != "RANGE":
+            return False
+        ref = token.value.rpartition("!")[2]
+        parsed = parse_reference(ref)
+        return parsed and len(parsed) == 1 and parsed[0][0] == "cell"
+
+    x, y = position
+    long_run = False
+    for col, row in neighbours:
+        dx, dy = col - x, row - y
+        if abs(dx) + abs(dy) != 1:
+            continue
+        third = x + 3 * dx, y + 3 * dy
+        if (x + 2 * dx, y + 2 * dy) in neighbours and third in cells and form_at(cells, third, cache) == pattern:
+            long_run = True
+            break
+
+    if len(left) != 1 or not link(left[0]):
+        # At an edge the normal window stops at two. Keep an unexpected
+        # calculation or an exact dropped operand beside a longer run.
+        if long_run and (len(right) > 1 or any(t.value == right[0].value for t in left)):
+            return True
+        if _close_edit(left, right):
+            return True
+        # Keep a large new adjustment even when wrapping and sign changes
+        # obscure the underlying calculation.
+        if any(t.subtype == "NUMBER" and float(t.value) >= 1000
+               and all(u.value != t.value for u in left) for t in right):
+            return True
+        # An alternating series gives independent evidence two positions away.
+        x, y = position
+        alternate = [(2 * col - x, 2 * row - y) for col, row in neighbours]
+        return (all(at in cells for at in alternate)
+                and alternate[0][0] + alternate[1][0] == 2 * x
+                and alternate[0][1] + alternate[1][1] == 2 * y
+                and form_at(cells, alternate[0], cache) == form_at(cells, alternate[1], cache))
+
+    # A multiplication replacing a fixed input is also a structural change.
+    if "$" in left[0].value and any(t.value == "*" for t in right):
+        return True
+    if not link(right[0]) or not (len(right) == 1 or (
+        len(right) == 3 and right[1].value in {"+", "-"} and right[2].subtype == "NUMBER"
+    )):
+        return False
+    return long_run
+
+
 def _broken_patterns(snapshot: WorkbookSnapshot) -> list[Finding]:
     """Formulas that break the pattern of their row or column.
 
@@ -1261,6 +1332,10 @@ def _broken_patterns(snapshot: WorkbookSnapshot) -> list[Finding]:
             continue
         if not range_operands(cell.normalized_formula) and not range_operands(normalize_formula(expected)):
             continue  # typed values written as formulas (=24000/4 beside =0/4): no pattern to copy
+        if len(neighbours) == 2 and not _short_pattern(
+            expected, cell.formula, cells, cache, position, neighbours, pattern
+        ):
+            continue
         dropped, numbers = replaced_references(normalize_formula(expected), cell.normalized_formula)
         key = (
             sheet, bool(dropped), own,
