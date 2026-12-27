@@ -634,6 +634,114 @@ def added_limits(old_formula: str | None, new_formula: str | None) -> list[tuple
     return added if added and _small_edit(old_formula, new_formula, new_references=False) else []
 
 
+# How Excel saves the variables LET and LAMBDA define: =LET(_xlpm.rate,0.2,...).
+LOCAL_NAME = "_XLPM."
+
+
+@text_cache
+def inline_let(formula: str) -> str:
+    """The formula with each LET call replaced by its last argument, its
+    variables written out as what they hold: ``=LET(r,B2:B9,SUM(r))`` reads
+    as ``=SUM(B2:B9)``, so rules that look at a function's arguments see the
+    ranges. A value or result of more than one term is put in parentheses.
+    LAMBDA's own parameters stay names. Unchanged when it holds no variable,
+    can't be read, or would grow past a few times its length: variables built
+    from variables used several times each can write out to millions of
+    characters, which would take the rules longer to read than the rest of
+    the workbook."""
+    if LOCAL_NAME not in formula.upper() or not formula.startswith("="):
+        return formula
+    try:
+        tokens = tokens_of(formula)
+    except TokenizerError:
+        return formula
+    # A tree: a token's text, or [opener, [argument nodes...], separators, closer].
+    root: list = [None, [[]], [], None]
+    stack = [root]
+    for token in tokens:
+        if token.subtype == "OPEN":
+            node = [token, [[]], [], None]
+            stack[-1][1][-1].append(node)
+            stack.append(node)
+        elif token.subtype == "CLOSE":
+            if len(stack) == 1:
+                return formula
+            stack.pop()[3] = token.value
+        elif token.type == "SEP" and stack[-1][0] is not None:
+            stack[-1][1].append([])
+            stack[-1][2].append(token.value)
+        else:
+            stack[-1][1][-1].append(token)
+    if len(stack) != 1:
+        return formula
+    try:
+        return "=" + _rendered(root[1][0], {}, _let_budget(formula))
+    except _TooLong:
+        return formula
+
+
+def _let_budget(formula: str) -> int:
+    return 4 * len(formula) + 256
+
+
+class _TooLong(Exception):
+    pass
+
+
+def _terms(nodes: list) -> list:
+    return [n for n in nodes if isinstance(n, list) or n.type != "WHITE-SPACE"]
+
+
+def _local(nodes: list) -> str | None:
+    terms = _terms(nodes)
+    if len(terms) == 1 and not isinstance(terms[0], list) and terms[0].type == "OPERAND" \
+            and terms[0].value[:6].upper() == LOCAL_NAME:
+        return terms[0].value.upper()
+    return None
+
+
+def _wrapped(nodes: list, text: str) -> str:
+    return text if len(_terms(nodes)) == 1 else f"({text})"
+
+
+def _rendered(nodes: list, held: dict[str, str], budget: int) -> str:
+    out: list[str] = []
+    size = 0
+
+    def add(text: str) -> None:
+        nonlocal size
+        size += len(text)
+        if size > budget:
+            raise _TooLong
+        out.append(text)
+
+    alone = len(_terms(nodes)) == 1  # a LET that is all of it needs no parentheses
+    for node in nodes:
+        if not isinstance(node, list):
+            local = node.value.upper() if node.type == "OPERAND" else None
+            add(held.get(local, node.value) if local else node.value)
+            continue
+        opener, arguments, separators, closer = node
+        name = opener.value.upper().removeprefix("_XLFN.") if opener.type == "FUNC" else None
+        names = [_local(a) for a in arguments[:-1:2]]
+        if name == "LET(" and len(arguments) >= 3 and len(arguments) % 2 and all(names):
+            inner = dict(held)
+            for key, value in zip(names, arguments[1::2], strict=False):
+                inner[key] = _wrapped(value, _rendered(value, inner, budget))
+            result = _rendered(arguments[-1], inner, budget)
+            add(result if alone else _wrapped(arguments[-1], result))
+            continue
+        inside = held
+        if name == "LAMBDA(":
+            # Its parameters are new names inside it, whatever outer LETs hold.
+            own = {_local(a) for a in arguments[:-1]}
+            inside = {k: v for k, v in held.items() if k not in own}
+        parts = [_rendered(a, inside, budget) for a in arguments]
+        text = parts[0] + "".join(sep + part for sep, part in zip(separators, parts[1:], strict=True))
+        add(opener.value + text + closer)
+    return "".join(out)
+
+
 def function_calls(formula: str | None) -> list[tuple[str, list[str]]] | None:
     """Each function call in a formula: (name, arguments as written).
 

@@ -182,6 +182,34 @@ criteria start 1 and 3 rows from the sum range, two findings. Ranges out of
 line by the same offset are one finding. A formula's findings are listed the
 same way however its calls are ordered.
 
+`XLOOKUP` and `FILTER` ranges are checked for the usual way they drift apart:
+the formula is copied down, one range is fixed with `$` and the other is not,
+so the other moves with each copy. `XLOOKUP` returns the value on the row
+where it finds the key, so its lookup and return ranges line up; `FILTER`
+keeps the rows of its array whose test is true, so the ranges its test reads
+line up with the array. The return range and the array may be a table several
+columns wide (several rows tall, for ranges across a row).
+
+    =XLOOKUP(k, $A$2:$A$99, C3:C100)                  flagged: copied down, C2:C99 moved 1 row
+    =XLOOKUP(k, $A$2:$A$99, C3:E100)                  flagged: the table starts 1 row lower
+    =FILTER($C$2:$C$99, A3:A100 = "North")            flagged
+    =FILTER($C$2:$E$99, ($A$2:$A$99 = "North") * (B3:B100 > 0))   flagged: B3:B100
+    =FILTER($C$2:$C$99, ISNUMBER(SEARCH("x", A3:A100)))   flagged
+    =FILTER($C$2:$C$99, ISNUMBER(MATCH(A2:A99, list, 0)))   not flagged: list is looked in
+
+Ranges fixed alike (both with `$`, or both without) are not compared: a
+lookup that reads a neighbouring row on purpose, such as the previous row's
+value, is written that way, and one mistyped by hand can't be told from it.
+Nor are ranges of different lengths, or an offset another range in the same
+formula explains, as in `=FILTER($B$3:$B$10, A3:A10 <> A2:A9)`, which keeps
+the rows that differ from the row above.
+
+Only ranges the test reads row by row are compared: on their own, in
+parentheses, or in functions that work on each cell, such as `ISNUMBER`,
+`LEFT`, `YEAR` or `IF`, and the text `SEARCH` and `FIND` look in. A range given
+to `MATCH`, `COUNTIF` or another function may be a list to look in, not rows
+to test. A `LET` variable counts as the range it holds.
+
 ### ERR002: a subtotal counted twice
 
 A total whose range includes a subtotal and some or all of the cells that

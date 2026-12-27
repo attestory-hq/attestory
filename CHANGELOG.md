@@ -6,6 +6,34 @@
 
 - Lint and compare no longer flag a pattern break for local references that differ only in anchoring or the current sheet prefix.
 
+### New checks
+
+- `ERR001` also reports `XLOOKUP` and `FILTER` ranges that drifted apart when
+  the formula was copied, one range fixed with `$` and the other not:
+  `=XLOOKUP(k,$A$2:$A$99,C3:C100)` returns the value one row below the key it
+  finds, and `=FILTER($C$2:$C$99,A3:A100="North")` keeps each row by the test
+  on the row below. The return range and the array may be tables several
+  columns wide. Ranges fixed alike, of different lengths, or read next to the
+  same range on purpose (`A3:A10<>A2:A9`) are left alone. Only the ranges a
+  `FILTER`'s test reads row by row are compared, not a list it looks in
+  (`MATCH(A2:A99,list,0)`). `compare` fails an edit that adds
+  such a formula, as it does for the other `ERR001` functions.
+
+### LET formulas
+
+- The rules read a `LET` variable as what it holds, so a mistake written with
+  `LET` is found as it is without it: `=LET(k,A2:A10,v,B3:B11,SUMIF(k,"x",v))`
+  is the same misaligned `SUMIF` to `ERR001`. `ERR001`, `ERR002`, `ERR005`,
+  `STR003`, `PERF002` and `REF001` now see the ranges and text a variable
+  holds. `COMP001` still reports `LET` as needing Excel 2021. A `LET` that
+  would write out to more than a few times its length, such as variables
+  built from variables used several times each, is read as written.
+- `ERR007` finds circular references through `LET` formulas. Before, any
+  formula with a `LET` or `LAMBDA` variable was left out, as one using a name
+  the workbook doesn't define is. For the same reason, `compare` counted such a
+  formula saved without a result as reached by every edit; it now follows the
+  cells the formula reads.
+
 ## 0.6.0 - 2026-12-24
 
 The Python package 0.6.0 and the desktop preview 0.3.0 check workbooks with the same rules.
