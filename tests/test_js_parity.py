@@ -1075,6 +1075,7 @@ def _fee_exception_cases() -> list[tuple]:
     from test_neighbours import _fees
 
     return [
+        ("anchored_edit", _fees(), _fees("=$B4*$F$1"), None),
         ("fee_waived_by_an_edit", _fees(), _fees("=B4*0"), None),
         ("fee_fixed_by_an_edit", _fees(), _fees("=B4*0.05"), None),
     ]

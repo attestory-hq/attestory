@@ -191,6 +191,31 @@ class Invariant(Property):
 # ------------------------------------------------------------------ independent findings
 
 
+class PatternSpelling(Property):
+    name = "invariant_pattern_spelling"
+    group = "lint"
+    statement = "Equivalent local references preserve both correct and broken patterns."
+
+    def case(self, seed):
+        places = _rng(self.name, seed).sample(Layout().free(), 2)
+        return Case(Layout([Placed(*spot, kind) for spot, kind in
+                            zip(places, ("pattern_break", "pattern_kept"), strict=True)]), {"seed": seed})
+
+    def jobs(self, case):
+        before = case.layout.model()
+        after = before.copy()
+        for item in case.layout.placed:
+            col, row = S.slot_origin(item.slot)
+            cell = f"{get_column_letter(col + 2)}{row + 2}"
+            prefix = "$" if case.choice["seed"] % 2 else "'" + item.sheet.replace("'", "''") + "'!"
+            after.sheets[item.sheet][cell] = "=" + prefix + before.sheets[item.sheet][cell][1:]
+        return {"before": Job(before), "after": Job(after)}
+
+    def check(self, case, results):
+        return [f"{side}: {diff}" for side, result in results.items()
+                for diff in _diff(case.layout.expected(), result.cells)]
+
+
 class SubtotalIdentities(Property):
     name = "invariant_subtotal_spelling"
     group = "lint"
@@ -390,6 +415,7 @@ PROPERTIES: list[Property] = [
         "function_case", "whitespace", "wrap_whole", "wrap_call", "wrap_range_argument", "swap_terms",
         "add_sheet", "rename_sheet", "reorder_sheets", "formatting", "metadata", "insert_rows",
     )],
+    PatternSpelling(),
     SubtotalIdentities(),
     AddUnrelated("error"),
     AddUnrelated("warning"),

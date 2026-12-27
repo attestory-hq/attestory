@@ -4614,6 +4614,21 @@ function neighbourPatterns(grid, sheet, [col, row], formula, forms = null) {
   return found;
 }
 
+function samePatternInputs(expected, actual, sheet) {
+  function spelling(token) {
+    if (token.type === T.OPERAND && token.subtype === T.RANGE) {
+      const part = splitOperand(token.value);
+      if (part && (part[0] === null || part[0] === sheet.toUpperCase()) && parseReference(part[1])) {
+        return ["local", part[1].replaceAll("$", "").toUpperCase()];
+      }
+    }
+    return [token.type, token.subtype, token.value];
+  }
+  const [left] = formulaTokens(expected);
+  const [right] = formulaTokens(actual);
+  return left && right && JSON.stringify(left.map(spelling)) === JSON.stringify(right.map(spelling));
+}
+
 function inconsistency(grid, sheet, position, cell, forms = null) {
   const found = neighbourPatterns(grid, sheet, position, cell.normalized_formula, forms);
   const own = grid.get(at(...position)) === cell
@@ -4737,6 +4752,7 @@ function neighbourFindings(layout, candidate, findings) {
       if (error instanceof TokenizerError || error instanceof TranslatorError) continue;
       throw error;
     }
+    if (samePatternInputs(normalizeFormula(expected), cell.normalized_formula, sheet)) continue;
     const [dropped, numbers] = replacedReferences(normalizeFormula(expected), cell.normalized_formula);
     const data = {before: f.before, after: f.after, moved_from: f.moved_from, expected, range: cellsText(neighbours)};
     if (dropped.length) data.references = asWritten(dropped, expected);
@@ -7437,7 +7453,7 @@ function brokenPatterns(snapshot) {
       if (error instanceof TokenizerError || error instanceof TranslatorError) continue;
       throw error;
     }
-    if (expected.toUpperCase().includes("#REF!") || normalizeFormula(expected) === cell.normalized_formula) continue;
+    if (expected.toUpperCase().includes("#REF!") || samePatternInputs(normalizeFormula(expected), cell.normalized_formula, sheet)) continue;
     // Typed values written as formulas (=24000/4 beside =0/4): no pattern to copy.
     if (readsNothing(cell.normalized_formula) && readsNothing(normalizeFormula(expected))) continue;
     const [dropped, numbers] = replacedReferences(normalizeFormula(expected), cell.normalized_formula);

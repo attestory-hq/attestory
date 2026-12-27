@@ -1239,6 +1239,20 @@ def _closing(text: str) -> int:
     return -1
 
 
+def same_pattern_inputs(expected: str, actual: str, sheet: str) -> bool:
+    """Compare translated formulas at this cell, without changing fill semantics."""
+    def spelling(token):
+        if token.type == "OPERAND" and token.subtype == "RANGE":
+            part = split_operand(token.value)
+            if part and part[0] in (None, sheet.upper()) and parse_reference(part[1]):
+                return ("local", part[1].replace("$", "").upper())
+        return token.type, token.subtype, token.value
+
+    left, _ = formula_tokens(expected)
+    right, _ = formula_tokens(actual)
+    return bool(left and right and list(map(spelling, left)) == list(map(spelling, right)))
+
+
 def inconsistency(
     grid, sheet: str, position: tuple[int, int], cell: Cell, forms: dict | None = None
 ):
@@ -1309,6 +1323,8 @@ def _neighbour_findings(
         source = candidate.cells[f"{sheet}!{get_column_letter(nearest[0])}{nearest[1]}"]
         expected = translate(source.formula, f"{get_column_letter(nearest[0])}{nearest[1]}", ref)
         if expected is None:
+            continue
+        if same_pattern_inputs(normalize_formula(expected), cell.normalized_formula, sheet):
             continue
         dropped, numbers = replaced_references(
             normalize_formula(expected), cell.normalized_formula

@@ -2813,3 +2813,44 @@ def test_lowercase_self_reference():
         sheet["D4"] = '="d4"'
 
     assert [f.location for f in lint(_snapshot(build), select=["ERR007"]).findings] == ["Model!D2"]
+
+
+def _pattern_book(pattern, exception, row=5, inputs=(1, 2, 3)):
+    def build(book, sheet):
+        book.create_sheet("Other")
+        for r in range(row - 3, row + 4):
+            for col, value in enumerate(inputs, 1):
+                sheet.cell(r, col, value)
+            sheet[f"D{r}"] = exception if r == row else pattern.format(r)
+    return build
+
+
+def _check_pattern(pattern, exception, flagged, row=5, **kwargs):
+    snapshot = _snapshot(_pattern_book(pattern, exception, row, **kwargs))
+    hits = [(f.location, f.severity) for f in lint(snapshot, select=["STR001"]).findings]
+    assert hits == ([(f"Model!D{row}", "review")] if flagged else []), exception
+
+
+def test_pattern_same_references():
+    _check_pattern("=A{0}+B{0}+C{0}", "=$A5+B5+C5", False)
+    for formula in ("=Model!A5+B5", "='Model'!$A$5+B5"):
+        _check_pattern("=A{0}+B{0}", formula, False)
+
+
+def test_pattern_different_references():
+    _check_pattern("=I{0}-$F$30", "=I28-$K$30", True, row=28)
+    for formula in ("=A5+C5", "=Other!A5+B5", "='[Book.xlsx]Model'!A5+B5"):
+        _check_pattern("=A{0}+B{0}", formula, True)
+    _check_pattern('=A{0}&"$!"', '=A5&"!"', True)
+
+
+def test_compare_same_references():
+    from edit_check import check_edit, findings
+
+    pattern = "=A{0}+B{0}"
+    before = _bytes(_pattern_book(pattern, "=A5+B5"))
+    for formula, flagged in [("=$A5+B5", False), ("=Model!A5+B5", False), ("=A5*B5", True)]:
+        report = check_edit(before, _bytes(_pattern_book(pattern, formula)))
+        assert bool(findings(report, "inconsistent_with_neighbours")) == flagged
+    repointed = check_edit(before, _bytes(_pattern_book(pattern, "=A5+C5")))
+    assert findings(repointed, "reference_repointed")

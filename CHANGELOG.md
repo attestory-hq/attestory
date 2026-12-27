@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Lint and compare no longer flag a pattern break for local references that differ only in anchoring or the current sheet prefix.
+
 ## 0.6.0 - 2026-12-24
 
 The Python package 0.6.0 and the desktop preview 0.3.0 check workbooks with the same rules.

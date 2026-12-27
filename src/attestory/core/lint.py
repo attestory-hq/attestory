@@ -65,6 +65,7 @@ from attestory.core.audit import (
     formula_grid,
     inconsistency,
     make_finding,
+    same_pattern_inputs,
 )
 from attestory.core.cycles import POSITION_ONLY, circular
 from attestory.core.deadline import OutOfTime, limit, tick
@@ -1088,7 +1089,7 @@ def _broken_patterns(snapshot: WorkbookSnapshot) -> list[Finding]:
         )
         if expected is None:
             continue
-        if "#REF!" in expected.upper() or normalize_formula(expected) == cell.normalized_formula:
+        if "#REF!" in expected.upper() or same_pattern_inputs(normalize_formula(expected), cell.normalized_formula, sheet):
             continue
         if not range_operands(cell.normalized_formula) and not range_operands(normalize_formula(expected)):
             continue  # typed values written as formulas (=24000/4 beside =0/4): no pattern to copy
