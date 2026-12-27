@@ -242,6 +242,13 @@ separate terms count the entire block twice. With `B5 = SUM(B2:B4)`:
     =SUM(B2:B5)-B2-B3-B4     passes: each detail is removed once
     =SUM(B2:B5)/2            passes: two copies divided by two
 
+A halved SUM can also cover several separate blocks along one row or
+column. Each block must end with a plain SUM of exactly its preceding
+details. Blank cells before, between or after the blocks are allowed (up
+to 4,096 cells checked).
+An extra amount, a partial block, overlapping subtotals or a nested grand
+total prevents this exception. Multiplying by 0.5 works on either side.
+
 This extra check covers direct cell references and SUM arguments combined
 with addition or subtraction, or a single SUM divided by two or multiplied by 0.5. For partial
 overlaps and more complex expressions the usual range check still applies.
@@ -459,7 +466,10 @@ made the swap. Not reported: the first cell of a
 series, totals whose range includes the cells before them, cells that read
 every neighbour setting the pattern (a variance such as `=C5-B5` beside two
 totals), formulas that differ only in spelling (`=+A1` or `=(A1)` where the
-neighbours have `=A1`), and cells that match their neighbours the other way
+neighbours have `=A1`, or local references differing only by `$` signs or
+the current sheet prefix), equivalent flat additions using `SUM` or `+`
+(up to 512 inputs on the current sheet, counting repeats, all numeric or
+blank, with no missing formula results), and cells that match their neighbours the other way
 (a column in a table whose columns differ by design), also past one blank
 spacer row or column (two blocks of line items with the same layout), and
 cells that start or end a run of their own formula after which the pattern

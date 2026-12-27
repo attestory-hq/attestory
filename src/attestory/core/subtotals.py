@@ -467,7 +467,7 @@ def _overlap_text(text: str, box: _Box) -> str:
     return prefix + (start if start == end else f"{start}:{end}")
 
 
-def _block_weights(tokens, own_sheet):
+def _block_weights(tokens, own_sheet, *, addition_only=False):
     """Signed contributions of flat sums across rectangular ranges.
 
     Store changes at interval boundaries, never one entry per worksheet cell.
@@ -478,7 +478,7 @@ def _block_weights(tokens, own_sheet):
     if not terms:
         return None
     divisor = 1
-    if len(terms) == 1:
+    if not addition_only and len(terms) == 1:
         factors = _split(tokens, _SCALING)
         if factors and len(factors) == 2:
             (_, left), (operator, right) = factors
@@ -491,6 +491,8 @@ def _block_weights(tokens, own_sheet):
     weights = {}
     for operator, term in terms:
         sign = -1 if operator and operator.value == "-" else 1
+        if addition_only and sign < 0:
+            return None
         term = _ungroup(term)
         if not term:
             return None
@@ -500,9 +502,31 @@ def _block_weights(tokens, own_sheet):
         for box in boxes:
             areas.append(box)
             _add_box(weights, box, sign)
-    if len(areas) == 1 and divisor == 1:
+    if not addition_only and len(areas) == 1 and divisor == 1:
         return None
     return weights, divisor, areas
+
+
+def same_addition(left, right, sheet, cells):
+    """Positive terms only, so equal weights also prove equal input sets."""
+    a = _block_weights(left, sheet, addition_only=True)
+    b = _block_weights(right, sheet, addition_only=True)
+    if not a or not b or a[0] != b[0]:
+        return False
+    remaining = 512
+    for x, y, end_x, end_y in a[2]:
+        remaining -= (end_x - x + 1) * (end_y - y + 1)
+        if remaining < 0:
+            return False
+        for col in range(x, end_x + 1):
+            tick()
+            prefix = f"{sheet}!{get_column_letter(col)}"
+            for row in range(y, end_y + 1):
+                cell = cells.get(f"{prefix}{row}")
+                # Blank cells are absent. A formula without a cache is present and empty.
+                if cell is not None and (cell.value_type != "number" or cell.value is None):
+                    return False
+    return True
 
 
 def _add_box(weights, box, sign):
@@ -517,15 +541,12 @@ def _add_box(weights, box, sign):
                 weights.pop((x, y), None)
 
 
-def _block_total(tokens, sheet, subtotals):
+def _block_total(proof, sheet, subtotals):
     """Prove an exact one- or two-copy total of a single unrounded SUM.
 
     Return None for unknown shapes, [] for a proven cancellation, or the
     duplicated details. Keep the usual overlap check for partial coverage.
     """
-    if len(tokens) <= 3:
-        return None
-    proof = _block_weights(tokens, sheet)
     if not proof:
         return None
     weights, divisor, areas = proof
@@ -559,7 +580,58 @@ def _block_total(tokens, sheet, subtotals):
     return None
 
 
-def double_counted(formulas: dict[str, str]) -> dict[str, list[tuple[str | None, str, str, bool]]]:
+def _separate_blocks(area, sheet, pairs, tokens, cells):
+    """Walk the already ordered overlaps once. Each SUM must close the next
+    block exactly. Only absent cells before, between and after the blocks
+    can be skipped."""
+    x, y, right, bottom = area
+    if x != right and y != bottom:
+        return False
+    vertical = x == right
+    cursor, end = (y, bottom) if vertical else (x, right)
+    gap_budget = 4096
+
+    def blank(start, stop):
+        # Cells start..stop-1 along the line are all absent.
+        nonlocal gap_budget
+        if start == stop:
+            return True
+        gap_budget -= stop - start
+        if cells is None or gap_budget < 0:
+            return False
+        for i in range(start, stop):
+            tick()
+            ref = f"{get_column_letter(x)}{i}" if vertical else f"{get_column_letter(i)}{y}"
+            if f"{sheet}!{ref}" in cells:
+                return False
+        return True
+
+    for _, location, _, _ in pairs:
+        tick()
+        source = tokens.get(location)
+        subtotal = subtotal_of("", sheet, source) if source else None
+        if not subtotal or subtotal[0] != "sum" or subtotal[1] != sheet.upper() or subtotal[3]:
+            return False
+        left, top, last, low = subtotal[2]
+        if vertical:
+            if left != x or last != x:
+                return False
+            start, stop = top, low
+        else:
+            if top != y or low != y:
+                return False
+            start, stop = left, last
+        if start < cursor or stop >= end or stop < start or not blank(cursor, start):
+            return False
+        col, row = (x, stop + 1) if vertical else (stop + 1, y)
+        if location != f"{sheet}!{get_column_letter(col)}{row}":
+            return False
+        cursor = stop + 2
+    # A total's range often runs on to the blank row above it.
+    return blank(cursor, end + 1)
+
+
+def double_counted(formulas: dict[str, str], cells=None) -> dict[str, list[tuple[str | None, str, str, bool]]]:
     """Totals that count a subtotal and some of the cells it adds up.
 
     ``formulas`` maps "Sheet!A1" locations to formula text (with "=").
@@ -611,8 +683,11 @@ def double_counted(formulas: dict[str, str]) -> dict[str, list[tuple[str | None,
         if not formula_tokens:
             continue
         sheet, _, _ref = location.rpartition("!")
-        block = _block_total(formula_tokens, sheet, simple) if simple else None
-        if block == []:
+        proof = _block_weights(formula_tokens, sheet) if simple and len(formula_tokens) > 3 else None
+        block = _block_total(proof, sheet, simple)
+        # A matching outer subtotal can itself contain other subtotals.
+        half = proof[2][0] if proof and proof[1] == 2 and len(proof[2]) == 1 else None
+        if block == [] and not half:
             continue
         pairs = []
         for kind, range_sheet, (c1, r1, c2, r2), text in summed_ranges("", sheet, formula_tokens):
@@ -647,6 +722,11 @@ def double_counted(formulas: dict[str, str]) -> dict[str, list[tuple[str | None,
                         found.append((row, col, subtotal, _overlap_text(text, overlap), rounded))
             # Row by row, as the cells are stored.
             pairs.extend((text, subtotal, overlap, rounded) for _, _, subtotal, overlap, rounded in sorted(found))
+        if half:
+            if len(pairs) <= 1 and block == []:
+                continue
+            if len(pairs) > 1 and _separate_blocks(half, sheet, pairs, tokens, cells):
+                continue
         if pairs or block:
             result[location] = pairs or block
     return result

@@ -191,6 +191,42 @@ class Invariant(Property):
 # ------------------------------------------------------------------ independent findings
 
 
+class PatternSpelling(Property):
+    name = "invariant_pattern_spelling"
+    group = "lint"
+    statement = "Equivalent local references preserve both correct and broken patterns."
+
+    def case(self, seed):
+        places = _rng(self.name, seed).sample(Layout().free(), 2)
+        return Case(Layout([Placed(*spot, kind) for spot, kind in
+                            zip(places, ("pattern_break", "pattern_kept"), strict=True)]), {"seed": seed})
+
+    def jobs(self, case):
+        before = case.layout.model()
+        after = before.copy()
+        for item in case.layout.placed:
+            col, row = S.slot_origin(item.slot)
+            cell = f"{get_column_letter(col + 2)}{row + 2}"
+            if case.choice["seed"] % 3 == 0:
+                left, right = get_column_letter(col), get_column_letter(col + 1)
+                for r in range(row, row + 5):
+                    for model in (before, after):
+                        cells = model.sheets[item.sheet]
+                        cells[f"{left}{r}"] = 1
+                        cells[f"{get_column_letter(col + 2)}{r}"] = f"={left}{r}+{right}{r}"
+                end = row + 1 if item.snippet == "pattern_break" else row + 2
+                before.sheets[item.sheet][cell] = f"={left}{end}+{right}{end}"
+                after.sheets[item.sheet][cell] = f"=SUM({left}{end}:{right}{end})"
+                continue
+            prefix = "$" if case.choice["seed"] % 2 else "'" + item.sheet.replace("'", "''") + "'!"
+            after.sheets[item.sheet][cell] = "=" + prefix + before.sheets[item.sheet][cell][1:]
+        return {"before": Job(before), "after": Job(after)}
+
+    def check(self, case, results):
+        return [f"{side}: {diff}" for side, result in results.items()
+                for diff in _diff(case.layout.expected(), result.cells)]
+
+
 class SubtotalIdentities(Property):
     name = "invariant_subtotal_spelling"
     group = "lint"
@@ -199,7 +235,7 @@ class SubtotalIdentities(Property):
     def case(self, seed):
         rng = _rng(self.name, seed)
         # Keep each rewrite paired with a clean control, even in a one-seed run.
-        places = rng.sample(Layout().free(), 6)
+        places = rng.sample(Layout().free(), 8)
         layout = Layout([Placed(*spot, "total_once" if i % 2 else "total_twice") for i, spot in enumerate(places)])
         return Case(layout, {"seed": seed, "slots": places})
 
@@ -223,6 +259,12 @@ class SubtotalIdentities(Property):
                 base = original[subtotal][1:]
                 changed[subtotal] = f"={base}+0" if seed % 2 else f"=0+{base}"
             else:
+                if scenario == 3:
+                    # Two blocks occupy five rows. The first subtotal covers
+                    # two details, the second covers one.
+                    for cells in (original, changed):
+                        cells[f"{column}{row + 2}"] = f"=SUM({column}{row}:{column}{row + 1})"
+                        cells[subtotal] = f"=SUM({column}{row + 3}:{column}{row + 3})"
                 # All details plus the subtotal give two copies. Omitting
                 # the first detail makes halving an invalid correction.
                 first = row + int(item.snippet == "total_twice")
@@ -390,6 +432,7 @@ PROPERTIES: list[Property] = [
         "function_case", "whitespace", "wrap_whole", "wrap_call", "wrap_range_argument", "swap_terms",
         "add_sheet", "rename_sheet", "reorder_sheets", "formatting", "metadata", "insert_rows",
     )],
+    PatternSpelling(),
     SubtotalIdentities(),
     AddUnrelated("error"),
     AddUnrelated("warning"),

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- A halved SUM over separate detail blocks and their subtotals no longer fails ERR002. Nested totals still count as overlaps.
+
+- Lint and compare recognize equivalent additions written with SUM or + when the saved inputs are numeric or blank.
+
+- Lint and compare no longer flag a pattern break for local references that differ only in anchoring or the current sheet prefix.
+
 ### New checks
 
 - `ERR001` also reports `XLOOKUP` and `FILTER` ranges that drifted apart when

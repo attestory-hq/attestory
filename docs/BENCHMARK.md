@@ -19,8 +19,11 @@ nonzero status. With `--strict`, any incorrect case also fails the run.
 Both engines use default lint rules. Each generated workbook has one target
 in Sales!E2. For ERR001 the task is to find North's sale (100). For ERR002
 it is to count four sales exactly once (100 + 250 + 300 + 400 = 1,050).
-The labels compare those targets with formula results calculated independently
-using HyperFormula 3.5.0. The generator writes the results into the workbook,
+The original 38 labels compare those targets with formula results calculated
+independently using HyperFormula 3.5.0. The four `blocks-*` cases split the
+same amounts into 100 + 250 = 350 and 300 + 400 = 700. Including both
+subtotals gives 2,100, or 1,050 after halving. Starting one row late
+gives (2,100 − 100) / 2 = 1,000. The generator writes the results into the workbook,
 including 1,050 for each equivalent B6 subtotal. No recalculation software
 is needed to replay the cases. Recalculate changed formulas independently
 before recording new values.

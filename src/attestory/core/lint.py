@@ -65,6 +65,7 @@ from attestory.core.audit import (
     formula_grid,
     inconsistency,
     make_finding,
+    same_pattern_inputs,
 )
 from attestory.core.cycles import POSITION_ONLY, circular
 from attestory.core.deadline import OutOfTime, limit, tick
@@ -694,7 +695,7 @@ def _misaligned_ranges(snapshot: WorkbookSnapshot, parsed: _Parsed) -> list[Find
 
 def _subtotals_counted_twice(snapshot: WorkbookSnapshot) -> list[Finding]:
     formulas = {loc: inline_let(cell.formula) for loc, _, cell in _formulas(snapshot)}
-    counted = double_counted(formulas)
+    counted = double_counted(formulas, snapshot.cells)
     findings = [
         make_finding(
             "subtotal_counted_twice", location, BLOCKING,
@@ -1256,7 +1257,7 @@ def _broken_patterns(snapshot: WorkbookSnapshot) -> list[Finding]:
         )
         if expected is None:
             continue
-        if "#REF!" in expected.upper() or normalize_formula(expected) == cell.normalized_formula:
+        if "#REF!" in expected.upper() or same_pattern_inputs(normalize_formula(expected), cell.normalized_formula, sheet, snapshot.cells):
             continue
         if not range_operands(cell.normalized_formula) and not range_operands(normalize_formula(expected)):
             continue  # typed values written as formulas (=24000/4 beside =0/4): no pattern to copy

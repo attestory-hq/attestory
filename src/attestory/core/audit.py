@@ -83,6 +83,7 @@ from attestory.core.subtotals import (
     double_count_data,
     double_counted,
     holds_a_number,
+    same_addition,
 )
 from attestory.core.values import looks_numeric
 from attestory.core.workbook import Cell, WorkbookSnapshot
@@ -1239,6 +1240,24 @@ def _closing(text: str) -> int:
     return -1
 
 
+def same_pattern_inputs(expected: str, actual: str, sheet: str, cells) -> bool:
+    """Compare translated formulas at this cell, without changing fill semantics."""
+    def spelling(token):
+        if token.type == "OPERAND" and token.subtype == "RANGE":
+            part = split_operand(token.value)
+            if part and part[0] in (None, sheet.upper()) and parse_reference(part[1]):
+                return ("local", part[1].replace("$", "").upper())
+        return token.type, token.subtype, token.value
+
+    left, wrapped = formula_tokens(expected)
+    right, other_wrapped = formula_tokens(actual)
+    if not left or not right or wrapped != other_wrapped:
+        return False
+    if list(map(spelling, left)) == list(map(spelling, right)):
+        return True
+    return not wrapped and same_addition(left, right, sheet, cells)
+
+
 def inconsistency(
     grid, sheet: str, position: tuple[int, int], cell: Cell, forms: dict | None = None
 ):
@@ -1309,6 +1328,8 @@ def _neighbour_findings(
         source = candidate.cells[f"{sheet}!{get_column_letter(nearest[0])}{nearest[1]}"]
         expected = translate(source.formula, f"{get_column_letter(nearest[0])}{nearest[1]}", ref)
         if expected is None:
+            continue
+        if same_pattern_inputs(normalize_formula(expected), cell.normalized_formula, sheet, candidate.cells):
             continue
         dropped, numbers = replaced_references(
             normalize_formula(expected), cell.normalized_formula
@@ -1828,7 +1849,7 @@ def _double_counts(layout: _Layout | None, candidate: WorkbookSnapshot) -> list[
     one the original already had is left to lint.
     """
     formulas = {location: cell.formula for location, cell in candidate.cells.items() if cell.formula}
-    current = double_counted(formulas)
+    current = double_counted(formulas, candidate.cells)
     original = (
         {
             location: f"={cell.normalized_formula}"
@@ -1838,7 +1859,7 @@ def _double_counts(layout: _Layout | None, candidate: WorkbookSnapshot) -> list[
         if layout
         else {}
     )
-    earlier = double_counted(original) if layout and current else {}
+    earlier = double_counted(original, layout.cells) if layout and current else {}
     findings = []
     for location, pairs in current.items():
         before = {pair[1] for pair in earlier.get(location, [])}
@@ -1863,7 +1884,7 @@ def _double_counts(layout: _Layout | None, candidate: WorkbookSnapshot) -> list[
     twice_now = added_twice(formulas, set(current))
     if not twice_now:
         return findings
-    twice_before = added_twice(original, set(double_counted(original))) if layout else {}
+    twice_before = added_twice(original, set(double_counted(original, layout.cells))) if layout else {}
     sheets = {name.upper(): name for name in candidate.sheets}
     for location, (subtotal, twice) in twice_now.items():
         if not any(holds_a_number(candidate.cells, sheets.get(sheet), box) for sheet, box, _ in twice):

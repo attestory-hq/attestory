@@ -1591,9 +1591,9 @@ def test_str001_quiet_where_a_run_of_a_new_formula_starts():
             s[f"{col}7"] = (f"={col}5+{col}6" if col in "BCD" else f"={col}5+{col}6+{col}8" if col in "EF"
                             else f"={col}5+{col}6+{col}8+{col}9")
         # Row 11: two cells with another formula, then the pattern comes back:
-        # an island, still reported.
+        # an island, still reported. (=SUM(E9:E10) would add the same cells.)
         for col in "BCDEFGH":
-            s[f"{col}11"] = f"=SUM({col}9:{col}10)" if col in "EF" else f"={col}9+{col}10"
+            s[f"{col}11"] = f"={col}9*{col}10" if col in "EF" else f"={col}9+{col}10"
 
     assert _found(build, "STR001") == [
         ("STR001", "inconsistent_with_neighbours", "Model!E11"),
@@ -2956,3 +2956,104 @@ def test_let_variables_stay_inside_their_own_let():
         s["E3"] = _let("_xlpm.k", "A3:A11", '_xlfn.LAMBDA(_xlpm.k,SUMIF(_xlpm.k,"x",B2:B10))(A2:A10)')
 
     assert _found(build, "ERR001") == [("ERR001", "ranges_misaligned", "Model!E2")]
+
+
+def _pattern_book(pattern, exception, row=5, inputs=(1, 2, 3)):
+    def build(book, sheet):
+        book.create_sheet("Other")
+        for r in range(row - 3, row + 4):
+            for col, value in enumerate(inputs, 1):
+                sheet.cell(r, col, value)
+            sheet[f"D{r}"] = exception if r == row else pattern.format(r)
+    return build
+
+
+def _check_pattern(pattern, exception, flagged, row=5, **kwargs):
+    snapshot = _snapshot(_pattern_book(pattern, exception, row, **kwargs))
+    hits = [(f.location, f.severity) for f in lint(snapshot, select=["STR001"]).findings]
+    assert hits == ([(f"Model!D{row}", "review")] if flagged else []), exception
+
+
+def test_pattern_same_references():
+    _check_pattern("=A{0}+B{0}+C{0}", "=$A5+B5+C5", False)
+    for formula in ("=Model!A5+B5", "='Model'!$A$5+B5"):
+        _check_pattern("=A{0}+B{0}", formula, False)
+
+
+def test_pattern_different_references():
+    _check_pattern("=I{0}-$F$30", "=I28-$K$30", True, row=28)
+    for formula in ("=A5+C5", "=Other!A5+B5", "='[Book.xlsx]Model'!A5+B5"):
+        _check_pattern("=A{0}+B{0}", formula, True)
+    _check_pattern('=A{0}&"$!"', '=A5&"!"', True)
+
+
+def test_compare_same_references():
+    from edit_check import check_edit, findings
+
+    pattern = "=A{0}+B{0}"
+    before = _bytes(_pattern_book(pattern, "=A5+B5"))
+    for formula, flagged in [("=$A5+B5", False), ("=Model!A5+B5", False), ("=A5*B5", True)]:
+        report = check_edit(before, _bytes(_pattern_book(pattern, formula)))
+        assert bool(findings(report, "inconsistent_with_neighbours")) == flagged
+    repointed = check_edit(before, _bytes(_pattern_book(pattern, "=A5+C5")))
+    assert findings(repointed, "reference_repointed")
+
+
+def test_pattern_equivalent_additions():
+    _check_pattern("=A{0}+B{0}", "=SUM(A5:B5)", False)
+    _check_pattern("=SUM(A{0}:B{0})", "=A5+B5", False)
+    _check_pattern("=A{0}+B{0}", "=SUM(A5:B5)", False, inputs=(None, 2))
+    _check_pattern("=A{0}+B{0}+A{0}", "=SUM(A5:B5,A5)", False)
+
+
+def test_pattern_unsafe_additions():
+    for formula in ("=SUM(A5:C5)", "=SUM(A5:B5)+10", "=A5-B5", "=SUM(A5:B5,A5)"):
+        _check_pattern("=A{0}+B{0}", formula, True)
+    for value in ("20", True, False, "#VALUE!", "=1"):
+        _check_pattern("=A{0}+B{0}", "=SUM(A5:B5)", True, inputs=(value, 2))
+    _check_pattern("=SUM(A{0}:B{0})", "=A5+B5", True, inputs=("text", 2))
+    _check_pattern("=SUM(F{0}:ZZ{0})", "=SUM(F5:G5,H5:ZZ5)", True)
+
+
+def test_compare_equivalent_additions():
+    from edit_check import check_edit, findings
+
+    for value, flagged in [(1, False), ("text", True)]:
+        def book(formula, value=value):
+            return _bytes(_pattern_book("=A{0}+B{0}", formula, inputs=(value, 2)))
+
+        report = check_edit(book("=A5+B5"), book("=SUM(A5:B5)"))
+        assert bool(findings(report, "inconsistent_with_neighbours")) == flagged
+
+
+def _check_blocks(total, flagged, **changes):
+    def build(book, sheet):
+        for i, value in enumerate((10, 20, "=SUM(B2:B3)", 5, 6, "=SUM(B5:B6)"), 2):
+            sheet[f"B{i}"] = value
+        for ref, value in changes.items():
+            sheet[ref] = value
+        sheet["B12"] = total
+
+    hits = lint(_snapshot(build), select=["ERR002"]).findings
+    assert any(f.location == "Model!B12" and f.severity == "blocking" for f in hits) == flagged, total
+
+
+def test_halved_disjoint_blocks():
+    _check_blocks("=SUM(B2:B7)/2", False)
+    _check_blocks("=SUM($B$2:$B$7)*0.5", False, B4="=SUM($B$2:$B$3)")
+    _check_blocks("=0.5*SUM(B2:B11)", False, B9=8, B10=3, B11="=SUM(B9:B10)")
+    # The range may run on to blank rows after the last block.
+    _check_blocks("=SUM(B2:B9)/2", False)
+
+
+def test_unsafe_halved_blocks():
+    _check_blocks("=SUM(B2:B7)", True)
+    _check_blocks("=SUM(B2:B8)/2", True, B8=1)
+    _check_blocks("=SUM(B2:B9)/2", True, B9=1)
+    _check_blocks("=SUM(B2:B7)/2", True, B7="=SUM(B5:B5)")
+    _check_blocks("=SUM(B3:B7)/2", True)
+    _check_blocks("=SUM(B2:B8)/2", True, B8="=SUM(B4,B7)")
+    _check_blocks("=SUM(B2:B8)/2", True, B8="=SUM(B2:B7)")
+    _check_blocks("=SUM(B2:B7)/3", True)
+    _check_blocks("=SUM(B2:B7)/2", True, B7="=SUM(B3:B6)")
+    _check_blocks("=SUM(B2:B11)/2", True, B8="=1", B9=8, B10=3, B11="=SUM(B9:B10)")

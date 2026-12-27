@@ -1077,6 +1077,7 @@ def _fee_exception_cases() -> list[tuple]:
     from test_neighbours import _fees
 
     return [
+        ("anchored_edit", _fees(), _fees("=$B4*$F$1"), None),
         ("fee_waived_by_an_edit", _fees(), _fees("=B4*0"), None),
         ("fee_fixed_by_an_edit", _fees(), _fees("=B4*0.05"), None),
     ]
@@ -1088,6 +1089,7 @@ def _subtotal_cases() -> list[tuple]:
     lines = {**costs, "B5": 0, "B8": 0, "B10": "=SUM(B2:B8)"}
     summed = {**costs, "B5": "=SUBTOTAL(9,B2:B4)", "B8": "=SUBTOTAL(109,B6:B7)"}
     return [
+        ("subtotal_two_blocks_half", book(costs), book({**costs, "B10": "=SUM(B2:B8)/2"}), None),
         ("subtotal_new_total", book(costs), book({**costs, "D10": "=SUM(B:B)"}), None),
         ("subtotal_total_changed", book(costs), book({**costs, "B10": "=SUM(B2:B5)+B8"}), None),
         ("subtotal_added_inside", book(lines), book({**lines, "B5": "=SUM(B2:B4)"}), None),
