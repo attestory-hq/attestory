@@ -2854,3 +2854,30 @@ def test_compare_same_references():
         assert bool(findings(report, "inconsistent_with_neighbours")) == flagged
     repointed = check_edit(before, _bytes(_pattern_book(pattern, "=A5+C5")))
     assert findings(repointed, "reference_repointed")
+
+
+def test_pattern_equivalent_additions():
+    _check_pattern("=A{0}+B{0}", "=SUM(A5:B5)", False)
+    _check_pattern("=SUM(A{0}:B{0})", "=A5+B5", False)
+    _check_pattern("=A{0}+B{0}", "=SUM(A5:B5)", False, inputs=(None, 2))
+    _check_pattern("=A{0}+B{0}+A{0}", "=SUM(A5:B5,A5)", False)
+
+
+def test_pattern_unsafe_additions():
+    for formula in ("=SUM(A5:C5)", "=SUM(A5:B5)+10", "=A5-B5", "=SUM(A5:B5,A5)"):
+        _check_pattern("=A{0}+B{0}", formula, True)
+    for value in ("20", True, False, "#VALUE!", "=1"):
+        _check_pattern("=A{0}+B{0}", "=SUM(A5:B5)", True, inputs=(value, 2))
+    _check_pattern("=SUM(A{0}:B{0})", "=A5+B5", True, inputs=("text", 2))
+    _check_pattern("=SUM(F{0}:ZZ{0})", "=SUM(F5:G5,H5:ZZ5)", True)
+
+
+def test_compare_equivalent_additions():
+    from edit_check import check_edit, findings
+
+    for value, flagged in [(1, False), ("text", True)]:
+        def book(formula, value=value):
+            return _bytes(_pattern_book("=A{0}+B{0}", formula, inputs=(value, 2)))
+
+        report = check_edit(book("=A5+B5"), book("=SUM(A5:B5)"))
+        assert bool(findings(report, "inconsistent_with_neighbours")) == flagged

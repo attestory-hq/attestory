@@ -432,7 +432,9 @@ series, totals whose range includes the cells before them, cells that read
 every neighbour setting the pattern (a variance such as `=C5-B5` beside two
 totals), formulas that differ only in spelling (`=+A1` or `=(A1)` where the
 neighbours have `=A1`, or local references differing only by `$` signs or
-the current sheet prefix), and cells that match their neighbours the other way
+the current sheet prefix), equivalent flat additions using `SUM` or `+`
+(up to 512 inputs on the current sheet, counting repeats, all numeric or
+blank, with no missing formula results), and cells that match their neighbours the other way
 (a column in a table whose columns differ by design), also past one blank
 spacer row or column (two blocks of line items with the same layout), and
 cells that start or end a run of their own formula after which the pattern

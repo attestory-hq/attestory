@@ -467,7 +467,7 @@ def _overlap_text(text: str, box: _Box) -> str:
     return prefix + (start if start == end else f"{start}:{end}")
 
 
-def _block_weights(tokens, own_sheet):
+def _block_weights(tokens, own_sheet, *, addition_only=False):
     """Signed contributions of flat sums across rectangular ranges.
 
     Store changes at interval boundaries, never one entry per worksheet cell.
@@ -478,7 +478,7 @@ def _block_weights(tokens, own_sheet):
     if not terms:
         return None
     divisor = 1
-    if len(terms) == 1:
+    if not addition_only and len(terms) == 1:
         factors = _split(tokens, _SCALING)
         if factors and len(factors) == 2:
             (_, left), (operator, right) = factors
@@ -491,6 +491,8 @@ def _block_weights(tokens, own_sheet):
     weights = {}
     for operator, term in terms:
         sign = -1 if operator and operator.value == "-" else 1
+        if addition_only and sign < 0:
+            return None
         term = _ungroup(term)
         if not term:
             return None
@@ -500,9 +502,31 @@ def _block_weights(tokens, own_sheet):
         for box in boxes:
             areas.append(box)
             _add_box(weights, box, sign)
-    if len(areas) == 1 and divisor == 1:
+    if not addition_only and len(areas) == 1 and divisor == 1:
         return None
     return weights, divisor, areas
+
+
+def same_addition(left, right, sheet, cells):
+    """Positive terms only, so equal weights also prove equal input sets."""
+    a = _block_weights(left, sheet, addition_only=True)
+    b = _block_weights(right, sheet, addition_only=True)
+    if not a or not b or a[0] != b[0]:
+        return False
+    remaining = 512
+    for x, y, end_x, end_y in a[2]:
+        remaining -= (end_x - x + 1) * (end_y - y + 1)
+        if remaining < 0:
+            return False
+        for col in range(x, end_x + 1):
+            tick()
+            prefix = f"{sheet}!{get_column_letter(col)}"
+            for row in range(y, end_y + 1):
+                cell = cells.get(f"{prefix}{row}")
+                # Blank cells are absent. A formula without a cache is present and empty.
+                if cell is not None and (cell.value_type != "number" or cell.value is None):
+                    return False
+    return True
 
 
 def _add_box(weights, box, sign):

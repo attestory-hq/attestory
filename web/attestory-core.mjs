@@ -4614,7 +4614,7 @@ function neighbourPatterns(grid, sheet, [col, row], formula, forms = null) {
   return found;
 }
 
-function samePatternInputs(expected, actual, sheet) {
+function samePatternInputs(expected, actual, sheet, cells) {
   function spelling(token) {
     if (token.type === T.OPERAND && token.subtype === T.RANGE) {
       const part = splitOperand(token.value);
@@ -4624,9 +4624,11 @@ function samePatternInputs(expected, actual, sheet) {
     }
     return [token.type, token.subtype, token.value];
   }
-  const [left] = formulaTokens(expected);
-  const [right] = formulaTokens(actual);
-  return left && right && JSON.stringify(left.map(spelling)) === JSON.stringify(right.map(spelling));
+  const [left, wrapped] = formulaTokens(expected);
+  const [right, otherWrapped] = formulaTokens(actual);
+  if (!left || !right || wrapped !== otherWrapped) return false;
+  if (JSON.stringify(left.map(spelling)) === JSON.stringify(right.map(spelling))) return true;
+  return !wrapped && sameAddition(left, right, sheet, cells);
 }
 
 function inconsistency(grid, sheet, position, cell, forms = null) {
@@ -4752,7 +4754,7 @@ function neighbourFindings(layout, candidate, findings) {
       if (error instanceof TokenizerError || error instanceof TranslatorError) continue;
       throw error;
     }
-    if (samePatternInputs(normalizeFormula(expected), cell.normalized_formula, sheet)) continue;
+    if (samePatternInputs(normalizeFormula(expected), cell.normalized_formula, sheet, candidate.cells)) continue;
     const [dropped, numbers] = replacedReferences(normalizeFormula(expected), cell.normalized_formula);
     const data = {before: f.before, after: f.after, moved_from: f.moved_from, expected, range: cellsText(neighbours)};
     if (dropped.length) data.references = asWritten(dropped, expected);
@@ -5132,12 +5134,12 @@ function addBox(weights, [left, top, right, bottom], sign) {
   }
 }
 
-function blockWeights(tokens, ownSheet) {
+function blockWeights(tokens, ownSheet, additionOnly = false) {
   tokens = ungroupSum(tokens);
   let terms = splitRuns(tokens, ADDITIVE);
   if (!terms) return null;
   let divisor = 1;
-  if (terms.length === 1) {
+  if (!additionOnly && terms.length === 1) {
     const factors = splitRuns(tokens, SCALING);
     if (factors && factors.length === 2) {
       let [[, left], [operator, right]] = factors;
@@ -5152,6 +5154,7 @@ function blockWeights(tokens, ownSheet) {
     const term = ungroupSum(run);
     if (!term.length) return null;
     const sign = operator?.value === "-" ? -1 : 1;
+    if (additionOnly && sign < 0) return null;
     const boxes = termBoxes(term, ownSheet);
     if (!boxes) return null;
     for (const box of boxes) {
@@ -5159,7 +5162,27 @@ function blockWeights(tokens, ownSheet) {
       addBox(weights, box, sign);
     }
   }
-  return areas.length === 1 && divisor === 1 ? null : [weights, divisor, areas];
+  return !additionOnly && areas.length === 1 && divisor === 1 ? null : [weights, divisor, areas];
+}
+
+function sameAddition(left, right, sheet, cells) {
+  const a = blockWeights(left, sheet, true);
+  const b = blockWeights(right, sheet, true);
+  if (!a || !b || !sameContents(a[0], b[0])) return false;
+  let remaining = 512;
+  for (const [x, y, endX, endY] of a[2]) {
+    remaining -= (endX - x + 1) * (endY - y + 1);
+    if (remaining < 0) return false;
+    for (let col = x; col <= endX; col++) {
+      tick();
+      const prefix = sheet + "!" + columnLetter(col);
+      for (let row = y; row <= endY; row++) {
+        const cell = cells[prefix + row];
+        if (cell && (cell.value_type !== "number" || cell.value == null)) return false;
+      }
+    }
+  }
+  return true;
 }
 
 // Port of _block_total. Fall back to the overlap check for partial coverage.
@@ -7453,7 +7476,7 @@ function brokenPatterns(snapshot) {
       if (error instanceof TokenizerError || error instanceof TranslatorError) continue;
       throw error;
     }
-    if (expected.toUpperCase().includes("#REF!") || samePatternInputs(normalizeFormula(expected), cell.normalized_formula, sheet)) continue;
+    if (expected.toUpperCase().includes("#REF!") || samePatternInputs(normalizeFormula(expected), cell.normalized_formula, sheet, snapshot.cells)) continue;
     // Typed values written as formulas (=24000/4 beside =0/4): no pattern to copy.
     if (readsNothing(cell.normalized_formula) && readsNothing(normalizeFormula(expected))) continue;
     const [dropped, numbers] = replacedReferences(normalizeFormula(expected), cell.normalized_formula);

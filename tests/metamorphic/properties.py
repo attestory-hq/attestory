@@ -207,6 +207,17 @@ class PatternSpelling(Property):
         for item in case.layout.placed:
             col, row = S.slot_origin(item.slot)
             cell = f"{get_column_letter(col + 2)}{row + 2}"
+            if case.choice["seed"] % 3 == 0:
+                left, right = get_column_letter(col), get_column_letter(col + 1)
+                for r in range(row, row + 5):
+                    for model in (before, after):
+                        cells = model.sheets[item.sheet]
+                        cells[f"{left}{r}"] = 1
+                        cells[f"{get_column_letter(col + 2)}{r}"] = f"={left}{r}+{right}{r}"
+                end = row + 1 if item.snippet == "pattern_break" else row + 2
+                before.sheets[item.sheet][cell] = f"={left}{end}+{right}{end}"
+                after.sheets[item.sheet][cell] = f"=SUM({left}{end}:{right}{end})"
+                continue
             prefix = "$" if case.choice["seed"] % 2 else "'" + item.sheet.replace("'", "''") + "'!"
             after.sheets[item.sheet][cell] = "=" + prefix + before.sheets[item.sheet][cell][1:]
         return {"before": Job(before), "after": Job(after)}

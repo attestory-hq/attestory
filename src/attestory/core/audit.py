@@ -83,6 +83,7 @@ from attestory.core.subtotals import (
     double_count_data,
     double_counted,
     holds_a_number,
+    same_addition,
 )
 from attestory.core.values import looks_numeric
 from attestory.core.workbook import Cell, WorkbookSnapshot
@@ -1239,7 +1240,7 @@ def _closing(text: str) -> int:
     return -1
 
 
-def same_pattern_inputs(expected: str, actual: str, sheet: str) -> bool:
+def same_pattern_inputs(expected: str, actual: str, sheet: str, cells) -> bool:
     """Compare translated formulas at this cell, without changing fill semantics."""
     def spelling(token):
         if token.type == "OPERAND" and token.subtype == "RANGE":
@@ -1248,9 +1249,13 @@ def same_pattern_inputs(expected: str, actual: str, sheet: str) -> bool:
                 return ("local", part[1].replace("$", "").upper())
         return token.type, token.subtype, token.value
 
-    left, _ = formula_tokens(expected)
-    right, _ = formula_tokens(actual)
-    return bool(left and right and list(map(spelling, left)) == list(map(spelling, right)))
+    left, wrapped = formula_tokens(expected)
+    right, other_wrapped = formula_tokens(actual)
+    if not left or not right or wrapped != other_wrapped:
+        return False
+    if list(map(spelling, left)) == list(map(spelling, right)):
+        return True
+    return not wrapped and same_addition(left, right, sheet, cells)
 
 
 def inconsistency(
@@ -1324,7 +1329,7 @@ def _neighbour_findings(
         expected = translate(source.formula, f"{get_column_letter(nearest[0])}{nearest[1]}", ref)
         if expected is None:
             continue
-        if same_pattern_inputs(normalize_formula(expected), cell.normalized_formula, sheet):
+        if same_pattern_inputs(normalize_formula(expected), cell.normalized_formula, sheet, candidate.cells):
             continue
         dropped, numbers = replaced_references(
             normalize_formula(expected), cell.normalized_formula

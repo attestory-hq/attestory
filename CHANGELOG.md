@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Lint and compare recognize equivalent additions written with SUM or + when the saved inputs are numeric or blank.
+
 - Lint and compare no longer flag a pattern break for local references that differ only in anchoring or the current sheet prefix.
 
 ## 0.6.0 - 2026-12-24
