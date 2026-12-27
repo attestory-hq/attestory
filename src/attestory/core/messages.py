@@ -870,6 +870,12 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
             ),
             "Recalculate and save a copy in Excel or LibreOffice Calc to store the results.",
         )
+    if kind == "error_shown" and data.get("detail") == "non_excel_error":
+        return (
+            "Unrecognized error text",
+            "Another program appears to have saved this workbook with error text that Excel does not use.",
+            "Open the workbook in Excel and recalculate it before checking again.",
+        )
     if kind == "error_shown":
         error = after.get("value")
         cells = [split_sheet(item)[1] for item in data.get("locations") or [location]]

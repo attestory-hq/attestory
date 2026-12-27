@@ -1752,6 +1752,11 @@ function describe(kind, location, data) {
         "Recalculate and save a copy in Excel or LibreOffice Calc to store the results."];
     }
     case "error_shown": {
+      if (data.detail === "non_excel_error") {
+        return ["Unrecognized error text",
+          "Another program appears to have saved this workbook with error text that Excel does not use.",
+          "Open the workbook in Excel and recalculate it before checking again."];
+      }
       const error = get(after, "value");
       const cells = (data.locations || [location]).map((item) => splitSheet(item)[1]);
       const n = cells.length;
@@ -6874,17 +6879,27 @@ function spills(snapshot) {
 
 // ERR006 (port of attestory.core.lint._errors): one finding per sheet and
 // error, pointing at the first cell that doesn't only carry an error.
+const EXCEL_ERRORS = new Set([
+  "#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A", "#GETTING_DATA", "#SPILL!",
+  "#CALC!", "#FIELD!", "#BLOCKED!", "#UNKNOWN!", "#CONNECT!", "#BUSY!", "#PYTHON!", "#TIMEOUT!",
+  "#EXTERNAL!", "#DATA!", "#WATERMARK!",
+]);
+
 function errorCells(snapshot) {
-  const byError = new Map();
+  const byError = new Map(), unknown = [];
   for (const [location, cell] of Object.entries(snapshot.cells)) {
     if (cell.value_type !== "error" || cell.value === "#SPILL!") continue;
     const sheet = location.slice(0, location.lastIndexOf("!"));
+    if (!EXCEL_ERRORS.has(String(cell.value).toUpperCase())) {
+      unknown.push(location);
+      continue;
+    }
     const key = JSON.stringify([sheet, String(cell.value)]);
     if (!byError.has(key)) byError.set(key, [sheet, String(cell.value), []]);
     byError.get(key)[2].push(location);
   }
   const causes = errorCauses(snapshot, [...byError.values()].flatMap(([, , locations]) => locations));
-  return [...byError.values()].map(([sheet, error, locations]) => {
+  const findings = [...byError.values()].map(([sheet, error, locations]) => {
     const counts = {};
     for (const location of locations) {
       const cause = causes.get(location);
@@ -6896,6 +6911,10 @@ function errorCells(snapshot) {
     if (Object.keys(sorted).length) data.causes = sorted;
     return finding("error_shown", start, error === "#N/A" ? REVIEW : BLOCKING, data);
   });
+  if (unknown.length) findings.push(finding("error_shown", unknown[0], REVIEW, {
+    locations: unknown, detail: "non_excel_error",
+  }));
+  return findings;
 }
 
 // For each error cell: "pasted", "lost_reference", "carried" or null (the

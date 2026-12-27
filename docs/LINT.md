@@ -372,6 +372,10 @@ at the first cell that doesn't only pass an error on, where fixing starts:
 error range only for its size or position (`ROWS`, `COLUMN`) doesn't count as
 using it.
 
+Some spreadsheet programs store diagnostic text in error cells. ERR006
+groups unrecognized error text across sheets into one warning. Open the
+workbook in Excel and recalculate before relying on those results.
+
 ### ERR007: circular references
 
 Formulas whose result depends on itself, directly (`=SUM(B2:B10)` in B10) or

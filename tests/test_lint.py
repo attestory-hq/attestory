@@ -3108,3 +3108,20 @@ def test_compare_keeps_short_link_evidence():
     before = _bytes(_short_run(links))
     after = _bytes(_short_run({**links, "B9": "=Budget!B10"}))
     assert findings(check_edit(before, after), "inconsistent_with_neighbours")
+
+
+def test_err006_unknown_text_is_one_file_warning():
+    def build(book, sheet):
+        other = book.create_sheet("Other")
+        for s, text in [(sheet, "HYPERLINK is not implemented. linkLocation=example"), (other, "Unsupported link")]:
+            s["A1"] = text
+            s["A1"].data_type = "e"
+        sheet["B1"] = "#REF!"
+        other["B1"] = "#CALC!"
+        other["B1"].data_type = "e"
+
+    report = lint(_snapshot(build), select=["ERR006"])
+    warnings = [f for f in report.findings if f.severity == "review"]
+    assert len(warnings) == 1 and warnings[0].locations == ["Model!A1", "Other!A1"]
+    assert "Excel" in warnings[0].next_step and "recalculate" in warnings[0].next_step
+    assert {f.location for f in report.findings if f.severity == "blocking"} == {"Model!B1", "Other!B1"}

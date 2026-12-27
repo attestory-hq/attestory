@@ -759,6 +759,14 @@ def _spills(snapshot: WorkbookSnapshot) -> list[Finding]:
     ]
 
 
+# Other spreadsheet writers can put diagnostic prose in an error cell.
+_EXCEL_ERRORS = frozenset({
+    "#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A", "#GETTING_DATA", "#SPILL!",
+    "#CALC!", "#FIELD!", "#BLOCKED!", "#UNKNOWN!", "#CONNECT!", "#BUSY!", "#PYTHON!", "#TIMEOUT!",
+    "#EXTERNAL!", "#DATA!", "#WATERMARK!",
+})
+
+
 def _errors(snapshot: WorkbookSnapshot) -> list[Finding]:
     """Cells showing an Excel error, one finding per sheet and error.
 
@@ -770,9 +778,13 @@ def _errors(snapshot: WorkbookSnapshot) -> list[Finding]:
     as a value ("pasted"). The finding points at the first cell that doesn't
     only carry an error, where fixing starts.
     """
+    unknown = []
     by_error: dict[tuple[str, str], list[str]] = defaultdict(list)
     for location, cell in snapshot.cells.items():
         if cell.value_type == "error" and cell.value != "#SPILL!":
+            if str(cell.value).upper() not in _EXCEL_ERRORS:
+                unknown.append(location)
+                continue
             by_error[(location.rpartition("!")[0], str(cell.value))].append(location)
     causes = _error_causes(snapshot, [loc for locations in by_error.values() for loc in locations])
     findings = []
@@ -789,6 +801,10 @@ def _errors(snapshot: WorkbookSnapshot) -> list[Finding]:
                 **({"causes": dict(sorted(counts.items()))} if counts else {}),
             )
         )
+    if unknown:
+        findings.append(make_finding(
+            "error_shown", unknown[0], REVIEW, locations=unknown, detail="non_excel_error",
+        ))
     return findings
 
 
