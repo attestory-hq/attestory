@@ -428,6 +428,7 @@ shows a normal-looking result: a total that silently skips a line, a lookup
 on a deleted table that returns 0 on every row, a flag that can never be 1.
 Nothing in the cell shows the reference is gone.
 
+    =IFERROR(Q85/#REF!-1,"N/A")                flagged: a missing denominator hidden by text
     =IF(ISNUMBER(#REF!),"Y","N")               flagged: always "N"
     =IFERROR(VLOOKUP(A2,#REF!,3,FALSE),0)      flagged: a deleted lookup table
     =IF(F2,#REF!,"")                           flagged: an error waiting for F2

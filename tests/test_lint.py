@@ -3136,3 +3136,16 @@ def test_no_formulas_readable_only(tmp_path):
     assert "No formulas to check" in html.read_text(encoding="utf-8")
     data = runner.invoke(app, ["lint", str(path), "--json"])
     assert json.loads(data.output)["results"][0]["outcome"] == "PASS"
+
+
+def test_err008_hidden_ratio_is_experimental():
+    def build(book, s):
+        s["Q85"] = 12
+        s["R85"] = '=IFERROR(Q85/#REF!-1,"N/A")'
+        book.results = {"Model!R85": "N/A"}
+
+    snapshot = _snapshot(build)
+    assert not lint(snapshot).findings
+    assert [(f.code, f.location) for f in lint(snapshot, select=["ERR008"]).findings] == [
+        ("ERR008", "Model!R85"),
+    ]
