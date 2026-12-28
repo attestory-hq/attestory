@@ -333,6 +333,8 @@ class _Layout:
     names: dict[str, dict] = field(default_factory=dict)
     renames: dict[str, str] = field(default_factory=dict)
     alignments: dict = field(default_factory=dict)
+    # The original's cells at their own addresses (after renamed sheets).
+    old_cells: dict[str, Cell] = field(default_factory=dict)
 
 
 def _rows(snapshot: WorkbookSnapshot) -> list[dict]:
@@ -452,6 +454,7 @@ def _layout(baseline: WorkbookSnapshot, candidate: WorkbookSnapshot) -> _Layout:
             adjusted=adjusted,
             names=names,
             renames=renames,
+            old_cells=dict(baseline.cells),
         )
 
     remapped, moved = remap_old_rows(old_rows, alignments)
@@ -504,6 +507,7 @@ def _layout(baseline: WorkbookSnapshot, candidate: WorkbookSnapshot) -> _Layout:
         names=names,
         renames=renames,
         alignments=alignments,
+        old_cells=dict(baseline.cells),
     )
 
 
@@ -642,6 +646,7 @@ def _edit_summary(direct: int, knock_on: int, reordered: int = 0) -> str:
 def _compare(layout: _Layout, candidate: WorkbookSnapshot) -> list[Finding]:
     findings = list(layout.findings)
     locations = _locations(layout, candidate)
+    sheet_formulas: dict = {}
     for location in locations:
         old = layout.cells.get(location, _NO_CELL)
         new = candidate.cells.get(location, _NO_CELL)
@@ -655,14 +660,23 @@ def _compare(layout: _Layout, candidate: WorkbookSnapshot) -> list[Finding]:
                 continue
             if not new.is_formula:
                 kind = "formula_removed" if new.value_type == "empty" else "formula_replaced"
-                findings.append(make_finding(kind, location, BLOCKING, **where))
+                moved = _moved_to(layout, location, candidate, sheet_formulas)
+                if moved is None:
+                    findings.append(make_finding(kind, location, BLOCKING, **where))
+                else:
+                    # The formula is elsewhere now, adjusted to its place: a
+                    # move to look at, not a deletion.
+                    findings.append(make_finding(
+                        kind, location, REVIEW, detail="moved", references=[moved[0]],
+                        header=moved[1], moved_formula=candidate.cells[moved[0]].formula, **where,
+                    ))
                 continue
             expected = old.normalized_formula or old.formula
             actual = new.normalized_formula or new.formula
             if expected != actual:
-                findings.append(
-                    _formula_change(layout, location, expected, actual, where, candidate)
-                )
+                change = _formula_change(layout, location, expected, actual, where, candidate)
+                if change is not None:
+                    findings.append(change)
                 continue
             reordered = _reordered_lookup(layout, location, actual)
             if reordered:
@@ -1542,16 +1556,23 @@ def _formula_change(
     actual: str,
     where: dict,
     candidate: WorkbookSnapshot,
-) -> Finding:
+) -> Finding | None:
     if actual == layout.original.get(location):
         # The formula text is exactly what it was, but the cells it referred
         # to moved: whatever edited the file moved cells without adjusting
-        # formulas, so it now calculates from different cells.
+        # formulas, so it now calculates from different cells. Unless the
+        # cells it reads are still the lines it read (the move was worked out
+        # wrongly), or it is a new line's formula next to the one that moved.
+        labelled = _same_labelled_cells(layout, location, candidate)
+        if labelled == "same" or _new_line_formula(layout, location, candidate):
+            return None
+        uncertain = {"detail": "uncertain"} if labelled == "labels" else {}
         return make_finding(
             "references_not_updated",
             location,
-            BLOCKING,
+            REVIEW if uncertain else BLOCKING,
             expected=layout.adjusted[location],
+            **uncertain,
             **where,
         )
     hidden = hidden_errors(expected, actual)
@@ -1666,6 +1687,187 @@ def _row_label(cells: dict[str, Cell], location: str) -> str | None:
     return None
 
 
+def _same_contents(old: Cell | None, new: Cell | None) -> bool:
+    """Whether two cells hold the same formula, or the same typed value."""
+    if old is None or new is None or old.is_formula != new.is_formula:
+        return False
+    if old.is_formula:
+        return old.normalized_formula == new.normalized_formula
+    return _same_value(old, new)
+
+
+def _same_labelled_cells(layout: _Layout, location: str, candidate: WorkbookSnapshot) -> str | None:
+    """For a formula whose text is unchanged though the cells it read
+    seem to have moved: whether each cell it reads, where the move changes
+    it, still has the row label it had at the same address. "same" when they
+    also hold what they held (the formula still reads the same lines, and
+    the move was worked out wrongly, as when two tables side by side got a
+    line at different rows), "labels" when only the labels match, None when
+    that can't be told or a label differs. Only rows count: columns that
+    moved, names, and references to other workbooks give None."""
+    sheet = location.rpartition("!")[0]
+    sheets = {name.upper(): name for name in candidate.sheets}
+    verdict, changed = "same", False
+    for operand in range_operands(layout.original.get(location, "")):
+        moved = translate_formula(operand, sheet, layout.alignments)
+        if moved == operand:
+            continue
+        changed = True
+        split = split_operand(operand)
+        alignment = None if split is None else layout.alignments.get((split[0] or sheet).upper())
+        if alignment is None or not alignment.cols.is_identity:
+            return None
+        cells = _operand_cells(operand, sheet, sheets)
+        if not cells:
+            return None
+        for cell in cells:
+            then, now = _row_label(layout.old_cells, cell), _row_label(candidate.cells, cell)
+            if then is None or now is None or then.casefold() != now.casefold():
+                return None
+            if not _same_contents(layout.old_cells.get(cell), candidate.cells.get(cell)):
+                verdict = "labels"
+    return verdict if changed else None
+
+
+def _new_line_formula(layout: _Layout, location: str, candidate: WorkbookSnapshot) -> bool:
+    """Whether a formula whose text is unchanged, though the cells it read
+    moved, is the formula of a newly inserted line rather than a stale one:
+    the cell next to it, on a row the alignment counts as inserted, holds the
+    formula Excel would have written here, and this one follows the pattern
+    of the formulas just above and below it. A cost line inserted with its
+    assumption label: the new label reads as the old one did."""
+    sheet, position = _position(location)
+    alignment = layout.alignments.get(sheet.upper())
+    old = layout.cells.get(location)
+    new = candidate.cells.get(location)
+    if alignment is None or position is None or old is None or new is None:
+        return False
+    col, row = position
+    letter = get_column_letter(col)
+    beside = [
+        (r, cell) for r in (row - 1, row + 1)
+        if (cell := candidate.cells.get(f"{sheet}!{letter}{r}")) is not None and cell.is_formula
+    ]
+    if not any(
+        cell.normalized_formula == old.normalized_formula and _new_line(alignment.rows, r)
+        for r, cell in beside
+    ):
+        return False
+    form = relative_form(new.normalized_formula or "", col, row)
+    if any(relative_form(cell.normalized_formula or "", col, r) != form for r, cell in beside):
+        return False
+    # A formula with a label of its own must read cells with that label:
+    # Amortization reading the row that now holds Integration is stale.
+    label = _row_label(candidate.cells, location)
+    if label is not None:
+        sheets = {name.upper(): name for name in candidate.sheets}
+        for operand in range_operands(new.normalized_formula or ""):
+            for cell in _operand_cells(operand, sheet, sheets) or [None]:
+                read = None if cell is None else _row_label(candidate.cells, cell)
+                if read is None or read.casefold() != label.casefold():
+                    return False
+    return True
+
+
+def _new_line(axis, index: int) -> bool:
+    """Whether no line of the original went to this one: inserted, or added
+    after the original's last line."""
+    if index in axis.inserted:
+        return True
+    if not axis.mapping:
+        return index > axis.old_count
+    last_new = axis.mapping[axis.last_old]
+    return index > last_new and index - last_new + axis.last_old > axis.old_count
+
+
+def _sheet_formulas(candidate: WorkbookSnapshot, sheet: str, by: str, cache: dict) -> dict:
+    """The edited workbook's formulas on one sheet, worked out once per sheet:
+    by their form as copied and row (``by="row"``), or form and row label,
+    folded (``by="label"``), each to a list of locations."""
+    if (by, sheet) not in cache:
+        found: dict[tuple, list[str]] = defaultdict(list)
+        for location, cell in candidate.cells.items():
+            if not cell.is_formula or location.rpartition("!")[0] != sheet:
+                continue
+            position = split_cell_id(location.rpartition("!")[2])
+            if position is None:
+                continue
+            form = relative_form(cell.normalized_formula or "", *position, absolute=True)
+            if by == "row":
+                found[form, position[1]].append(location)
+            else:
+                label = _row_label(candidate.cells, location)
+                if label is not None:
+                    found[form, label.casefold()].append(location)
+        cache[by, sheet] = found
+    return cache[by, sheet]
+
+
+def _zero_or_empty(cell: Cell | None) -> bool:
+    return cell is None or not cell.is_formula and (
+        cell.value_type == "empty" or cell.value_type == "number" and cell.value == 0
+    )
+
+
+def _moved_to(
+    layout: _Layout, location: str, candidate: WorkbookSnapshot, cache: dict
+) -> tuple[str, str | None] | None:
+    """Where a formula that was replaced or deleted went, when it moved: the
+    cell and the label they share, or None.
+
+    - The same label and the same formula, as copied, elsewhere on the sheet,
+      where the label isn't on the old row any more: a block rebuilt lower.
+    - The same formula, as copied, further along the same row in a column
+      added since the original, with the old cell and the cells between now
+      0 or empty like the one before it: a sale moved to a new last year.
+
+    Only a cell that doesn't hold that formula in the original counts, and
+    only one: with several, the move can't be told."""
+    old, new = layout.cells.get(location), candidate.cells.get(location)
+    sheet, position = _position(location)
+    if old is None or position is None or not old.normalized_formula:
+        return None
+    col, row = position
+    form = relative_form(old.normalized_formula, col, row, absolute=True)
+
+    def copies(by: str, key, keep=lambda at: True) -> list[str]:
+        return [
+            at for at in _sheet_formulas(candidate, sheet, by, cache).get((form, key), ())
+            if at != location and keep(at)
+            and not _same_contents(layout.cells.get(at), candidate.cells[at])
+        ]
+
+    label = _row_label(layout.cells, location)
+    now = _row_label(candidate.cells, location)
+    if label is not None and (now is None or now.casefold() != label.casefold()):
+        found = copies("label", label.casefold())
+        if len(found) == 1:
+            return found[0], label
+    if col == 1 or not _zero_or_empty(new) or not _zero_or_empty(
+        candidate.cells.get(f"{sheet}!{get_column_letter(col - 1)}{row}")
+    ):
+        return None
+    alignment = layout.alignments.get(sheet.upper())
+    if ("last column", sheet) not in cache:
+        cache["last column", sheet] = max(
+            (p[0] for at in layout.old_cells if at.rpartition("!")[0] == sheet
+             and (p := split_cell_id(at.rpartition("!")[2])) is not None),
+            default=0,
+        )
+    last = cache["last column", sheet]
+    added = set(alignment.cols.inserted) if alignment is not None else set()
+
+    def further(at: str) -> bool:
+        c = split_cell_id(at.rpartition("!")[2])[0]
+        return c > col and (c > last or c in added) and all(
+            _zero_or_empty(candidate.cells.get(f"{sheet}!{get_column_letter(between)}{row}"))
+            for between in range(col + 1, c)
+        )
+
+    found = copies("row", row, further)
+    return (found[0], None) if len(found) == 1 else None
+
+
 def _swapped_terms_finding(
     layout: _Layout,
     candidate: WorkbookSnapshot,
@@ -1757,9 +1959,9 @@ _FORMULA_INPUT_KINDS = {
 
 
 def _alters_inputs(finding: Finding) -> bool:
-    return finding.kind in _FORMULA_INPUT_KINDS or (
-        finding.kind in {"name_redirected", "name_removed", "inconsistent_with_neighbours"}
-        and finding.severity == BLOCKING
+    return finding.severity == BLOCKING and (
+        finding.kind in _FORMULA_INPUT_KINDS
+        or finding.kind in {"name_redirected", "name_removed", "inconsistent_with_neighbours"}
     )
 
 
@@ -2190,7 +2392,8 @@ def audit(
             for sheet, first, last in sorted_blocks
         ]
         broken = [
-            f for f in comparison if f.kind in {"formula_replaced", "formula_removed"}
+            f for f in comparison
+            if f.kind in {"formula_replaced", "formula_removed"} and f.severity == BLOCKING
         ]
         checks.append(
             Check(

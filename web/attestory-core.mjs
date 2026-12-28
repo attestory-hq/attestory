@@ -1250,6 +1250,17 @@ function firstFew(items) {
 
 const sentence = (text) => (/[.!?]$/.test(text) ? text : `${text}.`);
 
+// A formula replaced or deleted that is elsewhere now (messages' moved branch).
+function movedFormulaMessage(kind, where, before, after, data) {
+  const target = (data.references || [""])[0];
+  const now = kind === "formula_removed" ? "is now empty" : `now holds ${show(after.value, after.value_type)}`;
+  const there = data.header ? `beside the same label "${pyStr(data.header)}"`
+    : "further along the same row, in a column added since the original";
+  return ["Formula moved and changed",
+    `${upperFirst(where)} had the formula ${pyStr(before.formula)} and ${now}. ${upperFirst(place(target))}, ${there}, has ${pyStr(data.moved_formula)}: the same formula, adjusted to its new place. It looks moved, not deleted, but moving a formula looks the same as deleting it and writing a similar one elsewhere, so this needs a look.`,
+    `Check that ${splitSheet(target)[1]} is where this formula belongs now.`];
+}
+
 function place(location) {
   const [sheet, ref] = splitSheet(location);
   return sheet === null ? location : `cell ${ref} on the ${sheet} sheet`;
@@ -1353,8 +1364,13 @@ function describe(kind, location, data) {
         `The ${pyStr(data.moved_from)} sheet was renamed to ${location}. Its cells were compared with the renamed sheet.`,
         "No action needed if the new name is intended."];
     case "references_not_updated":
+      if (data.detail === "uncertain") {
+        return ["Formula may not have been updated after cells moved",
+          `${upperFirst(where)} still has the formula ${get(after, "formula")}. Cells around it moved, and if the cells it reads moved with them, Excel would have changed it to ${pyStr(data.expected)}. The cells it reads still have the row labels they had, but they hold something else now, so it may still point to the old position.`,
+          `Check that ${get(after, "formula")} reads the lines you expect; if not, change it to ${pyStr(data.expected)}.`];
+      }
       return ["Formula not updated after cells moved",
-        `${upperFirst(where)} still has the formula ${get(after, "formula")}, but the cells it referred to have moved. Excel would have changed it to ${pyStr(data.expected)}. As written, it now calculates from different cells, so its result is wrong. This happens when a file is edited by a script that moves cells without adjusting formulas.`,
+        `${upperFirst(where)} still has the formula ${get(after, "formula")}, but the cells it referred to have moved. Excel would have changed it to ${pyStr(data.expected)}. As written, it now calculates from different cells than before. This happens when a file is edited by a script that moves cells without adjusting formulas.`,
         `Change the formula to ${pyStr(data.expected)}, or make the edit again in Excel, which adjusts formulas when cells move.`];
     case "lookup_columns_reordered":
       return ["Lookup reads columns that moved",
@@ -1566,6 +1582,7 @@ function describe(kind, location, data) {
         `Check that ${listed} should be ${nowDone}.`];
     }
     case "formula_replaced":
+      if (data.detail === "moved") return movedFormulaMessage(kind, where, before, after, data);
       if (after.value_type === "text" && pyStr(after.value).startsWith("=")) {
         return ["Formula turned into text",
           `${upperFirst(where)} had the formula ${get(before, "formula")}. It now holds ${show(after.value, "text")}, which reads like a formula but is plain text: Excel shows it instead of calculating it, and formulas that use this cell get text instead of a number.`,
@@ -1579,6 +1596,7 @@ function describe(kind, location, data) {
         `${upperFirst(where)} had the formula ${get(before, "formula")} and was removed when its row or column was deleted. Formulas that used it would now show #REF!, and are reported if so.`,
         "Check the rows or columns were meant to be deleted."];
     case "formula_removed":
+      if (data.detail === "moved") return movedFormulaMessage(kind, where, before, after, data);
       return ["Formula deleted", `${upperFirst(where)} had the formula ${get(before, "formula")}. It is now empty.`,
         "Put the formula back, or confirm the deletion was intended."];
     // attestory.core.lint's findings.
@@ -3748,7 +3766,8 @@ function layoutOf(baseline, candidate) {
         adjusted.set(location, adjustedFormula(cell, location.slice(0, location.lastIndexOf("!")), renames, alignments));
       }
     });
-    return {cells: {...baseline.cells}, moved: new Map(), findings, original, adjusted, names, renames, alignments};
+    return {cells: {...baseline.cells}, moved: new Map(), findings, original, adjusted, names, renames, alignments,
+      oldCells: baseline.cells};
   }
   const [remapped, moved] = remapOldRows(oldRows, alignments);
   const cells = {};
@@ -3776,7 +3795,7 @@ function layoutOf(baseline, candidate) {
     findings.push(finding(item.between ? "total_misses_inserted" : "range_not_extended", item.location,
       item.between ? BLOCKING : REVIEW, {range: item.range, inserted: item.inserted, after: {formula: item.formula}}));
   }
-  return {cells, moved, findings, original, adjusted, names, renames, alignments};
+  return {cells, moved, findings, original, adjusted, names, renames, alignments, oldCells: baseline.cells};
 }
 
 function nameTarget(info, key = "") {
@@ -3885,8 +3904,8 @@ function nameChanges(layout, candidate) {
   return findings;
 }
 
-const alters = (f) => FORMULA_INPUT_KINDS.has(f.kind)
-  || (["name_redirected", "name_removed", "inconsistent_with_neighbours"].includes(f.kind) && f.severity === BLOCKING);
+const alters = (f) => f.severity === BLOCKING && (FORMULA_INPUT_KINDS.has(f.kind)
+  || ["name_redirected", "name_removed", "inconsistent_with_neighbours"].includes(f.kind));
 
 const FORMULA_INPUT_KINDS = new Set(["references_not_updated", "lookup_columns_reordered", "constant_added", "limit_added", "reference_replaced", "range_narrowed", "reads_empty_cells", "lookup_key_changed"]);
 
@@ -3936,7 +3955,13 @@ function reorderedLookup(layout, location, formula) {
 
 function formulaChange(layout, location, expected, actual, where, candidate) {
   if (actual === layout.original.get(location)) {
-    return finding("references_not_updated", location, BLOCKING, {...where, expected: layout.adjusted.get(location)});
+    // Unless the cells it reads are still the lines it read, or it is a new
+    // line's formula next to the one that moved.
+    const labelled = sameLabelledCells(layout, location, candidate);
+    if (labelled === "same" || newLineFormula(layout, location, candidate)) return null;
+    const uncertain = labelled === "labels" ? {detail: "uncertain"} : {};
+    return finding("references_not_updated", location, labelled === "labels" ? REVIEW : BLOCKING,
+      {...where, expected: layout.adjusted.get(location), ...uncertain});
   }
   const hidden = hiddenErrors(expected, actual);
   if (hidden.length) {
@@ -4004,6 +4029,147 @@ function rowLabel(cells, location) {
     return text && [...text].length <= LABEL_LENGTH ? text : null;
   }
   return null;
+}
+
+// Ports of attestory.core.audit._same_contents, _same_labelled_cells,
+// _new_line_formula, _sheet_formulas, _zero_or_empty and _moved_to.
+function normOperands(normFormula) {
+  const [tokens] = formulaTokens(normFormula || "");
+  return (tokens || []).filter((t) => t.type === T.OPERAND && t.subtype === T.RANGE).map((t) => t.value);
+}
+
+function sameCellContents(old, now) {
+  if (!old || !now || isFormula(old) !== isFormula(now)) return false;
+  if (isFormula(old)) return old.normalized_formula === now.normalized_formula;
+  return sameValue(old, now);
+}
+
+const sameLabel = (a, b) => a !== null && b !== null && fold(a) === fold(b);
+
+function sameLabelledCells(layout, location, candidate) {
+  const sheet = location.slice(0, location.lastIndexOf("!"));
+  const sheets = new Map(candidate.sheets.map((name) => [name.toUpperCase(), name]));
+  let verdict = "same";
+  let changed = false;
+  for (const operand of normOperands(layout.original.get(location) || "")) {
+    const moved = translateMoved(operand, sheet, layout.alignments);
+    if (moved === operand) continue;
+    changed = true;
+    const split = splitOperand(operand);
+    const alignment = split === null ? undefined : layout.alignments.get((split[0] || sheet).toUpperCase());
+    if (!alignment || !alignment.cols.isIdentity) return null;
+    const cells = operandCells(operand, sheet, sheets);
+    if (!cells || !cells.length) return null;
+    for (const cell of cells) {
+      if (!sameLabel(rowLabel(layout.oldCells, cell), rowLabel(candidate.cells, cell))) return null;
+      if (!sameCellContents(layout.oldCells[cell], candidate.cells[cell])) verdict = "labels";
+    }
+  }
+  return changed ? verdict : null;
+}
+
+function newLineFormula(layout, location, candidate) {
+  const [sheet, position] = positionOf(location);
+  const alignment = layout.alignments.get(sheet.toUpperCase());
+  const old = layout.cells[location];
+  const now = candidate.cells[location];
+  if (!alignment || position === null || !old || !now) return false;
+  const [col, row] = position;
+  const letter = columnLetter(col);
+  const beside = [];
+  for (const r of [row - 1, row + 1]) {
+    const cell = candidate.cells[`${sheet}!${letter}${r}`];
+    if (cell && isFormula(cell)) beside.push([r, cell]);
+  }
+  if (!beside.some(([r, cell]) => cell.normalized_formula === old.normalized_formula && newLine(alignment.rows, r))) return false;
+  const form = relativeForm(now.normalized_formula || "", col, row);
+  if (beside.some(([r, cell]) => relativeForm(cell.normalized_formula || "", col, r) !== form)) return false;
+  // A formula with a label of its own must read cells with that label.
+  const label = rowLabel(candidate.cells, location);
+  if (label !== null) {
+    const sheets = new Map(candidate.sheets.map((name) => [name.toUpperCase(), name]));
+    for (const operand of normOperands(now.normalized_formula || "")) {
+      for (const cell of operandCells(operand, sheet, sheets) || [null]) {
+        if (!sameLabel(cell === null ? null : rowLabel(candidate.cells, cell), label)) return false;
+      }
+    }
+  }
+  return true;
+}
+
+// Whether no line of the original went to this one: inserted, or added after the last.
+function newLine(axis, index) {
+  if (axis.inserted.includes(index)) return true;
+  if (!axis.mapping.size) return index > axis.oldCount;
+  const lastNew = axis.mapping.get(axis.lastOld);
+  return index > lastNew && index - lastNew + axis.lastOld > axis.oldCount;
+}
+
+function sheetFormulas(candidate, sheet, by, cache) {
+  const key = `${by}\u0000${sheet}`;
+  if (!cache.has(key)) {
+    const found = new Map();
+    for (const [location, cell] of Object.entries(candidate.cells)) {
+      if (!isFormula(cell) || location.slice(0, location.lastIndexOf("!")) !== sheet) continue;
+      const position = splitCellId(location.slice(location.lastIndexOf("!") + 1));
+      if (position === null) continue;
+      const form = relativeForm(cell.normalized_formula || "", position[0], position[1], true);
+      let at;
+      if (by === "row") at = `${form}\u0000${position[1]}`;
+      else {
+        const label = rowLabel(candidate.cells, location);
+        if (label === null) continue;
+        at = `${form}\u0000${fold(label)}`;
+      }
+      if (!found.has(at)) found.set(at, []);
+      found.get(at).push(location);
+    }
+    cache.set(key, found);
+  }
+  return cache.get(key);
+}
+
+const zeroOrEmpty = (cell) => !cell || (!isFormula(cell)
+  && (cell.value_type === "empty" || (cell.value_type === "number" && cell.value === 0)));
+
+function movedTo(layout, location, candidate, cache) {
+  const old = layout.cells[location];
+  const now = candidate.cells[location];
+  const [sheet, position] = positionOf(location);
+  if (!old || position === null || !old.normalized_formula) return null;
+  const [col, row] = position;
+  const form = relativeForm(old.normalized_formula, col, row, true);
+  const copies = (by, key, keep = () => true) => (sheetFormulas(candidate, sheet, by, cache).get(`${form}\u0000${key}`) || [])
+    .filter((at) => at !== location && keep(at) && !sameCellContents(layout.cells[at], candidate.cells[at]));
+  const label = rowLabel(layout.cells, location);
+  const here = rowLabel(candidate.cells, location);
+  if (label !== null && !sameLabel(here, label)) {
+    const found = copies("label", fold(label));
+    if (found.length === 1) return [found[0], label];
+  }
+  if (col === 1 || !zeroOrEmpty(now) || !zeroOrEmpty(candidate.cells[`${sheet}!${columnLetter(col - 1)}${row}`])) return null;
+  const alignment = layout.alignments.get(sheet.toUpperCase());
+  const key = `last column\u0000${sheet}`;
+  if (!cache.has(key)) {
+    let last = 0;
+    for (const at of Object.keys(layout.oldCells)) {
+      if (at.slice(0, at.lastIndexOf("!")) !== sheet) continue;
+      const p = splitCellId(at.slice(at.lastIndexOf("!") + 1));
+      if (p !== null && p[0] > last) last = p[0];
+    }
+    cache.set(key, last);
+  }
+  const last = cache.get(key);
+  const added = new Set(alignment ? alignment.cols.inserted : []);
+  const found = copies("row", row, (at) => {
+    const c = splitCellId(at.slice(at.lastIndexOf("!") + 1))[0];
+    if (c <= col || !(c > last || added.has(c))) return false;
+    for (let between = col + 1; between < c; between++) {
+      if (!zeroOrEmpty(candidate.cells[`${sheet}!${columnLetter(between)}${row}`])) return false;
+    }
+    return true;
+  });
+  return found.length === 1 ? [found[0], null] : null;
 }
 
 function swappedTermsFinding(layout, candidate, location, expected, actual, where) {
@@ -4360,6 +4526,7 @@ function editSummary(direct, knockOn, reordered = 0) {
 function compare(layout, candidate) {
   const findings = [...layout.findings];
   const keys = locationsOf(layout, candidate);
+  const sheetFormulaCache = new Map();
   for (const location of keys) {
     const old = layout.cells[location] ?? NO_CELL;
     const now = candidate.cells[location] ?? NO_CELL;
@@ -4371,13 +4538,21 @@ function compare(layout, candidate) {
         continue;
       }
       if (!isFormula(now)) {
-        findings.push(finding(now.value_type === "empty" ? "formula_removed" : "formula_replaced", location, BLOCKING, where));
+        const kind = now.value_type === "empty" ? "formula_removed" : "formula_replaced";
+        const moved = movedTo(layout, location, candidate, sheetFormulaCache);
+        if (moved === null) findings.push(finding(kind, location, BLOCKING, where));
+        else {
+          // The formula is elsewhere now, adjusted to its place: a move to look at.
+          findings.push(finding(kind, location, REVIEW, {...where, detail: "moved", references: [moved[0]],
+            header: moved[1], moved_formula: candidate.cells[moved[0]].formula}));
+        }
         continue;
       }
       const expected = old.normalized_formula || old.formula;
       const actual = now.normalized_formula || now.formula;
       if (expected !== actual) {
-        findings.push(formulaChange(layout, location, expected, actual, where, candidate));
+        const change = formulaChange(layout, location, expected, actual, where, candidate);
+        if (change !== null) findings.push(change);
         continue;
       }
       const reordered = reorderedLookup(layout, location, actual);
@@ -6133,7 +6308,7 @@ function auditSnapshots(baseline, candidate, rules = null, {artifact = null, cha
     sortedBlocks = reorderedRows(layout.cells, candidate.cells);
     const comparison = compare(layout, candidate).filter((f) => !onList(state, f.location) && !inBlocks(f.location, sortedBlocks));
     for (const [sheet, first, last] of sortedBlocks) comparison.push(finding("rows_reordered", `${sheet}!${first}:${last}`, INFO));
-    const broken = comparison.filter((f) => f.kind === "formula_replaced" || f.kind === "formula_removed");
+    const broken = comparison.filter((f) => (f.kind === "formula_replaced" || f.kind === "formula_removed") && f.severity === BLOCKING);
     const critical = broken[0] ?? comparison.find(f => f.kind === "range_narrowed" && f.severity === BLOCKING);
     if (critical) save?.early?.(critical.kind);
     checks.push({id: "formulas_kept", label: "No formulas replaced or deleted", status: broken.length ? "failed" : "passed",
