@@ -639,6 +639,78 @@ def _edit_summary(direct: int, knock_on: int, reordered: int = 0) -> str:
     return f"{edited}; {knock_on} {result} changed as a result."
 
 
+def _extended_period(layout: _Layout, candidate: WorkbookSnapshot, location: str) -> str | None:
+    """Recognise a one-off final column calculation carried into a longer series."""
+    sheet, pos = _position(location)
+    if not pos or pos[0] < 3 or location in layout.moved:
+        return None
+    col, row = pos
+
+    def address(x, y):
+        return f"{sheet}!{get_column_letter(x)}{y}"
+
+    def gap(cell):
+        return not cell.is_formula and (
+            cell.value_type == "empty" or (cell.value_type == "number" and cell.value == 0)
+        )
+
+    old, new = layout.cells, candidate.cells
+    if not gap(new.get(location, _NO_CELL)):
+        return None
+    for x in (col - 2, col - 1):
+        if not all(gap(grid.get(address(x, row), _NO_CELL)) for grid in (old, new)):
+            return None
+    # The first later calculation must be new, with the same copy-relative references.
+    end = col + 1
+    while end <= min(16384, col + 64):
+        dest = address(end, row)
+        if dest in old:
+            return None
+        cell = new.get(dest, _NO_CELL)
+        if not gap(cell):
+            break
+        end += 1
+    else:
+        return None
+    if not cell.is_formula:
+        return None
+    pattern = _form(cell_state(old[location]), location)
+    # The calculation must follow its own period. A repeated constant or
+    # fixed reference elsewhere is insufficient evidence of a move.
+    if not pattern or "C[0]" not in pattern or pattern != _form(cell_state(cell), dest):
+        return None
+    # Demand an unchanged run of numbered periods followed by newly added columns.
+    for y in range(row - 1, max(0, row - 33), -1):
+        header = old.get(address(col, y), _NO_CELL)
+        if header.is_formula or header.value_type != "number" or not float(header.value).is_integer():
+            continue
+        # A run of ordinary amounts (100, 101, ...) is not a period header.
+        # Accept calendar years or a period count starting at zero or one.
+        if not 1900 <= header.value <= 2200:
+            start = col - int(header.value) + 1
+            if start < 1 or start > col - 1:
+                continue
+            if start > 1 and old.get(address(start - 1, y), _NO_CELL).value == 0:
+                start -= 1
+        else:
+            start = col - 2
+        for x in range(min(start, col - 2), end + 1):
+            key = address(x, y)
+            period = new.get(key, _NO_CELL)
+            if period.is_formula or period.value_type != "number" or period.value != header.value + (x - col):
+                break
+            if x <= col:
+                previous = old.get(key, _NO_CELL)
+                if previous.is_formula or not _same_value(previous, period):
+                    break
+            elif key in old:
+                break
+        else:
+            if end == 16384 or address(end + 1, y) not in new:
+                return dest
+    return None
+
+
 def _compare(layout: _Layout, candidate: WorkbookSnapshot) -> list[Finding]:
     findings = list(layout.findings)
     locations = _locations(layout, candidate)
@@ -654,6 +726,12 @@ def _compare(layout: _Layout, candidate: WorkbookSnapshot) -> list[Finding]:
                 findings.append(make_finding("formula_deleted", location, INFO, **where))
                 continue
             if not new.is_formula:
+                destination = _extended_period(layout, candidate, location)
+                if destination:
+                    findings.append(
+                        make_finding("formula_relocated", location, REVIEW, references=[destination], **where)
+                    )
+                    continue
                 kind = "formula_removed" if new.value_type == "empty" else "formula_replaced"
                 findings.append(make_finding(kind, location, BLOCKING, **where))
                 continue
@@ -752,7 +830,7 @@ def _rescaled_inputs(
             for dc, dr in ((1, 0), (-1, 0), (0, 1), (0, -1))
             if position[0] + dc >= 1 and position[1] + dr >= 1
         )
-        if not block and not reached(candidate, candidate, [finding.location]):
+        if not block and not reached(candidate, candidate, [finding.location], include_unknown=False):
             out.append(finding)  # no formula uses it: not an input
             continue
         out.append(
@@ -818,7 +896,7 @@ def _new_text_numbers(
             column is not None
             and numbers[column] >= 3
             and numbers[column] >= 2 * texts[column]
-            and reached(candidate, candidate, [location])
+            and reached(candidate, candidate, [location], include_unknown=False)
         ):
             flagged.add(location)
     return [

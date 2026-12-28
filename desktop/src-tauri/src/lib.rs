@@ -11,6 +11,7 @@
 
 pub mod active;
 mod checker;
+mod folder;
 mod links;
 #[cfg(target_os = "macos")]
 mod desktop_actions;
@@ -353,12 +354,15 @@ pub fn run() {
     tauri::Builder::default()
         // Launching Attestory again shows the running app instead of a second one.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show_main_window(app)))
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             get_settings,
             set_paused,
             set_preferences,
+            folder::folder_action,
+            folder::folder_bytes,
             checker::pending_checks,
             checker::check_bytes,
             checker::inflate_entry,
@@ -381,6 +385,7 @@ pub fn run() {
             }
             app.manage(checker::PopoverLayout::default());
             app.manage(Checker::new(app.handle())?);
+            folder::start(app.handle());
             // Linux shows workbook rows in the native tray menu.
             #[cfg(not(target_os = "linux"))]
             WebviewWindowBuilder::new(app, "popover", WebviewUrl::App("popover.html".into()))

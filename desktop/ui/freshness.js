@@ -49,6 +49,7 @@ export function resultLabel(last) {
   if (!last) return "Waiting for first check";
   if (last.outcome === "ERROR") return last.headline || "Check failed";
   if (last.outcome === "INCOMPLETE") return "Not fully checked";
+  if (/^\d+ inputs? changed$/.test(last.headline)) return last.headline;
   if (last.headline === "Broken reference detected") return last.headline;
   if (last.headline?.endsWith(" resolved") || last.headline?.endsWith(" still open")) return last.headline;
   if (last.issues || last.outcome === "FAIL") {

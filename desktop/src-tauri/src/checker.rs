@@ -60,7 +60,7 @@ pub struct Checker {
     alerts: Mutex<BTreeMap<i32, (PathBuf, String)>>,
     notices: Mutex<BTreeMap<PathBuf, (Instant, String)>>,
     snapshots: Mutex<BTreeMap<PathBuf, Arc<Snapshot>>>,
-    active: Mutex<Active>,
+    pub(crate) active: Mutex<Active>,
     excel: std::sync::Arc<Mutex<crate::watch::excel::Snapshot>>,
     tx: Mutex<Option<Sender<Msg>>>,
     /// Something shown changed: the tray and the windows are redrawn by the
@@ -829,6 +829,7 @@ pub fn finish_check(
         }
         let alerts: Vec<_> = finished.new.into_iter().filter(|p| p.severity == "blocking").collect();
         if let Some((title, body)) = notification(&name_of(&finished.path), &alerts) {
+            crate::folder::open_alert(&app, &finished.path, &alerts);
             let (title, body) = if settings.private_alerts {
                 ("Attestory".to_string(), "A workbook needs your attention.".to_string())
             } else { (title, body) };

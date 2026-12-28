@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Desktop reviews highlight changed numeric inputs. Moving an existing error with an inserted row no longer triggers a new alert.
+- Comparisons show a final-period formula carried into an extended series for review when the period headers and formula pattern agree. Unresolved references alone no longer make unrelated edits fail the input checks.
+
+- Windows desktop can watch one local folder and show what changed since you last looked. Stop watching to delete the local copies.
+
 - A halved SUM over separate detail blocks and their subtotals no longer fails ERR002. Nested totals still count as overlaps.
 
 - Lint and compare recognize equivalent additions written with SUM or + when the saved inputs are numeric or blank.

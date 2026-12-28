@@ -667,6 +667,12 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
                 "confirm the formula."
             ),
         )
+    if kind == "formula_relocated":
+        return (
+            "Final period changed",
+            f"The formula previously in {location} now follows the same pattern in {data['references'][0]}.",
+            "Check that the calculation belongs in the new final period.",
+        )
     if kind == "formula_replaced":
         return (
             "Formula replaced by a typed value",

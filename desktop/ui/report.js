@@ -115,7 +115,7 @@ export async function checkSaved(opened, saved, {artifact = null, changeList = n
   phase?.("Checking formulas…");
   if (before) phase?.("Comparing changes…");
   let signalled = false;
-  const {linted, compared} = analyzeSave(before, after, {artifact, changeList}, LINT_TIME_LIMIT, timings, kind => {
+  const {linted, compared, alignment} = analyzeSave(before, after, {artifact, changeList}, LINT_TIME_LIMIT, timings, kind => {
     if (signalled) return;
     signalled = true;
     timings.firstSignalMs = performance.now() - started;
@@ -127,7 +127,7 @@ export async function checkSaved(opened, saved, {artifact = null, changeList = n
   const formulas = Object.values(after.cells).filter(cell => cell.formula).length;
   const current = retain ? errorReview(after, linted) : null;
   const previousReview = retain && before ? cached?.reviewLint ?? errorReview(before, prior) : null;
-  const review = retain ? buildReview(report, current, previousReview, before, after) : null;
+  const review = retain ? buildReview(report, current, previousReview, before, after, alignment) : null;
   const next = retain ? pack(after, linted, current, reuse.index) : null;
   timings.reviewMs = performance.now() - reviewStart;
   return {report, review, next, facts: {...facts(), formulas}};

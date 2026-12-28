@@ -54,9 +54,8 @@ there is no matching copy, the workbook remains listed with an explanation.
 “Couldn’t connect to Excel” means the list may be stale while Attestory
 retries.
 
-The desktop app only checks workbooks reported open by the spreadsheet
-application. No folder selection, recursive scanning, pinning, manual file
-selection or agent inbox is involved. When an observed workbook closes, Attestory compares its last observed size
+By default, the app checks workbooks reported open by the spreadsheet
+application. Windows also offers one optional folder. When an observed workbook closes, Attestory compares its last observed size
 and modification time with the file on disk once more. A changed or pending
 save skips the quiet period. A check already running can finish. A workbook
 opened and closed between discovery polls may never be seen. Files changed
@@ -116,7 +115,70 @@ current executable for your account using the Windows Run key or a macOS
 LaunchAgent. The app starts in the background. Enable this from the installed
 app and turn it off before moving or removing the executable.
 
-## Memory and coverage
+## Changed inputs
+
+In a comparison, **Changed inputs** shows the cell and both saved values when
+a typed number changes and a formula in the newer version references it.
+A changed input alone adds no warning or alert. A separate issue such as
+a likely change of units may still need a look. Other edits stay in the report.
+
+This view uses the references Attestory can read, including ranges and simple
+defined names. It cannot infer the meaning of pasted numbers or reliably
+trace dynamic references. Values are the numbers saved in the workbook,
+without Excel display formatting.
+
+## Watch a folder (Windows preview)
+
+In Settings, choose one local folder of finished .xlsx and .xlsm files.
+Subfolders count too. Use a locally synced OneDrive or SharePoint folder.
+Attestory keeps one copy of each workbook on this computer, so it can show
+you what changed. Nothing is uploaded. The first scan is quiet.
+
+**Changed since you last looked** lists changes, including moved or missing
+files. Review a change immediately or wait for ten quiet minutes. Saving
+again restarts that wait. The report compares with the last version you
+marked as seen. Opening it changes nothing. **Mark as seen** replaces that
+copy only if the saved file still matches the review. Bulk marking skips
+blocking findings, incomplete checks and files waiting for comparison.
+If a new name looks familiar, confirm the earlier version or choose one
+yourself. Choose **No** to treat it as a new file.
+
+Open Excel workbooks go first. Only a new blocking finding in a complete
+comparison can trigger a folder alert. A batch gets one alert. Pause, mute
+and private alerts apply. Files that are online only, unreadable or above
+the full check limits below are listed without a partial verdict. If the
+folder disappears, keep the copies and check again when it returns.
+
+The limit is 500 workbooks and 2 GiB of copies. Files beyond it are listed.
+The app stores the full workbook copies, including any private data, in
+`watched` under its local app data directory (normally
+`%LOCALAPPDATA%\io.github.attestory-hq.attestory\watched`). The local
+index includes the folder path, relative names, sheet names, fingerprints,
+times and finding keys. It stores no reports. Missing files retain their
+last seen copy. **Settings → Stop watching** deletes the entire watched
+directory, including the list, without changing the source files.
+
+### Windows checks with Excel and OneDrive
+
+1. Start with no folder. Choose a synced folder with nested local files,
+   duplicate names, a conflict copy and an online-only file. Verify no
+   initial alert, no placeholder download and no changes to the originals.
+2. Replace a formula with a number. Save five times, then close Excel.
+   Check for one alert at most, the correct file and cell, and the original
+   formula in Review. Repeat with a changed assumption and expect silence.
+3. Save while a report is open. Verify the old report cannot mark that save
+   as seen. Restore the original and check that the row clears. Test bulk
+   marking with one blocking change and one incomplete file.
+4. Try versioned names, Yes, No and two possible earlier files. Move and
+   delete files. Disconnect the folder, reconnect, sleep and restart after
+   edits on a second computer. Confirm no flood of alerts or missing rows.
+5. Sync 200 changes among 500 files. Time a simultaneous Excel save,
+   check for one grouped alert and test pause, mute and hidden details.
+   Check resource use and recovery after a failed or interrupted sync.
+6. Try a 501st file and a file above 10 MiB. Stop watching during a check.
+   Verify the private directory is gone after restart and originals remain.
+
+## Memory and coverage for open workbooks
 
 The desktop app queues paths and checks one workbook at a time. New reports
 and comparison data stay in memory. Closing a workbook drops its session after any final check.

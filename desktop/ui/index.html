@@ -23,6 +23,18 @@
       <label>Alert me to new critical errors<input id="alerts" type="checkbox"></label>
       <label>Hide workbook details in alerts<input id="private" type="checkbox"></label>
       <details><summary>Local checking</summary><p>Attestory checks saved files on this computer. Unsaved edits are excluded. A final check can finish after you close a workbook.</p></details>
+      <section id="folder-settings" hidden>
+        <h3>Watch a folder</h3>
+        <p>Choose a folder of finished workbooks, including subfolders. Attestory keeps one copy of each workbook on this computer, so it can show you what changed. Nothing is uploaded.</p>
+        <p class="muted">Up to 500 workbooks and 2 GiB. The first scan is quiet.</p>
+        <button id="watch-folder">Choose folder…</button>
+        <div id="folder-selected" hidden>
+          <p id="folder-storage"></p>
+          <button id="stop-folder">Stop watching</button>
+          <p class="muted">Stopping deletes the copies and list. Your files stay where they are.</p>
+        </div>
+        <p id="folder-error" role="status"></p>
+      </section>
       <section class="about" aria-labelledby="about-title">
         <h3 id="about-title">About</h3>
         <p>Attestory <span id="version"></span><br><span class="muted">Checked locally. No workbook uploads.</span></p>
@@ -41,6 +53,17 @@
       <div class="lineup"><h2 id="books-title">Open workbooks</h2><span class="muted">Checked locally</span></div>
       <p id="guidance" class="muted" hidden>Save to check your changes. Checking stops when you close the workbook, after any final save is checked.</p>
       <ul id="active" class="rows"></ul>
+      <section id="folder-list" hidden>
+        <div class="lineup"><h2>Changed since you last looked</h2><button id="folder-all">Mark all as seen</button></div>
+        <p id="folder-notice" class="muted" role="status"></p>
+        <ul class="rows" id="folder-rows"></ul>
+      </section>
+    </section>
+    <section id="folder-details" hidden>
+      <button class="text-button" id="folder-back">← All workbooks</button>
+      <div class="lineup"><h2 id="folder-name" tabindex="-1"></h2><button id="folder-seen" class="primary">Mark as seen</button></div>
+      <p role="status" id="folder-progress"></p>
+      <div id="folder-report"></div>
     </section>
     <section id="details" hidden>
       <button id="close-report" class="text-button" type="button">← All workbooks</button>

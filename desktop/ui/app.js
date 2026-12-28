@@ -1,3 +1,4 @@
+import {createFolder} from "./folder.js";
 // The desktop app's window. It stays loaded while hidden: the checks of
 // saved workbooks run here. The checks are web/attestory-core.mjs, copied in
 // unchanged at build time (scripts/sync-core.mjs): the same checks, and the
@@ -46,6 +47,7 @@ const snapshots = new Cache(24 * 1024 * 1024);
 const reports = new Cache(8 * 1024 * 1024);
 const current = new Map();
 let visible = null;
+const folders = createFolder(invoke, listen, closeReport);
 let queue = Promise.resolve();
 let running;
 
@@ -123,6 +125,7 @@ async function analyze(path, bytes, previous, name, reuseHash) {
 }
 
 function closeReport() {
+  folders.close();
   visible = null;
   $("workbooks-section").hidden = false;
   $("details").hidden = true;
@@ -154,6 +157,7 @@ function showReport(path, keepPosition = false) {
   const preserve = visible === path && keepPosition;
   const scroll = window.scrollY;
   const sections = new Map(preserve ? [...$("report").querySelectorAll("[data-section]")].map(d => [d.dataset.section, d.open]) : []);
+  folders.close();
   visible = path;
   $("report-name").textContent = entry.name;
   $("report-name").removeAttribute("data-phase");
@@ -227,6 +231,7 @@ await listen("show-finding", ({payload}) => {
 function enqueue(request) {
   const {path, id} = request;
   if (current.get(path) >= id) return;
+  folders.interrupt();
   current.set(path, id);
   progress(path, "Queued");
   if (running?.path === path) running.cancel();
@@ -399,6 +404,7 @@ async function displayPlatform() {
   $("where-to-find").textContent = platform === "macos" ? "Find Attestory in the menu bar." : "Find Attestory in the system tray.";
   canNavigate = platform === "macos" || platform === "windows";
   $("books-title").textContent = platform === "linux" ? "Open in LibreOffice Calc" : "Open in Excel";
+  if (platform === "windows") await folders.start();
 }
 
 function closeSettings() {
@@ -457,7 +463,7 @@ for (const id of ["alerts", "private", "login"]) {
 document.addEventListener("keydown", event => {
   if (event.key !== "Escape") return;
   if (!$("preferences").hidden) closeSettings();
-  else if (visible) closeReport();
+  else if (visible || !$("folder-details").hidden) closeReport();
 });
 await listen("show-settings", () => openSettings().catch(showError));
 

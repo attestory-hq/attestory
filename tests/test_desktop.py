@@ -48,7 +48,7 @@ def test_the_window_imports_only_the_synced_core():
     assert "./report.js" in app
 
 
-def test_desktop_only_offers_checks_of_open_workbooks():
+def test_desktop_offers_open_workbooks_and_one_optional_folder():
     ui = DESKTOP / "ui"
     page = (ui / "index.html").read_text(encoding="utf-8")
     assert 'id="active"' in page

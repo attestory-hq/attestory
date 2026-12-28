@@ -1560,6 +1560,10 @@ function describe(kind, location, data) {
         `${upperFirst(where)} changed from ${get(before, "formula")} to ${get(after, "formula")}: ${listed} is now ${nowDone} where it was ${was}. The rest of the formula is unchanged. Correcting a wrong sign looks the same as breaking a right one, so this needs a look.`,
         `Check that ${listed} should be ${nowDone}.`];
     }
+    case "formula_relocated":
+      return ["Final period changed",
+        "The formula previously in " + location + " now follows the same pattern in " + data.references[0] + ".",
+        "Check that the calculation belongs in the new final period."];
     case "formula_replaced":
       if (after.value_type === "text" && pyStr(after.value).startsWith("=")) {
         return ["Formula turned into text",
@@ -4142,7 +4146,52 @@ function nameBoxes(info, sheets) {
   return boxes.map(([sheet, c1, r1, c2, r2]) => [sheet.toUpperCase(), [c1, r1, c2, r2]]);
 }
 
-function reached(baseline, candidate, edited) {
+// A direct numeric edit is an input when a formula explicitly references it.
+// Index edits only. Whole-column references never expand to a million cells.
+export function changedInputs(report, candidate) {
+  const direct = new Set(report.direct_edits);
+  const edits = report.findings.filter(f => f.kind === "value_changed" && direct.has(f.location)
+    && f.before?.value_type === "number" && f.after?.value_type === "number"
+    && !f.before.formula && !f.after.formula && f.before.value !== f.after.value);
+  if (!edits.length) return [];
+  const index = new Map(), used = new Set();
+  for (const f of edits) {
+    const point = splitLocation(f.location);
+    if (!point) continue;
+    const [sheet, col, row] = point;
+    if (!index.has(sheet)) index.set(sheet, new Map());
+    const columns = index.get(sheet);
+    if (!columns.has(col)) columns.set(col, new Map());
+    columns.get(col).set(row, f);
+  }
+  const ordered = map => [...map.keys()].sort((a, b) => a - b);
+  const sheets = new Set(candidate.sheets.map(s => s.toUpperCase()));
+  const names = upperNames(candidate), changed = new Set(), boxes = new Map();
+  const sorted = new Map();
+  function within(map, low, high, visit) {
+    if (low === high) {
+      if (map.has(low)) visit(map.get(low));
+      return;
+    }
+    if (!sorted.has(map)) sorted.set(map, ordered(map));
+    const keys = sorted.get(map);
+    for (let i = bisectLeft(keys, low); i < keys.length && keys[i] <= high; i++) visit(map.get(keys[i]));
+  }
+  for (const [location, cell] of Object.entries(candidate.cells)) {
+    if (!cell.formula) continue;
+    const point = splitLocation(location);
+    if (!point) continue;
+    const inputs = formulaInputs(point[0], cell.formula, sheets, names, changed, boxes);
+    for (const [sheet, [left, top, right, bottom]] of inputs ?? []) {
+      const columns = index.get(sheet);
+      if (columns) within(columns, left, right, rows => within(rows, top, bottom, f => used.add(f)));
+    }
+    if (used.size === edits.length) break;
+  }
+  return edits.filter(f => used.has(f));
+}
+
+function reached(baseline, candidate, edited, {includeUnknown = true} = {}) {
   const names = upperNames(candidate);
   const before = upperNames(baseline);
   const changed = new Set();
@@ -4171,6 +4220,8 @@ function reached(baseline, candidate, edited) {
     if (!isFormula(cell) || !cell.formula) continue;
     const point = splitLocation(location);
     const inputs = point === null ? null : formulaInputs(point[0], cell.formula, sheets, names, changed, boxes);
+    // Unresolved dependencies affect coverage, but prove no specific input.
+    if (inputs === null && !includeUnknown) continue;
     if (inputs === null || editedSet.has(location)) { reach(location); continue; }
     for (const [sheet, [c1, r1, c2, r2]] of inputs) {
       if ((c2 - c1 + 1) * (r2 - r1 + 1) <= INDEXED_CELLS) {
@@ -4347,6 +4398,52 @@ function editSummary(direct, knockOn, reordered = 0) {
   return `${edited}; ${knockOn} ${knockOn === 1 ? "value" : "values"} changed as a result.`;
 }
 
+// Mirror audit._extended_period. A similar formula alone does not establish a move.
+function extendedPeriod(layout, candidate, location) {
+  const [sheet, pos] = positionOf(location);
+  if (!pos || pos[0] < 3 || layout.moved.has(location)) return null;
+  const [col, row] = pos;
+  const address = (x, y) => sheet + "!" + columnLetter(x) + y;
+  const gap = (cell = NO_CELL) => !isFormula(cell) &&
+    (cell.value_type === "empty" || (cell.value_type === "number" && cell.value === 0));
+  const old = layout.cells, now = candidate.cells;
+  if (!gap(now[location])) return null;
+  for (const x of [col - 2, col - 1]) {
+    if (![old, now].every(grid => gap(grid[address(x, row)]))) return null;
+  }
+  let end = col + 1;
+  for (; end <= Math.min(16384, col + 64); end++) {
+    if (old[address(end, row)]) return null;
+    if (!gap(now[address(end, row)])) break;
+  }
+  if (end > Math.min(16384, col + 64)) return null;
+  const dest = address(end, row);
+  if (!now[dest] || !isFormula(now[dest])) return null;
+  const pattern = formOf(old[location], location);
+  if (!pattern || !pattern.includes("C[0]") || pattern !== formOf(now[dest], dest)) return null;
+  for (let y = row - 1; y >= Math.max(1, row - 32); y--) {
+    const header = old[address(col, y)] ?? NO_CELL;
+    if (isFormula(header) || header.value_type !== "number" || !Number.isInteger(header.value)) continue;
+    let start = col - 2;
+    if (header.value < 1900 || header.value > 2200) {
+      start = col - header.value + 1;
+      if (start < 1 || start > col - 1) continue;
+      if (start > 1 && old[address(start - 1, y)]?.value === 0) start--;
+    }
+    let x = Math.min(start, col - 2);
+    for (; x <= end; x++) {
+      const key = address(x, y), period = now[key] ?? NO_CELL;
+      if (isFormula(period) || period.value_type !== "number" || period.value !== header.value + (x - col)) break;
+      if (x <= col) {
+        const previous = old[key] ?? NO_CELL;
+        if (isFormula(previous) || previous.value_type !== period.value_type || previous.value !== period.value) break;
+      } else if (old[key]) break;
+    }
+    if (x > end && (end === 16384 || !now[address(end + 1, y)])) return dest;
+  }
+  return null;
+}
+
 function compare(layout, candidate) {
   const findings = [...layout.findings];
   const keys = locationsOf(layout, candidate);
@@ -4361,6 +4458,11 @@ function compare(layout, candidate) {
         continue;
       }
       if (!isFormula(now)) {
+        const destination = extendedPeriod(layout, candidate, location);
+        if (destination) {
+          findings.push(finding("formula_relocated", location, REVIEW, {...where, references: [destination]}));
+          continue;
+        }
         findings.push(finding(now.value_type === "empty" ? "formula_removed" : "formula_replaced", location, BLOCKING, where));
         continue;
       }
@@ -4804,7 +4906,7 @@ function rescaledInputs(layout, candidate, findings) {
     const block = many || position === null || [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dc, dr]) =>
       position[0] + dc >= 1 && position[1] + dr >= 1
       && scaled.get(`${sheet}!${columnLetter(position[0] + dc)}${position[1] + dr}`) === factor);
-    if (!block && !reached(candidate, candidate, [f.location]).size) return f; // no formula uses it
+    if (!block && !reached(candidate, candidate, [f.location], {includeUnknown: false}).size) return f; // no formula uses it
     return finding("input_rescaled", f.location, block ? REVIEW : BLOCKING,
       {detail: factor, block, before: f.before, after: f.after, moved_from: f.moved_from});
   });
@@ -4838,7 +4940,7 @@ function newTextNumbers(layout, candidate, findings) {
     if (position === null) continue;
     const key = JSON.stringify([sheet, position[0]]);
     const n = numbers.get(key) || 0;
-    if (n >= 3 && n >= 2 * (texts.get(key) || 0) && reached(candidate, candidate, [location]).size) flagged.add(location);
+    if (n >= 3 && n >= 2 * (texts.get(key) || 0) && reached(candidate, candidate, [location], {includeUnknown: false}).size) flagged.add(location);
   }
   return findings.map((f) => (f.kind === "value_changed" && flagged.has(f.location)
     ? finding("number_stored_as_text", f.location, BLOCKING, {before: f.before, after: f.after, moved_from: f.moved_from})
@@ -6065,11 +6167,10 @@ export function analyzeSave(before, after, options, limit, timings, early) {
     return linted;
   };
   try {
-    const compared = before ? auditSnapshots(before, after, null, options, {
-      early, lint: candidate => candidate === after ? check() : null,
-    }) : null;
+    const save = {early, lint: candidate => candidate === after ? check() : null};
+    const compared = before ? auditSnapshots(before, after, null, options, save) : null;
     timings.compareMs = performance.now() - started - (timings.lintMs || 0);
-    return {compared, linted: linted ?? check()};
+    return {compared, linted: linted ?? check(), alignment: save.alignment};
   } finally {
     forgetTokens();
   }
@@ -6101,6 +6202,19 @@ function auditSnapshots(baseline, candidate, rules = null, {artifact = null, cha
   } else {
     checks.push({id: "baseline", label: "Original available for comparison", status: "passed", required: true, detail: ""});
     layout = layoutOf(baseline, candidate);
+    // Reuse the comparison's alignment for open-workbook lint identities.
+    // This transient map never becomes part of a receipt or saved snapshot.
+    if (save && (layout.alignments.size || layout.renames.size)) {
+      const {alignments, renames} = layout;
+      save.alignment = (location) => {
+        const [name, pos] = positionOf(location);
+        if (!pos) return location;
+        const sheet = renames.get(name) ?? name;
+        const alignment = alignments.get(sheet.toUpperCase());
+        const mapped = alignment ? mapCell(alignment, ...pos) : pos;
+        return mapped ? sheet + "!" + columnLetter(mapped[0]) + mapped[1] : null;
+      };
+    }
     // Rows a sort reordered: one finding for the block, not each moved cell.
     sortedBlocks = reorderedRows(layout.cells, candidate.cells);
     const comparison = compare(layout, candidate).filter((f) => !onList(state, f.location) && !inBlocks(f.location, sortedBlocks));

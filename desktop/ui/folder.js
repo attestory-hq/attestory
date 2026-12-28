@@ -1,0 +1,162 @@
+// Only Rust knows paths. Keep the job that produced a displayed receipt,
+// even when a subsequent scan has already discovered another save.
+const $ = id => document.getElementById(id);
+function element(tag, text, style = "") {
+  const node = document.createElement(tag);
+  node.className = style;
+  node.textContent = text;
+  return node;
+}
+
+export function createFolder(invoke, listen, back) {
+  let task, review, revision = 0, previous;
+  const receipt = $("folder-report").attachShadow({mode: "open"});
+  const action = (action, args = {}) => invoke("folder_action", {action, ...args});
+  function interrupt() {
+    if (!task) return;
+    task.worker?.terminate();
+    task.cancel?.();
+    task = null;
+    if (review && $("folder-seen").disabled) {
+      $("folder-progress").textContent = "Checking Excel first. Reopen this comparison in a moment.";
+    }
+  }
+  function close() {
+    if (review && task?.show) interrupt();
+    review = null;
+    $("folder-details").hidden = true;
+    receipt.replaceChildren();
+    $("folder-name").textContent = "";
+  }
+  async function compare(job, show) {
+    const run = task = {show};
+    try {
+      const bytes = async prior => new Uint8Array(await invoke("folder_bytes", {job, prior}));
+      const original = await bytes(true);
+      if (task !== run) return;
+      const edited = await bytes(false);
+      if (task !== run) return;
+      const worker = run.worker = new Worker("./folder-worker.js", {type: "module"});
+      const result = await new Promise((resolve, reject) => {
+        run.cancel = () => resolve(null);
+        run.timer = setTimeout(() => reject(Error("Comparison timed out.")), 120000);
+        worker.onmessage = ({data}) => data.error ? reject(Error(data.error)) : resolve(data);
+        worker.onerror = () => reject(Error("Comparison unavailable."));
+        worker.postMessage({original, edited, show}, [original.buffer, edited.buffer]);
+      });
+      if (task !== run) return;
+      if (show) {
+        receipt.innerHTML = '<link rel="stylesheet" href="vendor/receipt.css">' + result.html;
+        $("folder-progress").textContent = result.summary.complete ? "" : "Incomplete comparison.";
+        $("folder-seen").disabled = !result.summary.complete;
+      } else {
+        await action("finish", {job, summary: result.summary});
+      }
+    } catch (e) {
+      if (task !== run) return;
+      if (show) $("folder-progress").textContent = String(e);
+      else await action("failed", {job}).catch(() => {});
+    } finally {
+      clearTimeout(run.timer);
+      run.worker?.terminate();
+      if (task === run) {
+        task = null;
+        refresh();
+      }
+    }
+  }
+  function open(row) {
+    interrupt();
+    review = row.job;
+    $("folder-name").textContent = row.name;
+    $("folder-seen").disabled = true;
+    $("folder-progress").textContent = "Comparing with the last version you saw…";
+    $("workbooks-section").hidden = true;
+    $("folder-details").hidden = false;
+    $("folder-name").focus();
+    window.scrollTo(0, 0);
+    compare(review, true);
+  }
+  function rowNode(row, choices) {
+    const li = document.createElement("li");
+    const copy = element("div", "", "folder-copy");
+    li.append(copy);
+    const button = (label, click, style = "") => {
+      const node = element("button", label, style);
+      node.onclick = click;
+      li.append(node);
+    };
+    copy.append(element("strong", row.name));
+    const when = row.changed ? new Date(row.changed).toLocaleString(undefined, {dateStyle:"medium",timeStyle:"short"}) : "";
+    copy.append(element("small", [row.parent, when].filter(Boolean).join(" · "), "muted"));
+    const pair = earlier => refresh("pair", {job: row.job, earlier});
+    if (row.suggested) {
+      copy.append(element("div", "Is this a new version of " + choices.get(row.suggested) + "?"));
+      button("Yes", () => pair(row.suggested), "primary");
+      button("No", () => pair(null));
+    } else {
+      copy.append(element("div", row.message, row.needs ? "needs" : ""));
+      if (row.comparable) button("Review", () => open(row), row.needs ? "primary" : "");
+      if (row.new_file) {
+        if (choices.size) button("Choose earlier version", () => {
+          const select = document.createElement("select");
+          select.setAttribute("aria-label", "Earlier version of " + row.name);
+          select.add(new Option("Choose earlier version…", ""));
+          for (const [id, label] of choices) select.add(new Option(label, id));
+          select.onchange = () => { if (select.value) pair(select.value); };
+          li.children[1].replaceWith(select);
+          select.focus();
+        });
+        button("Treat as new", () => pair(null));
+      }
+    }
+    return li;
+  }
+  function render(view) {
+    const {name, rows, choices, notice, count, bytes} = view;
+    if (notice === "Checking paused" && task && !task.show) interrupt();
+    if (review && !rows.some(row => row.job.id === review.id && row.job.hash === review.hash && row.job.base === review.base && row.comparable)) {
+      $("folder-seen").disabled = true;
+      $("folder-progress").textContent = "This version is no longer available. Return to the list to check again.";
+    }
+    $("folder-settings").hidden = !view.supported;
+    $("watch-folder").hidden = !!name;
+    $("folder-selected").hidden = $("folder-list").hidden = !name;
+    $("folder-storage").textContent = name ? name + " · " + count + " copies · " + (bytes / 1048576).toFixed(1) + " MiB" : "";
+    const batch = rows.filter(r => r.bulk).map(r => r.job);
+    $("folder-all").hidden = !batch.length;
+    $("folder-all").textContent = batch.length === rows.length ? "Mark all as seen" : "Mark " + batch.length + " as seen";
+    $("folder-all").onclick = () => refresh("all", {batch});
+    $("folder-notice").textContent = [name, notice || (!rows.length ? "No changes to review" : "")].filter(Boolean).join(" · ");
+    const data = JSON.stringify([rows, choices]);
+    if (previous !== data) {
+      previous = data;
+      const labels = new Map(choices);
+      $("folder-rows").replaceChildren(...rows.map(r => rowNode(r, labels)));
+    }
+    if (view.next && !task) compare(view.next, false);
+  }
+  async function refresh(kind = "status", args = {}) {
+    const ticket = ++revision;
+    try {
+      if (kind !== "status") $("folder-error").textContent = "";
+      if (kind === "stop") interrupt();
+      const view = await action(kind, args);
+      if ((kind === "seen" && review === args.job) || (kind === "stop" && review)) back();
+      if (ticket === revision) render(view);
+      else if (kind !== "status") refresh();
+    } catch (e) {
+      const id = !$("preferences").hidden ? "folder-error" : review ? "folder-progress" : "folder-notice";
+      $(id).textContent = String(e);
+    }
+  }
+  async function start() {
+    $("watch-folder").onclick = () => refresh("choose");
+    $("stop-folder").onclick = () => refresh("stop");
+    $("folder-back").onclick = back;
+    $("folder-seen").onclick = () => refresh("seen", {job: review});
+    await listen("folder-update", () => refresh());
+    await refresh();
+  }
+  return {start, interrupt, close};
+}

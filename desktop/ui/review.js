@@ -1,3 +1,4 @@
+import {changedInputs} from "./vendor/attestory-core.mjs";
 // Separate findings about the current workbook from findings about a single edit.
 // Only a rerun of the same lint rule can establish that a finding was resolved.
 const key = f => JSON.stringify([f.code || f.kind, f.location]);
@@ -28,16 +29,35 @@ function savedResults(old, current) {
   }
 }
 
-export function buildReview(report, lint, previousLint, before, after) {
-  const prior = new Map((previousLint?.findings ?? []).filter(actionable).map(f => [key(f), f]));
+export function buildReview(report, lint, previousLint, before, after, alignment) {
+  const prior = new Map();
+  const origins = new Map();
+  for (const f of (previousLint?.findings ?? []).filter(actionable)) {
+    const location = alignment ? alignment(f.location) : f.location;
+    if (!location) continue;
+    if (alignment) {
+      for (const addr of f.locations ?? [f.location]) {
+        const mapped = alignment(addr);
+        if (mapped) origins.set(mapped, addr);
+      }
+    }
+    const aligned = {...f, location};
+    prior.set(key(aligned), aligned);
+  }
+  const oldCell = addr => before?.cells[origins.get(addr) ?? addr];
+  const direct = new Set(report.direct_edits);
   const live = new Map(lint.findings.filter(actionable).map(f => [key(f), f]));
   const stopped = new Set([...lint.checks, ...(previousLint?.checks ?? [])]
     .filter(c => c.status === "incomplete").map(c => c.id));
   const findings = new Map(live);
   const covered = new Set();
+  const liveMembers = new Set(live.keys());
   for (const f of live.values()) {
     if (f.code === "ERR006" || f.code === "ERR004") {
-      for (const address of f.locations ?? [f.location]) covered.add(address);
+      for (const address of f.locations ?? [f.location]) {
+        covered.add(address);
+        liveMembers.add(key({...f, location: address}));
+      }
     }
   }
   // A loop can also make its own cached results stale. Show that evidence
@@ -65,11 +85,14 @@ export function buildReview(report, lint, previousLint, before, after) {
   const items = [];
   for (const [id, f] of findings) {
     const was = prior.get(id);
-    const old = before?.cells[f.location];
+    const old = oldCell(f.location);
     const current = after.cells[f.location];
     const members = f.locations ?? [f.location];
     const existing = !before || stopped.has(f.code) || before.sha256 && before.sha256 === after.sha256 ||
-      (was && was.severity === f.severity && members.every(addr => same(before.cells[addr], after.cells[addr])));
+      (was && was.severity === f.severity && members.every(addr =>
+        same(oldCell(addr), after.cells[addr]) ||
+        (alignment && origins.has(addr) && !direct.has(addr) && oldCell(addr)?.formula &&
+          after.cells[addr]?.formula && oldCell(addr).value === after.cells[addr].value)));
 
     const signature = JSON.stringify([id, f.severity, identity(current), members.map(addr => [addr, identity(after.cells[addr])])]);
     items.push({
@@ -84,18 +107,21 @@ export function buildReview(report, lint, previousLint, before, after) {
     });
   }
   for (const [id, f] of prior) {
-    if (!live.has(id) && !stopped.has(f.code) && lint.checks.some(c => c.id === f.code && c.status !== "incomplete")) {
-      const old = before?.cells[f.location], current = after.cells[f.location];
+    if (!liveMembers.has(id) && !stopped.has(f.code) && lint.checks.some(c => c.id === f.code && c.status !== "incomplete")) {
+      const old = oldCell(f.location), current = after.cells[f.location];
       items.push({section: "resolved", code: f.code, location: f.location, title: f.title, severity: f.severity,
         changed: !same(old, current), from: content(old), to: content(current),
         results: savedResults(old, current)});
     }
   }
   const locations = new Set(items.filter(i => i.changed).map(i => i.location));
+  const inputs = new Set(changedInputs(report, after).map(f => f.location));
   for (const location of report.direct_edits) {
     if (locations.has(location)) continue;
     const f = edits.get(location);
-    items.push({section: "other", code: "edit", title: "Cell edited", location, changed: true,
+    const input = inputs.has(location);
+    items.push({section: input ? "inputs" : "other", code: input ? "input" : "edit",
+      title: input ? "Input changed" : "Cell edited", location, changed: true,
       from: content(f?.before ?? before?.cells[location]), to: content(f?.after ?? after.cells[location])});
   }
   return {items, compared: !!before, edits: report.direct_edits.length, sheets: after.sheets.length,
@@ -184,10 +210,12 @@ export function describeReview(review, ignored) {
   // rather than "No new issues" alone, so a red verdict always has a reason.
   const still = review.compared && !fresh.length && !broken && errors.length
     ? " · " + count(errors.length, "error") + " still open" : "";
+  const inputs = review.items.filter(f => f.section === "inputs").length;
   const headline = review.incomplete ? "Some checks could not finish"
     : review.compared && fresh.length ? count(fresh.length, "new issue")
     : broken ? "Broken reference detected"
     : !review.compared ? "Opening check"
+    : inputs && !open.length && !resolved ? count(inputs, "input") + " changed"
     : (resolved ? count(resolved, "issue") + " resolved" : "No new issues") + still;
   const summary = [review.compared ? count(review.edits, "cell edit") : null,
     count(errors.length, "error"), count(warnings, "warning")].filter(Boolean).join(" · ");

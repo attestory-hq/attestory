@@ -136,12 +136,15 @@ def names_by_key(snapshot: WorkbookSnapshot) -> dict[str, dict]:
 
 
 def reached(
-    baseline: WorkbookSnapshot, candidate: WorkbookSnapshot, edited: list[str]
+    baseline: WorkbookSnapshot, candidate: WorkbookSnapshot, edited: list[str], *,
+    include_unknown: bool = True,
 ) -> set[str]:
     """Locations of the candidate's formulas whose result the edit can change.
 
     ``edited`` lists the candidate locations that changed: cells edited
     directly, added or removed, and formulas whose result changed.
+    Unknown dependencies matter for coverage, but cannot prove a specific
+    edited number feeds a formula. Use include_unknown=False for that test.
     """
     names = names_by_key(candidate)
     before = names_by_key(baseline)
@@ -174,6 +177,8 @@ def reached(
     for location, formula in formulas.items():
         point = split_location(location)
         inputs = None if point is None else formula_inputs(point[0], formula, sheets, names, changed, boxes)
+        if inputs is None and not include_unknown:
+            continue
         if inputs is None or location in edited_set:
             reach(location)
             continue

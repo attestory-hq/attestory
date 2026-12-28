@@ -34,6 +34,8 @@ new lint rules are a good first change ([Writing a lint rule](WRITING_A_RULE.md)
 
 ## Next: the desktop app
 
+- **One watched folder on Windows** (preview). Verify quiet alerts, local copies and offline recovery with real Excel and OneDrive before release.
+
 - **First-run setup** in about two minutes ([#122](https://github.com/attestory-hq/attestory/issues/122)).
 - **Signed installers**, automatic updates and MSI deployment for company IT
   ([#123](https://github.com/attestory-hq/attestory/issues/123)).
