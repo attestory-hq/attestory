@@ -1,3 +1,5 @@
+import {relayInflate} from "./inflate.js";
+import {compareFolder} from "./folder-report.js";
 import {coverage, progress, savedCopies} from "./coverage.js";
 // Only Rust knows paths. Keep the job that produced a displayed receipt,
 // even when a subsequent scan has already discovered another save.
@@ -10,7 +12,7 @@ function element(tag, text, style = "") {
 }
 
 export function createFolder(invoke, listen, back, notify) {
-  let task, review, revision = 0, previous;
+  let task, review, reviewedSummary, stale, revision = 0, previous;
   const receipt = $("folder-report").attachShadow({mode: "open"});
   const action = (action, args = {}) => invoke("folder_action", {action, ...args});
   function interrupt() {
@@ -22,11 +24,18 @@ export function createFolder(invoke, listen, back, notify) {
       $("folder-progress").textContent = "Checking Excel first. Reopen this comparison in a moment.";
     }
   }
+  function clearReport() {
+    reviewedSummary = null;
+    receipt.replaceChildren();
+    $("folder-seen").hidden = $("folder-seen").disabled = true;
+    $("folder-confirm").hidden = $("folder-latest").hidden = true;
+    $("folder-latest").onclick = null;
+  }
   function close() {
     if (review && task?.show) interrupt();
     review = null;
     $("folder-details").hidden = true;
-    receipt.replaceChildren();
+    clearReport();
     $("folder-name").textContent = "";
   }
   async function compare(job, show) {
@@ -37,19 +46,40 @@ export function createFolder(invoke, listen, back, notify) {
       if (task !== run) return;
       const edited = await bytes(false);
       if (task !== run) return;
-      const worker = run.worker = new Worker("./folder-worker.js", {type: "module"});
-      const result = await new Promise((resolve, reject) => {
+      // Wait for the worker to load before transferring the only copies.
+      // WebKit versions without module workers can still use the window.
+      let result;
+      try { run.worker = new Worker("./folder-worker.js", {type: "module"}); }
+      catch { run.worker = null; }
+      const worker = run.worker;
+      if (!worker) result = await compareFolder(original, edited, show);
+      else result = await new Promise((resolve, reject) => {
+        let ready = false;
         run.cancel = () => resolve(null);
         run.timer = setTimeout(() => reject(Error("Comparison timed out.")), 120000);
-        worker.onmessage = ({data}) => data.error ? reject(Error(data.error)) : resolve(data);
-        worker.onerror = () => reject(Error("Comparison unavailable."));
-        worker.postMessage({original, edited, show}, [original.buffer, edited.buffer]);
+        worker.onmessage = ({data}) => {
+          if (task !== run) return;
+          if (data.ready) {
+            ready = true;
+            worker.postMessage({original, edited, show}, [original.buffer, edited.buffer]);
+          } else if (data.inflate) {
+            relayInflate(worker, data.inflate, invoke);
+          } else if (data.error) reject(Error(data.error));
+          else resolve(data);
+        };
+        worker.onerror = () => {
+          if (ready) reject(Error("Comparison unavailable."));
+          else resolve(compareFolder(original, edited, show));
+        };
       });
       if (task !== run) return;
       if (show) {
         receipt.innerHTML = '<link rel="stylesheet" href="vendor/receipt.css">' + result.html;
         $("folder-progress").textContent = result.summary.complete ? "" : "Incomplete comparison.";
-        $("folder-seen").disabled = !result.summary.complete;
+        reviewedSummary = result.summary;
+        const flagged = reviewedSummary.blocking || reviewedSummary.review;
+        $("folder-seen").textContent = flagged ? "Mark as intentional…" : "Mark as reviewed";
+        $("folder-seen").hidden = $("folder-seen").disabled = !reviewedSummary.complete;
       } else {
         await action("finish", {job, summary: result.summary});
       }
@@ -68,10 +98,11 @@ export function createFolder(invoke, listen, back, notify) {
   }
   function open(row) {
     interrupt();
+    clearReport();
+    stale = false;
     review = row.job;
     $("folder-name").textContent = row.name;
-    $("folder-seen").disabled = true;
-    $("folder-progress").textContent = "Comparing with the last version you saw…";
+    $("folder-progress").textContent = "Comparing with your saved copy…";
     $("workbooks-section").hidden = true;
     $("folder-details").hidden = false;
     $("folder-name").focus();
@@ -130,9 +161,22 @@ export function createFolder(invoke, listen, back, notify) {
   function render(view) {
     const {name, rows, choices, notice, count, bytes} = view;
     if (notice === "Checking paused" && task && !task.show) interrupt();
-    if (review && !rows.some(row => row.job.id === review.id && row.job.hash === review.hash && row.job.base === review.base && row.comparable)) {
-      $("folder-seen").disabled = true;
-      $("folder-progress").textContent = "This version is no longer available. Return to the list to check again.";
+    if (review) {
+      const latest = rows.find(row => row.job.id === review.id && row.comparable);
+      if (stale || !latest || latest.job.hash !== review.hash || latest.job.base !== review.base) {
+        // A worker for the previous save must never restore its verdict.
+        if (task?.show) interrupt();
+        if (!stale) {
+          clearReport();
+          $("folder-name").focus();
+          window.scrollTo(0, 0);
+        }
+        stale = true;
+        $("folder-progress").textContent = latest ? "A newer version is available."
+          : "This version is no longer available. Return to the list to check again.";
+        $("folder-latest").hidden = !latest;
+        $("folder-latest").onclick = latest ? () => open(latest) : null;
+      }
     }
     $("folder-settings").hidden = !view.supported;
     $("watch-folder").hidden = !!name;
@@ -141,7 +185,7 @@ export function createFolder(invoke, listen, back, notify) {
     $("folder-storage").textContent = name ? name + " · " + savedCopies(count, bytes) : "";
     const batch = rows.filter(r => r.bulk).map(r => r.job);
     $("folder-all").hidden = !batch.length;
-    $("folder-all").textContent = batch.length === rows.length ? "Mark all as seen" : "Mark " + batch.length + " as seen";
+    $("folder-all").textContent = batch.length === rows.length ? "Mark all as reviewed" : "Mark " + batch.length + " as reviewed";
     $("folder-all").onclick = () => refresh("all", {batch});
     paused = notice === "Checking paused";
     health(view.coverage, view.coverage?.scanning ? "" : notice);
@@ -160,7 +204,7 @@ export function createFolder(invoke, listen, back, notify) {
       if (kind === "stop") interrupt();
       const view = await action(kind, args);
       if (view.switched) interrupt();
-      if ((kind === "seen" && review === args.job) || ((kind === "stop" || view.switched) && review)) back();
+      if (((kind === "seen" || kind === "intentional") && review === args.job) || ((kind === "stop" || view.switched) && review)) back();
       if (ticket === revision) render(view);
       else if (kind !== "status") refresh();
     } catch (e) {
@@ -201,7 +245,25 @@ export function createFolder(invoke, listen, back, notify) {
     await listen("folder-progress", ({payload}) => health(payload));
     $("stop-folder").onclick = () => refresh("stop");
     $("folder-back").onclick = back;
-    $("folder-seen").onclick = () => refresh("seen", {job: review});
+    $("folder-seen").onclick = () => {
+      if (!reviewedSummary?.complete) return;
+      if (!reviewedSummary.blocking && !reviewedSummary.review) {
+        return refresh("seen", {job: review, summary: reviewedSummary});
+      }
+      $("folder-confirm").hidden = false;
+      $("folder-seen").hidden = true;
+      $("folder-keep").focus();
+    };
+    $("folder-keep").onclick = () => {
+      $("folder-confirm").hidden = true;
+      $("folder-seen").hidden = false;
+      $("folder-seen").focus();
+    };
+    $("folder-accept").onclick = () => {
+      if (!$("folder-confirm").hidden && reviewedSummary?.complete) {
+        return refresh("intentional", {job: review, summary: reviewedSummary});
+      }
+    };
     await listen("folder-update", () => refresh());
     await refresh();
   }

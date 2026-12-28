@@ -1,3 +1,4 @@
+import {workbookInflater} from "./inflate.js";
 // Folder review is an audit of two specific files. Never merge in opening
 // lint, which would mistake an old problem on a moved row for a new one.
 import {audit, changedInputs, readWorkbook} from "./vendor/attestory-core.mjs";
@@ -35,12 +36,26 @@ export function folderSummary(report, inputs = []) {
       ? "A formula in " + top.location + " was replaced by a typed number."
       : top.title + (top.location ? " · " + top.location : "");
   }
-  return {complete, text, blocking: errors.length > 0, alerts};
+  const review = report.findings.some(f => f.severity === "review");
+  return {complete, text, blocking: errors.length > 0 || report.outcome === "FAIL", review, alerts};
 }
 
-export async function compareFolder(original, edited, show = false) {
-  const before = await readWorkbook(original);
-  const after = await readWorkbook(edited);
+export function reviewHeading(report, summary) {
+  if (!summary.complete) return "Couldn’t finish checking this version";
+  const errors = report.findings.filter(f => f.severity === "blocking").length;
+  const warnings = report.findings.filter(f => f.severity === "review").length;
+  const labels = [];
+  if (errors) labels.push(errors === 1 ? "1 possible mistake" : errors + " possible mistakes");
+  if (warnings) labels.push(warnings === 1 ? "1 change worth reviewing" : warnings + " changes worth reviewing");
+  if (labels.length) return labels.join(" · ");
+  if (summary.blocking) return "Check these changes before sharing";
+  return summary.unchanged ? "No changes since your last review" : "No new formula errors detected";
+}
+
+export async function compareFolder(original, edited, show = false, fallback) {
+  const inflate = workbookInflater(fallback);
+  const before = await readWorkbook(original, {inflate});
+  const after = await readWorkbook(edited, {inflate});
   const report = audit(before, after);
   const inputs = changedInputs(report, after);
   const summary = {...folderSummary(report, inputs), unchanged: sameWorkbook(before, after)};
@@ -49,6 +64,6 @@ export async function compareFolder(original, edited, show = false) {
     '><summary>Changed inputs (' + inputs.length + ')</summary>' +
     inputs.map(f => '<p><strong>' + esc(f.location) + '</strong> · ' + esc(f.before.value) +
       ' → ' + esc(f.after.value) + '</p>').join("") + '</details>';
-  const html = show ? changes + reportHtml(report, {formulas: Object.values(after.cells).filter(c => c.formula).length}) : "";
+  const html = show ? changes + reportHtml(report, {reviewHeading: reviewHeading(report, summary), formulas: Object.values(after.cells).filter(c => c.formula).length}) : "";
   return {report, summary, html};
 }

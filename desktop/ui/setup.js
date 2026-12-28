@@ -3,23 +3,24 @@ import {coverage, progress} from "./coverage.js";
 const $ = id => document.getElementById(id);
 
 export function createSetup(invoke, folders, showDetails) {
-  let active = false, windows = false, login = false, skipped = false;
+  let active = false, desktop = false, skipped = false;
   let latest = null, paused = false, failedLogin = false;
 
   function update(c, stopped) {
     latest = c;
     paused = stopped;
     if (!active) return;
-    const choosing = windows && !c && !skipped;
+    const choosing = desktop && !c && !skipped;
     const busy = c?.scanning && !paused;
     const health = coverage(c, paused);
     $("setup-folder").hidden = !choosing;
     $("setup-result").hidden = choosing;
-    $("setup-login-row").hidden = choosing || !login;
+    $("setup-login-row").hidden = choosing || !desktop;
     $("dismiss-welcome").hidden = choosing || !!busy;
     $("setup-title").textContent = choosing ? "Know when a spreadsheet you rely on changes."
       : busy ? "Preparing your folder…" : health.limited ? "Check your folder setup"
       : "You’re all set.";
+    $("setup-baseline").hidden = !c || !!busy || !c.covered;
     $("setup-name").textContent = c?.name ?? "";
     $("setup-coverage").textContent = c ? health.text : "You can change these settings at any time.";
     $("setup-retry").hidden = !health.limited || paused || c?.index_unavailable;
@@ -40,7 +41,7 @@ export function createSetup(invoke, folders, showDetails) {
     done.disabled = $("setup-review").disabled = true;
     $("setup-error").textContent = "";
     try {
-      if (login && !failedLogin) {
+      if (desktop && !failedLogin) {
         const enabled = $("setup-login").checked;
         try {
           const current = await invoke("launch_at_login", {enabled: null});
@@ -66,11 +67,12 @@ export function createSetup(invoke, folders, showDetails) {
   }
 
   function start(platform) {
-    windows = platform === "windows";
-    login = windows || platform === "macos";
+    desktop = platform === "windows" || platform === "macos";
     active = true;
     $("settings").hidden = $("workspace").hidden = true;
     $("welcome").hidden = false;
+    if (platform === "macos") $("setup-folder-hint").textContent =
+      "Pick the folder where you keep finished spreadsheets. Make sure the files are downloaded to this Mac. Subfolders are included.";
     if (platform === "linux") $("setup-intro").textContent = "Attestory checks spreadsheets you save in LibreOffice Calc.";
     $("where-to-find").textContent = "Attestory will keep checking in the background. " +
       (platform === "macos" ? "You’ll find it in the menu bar." : "You’ll find it in the system tray, near the clock.");

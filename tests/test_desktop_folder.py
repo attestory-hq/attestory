@@ -50,8 +50,12 @@ const results = {};
 for (const name of Object.keys(files)) {
   const {report, html, summary} = await compareFolder(read("original"), read(name), true);
   assert(!html.includes("<svg onload="));
+  assert.doesNotMatch(html, /PASS|FAIL|failure threshold/);
+  if (summary.review && !summary.blocking) assert.match(html, /worth reviewing/);
+  if (name === "same") assert.match(html, /No changes since your last review/);
   if (name === "hostile") assert(html.includes("&lt;svg"));
   if (name === "typed") {
+    assert.match(html, /possible mistake/);
     assert.equal(summary.alerts.length, 1);
     assert.equal(summary.alerts[0].location,"Sales!D4");
     const partial = folderSummary({...report, checks:[{status:"incomplete"}]});
@@ -60,6 +64,34 @@ for (const name of Object.keys(files)) {
   if (["insert","extend","assumption","same"].includes(name)) assert.equal(summary.alerts.length,0);
   results[name] = report;
 }
+// Exercise both older WebKit paths with the same compressed workbooks.
+const {inflateRawSync} = await import("node:zlib");
+const {relayInflate} = await import("./ui/inflate.js");
+globalThis.DecompressionStream = undefined;
+let calls = 0;
+const invoke = async (command, bytes) => {
+  assert.equal(command, "inflate_entry");
+  calls++;
+  return Uint8Array.from(inflateRawSync(new Uint8Array(bytes))).buffer;
+};
+globalThis.window = {__TAURI__: {core: {invoke}}};
+const fallback = await compareFolder(read("original"), read("typed"), true);
+assert.deepEqual(fallback.report, results.typed);
+const first = calls;
+assert(first > 0);
+const messages = [];
+const worker = {postMessage: data => queueMicrotask(() => self.onmessage({data}))};
+globalThis.self = {postMessage(data) {
+  if (data.inflate) relayInflate(worker, data.inflate, invoke);
+  else messages.push(data);
+}};
+await import("./ui/folder-worker.js");
+assert(messages.shift().ready);
+await self.onmessage({data: {original: read("original"), edited: read("typed"), show: true}});
+const reply = messages.shift();
+assert.deepEqual(reply.summary, fallback.summary);
+assert.equal(reply.html, fallback.html);
+assert.equal(calls, 2 * first);
 process.stdout.write(JSON.stringify(results));
 """
     out = subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(cases)],
@@ -144,6 +176,7 @@ for (const name of Object.keys(files)) {
   if (name === "inputs") {
     assert.match(summary.text,/4 inputs changed/);
     assert(html.includes("Changed inputs"));
+    assert.match(html, /No new formula errors detected/);
     const lint = {findings:[],checks:[]};
     const review = buildReview(report,lint,lint,await readWorkbook(read("original")),await readWorkbook(read(name)));
     assert.equal(review.items.filter(i=>i.section==="inputs").length,4);

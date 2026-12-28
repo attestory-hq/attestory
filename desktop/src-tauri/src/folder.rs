@@ -18,7 +18,7 @@ const QUIET: u64 = 600_000;
 const MAX_FILES: usize = 500;
 const MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const LARGE: &str = "Changed. Too large for a full comparison here";
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 const ONLINE: &str = "Online only, not checked";
 const MISSING: &str = "Deleted or moved";
 const UNREADABLE: &str = "Couldn’t read this spreadsheet";
@@ -104,6 +104,7 @@ pub struct Summary {
     text: String,
     complete: bool,
     blocking: bool,
+    review: bool,
     alerts: Vec<Alert>,
 }
 #[derive(Serialize)]
@@ -164,6 +165,14 @@ fn local(meta: &fs::Metadata) -> Result<()> {
     {
         use std::os::windows::fs::MetadataExt;
         if online(meta.file_attributes()) {
+            return Err(ONLINE.into());
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::macos::fs::MetadataExt;
+        // sys/stat.h SF_DATALESS: opening a cloud placeholder can download it.
+        if meta.st_flags() & 0x4000_0000 != 0 {
             return Err(ONLINE.into());
         }
     }
@@ -698,7 +707,10 @@ impl Folder {
                 new_file,
                 comparable,
                 suggested,
-                bulk: comparable && b.result.as_ref().is_some_and(|r| r.complete && !r.blocking),
+                bulk: comparable
+                    && b.result
+                        .as_ref()
+                        .is_some_and(|r| r.complete && !r.blocking && !r.review),
             });
         }
         rows.sort_by_key(|r| (!r.needs, std::cmp::Reverse(r.changed)));
@@ -753,6 +765,16 @@ impl Folder {
             })
             .transpose()?;
         self.replace(job, source)
+    }
+    fn acknowledge(&mut self, job: &Job, summary: &Summary, intentional: bool) -> Result<()> {
+        let book = self.valid(job)?;
+        let flagged = |s: &Summary| s.blocking || s.review;
+        if !summary.complete
+            || (!intentional && (flagged(summary) || book.result.as_ref().is_some_and(flagged)))
+        {
+            return Err("Review these changes before accepting this version.".into());
+        }
+        self.mark(job)
     }
     fn mark(&mut self, job: &Job) -> Result<()> {
         self.replace(job, None)
@@ -1049,7 +1071,7 @@ impl Folder {
 }
 
 pub(crate) fn start(app: &AppHandle) {
-    if !cfg!(windows) {
+    if !cfg!(any(windows, target_os = "macos")) {
         return;
     }
     let Ok(dir) = app.path().app_local_data_dir().map(|d| d.join("watched")) else {
@@ -1349,9 +1371,11 @@ pub async fn folder_action(
             }
             "all" => {
                 for item in batch.unwrap_or_default() {
-                    if f.valid(&item)
-                        .is_ok_and(|b| b.result.as_ref().is_some_and(|r| r.complete && !r.blocking))
-                    {
+                    if f.valid(&item).is_ok_and(|b| {
+                        b.result
+                            .as_ref()
+                            .is_some_and(|r| r.complete && !r.blocking && !r.review)
+                    }) {
                         f.mark(&item)?;
                     }
                 }
@@ -1365,7 +1389,9 @@ pub async fn folder_action(
                     return Ok(f.view(true));
                 }
                 match action.as_str() {
-                    "seen" => f.mark(&job)?,
+                    "seen" | "intentional" => {
+                        f.acknowledge(&job, &summary.ok_or(STALE)?, action == "intentional")?
+                    }
                     "pair" => f.pair(&job, earlier.as_deref())?,
                     "finish" => {
                         let silent = prefs.alerts_muted || prefs.paused_all || covered(&app, &path);
@@ -1378,6 +1404,7 @@ pub async fn folder_action(
                             complete: false,
                             unchanged: false,
                             blocking: false,
+                            review: false,
                             alerts: vec![],
                         });
                     }

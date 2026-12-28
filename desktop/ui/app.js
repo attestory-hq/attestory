@@ -1,3 +1,4 @@
+import {relayInflate} from "./inflate.js";
 import {createSetup} from "./setup.js";
 import {createFolder} from "./folder.js";
 // The desktop app's window. It stays loaded while hidden: the checks of
@@ -121,12 +122,7 @@ async function analyze(path, bytes, previous, name, reuseHash) {
           ready = true;
           send();
         } else if (data.inflate) {
-          try {
-            const inflated = await invoke("inflate_entry", data.inflate);
-            worker.postMessage({inflated}, [inflated]);
-          } catch (error) {
-            worker.postMessage({error: String(error)});
-          }
+          await relayInflate(worker, data.inflate, invoke);
         } else if (data.error) reject(new Error(data.error));
         else {
           reusable = true;
@@ -426,7 +422,7 @@ async function displayPlatform() {
   if (welcomed === false) setup.start(platform);
   canNavigate = platform === "macos" || platform === "windows";
   $("books-title").textContent = platform === "linux" ? "Open in LibreOffice Calc" : "Open in Excel";
-  if (platform === "windows") await folders.start();
+  if (["macos", "windows"].includes(platform)) await folders.start();
 }
 
 function closeSettings() {

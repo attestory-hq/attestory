@@ -37,9 +37,11 @@ const {setup,get,calls} = fixture('windows');
 assert(!get('setup-folder').hidden);
 setup.update({...folder,scanning:true,progress:[8,47]},false);
 assert.equal(get('setup-progress').value,8);
+assert(get('setup-baseline').hidden);
 assert(get('dismiss-welcome').hidden);
 setup.update(folder,false);
 assert.equal(get('setup-coverage').textContent,'Watching 47 spreadsheets');
+assert(!get('setup-baseline').hidden);
 assert.equal(calls.length,0);
 await get('dismiss-welcome').onclick();
 assert.deepEqual(calls.map(([cmd,args])=>args.action ?? cmd),
@@ -52,7 +54,9 @@ skip.get('setup-login').checked=false;
 await skip.get('dismiss-welcome').onclick();
 assert(!skip.calls.some(([cmd,args])=>args.enabled));
 const denied=fixture('macos',true);
-assert(denied.get('setup-folder').hidden);
+assert(!denied.get('setup-folder').hidden);
+assert.match(denied.get('setup-folder-hint').textContent,/this Mac/);
+denied.get('setup-skip').onclick();
 await denied.get('dismiss-welcome').onclick();
 assert(denied.setup.active && denied.get('setup-error').textContent);
 await denied.get('dismiss-welcome').onclick();
@@ -127,6 +131,77 @@ assert.match(get("folder-storage").textContent,/New folder/);
 assert(!change.disabled && !get("stop-folder").disabled && get("switch-progress").hidden);
 assert.deepEqual(actions.map(x=>x.action),["status","change","change","change"]);
 assert(actions.every(x=>Object.keys(x).length===1));
+"""
+    subprocess.run(["node", "--input-type=module", "-e", script],
+                   cwd=Path(__file__).resolve().parents[1] / "desktop", check=True)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node")
+def test_review_is_bound_to_the_saved_version():
+    script = """
+import assert from 'node:assert/strict';
+import {createFolder} from './ui/folder.js';
+const nodes = new Map(), events = {}, workers = [], actions = [];
+const receipt = {replaceChildren(){this.innerHTML = ""}};
+function node() {
+  return {attachShadow(){return receipt}, removeAttribute(){}, classList:{toggle(){}}, focus(){},
+    append(x){(this.children ??= []).push(x)}, replaceChildren(...xs){this.children=xs}};
+}
+function get(id) {
+  if (!nodes.has(id)) nodes.set(id,node());
+  return nodes.get(id);
+}
+globalThis.document = {getElementById:get, createElement:node};
+globalThis.window = {scrollTo(){}};
+globalThis.Worker = class {
+  constructor(){workers.push(this)}
+  terminate(){this.stopped = true}
+};
+let hash = "a";
+const invoke = async (cmd, args) => {
+  if (cmd === "folder_bytes") return new Uint8Array(1);
+  actions.push(args);
+  return {name:"Board",coverage:{covered:1},choices:[],rows:[
+    {name:"Plan.xlsx",job:{id:"plan",base:"old",hash},comparable:true}
+  ]};
+};
+const ui = createFolder(invoke,async (n,cb)=>{events[n]=cb},()=>ui.close(),()=>{});
+const tick = () => new Promise(resolve=>setImmediate(resolve));
+await ui.start();
+get("folder-rows").children[0].children[1].onclick();
+await tick();
+const flagged = {complete:true, review:true, blocking:false};
+workers[0].onmessage({data:{summary:flagged,html:"old report"}});
+await tick();
+assert(receipt.innerHTML.includes("old report"));
+get("folder-seen").onclick();
+assert(!get("folder-confirm").hidden);
+get("folder-keep").onclick();
+assert(get("folder-confirm").hidden);
+assert(actions.every(a=>a.action==="status"));
+get("folder-seen").onclick();
+hash="b";
+await events["folder-update"]();
+assert.equal(receipt.innerHTML,"");
+assert(get("folder-confirm").hidden && get("folder-seen").disabled);
+assert(!get("folder-latest").hidden);
+get("folder-latest").onclick();
+await tick();
+hash="c";
+await events["folder-update"]();
+assert(workers[1].stopped);
+workers[1].onmessage({data:{summary:flagged,html:"late report"}});
+await tick();
+assert.equal(receipt.innerHTML,"");
+get("folder-latest").onclick();
+await tick();
+workers[2].onmessage({data:{summary:flagged,html:"current report"}});
+await tick();
+get("folder-seen").onclick();
+await get("folder-accept").onclick();
+assert.equal(actions.at(-1).action,"intentional");
+assert.equal(actions.at(-1).job.hash,"c");
+assert.equal(actions.at(-1).summary,flagged);
 """
     subprocess.run(["node", "--input-type=module", "-e", script],
                    cwd=Path(__file__).resolve().parents[1] / "desktop", check=True)

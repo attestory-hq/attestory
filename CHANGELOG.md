@@ -2,12 +2,14 @@
 
 ## Unreleased
 
-- First-run setup offers launch at login on Windows and macOS. Windows also shows folder setup, scan progress, live coverage in the tray and recovery options for interrupted checks.
+- Desktop folder reviews explain the initial scan, replace stale reports when a newer save arrives, and require explicit confirmation before accepting flagged changes.
+
+- First-run setup offers launch at login on Windows and macOS. Both platforms show folder setup, scan progress, live coverage in the tray and recovery options for interrupted checks.
 
 - Desktop reviews highlight changed numeric inputs. Moving an existing error with an inserted row no longer triggers a new alert.
 - Comparisons show a final-period formula carried into an extended series for review when the period headers and formula pattern agree. Unresolved references alone no longer make unrelated edits fail the input checks.
 
-- Windows desktop can watch one local folder and show what changed since you last looked. Stop watching to delete the local copies.
+- Attestory on Windows and macOS can watch one local folder and show what changed since you last looked. Stop watching to delete the local copies.
 
 - A halved SUM over separate detail blocks and their subtotals no longer fails ERR002. Nested totals still count as overlaps.
 

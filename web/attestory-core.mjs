@@ -8600,7 +8600,8 @@ export function receiptBody(report, meta = {}) {
   const calculated = report.calculated_results || [];
   const details = (meta.details || []).map(([label, value]) => `<dt>${receiptEsc(label)}</dt><dd>${receiptEsc(value)}</dd>`).join("");
   return '<div class="receipt">'
-    + `<p class="lead"><span class="pill ${receiptEsc(report.outcome)}">${receiptEsc(receiptPill(report))}</span> ${receiptEsc(report.headline)}</p>`
+    + (meta.reviewHeading ? `<p class="lead">${receiptEsc(meta.reviewHeading)}</p>`
+      : `<p class="lead"><span class="pill ${receiptEsc(report.outcome)}">${receiptEsc(receiptPill(report))}</span> ${receiptEsc(report.headline)}</p>`)
     + (report.edit_summary ? `<p class="where">${receiptEsc(report.edit_summary)}</p>` : "")
     + receiptStats(report, meta)
     + receiptMore(blocking, receiptCard)

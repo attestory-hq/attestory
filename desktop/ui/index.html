@@ -26,7 +26,7 @@
       <section id="folder-settings" hidden>
         <h3>Watch a folder</h3>
         <p>Choose a folder with your finished spreadsheets. Subfolders are included. Attestory keeps one copy of each spreadsheet on this computer to show you what changed. Nothing is uploaded.</p>
-        <p class="muted">Up to 500 spreadsheets and about 2.15 GB of saved copies. The first check won’t send alerts.</p>
+        <p class="muted">Up to 500 spreadsheets and about 2.15 GB of saved copies. The first scan saves a starting copy of each spreadsheet. It doesn’t check for existing mistakes.</p>
         <button id="watch-folder">Choose folder…</button>
         <div id="folder-selected" hidden>
           <p id="folder-storage"></p>
@@ -54,7 +54,7 @@
       <p id="setup-intro">Attestory quietly checks your spreadsheets and lets you know when something needs a look.</p>
       <div id="setup-folder" hidden>
         <h3>Choose a folder to watch</h3>
-        <p>Pick the folder where you keep finished spreadsheets. A OneDrive folder saved on this computer works too. Subfolders are included.</p>
+        <p id="setup-folder-hint">Pick the folder where you keep finished spreadsheets. A OneDrive folder saved on this computer works too. Subfolders are included.</p>
         <p class="muted">Attestory keeps one copy of each spreadsheet on this computer to show you what changed. Nothing is uploaded.</p>
         <div class="lineup">
           <button id="setup-choose" class="primary">Choose folder…</button>
@@ -64,6 +64,7 @@
       <div id="setup-result" hidden>
         <strong id="setup-name"></strong>
         <p id="setup-coverage" role="status"></p>
+        <p id="setup-baseline" hidden>These copies are your starting point. Attestory will check future changes. This first scan doesn’t check for existing mistakes.</p>
         <progress id="setup-progress" aria-label="Preparing folder" hidden></progress>
         <button id="setup-retry" hidden>Try again</button>
 
@@ -82,7 +83,7 @@
       <p id="guidance" class="muted" hidden>Save to check your changes. Checking stops when you close the spreadsheet, unless it’s in a watched folder.</p>
       <ul id="active" class="rows"></ul>
       <section id="folder-list" hidden>
-        <div class="lineup"><h2 id="folder-heading" tabindex="-1">Changed since you last looked</h2><button id="folder-all">Mark all as seen</button></div>
+        <div class="lineup"><h2 id="folder-heading" tabindex="-1">Changed since you last looked</h2><button id="folder-all">Mark all as reviewed</button></div>
         <p id="folder-notice" class="muted" role="status"></p>
         <progress id="list-progress" aria-label="Preparing folder" hidden></progress>
         <button id="folder-retry" hidden>Try again</button>
@@ -92,7 +93,13 @@
     </section>
     <section id="folder-details" hidden>
       <button class="text-button" id="folder-back">← All spreadsheets</button>
-      <div class="lineup"><h2 id="folder-name" tabindex="-1"></h2><button id="folder-seen" class="primary">Mark as seen</button></div>
+      <div class="lineup"><h2 id="folder-name" tabindex="-1"></h2><button id="folder-seen" class="primary" hidden>Mark as reviewed</button></div>
+      <div id="folder-confirm" hidden>
+        <p>Accept all changes in this version as intentional? Attestory will use it for future comparisons. These findings will leave your list.</p>
+        <button id="folder-keep">Keep for review</button>
+        <button id="folder-accept">Yes, accept changes</button>
+      </div>
+      <button id="folder-latest" hidden>Review latest version</button>
       <p role="status" id="folder-progress"></p>
       <div id="folder-report"></div>
     </section>

@@ -55,7 +55,7 @@ there is no matching copy, the workbook remains listed with an explanation.
 retries.
 
 By default, the app checks workbooks reported open by the spreadsheet
-application. Windows also offers one optional folder. When an observed workbook closes, Attestory compares its last observed size
+application. Windows and macOS can also watch one folder. When an observed workbook closes, Attestory compares its last observed size
 and modification time with the file on disk once more. A changed or pending
 save skips the quiet period. A check already running can finish. A workbook
 opened and closed between discovery polls may never be seen. Files changed
@@ -110,7 +110,7 @@ trigger notifications. Large-workbook checks have a separate limited report.
 and macOS. Attestory matches the full workbook path and sheet name. Finish
 editing in Excel before clicking it.
 
-On first run, Windows offers **Choose folder** or **Skip for now**. Choosing
+On first run, Attestory on Windows and macOS offers **Choose folder** or **Skip for now**. Choosing
 starts a local scan. The setup screen shows progress and how many workbooks
 are watched. Files that need a version choice or are unavailable appear
 separately. Open the tray to see the last scan and select the folder to
@@ -138,19 +138,27 @@ defined names. It cannot infer the meaning of pasted numbers or reliably
 trace dynamic references. Values are the numbers saved in the workbook,
 without Excel display formatting.
 
-## Watch a folder (Windows preview)
+## Watch a folder (Windows and macOS preview)
 
 In Settings, choose one local folder of finished .xlsx and .xlsm files.
-Subfolders count too. Use a locally synced OneDrive or SharePoint folder.
+Subfolders count too. For synced folders, download the workbooks first.
+On macOS, allow access to the folder if prompted.
 Attestory keeps one copy of each workbook on this computer, so it can show
-you what changed. Nothing is uploaded. The first scan is quiet.
+you what changed. Nothing is uploaded. The first scan saves a starting copy for future comparisons. It does not check for existing mistakes.
 
 **Changed since you last looked** lists changes, including moved or missing
 files. Review a change immediately or wait for ten quiet minutes. Saving
-again restarts that wait. The report compares with the last version you
-marked as seen. Opening it changes nothing. **Mark as seen** replaces that
-copy only if the saved file still matches the review. Bulk marking skips
-blocking findings, incomplete checks and files waiting for comparison.
+again restarts that wait. Opening a report or going back keeps your saved copy.
+If the spreadsheet changes during review, the old report disappears.
+Choose **Review latest version** to check the new save.
+
+**Mark as reviewed** uses the reviewed version for future comparisons.
+For possible mistakes or warnings, leave the review pending unless you
+intend all the changes. **Mark as intentional…** requires confirmation
+and accepts the whole version. Neither action edits your spreadsheet.
+Bulk review skips possible mistakes, warnings, incomplete checks and files
+waiting for comparison. A formula check cannot verify the business assumptions
+behind changed inputs.
 If a new name looks familiar, confirm the earlier version or choose one
 yourself. Choose **No** to treat it as a new file.
 
@@ -163,7 +171,8 @@ folder disappears, keep the copies and check again when it returns.
 The limit is 500 workbooks and 2 GiB of copies. Files beyond it are listed.
 The app stores the full workbook copies, including any private data, in
 `watched` under its local app data directory (normally
-`%LOCALAPPDATA%\io.github.attestory-hq.attestory\watched`). The local
+`%LOCALAPPDATA%\io.github.attestory-hq.attestory\watched` on Windows or
+`~/Library/Application Support/io.github.attestory-hq.attestory/watched` on macOS). The local
 index includes the folder path, relative names, sheet names, fingerprints,
 times and finding keys. It stores no reports. Missing files retain their
 last seen copy. Use **Settings → Change folder** to pick a replacement. Cancel either
@@ -185,7 +194,7 @@ directory, including the list, without changing the source files.
    Check for one alert at most, the correct file and cell, and the original
    formula in Review. Repeat with a changed assumption and expect silence.
 3. Save while a report is open. Verify the old report cannot mark that save
-   as seen. Restore the original and check that the row clears. Test bulk
+   as reviewed. Restore the original and check that the row clears. Test bulk
    marking with one blocking change and one incomplete file.
 4. Try versioned names, Yes, No and two possible earlier files. Move and
    delete files. Disconnect the folder, reconnect, sleep and restart after

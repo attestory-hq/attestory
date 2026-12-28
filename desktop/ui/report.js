@@ -1,3 +1,4 @@
+import {workbookInflater} from "./inflate.js";
 // Checking a workbook and its report. The checks and the report page are the
 // core's (web/attestory-core.mjs, copied in unchanged): audit, lint,
 // receiptBody and receiptPage, as in the browser checker and attestory
@@ -88,16 +89,7 @@ export async function checkSaved(opened, saved, {artifact = null, changeList = n
   const started = performance.now();
   // Earlier macOS WebKit lacks raw DEFLATE streams. Use the local Rust decoder there.
   const timings = {inflateMs: 0, xmlMs: 0, rules: {}, inflateCalls: 0};
-  let inflate;
-  try {
-    new DecompressionStream("deflate-raw");
-  } catch {
-    const decode = fallback ?? (async data => new Uint8Array(await window.__TAURI__.core.invoke("inflate_entry", data.slice().buffer)));
-    inflate = data => {
-      timings.inflateCalls++;
-      return decode(data);
-    };
-  }
+  const inflate = workbookInflater(fallback, timings);
   const cached = previous ? unpack(previous) : null;
   const before = cached?.snapshot ?? (opened?.byteLength ? await readWorkbook(opened, {inflate}) : null);
   timings.unpackMs = performance.now() - started;
@@ -163,7 +155,7 @@ export function summaryLine(report, facts) {
 
 /** The report in the window, for workbooks the user picked. */
 export function reportHtml(report, facts) {
-  return receiptBody(report, {formulas: facts.formulas});
+  return receiptBody(report, {formulas: facts.formulas, reviewHeading: facts.reviewHeading});
 }
 
 /** The report page for a save checked automatically. It loads nothing. */

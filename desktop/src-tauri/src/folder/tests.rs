@@ -110,6 +110,7 @@ fn blocking() -> Summary {
     Summary {
         text: "A formula changed".into(),
         blocking: true,
+        review: false,
         complete: true,
         unchanged: false,
         alerts: vec![Alert {
@@ -447,4 +448,30 @@ fn switching_from_an_older_installation_to_an_empty_folder() {
     let question = switch_message(Path::new("West/Budget"), Path::new("East/Budget"));
     assert!(question.contains("West") && question.contains("East"));
     f.stop().unwrap();
+}
+
+#[test]
+fn findings_require_intent_and_cannot_be_bulk_reviewed() {
+    let (root, mut f) = setup("intent");
+    let path = root.join("Forecast.xlsx");
+    book(&path, 0);
+    f.scan(1, true).unwrap();
+    book(&path, 1);
+    f.scan(2, true).unwrap();
+    let job = f.rows()[0].job.clone();
+    let mut result = blocking();
+    for warning in [false, true] {
+        result.blocking = !warning;
+        result.review = warning;
+        assert!(f.acknowledge(&job, &result, false).is_err());
+        f.finish(&job, result.clone(), QUIET + 3, true).unwrap();
+        assert!(!f.rows()[0].bulk);
+        assert_eq!(f.rows()[0].job, job);
+    }
+    result.complete = false;
+    assert!(f.acknowledge(&job, &result, true).is_err());
+    result.complete = true;
+    f.acknowledge(&job, &result, true).unwrap();
+    assert!(f.rows().is_empty());
+    fs::remove_dir_all(root.parent().unwrap()).unwrap();
 }
