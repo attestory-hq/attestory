@@ -388,3 +388,40 @@ process.stdout.write(JSON.stringify(out));
         "moved": "Formula moved and changed · Plan!F4",
         "typed": "A formula in Plan!F4 was replaced by a typed number.",
     }
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs Node 22")
+def test_a_folder_alert_carries_the_open_workbook_key(tmp_path):
+    """The open-workbook check saves its alert keys in the folder index, so
+    the folder comparison of the same save, after a restart, must recognize
+    them: each folder alert also carries that check's key."""
+    from test_core_layout import _book
+
+    saves = {"original": _revenue(), "alerted": _revenue(typed=(12,)),
+             "moved": _revenue(inserted=1, typed=(12,))}
+    files = {}
+    for name, cells in saves.items():
+        path = tmp_path / f"{name}.xlsx"
+        path.write_bytes(_book(cells))
+        files[name] = str(path)
+    subprocess.run(["node", "scripts/sync-core.mjs"], cwd=DESKTOP, check=True)
+    script = """
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {fullCheck} from './ui/report.js';
+import {describeReview} from './ui/review.js';
+import {compareFolder} from './ui/folder-report.js';
+const files = JSON.parse(process.argv[1]);
+const read = name => new Uint8Array(readFileSync(files[name]));
+const base = await fullCheck(read("original"), null, "Revenue.xlsx");
+for (const name of ["alerted", "moved"]) {
+  const {review} = await fullCheck(read(name), base.next, "Revenue.xlsx");
+  const open = describeReview(review, new Set()).problems.map(p => p.key);
+  const {summary} = await compareFolder(read("original"), read(name));
+  assert.equal(open.length, 1);
+  assert.deepEqual(summary.alerts.map(a => a.open_key), open, name);
+  assert.notEqual(summary.alerts[0].key, open[0]);
+}
+"""
+    subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(files)],
+                   cwd=DESKTOP, check=True)

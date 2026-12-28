@@ -5,6 +5,7 @@ import {audit, changedInputs, readWorkbook} from "./vendor/attestory-core.mjs";
 import {esc} from "./review-view.js";
 import {reportHtml} from "./report.js";
 import {sameWorkbook} from "./session.js";
+import {alertKey as openKey} from "./review.js";
 
 // One alert per problem: the rule and the original cell it is about, with
 // that cell's formula, so a line inserted above it later is no new problem.
@@ -32,7 +33,9 @@ export function folderSummary(report, inputs = [], origin = null, before = null)
       const key = alertKey(f, origin, before);
       if (seen.has(key)) continue;
       seen.add(key);
-      alerts.push({key, location: f.location, title: f.title});
+      // The open-workbook check's key for the same problem in this save, which
+      // it may already have saved as alerted (folder.rs open_alert).
+      alerts.push({key, open_key: openKey({code: f.code || f.kind, location: f.location}), location: f.location, title: f.title});
     }
   }
   const count = report.direct_edits.length;

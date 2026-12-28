@@ -94,8 +94,20 @@ impl Book {
 #[derive(Deserialize, Clone, Debug)]
 pub struct Alert {
     key: String,
+    /// The open-workbook check's key for the same problem, which open_alert
+    /// saves. Absent from summaries of the earlier version.
+    #[serde(default)]
+    open_key: Option<String>,
     title: String,
     location: String,
+}
+impl Alert {
+    fn keys(&self) -> impl Iterator<Item = &String> {
+        std::iter::once(&self.key).chain(self.open_key.as_ref())
+    }
+    fn known(&self, known: &BTreeSet<String>) -> bool {
+        self.keys().any(|k| known.contains(k))
+    }
 }
 #[derive(Deserialize, Clone)]
 pub struct Summary {
@@ -837,17 +849,24 @@ impl Folder {
         self.bytes(&job.id, false)?;
         let b = self.books.get_mut(&job.id).unwrap();
         if summary.complete && now >= b.due {
-            let fresh = summary.alerts.iter().find(|a| !b.known.contains(&a.key));
+            let fresh = summary.alerts.iter().find(|a| !a.known(&b.known));
             if !silent && !b.new_file && summary.blocking && !summary.unchanged {
                 if let Some(alert) = fresh {
                     b.pending = Some(alert.clone());
                     self.last_alert = now;
                 }
             }
-            b.known = summary.alerts.iter().map(|a| a.key.clone()).collect();
+            b.known = summary
+                .alerts
+                .iter()
+                .flat_map(Alert::keys)
+                .cloned()
+                .collect();
             // Until dispatch, a restart must re-evaluate the pending finding.
             if let Some(alert) = &b.pending {
-                b.known.remove(&alert.key);
+                for k in alert.keys() {
+                    b.known.remove(k);
+                }
             }
             b.new_file = false;
         }
@@ -951,26 +970,17 @@ fn key(path: &Path) -> String {
 }
 pub(crate) fn open_alert(app: &AppHandle, path: &Path, problems: &[crate::active::Problem]) {
     if let Some(s) = app.try_state::<Service>() {
-        let path = key(path);
-        s.recent.lock().unwrap().insert(path.clone(), clock());
+        s.recent.lock().unwrap().insert(key(path), clock());
         // Persist notification identities off the Excel completion path.
         // Otherwise a restart during the quiet period could repeat the alert.
         let keys: Vec<_> = problems.iter().map(|p| p.key.clone()).collect();
         let app = app.clone();
+        let path = path.to_path_buf();
         tauri::async_runtime::spawn_blocking(move || {
             let service = app.state::<Service>();
             let mut guard = service.folder.lock().unwrap();
             if let Some(f) = guard.as_mut() {
-                if let Some(book) = f
-                    .books
-                    .values_mut()
-                    .find(|b| key(&f.root.join(&b.relative)) == path)
-                {
-                    book.known.extend(keys);
-                    if let Err(message) = f.save() {
-                        f.notice = message;
-                    }
-                }
+                f.remember(&path, keys);
             }
         });
     }
@@ -1048,7 +1058,9 @@ impl Folder {
                     continue;
                 }
                 dispatched = true;
-                if b.known.insert(alert.key.clone()) && !muted && !skip(&path) {
+                let fresh = !alert.known(&b.known);
+                b.known.extend(alert.keys().cloned());
+                if fresh && !muted && !skip(&path) {
                     batch.push((crate::active::name_of(&path), alert));
                 }
             }
@@ -1060,6 +1072,23 @@ impl Folder {
             }
         }
         batch
+    }
+    // Keys of problems the open-workbook check alerted for this file. Folder
+    // alerts carry the same key as open_key, so the folder comparison of the
+    // same save stays quiet, also after a restart.
+    fn remember(&mut self, path: &Path, keys: impl IntoIterator<Item = String>) {
+        let wanted = key(path);
+        let root = self.root.clone();
+        if let Some(book) = self
+            .books
+            .values_mut()
+            .find(|b| key(&root.join(&b.relative)) == wanted)
+        {
+            book.known.extend(keys);
+            if let Err(message) = self.save() {
+                self.notice = message;
+            }
+        }
     }
     fn view(&self, paused: bool) -> View {
         View {

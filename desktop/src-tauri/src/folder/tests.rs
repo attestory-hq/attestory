@@ -114,6 +114,7 @@ fn blocking() -> Summary {
         unchanged: false,
         alerts: vec![Alert {
             key: "typed@Plan!B3".into(),
+            open_key: None,
             location: "Plan!B3".into(),
             title: "Formula replaced".into(),
         }],
@@ -548,4 +549,91 @@ fn changes_worth_reviewing_take_one_click_and_join_bulk_review() {
     window.complete = false;
     assert!(f.acknowledge(&partial, &window, false).is_err());
     fs::remove_dir_all(root.parent().unwrap()).unwrap();
+}
+
+fn problem(key: &str, location: &str, open_key: &str) -> Summary {
+    Summary {
+        text: "A formula changed".into(),
+        blocking: true,
+        complete: true,
+        unchanged: false,
+        alerts: vec![Alert {
+            key: key.into(),
+            open_key: Some(open_key.into()),
+            location: location.into(),
+            title: "Formula replaced".into(),
+        }],
+    }
+}
+
+#[test]
+fn an_alert_for_an_open_workbook_is_not_repeated_after_a_restart() {
+    let (root, mut f) = setup("open");
+    let path = root.join("Forecast.xlsx");
+    book(&path, 0);
+    f.scan(1, true).unwrap();
+    // Saved in Excel: the open-workbook check alerted with its own key.
+    book(&path, 1);
+    f.scan(2, true).unwrap();
+    let open = r#"["formula_replaced","Plan!B4"]"#;
+    let folder = r#"["formula_replaced","Plan!B4",0,0,"=B2*2"]"#;
+    f.remember(&f.root.join("Forecast.xlsx"), [open.to_string()]);
+    // Restart before the folder comparison of that save.
+    let mut f = Folder::load(f.dir.clone()).unwrap();
+    f.scan(QUIET, true).unwrap();
+    let job = f.next(2 * QUIET).unwrap();
+    f.finish(&job, problem(folder, "Plan!B4", open), 2 * QUIET, false)
+        .unwrap();
+    assert!(f.alerts(3 * QUIET, false, |_| false).is_empty());
+    // A row inserted above it: the folder key holds, the address doesn't.
+    book(&path, 2);
+    f.scan(4 * QUIET, true).unwrap();
+    let job = f.next(5 * QUIET).unwrap();
+    let moved = problem(folder, "Plan!B5", r#"["formula_replaced","Plan!B5"]"#);
+    f.finish(&job, moved.clone(), 5 * QUIET, false).unwrap();
+    assert!(f.alerts(6 * QUIET, false, |_| false).is_empty());
+    // A different problem still alerts.
+    book(&path, 3);
+    f.scan(7 * QUIET, true).unwrap();
+    let job = f.next(8 * QUIET).unwrap();
+    let mut second = moved;
+    second.alerts.push(Alert {
+        key: r#"["formula_removed","Plan!C9",0,0,"=C8*2"]"#.into(),
+        open_key: Some(r#"["formula_removed","Plan!C10"]"#.into()),
+        location: "Plan!C10".into(),
+        title: "Formula removed".into(),
+    });
+    f.finish(&job, second, 8 * QUIET, false).unwrap();
+    let batch = f.alerts(9 * QUIET, false, |_| false);
+    assert_eq!(batch.len(), 1);
+    assert_eq!(batch[0].1.location, "Plan!C10");
+    f.stop().unwrap();
+}
+
+#[test]
+fn an_index_and_a_summary_from_the_earlier_version_still_load() {
+    let (root, mut f) = setup("earlier");
+    book(&root.join("Plan.xlsx"), 0);
+    f.scan(1, true).unwrap();
+    // The earlier version's alerts had no open-workbook key.
+    let summary: Summary = serde_json::from_str(
+        r#"{"text":"x","complete":true,"blocking":true,"review":false,
+            "alerts":[{"key":"[\"formula_replaced\",\"Plan!B3\"]","title":"t","location":"Plan!B3"}]}"#,
+    )
+    .unwrap();
+    assert!(summary.alerts[0].open_key.is_none());
+    let mut index: serde_json::Value =
+        serde_json::from_slice(&fs::read(f.dir.join("index.json")).unwrap()).unwrap();
+    for book in index["books"].as_object_mut().unwrap().values_mut() {
+        book["known"] = serde_json::json!([r#"["formula_replaced","Plan!B3"]"#]);
+    }
+    fs::write(
+        f.dir.join("index.json"),
+        serde_json::to_vec(&index).unwrap(),
+    )
+    .unwrap();
+    let loaded = Folder::load(f.dir.clone()).unwrap();
+    assert_eq!(loaded.books.len(), 1);
+    assert!(loaded.books.values().all(|b| b.known.len() == 1));
+    f.stop().unwrap();
 }
