@@ -1234,6 +1234,30 @@ def _close_edit(expected, actual):
     return 10 * scores[-1] >= 3 * (len(expected) + len(actual))
 
 
+def _lone_slip(left, right):
+    """Shapes of a slip worth showing even beside only two neighbours: some of
+    the expected inputs and nothing else (=H405 where =G405*H405 was
+    expected, =200*CMF for =Y$8*$N56*CMF), a large typed adjustment
+    (=Data!B9-137200), or a single link one row or column off (=H28 for =I28).
+    """
+    def ref(token):
+        return token.value.replace("$", "").upper()
+
+    mine = {ref(t) for t in right if t.subtype == "RANGE"}
+    theirs = {ref(t) for t in left if t.subtype == "RANGE"}
+    if mine and mine < theirs:
+        return True
+    if any(t.subtype == "NUMBER" and float(t.value) >= 1000
+           and all(u.value != t.value for u in left) for t in right):
+        return True
+    if len(left) == len(right) == 1 and left[0].subtype == right[0].subtype == "RANGE":
+        sheet, _, cell = ref(left[0]).rpartition("!")
+        other_sheet, _, other = ref(right[0]).rpartition("!")
+        a, b = split_cell_id(cell), split_cell_id(other)
+        return sheet == other_sheet and a is not None and b is not None and abs(a[0] - b[0]) + abs(a[1] - b[1]) == 1
+    return False
+
+
 def _short_pattern(expected, actual, cells, cache, position, neighbours, pattern):
     """Lint has no edit history. Require extra evidence for a pair alone."""
     left, right = plain_tokens(expected), plain_tokens(actual)
@@ -1241,6 +1265,8 @@ def _short_pattern(expected, actual, cells, cache, position, neighbours, pattern
         return True
     if not any(t.subtype == "RANGE" for t in right):
         return _plain_spelling(actual[1:].upper()) not in {"0", "NA()", "TRUE()", "FALSE()", "TRUE", "FALSE"}
+    if _lone_slip(left, right):
+        return True
 
     def link(token):
         if token.subtype != "RANGE":
@@ -1266,11 +1292,6 @@ def _short_pattern(expected, actual, cells, cache, position, neighbours, pattern
         if long_run and (len(right) > 1 or any(t.value == right[0].value for t in left)):
             return True
         if _close_edit(left, right):
-            return True
-        # Keep a large new adjustment even when wrapping and sign changes
-        # obscure the underlying calculation.
-        if any(t.subtype == "NUMBER" and float(t.value) >= 1000
-               and all(u.value != t.value for u in left) for t in right):
             return True
         # An alternating series gives independent evidence two positions away.
         x, y = position

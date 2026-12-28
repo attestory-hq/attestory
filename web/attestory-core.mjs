@@ -7791,12 +7791,27 @@ function closeEdit(expected, actual) {
   return 10 * scores[actual.length] >= 3 * (expected.length + actual.length);
 }
 
+function loneSlip(left, right) {
+  const ref = t => t.value.replaceAll("$", "").toUpperCase();
+  const mine = new Set(right.filter(t => t.subtype === T.RANGE).map(ref));
+  const theirs = new Set(left.filter(t => t.subtype === T.RANGE).map(ref));
+  if (mine.size && mine.size < theirs.size && [...mine].every(r => theirs.has(r))) return true;
+  if (right.some(t => t.subtype === T.NUMBER && Number(t.value) >= 1000 && left.every(u => u.value !== t.value))) return true;
+  if (left.length === 1 && right.length === 1 && left[0].subtype === T.RANGE && right[0].subtype === T.RANGE) {
+    const split = t => { const r = ref(t), i = r.lastIndexOf("!"); return [r.slice(0, Math.max(i, 0)), splitCellId(r.slice(i + 1))]; };
+    const [sheet, a] = split(left[0]), [otherSheet, b] = split(right[0]);
+    return sheet === otherSheet && a !== null && b !== null && Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) === 1;
+  }
+  return false;
+}
+
 function shortPattern(expected, actual, cells, cache, [x, y], neighbours, pattern) {
   const left = plainTokens(expected), right = plainTokens(actual);
   if (!left?.length || !right?.length) return true;
   if (!right.some(t => t.subtype === T.RANGE)) {
     return !["0", "NA()", "TRUE()", "FALSE()", "TRUE", "FALSE"].includes(plainSpelling(actual.slice(1).toUpperCase()));
   }
+  if (loneSlip(left, right)) return true;
   function link(t) {
     if (t.subtype !== T.RANGE) return false;
     const parsed = parseReference(t.value.slice(t.value.lastIndexOf("!") + 1));
@@ -7812,7 +7827,6 @@ function shortPattern(expected, actual, cells, cache, [x, y], neighbours, patter
   if (left.length !== 1 || !link(left[0])) {
     if (longRun && (right.length > 1 || left.some(t => t.value === right[0].value))) return true;
     if (closeEdit(left, right)) return true;
-    if (right.some(t => t.subtype === T.NUMBER && Number(t.value) >= 1000 && left.every(u => u.value !== t.value))) return true;
     const [a, b] = neighbours.map(([c, r]) => [2 * c - x, 2 * r - y]);
     return a[0] + b[0] === 2 * x && a[1] + b[1] === 2 * y && cells.has(at(...a)) && cells.has(at(...b)) &&
       formAt(cells, a, cache) === formAt(cells, b, cache);

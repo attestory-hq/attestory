@@ -3085,6 +3085,29 @@ def test_str001_keep_planted_edits():
         assert "Model!" + target in _pattern_hits(values), target
 
 
+def test_str001_keeps_lone_slips_beside_two_neighbours():
+    product = {"C2": "=A2*B2", "C3": "=A3*B3"}
+    totals = {"D2": "=A2+B2+C2", "D3": "=A3+B3+C3"}
+    links = {"C2": "=Budget!E7", "C3": "=Budget!E8"}
+    cases = [
+        ("C4", {**product, "C4": "=B4"}),  # multiplier dropped
+        ("D4", {**totals, "D4": "=+A4"}),  # terms dropped
+        ("C4", {"C2": "=A2*B2*Rate", "C3": "=A3*B3*Rate", "C4": "=200*Rate"}),  # inputs typed over
+        ("C4", {**links, "C4": "=Budget!E9-48250"}),  # large typed adjustment
+        ("C4", {**links, "C4": "=Budget!E10"}),  # one row off
+        ("C4", {**links, "C4": "=Budget!D9"}),  # one column off
+        ("C4", {"C2": "=B5", "C3": "=B6", "C4": "=A7"}),  # one column off, same sheet
+    ]
+    for target, values in cases:
+        assert "Model!" + target in _pattern_hits(values), values[target]
+
+
+def test_str001_short_run_still_quiet_for_distant_links_and_small_plugs():
+    links = {"C2": "=Budget!E7", "C3": "=Budget!E8"}
+    for formula in ("=Budget!E12", "=Budget!E9+50", "=Other!E9"):
+        assert not _pattern_hits({**links, "C4": formula}), formula
+
+
 def test_str001_dropped_operand_and_pasted_sum_at_long_edge():
     run = {f"C{r}": f"=A{r}*B{r}" for r in range(2, 9)}
     for edit in ("=A9", "=SUM(D9:G9)"):

@@ -8,7 +8,7 @@
 
 - ERR006 groups unrecognized error text from other spreadsheet programs into one warning per workbook.
 
-- STR001 is quieter on short lists of links and different measures. Compare still checks new and changed formulas.
+- STR001 is quieter on short lists of links and different measures, but still shows a dropped input, a link one row or column off and a large typed adjustment. Compare still checks new and changed formulas.
 
 - A halved SUM over separate detail blocks and their subtotals no longer fails ERR002. Nested totals still count as overlaps.
 

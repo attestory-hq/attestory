@@ -505,7 +505,10 @@ the same other one) are reported together, as one finding listing them all.
 When just two neighbours agree, lint looks for a close edit (at least
 60% shared tokens in order after translation), a new number of 1,000 or
 more, a broken alternating pattern, or a typed replacement other than
-zero, NA or a boolean. For simple links it checks for three consecutive
+zero, NA or a boolean. It also keeps a formula that reads only some of
+the expected inputs (`=B4` where `=A4*B4` was expected, `=200*Rate` for
+`=A4*B4*Rate`) and a single link one row or column away from the
+expected one (`=Budget!E10` for `=Budget!E9`). For other simple links it checks for three consecutive
 matching links before reporting a changed link or a numeric adjustment.
 At the end of three or more matching calculations, lint also keeps
 unexpected calculations and formulas reduced to one of their inputs.
