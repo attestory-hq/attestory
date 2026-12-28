@@ -76,3 +76,57 @@ assert.equal(coverage({...folder,needs:2}).label,'Needs a look');
 """
     subprocess.run(["node", "--input-type=module", "-e", script],
                    cwd=Path(__file__).resolve().parents[1] / "desktop", check=True)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node")
+def test_change_folder_cancellation_failure_and_success():
+    script = """
+import assert from 'node:assert/strict';
+import {createFolder} from './ui/folder.js';
+const events = {}, nodes = new Map();
+function get(id) {
+  if (!nodes.has(id)) nodes.set(id, {
+    hidden: id !== "preferences", attachShadow(){return {};}, classList:{toggle(){}},
+    removeAttribute(){}, replaceChildren(){}
+  });
+  return nodes.get(id);
+}
+globalThis.document = {getElementById:get};
+const actions=[];
+let mode="cancel";
+const invoke=async (cmd, args) => {
+  assert.equal(cmd,"folder_action");
+  actions.push(args);
+  if (args.action==="change") {
+    assert(get("stop-folder").disabled && get("change-folder").disabled);
+    if (mode==="fail") throw "Can’t read folder";
+    if (mode==="switch") {
+      events["folder-switch-progress"]({payload:[1,3]});
+      assert.match(get("switch-progress").textContent,/1 of 3/);
+    }
+  }
+  const switched = mode==="switch";
+  const name = switched ? "New folder" : "Original";
+  return {name,switched,coverage:{name,covered:3},count:3,bytes:300000,
+    supported:true,notice:"",rows:[],choices:[]};
+};
+const ui = createFolder(invoke,async (name,cb)=>{events[name]=cb},()=>{},()=>{});
+await ui.start();
+const change=get("change-folder");
+assert(!change.hidden);
+const original=get("folder-storage").textContent;
+await change.onclick();
+assert.equal(get("folder-storage").textContent,original);
+mode="fail";
+await change.onclick();
+assert.equal(get("folder-error").textContent,"Can’t read folder");
+assert.equal(get("folder-storage").textContent,original);
+mode="switch";
+await change.onclick();
+assert.match(get("folder-storage").textContent,/New folder/);
+assert(!change.disabled && !get("stop-folder").disabled && get("switch-progress").hidden);
+assert.deepEqual(actions.map(x=>x.action),["status","change","change","change"]);
+assert(actions.every(x=>Object.keys(x).length===1));
+"""
+    subprocess.run(["node", "--input-type=module", "-e", script],
+                   cwd=Path(__file__).resolve().parents[1] / "desktop", check=True)

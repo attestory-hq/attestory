@@ -368,3 +368,83 @@ fn coverage_separates_saved_copies_from_live_workbooks_and_recovers() {
     assert!(!f.coverage().limited());
     f.stop().unwrap();
 }
+
+#[test]
+fn switch_is_quiet_and_rejects_jobs_from_the_previous_folder() {
+    let (root, mut f) = setup("switch");
+    let other = root.with_extension("new");
+    fs::create_dir(&other).unwrap();
+    let source = root.join("Report.xlsx");
+    book(&source, 1);
+    f.scan(1, true).unwrap();
+    let id = f.books.keys().next().unwrap().clone();
+    let copy = f.copy(&id, &f.books[&id].seen);
+    book(&source, 2);
+    f.scan(2, true).unwrap();
+    let old_job = f.rows()[0].job.clone();
+    let target = other.join("Report.xlsx");
+    book(&target, 1);
+    let candidate = Folder::prepare(f.dir.clone(), other.clone()).unwrap();
+    f.switch_to(candidate, |_, _| {}).unwrap();
+    assert!(!copy.exists());
+    assert!(source.exists() && target.exists());
+    assert!(f.rows().is_empty());
+    assert!(f.next(QUIET + 100).is_none());
+    let mut reopened = Folder::load(f.dir.clone()).unwrap();
+    assert_eq!(reopened.root, other.canonicalize().unwrap());
+    book(&target, 2);
+    reopened.scan(100, true).unwrap();
+    assert!(reopened.mark(&old_job).is_err());
+    assert_eq!(reopened.rows().len(), 1);
+    reopened.stop().unwrap();
+}
+
+#[test]
+fn invalid_switch_preserves_index_and_copies() {
+    let (root, mut f) = setup("switch-failure");
+    book(&root.join("Report.xlsx"), 1);
+    f.scan(1, true).unwrap();
+    let index = || fs::read(f.dir.join("index.json")).unwrap();
+    let saved = index();
+    let other = root.with_extension("other");
+    fs::create_dir(&other).unwrap();
+    let candidate = Folder::prepare(f.dir.clone(), other.clone()).unwrap();
+    fs::remove_dir(&other).unwrap();
+    assert!(f.switch_to(candidate, |_, _| {}).is_err());
+    assert_eq!(fs::read(f.dir.join("index.json")).unwrap(), saved);
+    let original = Folder::load(f.dir.clone()).unwrap();
+    assert!(original
+        .bytes(original.books.keys().next().unwrap(), true)
+        .is_ok());
+    let same = Folder::prepare(f.dir.clone(), root).unwrap();
+    assert!(f.switch_to(same, |_, _| {}).is_err());
+    assert_eq!(fs::read(f.dir.join("index.json")).unwrap(), saved);
+    f.stop().unwrap();
+}
+
+#[test]
+fn switching_from_an_older_installation_to_an_empty_folder() {
+    let (root, mut f) = setup("legacy-switch");
+    f.scoped_ids = false;
+    book(&root.join("Original.xlsx"), 1);
+    f.scan(1, true).unwrap();
+    let mut f = Folder::load(f.dir.clone()).unwrap();
+    let sub = root.join("Archive");
+    fs::create_dir(&sub).unwrap();
+    fs::write(sub.join("Broken.xlsx"), b"partial").unwrap();
+    let candidate = Folder::prepare(f.dir.clone(), sub.clone()).unwrap();
+    assert!(f.switch_to(candidate, |_, _| {}).is_err());
+    assert_eq!(Folder::load(f.dir.clone()).unwrap().root, f.root);
+    fs::remove_file(sub.join("Broken.xlsx")).unwrap();
+    let candidate = Folder::prepare(f.dir.clone(), sub.clone()).unwrap();
+    f.switch_to(candidate, |_, _| {}).unwrap();
+    assert!(f.books.is_empty());
+    assert_eq!(fs::read_dir(&f.dir).unwrap().count(), 1);
+    assert_eq!(
+        Folder::load(f.dir.clone()).unwrap().root,
+        sub.canonicalize().unwrap()
+    );
+    let question = switch_message(Path::new("West/Budget"), Path::new("East/Budget"));
+    assert!(question.contains("West") && question.contains("East"));
+    f.stop().unwrap();
+}

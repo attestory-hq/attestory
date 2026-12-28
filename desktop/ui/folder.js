@@ -136,6 +136,7 @@ export function createFolder(invoke, listen, back, notify) {
     }
     $("folder-settings").hidden = !view.supported;
     $("watch-folder").hidden = !!name;
+    $("change-folder").hidden = !!view.coverage?.index_unavailable;
     $("folder-selected").hidden = $("folder-list").hidden = !name;
     $("folder-storage").textContent = name ? name + " · " + savedCopies(count, bytes) : "";
     const batch = rows.filter(r => r.bulk).map(r => r.job);
@@ -158,7 +159,8 @@ export function createFolder(invoke, listen, back, notify) {
       if (kind !== "status") $("folder-error").textContent = "";
       if (kind === "stop") interrupt();
       const view = await action(kind, args);
-      if ((kind === "seen" && review === args.job) || (kind === "stop" && review)) back();
+      if (view.switched) interrupt();
+      if ((kind === "seen" && review === args.job) || ((kind === "stop" || view.switched) && review)) back();
       if (ticket === revision) render(view);
       else if (kind !== "status") refresh();
     } catch (e) {
@@ -178,6 +180,23 @@ export function createFolder(invoke, listen, back, notify) {
   }
   async function start() {
     $("watch-folder").onclick = choose;
+    const switching = $("switch-progress");
+    let changing = false;
+    await listen("folder-switch-progress", ({payload: [done, total]}) => {
+      if (!changing) return;
+      switching.hidden = false;
+      switching.textContent = total ? "Preparing the new folder · " + done + " of " + total : "Preparing the new folder…";
+    });
+    $("change-folder").onclick = async () => {
+      changing = true;
+      $("change-folder").disabled = $("stop-folder").disabled = $("settings-retry").disabled = true;
+      try { await refresh("change"); }
+      finally {
+        changing = false;
+        switching.hidden = true;
+        $("change-folder").disabled = $("stop-folder").disabled = $("settings-retry").disabled = false;
+      }
+    };
     $("folder-retry").onclick = $("settings-retry").onclick = retry;
     await listen("folder-progress", ({payload}) => health(payload));
     $("stop-folder").onclick = () => refresh("stop");

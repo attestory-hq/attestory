@@ -115,8 +115,8 @@ starts a local scan. The setup screen shows progress and how many workbooks
 are watched. Files that need a version choice or are unavailable appear
 separately. Open the tray to see the last scan and select the folder to
 review changes. When access is interrupted, reconnect the folder and choose
-**Try again** or wait for the automatic retry. Settings also lets you stop
-watching and choose another folder.
+**Try again** or wait for the automatic retry. Use **Settings → Change folder** to switch
+without stopping first.
 
 On Windows and macOS, **Start Attestory when I sign in** is preselected on
 the final setup screen. Clear it to opt out. Finishing setup applies your
@@ -166,7 +166,14 @@ The app stores the full workbook copies, including any private data, in
 `%LOCALAPPDATA%\io.github.attestory-hq.attestory\watched`). The local
 index includes the folder path, relative names, sheet names, fingerprints,
 times and finding keys. It stores no reports. Missing files retain their
-last seen copy. **Settings → Stop watching** deletes the entire watched
+last seen copy. Use **Settings → Change folder** to pick a replacement. Cancel either
+dialog to keep the current folder. Attestory prepares the new copies before
+removing the old ones, so the switch temporarily needs space for both sets.
+If the new folder cannot be opened or none of its spreadsheets are readable,
+the old list stays in place. An empty folder is allowed. The first check
+of a new folder is quiet.
+
+**Settings → Stop watching** deletes the entire watched
 directory, including the list, without changing the source files.
 
 ### Windows checks with Excel and OneDrive

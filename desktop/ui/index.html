@@ -33,8 +33,12 @@
           <p id="folder-health" role="status"></p>
           <progress id="settings-progress" aria-label="Preparing folder" hidden></progress>
           <button id="settings-retry" hidden>Try again</button>
-          <button id="stop-folder">Stop watching</button>
-          <p class="muted">Stopping deletes the saved copies and the list of changes. Your original spreadsheets stay where they are.</p>
+          <div class="lineup">
+            <button id="change-folder" class="primary">Change folder…</button>
+            <button id="stop-folder">Stop watching</button>
+          </div>
+          <p id="switch-progress" role="status" hidden></p>
+          <p class="muted">Changing folders or stopping deletes the saved copies and change list for this folder. Your original spreadsheets stay where they are.</p>
         </div>
         <p id="folder-error" role="status"></p>
       </section>

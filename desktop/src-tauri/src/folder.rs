@@ -121,6 +121,7 @@ pub struct Row {
 }
 #[derive(Serialize)]
 pub struct View {
+    switched: bool,
     coverage: Option<Coverage>,
     supported: bool,
     name: Option<String>,
@@ -137,6 +138,8 @@ struct Folder {
     #[serde(skip)]
     dir: PathBuf,
     root: PathBuf,
+    #[serde(default)]
+    scoped_ids: bool,
     books: BTreeMap<String, Book>,
     initialized: bool,
     #[serde(skip)]
@@ -359,6 +362,15 @@ fn stem(path: &Path) -> String {
 
 impl Folder {
     fn create(dir: PathBuf, root: PathBuf) -> Result<Self> {
+        if dir.exists() {
+            return Err("Stop watching the previous folder first".into());
+        }
+        let f = Self::prepare(dir, root)?;
+        f.save()?;
+        Ok(f)
+    }
+
+    fn prepare(dir: PathBuf, root: PathBuf) -> Result<Self> {
         local(&fs::symlink_metadata(&root).map_err(|_| UNREADABLE)?)?;
         let root = root.canonicalize().map_err(|_| UNREADABLE)?;
         if !root.is_dir() || root.file_name().is_none() {
@@ -388,12 +400,10 @@ impl Folder {
         if parent.starts_with(&root) || root.starts_with(parent.join("watched")) {
             return Err("Choose a folder separate from Attestory’s private storage".into());
         }
-        if dir.exists() {
-            return Err("Stop watching the previous folder first".into());
-        }
-        let f = Self {
+        Ok(Self {
             dir,
             root,
+            scoped_ids: true,
             books: BTreeMap::new(),
             initialized: false,
             offline: false,
@@ -401,9 +411,37 @@ impl Folder {
             last_alert: 0,
             checked: 0,
             interrupted: false,
-        };
-        f.save()?;
-        Ok(f)
+        })
+    }
+
+    // Keep the current index authoritative until the replacement is fully
+    // prepared. New copies have distinct IDs, even for identical relative paths.
+    fn switch_to(&mut self, mut next: Self, progress: impl FnMut(usize, usize)) -> Result<()> {
+        if self.root == next.root {
+            return Err("You’re already watching this folder.".into());
+        }
+        let staged = next
+            .scan_contents(clock(), true, progress)
+            .and_then(|_| next.commit_replacement());
+        if let Err(error) = staged {
+            self.cleanup();
+            return Err(error);
+        }
+        *self = next;
+        self.cleanup();
+        Ok(())
+    }
+    fn commit_replacement(&self) -> Result<()> {
+        if self.books.values().any(|b| b.issue == STORAGE) {
+            return Err(STORAGE.into());
+        }
+        if self.total() == 0 && (!self.books.is_empty() || !self.notice.is_empty()) {
+            return Err(
+                "No spreadsheets could be read. Check access or save the files on this computer."
+                    .into(),
+            );
+        }
+        self.save()
     }
     fn load(dir: PathBuf) -> Result<Self> {
         let mut f: Self =
@@ -413,7 +451,7 @@ impl Folder {
         f.offline = true;
         f.notice = "Checking folder…".into();
         for (id, b) in &f.books {
-            if *id != Self::id(&b.relative)
+            if *id != f.id(&b.relative)
                 || !watch::is_inside(&f.root, &f.root.join(&b.relative))
                 || (!b.seen.is_empty()
                     && (b.seen.len() != 64 || !b.seen.bytes().all(|c| c.is_ascii_hexdigit())))
@@ -424,7 +462,12 @@ impl Folder {
         f.cleanup();
         Ok(f)
     }
-    fn id(relative: &Path) -> String {
+    fn id(&self, relative: &Path) -> String {
+        // Existing installations still need their original relative-path IDs.
+        if self.scoped_ids {
+            let scoped = format!("{}\0{}", self.root.display(), relative.display());
+            return digest(scoped.as_bytes());
+        }
         digest(relative.to_string_lossy().as_bytes())
     }
     fn copy(&self, id: &str, hash: &str) -> PathBuf {
@@ -474,8 +517,19 @@ impl Folder {
         &mut self,
         now: u64,
         force: bool,
-        mut progress: impl FnMut(usize, usize),
+        progress: impl FnMut(usize, usize),
     ) -> Result<()> {
+        if self.scan_contents(now, force, progress)? {
+            self.save()?;
+        }
+        Ok(())
+    }
+    fn scan_contents(
+        &mut self,
+        now: u64,
+        force: bool,
+        mut progress: impl FnMut(usize, usize),
+    ) -> Result<bool> {
         let (paths, skipped) = collect(&self.root)?;
         let total = paths.len();
         if total == 0 {
@@ -497,7 +551,7 @@ impl Folder {
         for (done, path) in paths.into_iter().enumerate() {
             progress(done, total);
             let relative = path.strip_prefix(&self.root).unwrap().to_owned();
-            let id = Self::id(&relative);
+            let id = self.id(&relative);
             present.insert(id.clone());
             let available = fs::symlink_metadata(&path)
                 .map_err(|_| UNREADABLE.to_owned())
@@ -586,12 +640,9 @@ impl Folder {
         }
         self.initialized = true;
         self.offline = false;
-        if dirty {
-            self.save()?
-        }
         self.checked = now.max(1);
         self.interrupted = false;
-        Ok(())
+        Ok(dirty)
     }
 
     fn rows(&self) -> Vec<Row> {
@@ -974,6 +1025,7 @@ impl Folder {
     }
     fn view(&self, paused: bool) -> View {
         View {
+            switched: false,
             coverage: Some(self.coverage()),
             supported: true,
             name: Some(crate::active::name_of(&self.root)),
@@ -1160,6 +1212,63 @@ fn main_only(window: &WebviewWindow) -> Result<()> {
     Ok(())
 }
 
+fn switch_message(previous: &Path, candidate: &Path) -> String {
+    let mut old = crate::active::name_of(previous);
+    let mut new = crate::active::name_of(candidate);
+    // Only the native confirmation needs the full paths for duplicate names.
+    if old.eq_ignore_ascii_case(&new) {
+        old = previous.display().to_string();
+        new = candidate.display().to_string();
+    }
+    format!("Watch “{new}” instead of “{old}”?\n\nAttestory will delete its saved copies and change list for the previous folder. Your original spreadsheets won’t change. The first check of the new folder won’t send alerts.")
+}
+
+// Wait for confirmation without holding the index lock. Recheck the selection
+// after the dialog closes, since the old folder may have been stopped meanwhile.
+fn change_folder(app: &AppHandle, service: &Service, root: &Path) -> Result<bool> {
+    let previous = service
+        .folder
+        .lock()
+        .unwrap()
+        .as_ref()
+        .ok_or(STALE)?
+        .root
+        .clone();
+    let candidate = Folder::prepare(service.dir.clone(), root.to_owned())?;
+    if previous == candidate.root {
+        return Err("You’re already watching this folder.".into());
+    }
+    fs::read_dir(&candidate.root)
+        .map_err(|_| "We can’t open this folder. Check your access and try again.")?;
+    let confirmed = app
+        .dialog()
+        .message(switch_message(&previous, &candidate.root))
+        .title("Change folder")
+        .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancelCustom(
+            "Change folder".into(),
+            "Cancel".into(),
+        ))
+        .blocking_show();
+    if !confirmed {
+        return Ok(false);
+    }
+    let mut guard = service.folder.lock().unwrap();
+    let f = guard.as_mut().filter(|f| f.root == previous).ok_or(STALE)?;
+    let mut last = None::<Instant>;
+    f.switch_to(candidate, |done, total| {
+        if done == total || last.map_or(true, |t| t.elapsed() >= Duration::from_millis(120)) {
+            last = Some(Instant::now());
+            let _ = app.emit_to("main", "folder-switch-progress", (done, total));
+        }
+    })
+    .map_err(|e| format!("{e} Your previous folder is still selected."))?;
+    service.recent.lock().unwrap().clear();
+    service.rescan.store(true, Ordering::Release);
+    *service.coverage.lock().unwrap() = Some(f.coverage());
+    crate::checker::refresh(app);
+    Ok(true)
+}
+
 // All operations that touch disk or wait for the native dialog run off
 // the UI thread. No filesystem permission is granted to the webview.
 #[tauri::command]
@@ -1177,17 +1286,24 @@ pub async fn folder_action(
         let service = app
             .try_state::<Service>()
             .ok_or("Folder checking is unavailable")?;
-        let selected = if action == "choose" {
+        let selected = if matches!(action.as_str(), "choose" | "change") {
             app.dialog()
                 .file()
                 .blocking_pick_folder()
-                .map(|file| file.into_path().map_err(|_| "Choose a folder on this computer"))
+                .map(|file| {
+                    file.into_path()
+                        .map_err(|_| "Choose a folder on this computer")
+                })
                 .transpose()?
         } else {
             None
         };
+        let switched = match (action.as_str(), selected.as_ref()) {
+            ("change", Some(root)) => change_folder(&app, &service, root)?,
+            _ => false,
+        };
         let mut guard = service.folder.lock().unwrap();
-        if let Some(root) = selected {
+        if let Some(root) = selected.filter(|_| action == "choose") {
             if guard.is_some() {
                 return Err("Stop watching the previous folder first".into());
             }
@@ -1208,6 +1324,7 @@ pub async fn folder_action(
         let Some(f) = guard.as_mut() else {
             let broken = service.dir.exists();
             return Ok(View {
+                switched: false,
                 coverage: service.coverage.lock().unwrap().clone(),
                 supported: true,
                 name: broken.then(|| "Unavailable".into()),
@@ -1225,7 +1342,7 @@ pub async fn folder_action(
         };
         let prefs = preferences(&app)?;
         match action.as_str() {
-            "status" | "choose" => {}
+            "status" | "choose" | "change" => {}
             "retry" => {
                 f.retry();
                 service.rescan.store(true, Ordering::Release);
@@ -1269,6 +1386,7 @@ pub async fn folder_action(
             }
         }
         let mut view = f.view(prefs.paused_all);
+        view.switched = switched;
         if action != "status" {
             *service.coverage.lock().unwrap() = view.coverage.clone();
             crate::checker::refresh(&app);

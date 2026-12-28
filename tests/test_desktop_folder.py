@@ -73,7 +73,8 @@ process.stdout.write(JSON.stringify(results));
 
 def test_one_folder_and_no_arbitrary_path_commands():
     ui = (DESKTOP / "ui/index.html").read_text()
-    assert 'id="watch-folder"' in ui and 'id="stop-folder"' in ui
+    for action in ("watch-folder", "change-folder", "stop-folder"):
+        assert f'id="{action}"' in ui
     assert 'type="file"' not in ui
     assert "Nothing is uploaded" in ui
     commands = (DESKTOP / "src-tauri/src/folder.rs").read_text()
