@@ -11,7 +11,9 @@
 
 pub mod active;
 mod checker;
+mod folder;
 mod links;
+mod show;
 #[cfg(target_os = "macos")]
 mod desktop_actions;
 #[cfg(windows)]
@@ -275,6 +277,8 @@ pub struct SettingsView {
     /// windows, macos or linux.
     platform: &'static str,
     version: &'static str,
+    /// When this version was built, in milliseconds since 1970.
+    built: u64,
 }
 
 fn settings_view(settings: &Settings) -> SettingsView {
@@ -285,6 +289,7 @@ fn settings_view(settings: &Settings) -> SettingsView {
         private_alerts: settings.private_alerts,
         platform: std::env::consts::OS,
         version: env!("CARGO_PKG_VERSION"),
+        built: env!("ATTESTORY_BUILT_MS").parse().unwrap_or(0),
     }
 }
 
@@ -353,12 +358,16 @@ pub fn run() {
     tauri::Builder::default()
         // Launching Attestory again shows the running app instead of a second one.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show_main_window(app)))
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             get_settings,
             set_paused,
             set_preferences,
+            folder::folder_action,
+            folder::folder_bytes,
+            folder::folder_copy,
             checker::pending_checks,
             checker::check_bytes,
             checker::inflate_entry,
@@ -367,8 +376,7 @@ pub fn run() {
             checker::review_status,
             #[cfg(any(windows, target_os = "macos"))]
             desktop_actions::launch_at_login,
-            #[cfg(any(windows, target_os = "macos"))]
-            checker::go_to_cell,
+            show::show_cell,
             checker::open_report,
             checker::tray_summary,
             checker::fit_popover,
@@ -381,6 +389,7 @@ pub fn run() {
             }
             app.manage(checker::PopoverLayout::default());
             app.manage(Checker::new(app.handle())?);
+            folder::start(app.handle());
             // Linux shows workbook rows in the native tray menu.
             #[cfg(not(target_os = "linux"))]
             WebviewWindowBuilder::new(app, "popover", WebviewUrl::App("popover.html".into()))

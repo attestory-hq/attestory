@@ -1,0 +1,1284 @@
+use super::*;
+use std::io::Write;
+
+fn book(path: &Path, n: usize) {
+    let mut w = zip::ZipWriter::new(fs::File::create(path).unwrap());
+    w.start_file("xl/workbook.xml", zip::write::FileOptions::default())
+        .unwrap();
+    write!(
+        w,
+        r#"<workbook><sheets><sheet name="Plan" sheetId="1"/></sheets><!--{n}--></workbook>"#
+    )
+    .unwrap();
+    w.finish().unwrap();
+}
+
+fn setup(tag: &str) -> (PathBuf, Folder) {
+    let base = std::env::temp_dir().join(format!("att-folder-{tag}-{}", clock()));
+    let root = base.join("shared");
+    fs::create_dir_all(&root).unwrap();
+    (
+        root.clone(),
+        Folder::create(base.join("watched"), root).unwrap(),
+    )
+}
+
+#[test]
+fn first_scan_repeated_saves_restore_and_restart() {
+    let (root, mut f) = setup("saves");
+    let path = root.join("Plan.xlsx");
+    book(&path, 0);
+    f.scan(1, true).unwrap();
+    assert!(f.rows().is_empty());
+    for n in 1..=10 {
+        book(&path, n);
+        f.scan(n as u64 * 100, true).unwrap();
+    }
+    assert!(f.next(QUIET + 999).is_none());
+    let job = f.next(QUIET + 1000).unwrap();
+    let mut reopened = Folder::load(f.dir.clone()).unwrap();
+    reopened.scan(QUIET + 2000, true).unwrap();
+    assert_eq!(reopened.rows().len(), 1);
+    assert_eq!(reopened.next(QUIET + 2000).unwrap().hash, job.hash);
+    book(&path, 11);
+    assert!(reopened.mark(&job).is_err());
+    book(&path, 0);
+    reopened.scan(QUIET + 3000, true).unwrap();
+    assert!(reopened.rows().is_empty());
+    let dir = reopened.dir.clone();
+    reopened.stop().unwrap();
+    assert!(!dir.exists());
+    assert!(path.exists());
+}
+
+#[test]
+fn missing_duplicates_and_discovery() {
+    let (root, mut f) = setup("copies");
+    for p in ["East", "West"] {
+        fs::create_dir(root.join(p)).unwrap();
+        book(&root.join(p).join("Budget v3.xlsx"), 0);
+    }
+    book(&root.join("~$Temp.xlsx"), 0);
+    f.scan(100, true).unwrap();
+    assert_eq!(f.books.len(), 2);
+    book(&root.join("East/Budget v4 FINAL.xlsx"), 1);
+    f.scan(200, true).unwrap();
+    let row = f.rows().remove(0);
+    assert!(row.suggested.is_some());
+    f.pair(&row.job, row.suggested.as_deref()).unwrap();
+    let job = f.next(QUIET + 200).unwrap();
+    f.finish(&job, blocking(), QUIET + 201, false).unwrap();
+    assert!(f.alerts(QUIET + 5000, false, |_| false).is_empty());
+    fs::rename(&root, root.with_extension("offline")).unwrap();
+    assert!(f.scan(300, true).is_err());
+    fs::rename(root.with_extension("offline"), &root).unwrap();
+    fs::remove_file(root.join("West/Budget v3.xlsx")).unwrap();
+    f.scan(400, true).unwrap();
+    assert!(f.rows().iter().any(|r| r.message.contains("moved")));
+    assert!(f.bytes("not-an-id", true).is_err());
+    f.stop().unwrap();
+}
+
+#[test]
+fn change_storm() {
+    let (root, mut f) = setup("storm");
+    for n in 0..500 {
+        book(&root.join(format!("{n}.xlsx")), 0);
+    }
+    f.scan(0, true).unwrap();
+    assert_eq!(f.books.len(), 500);
+    for n in 0..200 {
+        book(&root.join(format!("{n}.xlsx")), 1);
+    }
+    f.scan(100, true).unwrap();
+    assert_eq!(f.rows().len(), 200);
+    assert!(f.next(QUIET).is_none());
+    assert!(f.next(QUIET + 100).is_some());
+    book(&root.join("extra.xlsx"), 2);
+    f.scan(101, false).unwrap();
+    assert!(f
+        .rows()
+        .iter()
+        .any(|row| row.name == "extra.xlsx" && row.message == LIMIT));
+    let dir = f.dir.clone();
+    f.stop().unwrap();
+    assert!(!dir.exists());
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 501);
+}
+
+fn blocking() -> Summary {
+    Summary {
+        text: "A formula changed".into(),
+        blocking: true,
+        complete: true,
+        unchanged: false,
+        alerts: vec![Alert {
+            key: "typed@Plan!B3".into(),
+            open_key: None,
+            place: None,
+            location: "Plan!B3".into(),
+            title: "Formula replaced".into(),
+        }],
+    }
+}
+
+#[test]
+fn batch_alerts_once_even_after_reopening() {
+    let (root, mut f) = setup("batch");
+    for name in ["A.xlsx", "B.xlsx"] {
+        book(&root.join(name), 0);
+    }
+    f.scan(0, true).unwrap();
+    for n in 1..=2 {
+        for name in ["A.xlsx", "B.xlsx"] {
+            book(&root.join(name), n);
+        }
+        let start = n as u64 * 2 * QUIET;
+        f.scan(start, true).unwrap();
+        let now = start + QUIET;
+        assert!(f.view(true).next.is_none());
+        for _ in 0..2 {
+            let job = f.next(now).unwrap();
+            assert_eq!(digest(&f.bytes(&job.id, true).unwrap()), job.base);
+            f.finish(&job, blocking(), now, false).unwrap();
+            assert!(f.alerts(now, false, |_| false).is_empty());
+        }
+        assert!(f.rows().iter().all(|r| r.needs && !r.bulk));
+        let batch = f.alerts(now + 3001, false, |_| false);
+        if n == 1 {
+            assert_eq!(
+                notification(&batch, false).unwrap().1,
+                "2 spreadsheets to check."
+            );
+            let single = notification(&batch[..1], false).unwrap();
+            assert!(!single.0.contains(".xlsx") && single.1.contains("Plan!B3"), "{single:?}");
+            assert_eq!(
+                notification(&batch[..1], true).unwrap().1,
+                "1 spreadsheet to check."
+            );
+        } else {
+            assert!(batch.is_empty());
+        }
+        assert!(f.alerts(now + 5000, false, |_| false).is_empty());
+        f = Folder::load(f.dir.clone()).unwrap();
+        assert!(f.next(now).is_none());
+    }
+    f.stop().unwrap();
+}
+
+#[test]
+fn suppressed_and_incomplete_checks_stay_quiet() {
+    for mode in [
+        "muted",
+        "excel",
+        "paused",
+        "incomplete",
+        "warning",
+        "restored",
+    ] {
+        let (root, mut f) = setup(mode);
+        let path = root.join("Plan.xlsx");
+        book(&path, 0);
+        f.scan(0, true).unwrap();
+        book(&path, 1);
+        f.scan(10, true).unwrap();
+        let job = f.next(QUIET + 10).unwrap();
+        let mut summary = blocking();
+        summary.complete = mode != "incomplete";
+        summary.blocking = !matches!(mode, "warning" | "restored");
+        summary.unchanged = mode == "restored";
+        f.finish(&job, summary, QUIET + 10, mode == "paused")
+            .unwrap();
+        assert!(f
+            .alerts(2 * QUIET, mode == "muted", |_| mode == "excel")
+            .is_empty());
+        assert!(f.alerts(3 * QUIET, false, |_| false).is_empty());
+        if mode == "restored" {
+            assert!(f.rows().is_empty());
+        }
+        if mode == "incomplete" {
+            assert!(f.coverage().limited());
+            f.retry();
+            assert_eq!(f.next(3 * QUIET), Some(job.clone()));
+        }
+        if mode == "warning" {
+            assert!(f.rows()[0].bulk);
+            f.mark(&job).unwrap();
+            assert!(f.rows().is_empty());
+            assert_eq!(fs::read_dir(&f.dir).unwrap().count(), 2);
+        }
+        f.stop().unwrap();
+    }
+}
+
+#[test]
+fn no_and_ambiguous_pairing_are_explicit() {
+    let (root, mut f) = setup("choice");
+    book(&root.join("Budget v3.xlsx"), 0);
+    f.scan(0, true).unwrap();
+    book(&root.join("Budget v4 FINAL.xlsx"), 1);
+    f.scan(10, true).unwrap();
+    let row = f.rows().remove(0);
+    assert!(row.suggested.is_some());
+    f.pair(&row.job, None).unwrap();
+    assert!(f.rows().is_empty());
+    book(&root.join("Budget v5.xlsx"), 2);
+    f.scan(20, true).unwrap();
+    let row = f.rows().remove(0);
+    // Two earlier versions: the most recently changed one is suggested.
+    let v4 = f
+        .books
+        .iter()
+        .find(|(_, b)| b.relative == Path::new("Budget v4 FINAL.xlsx"))
+        .map(|(id, b)| b.choice(id));
+    assert!(row.new_file && row.suggested == v4);
+    assert!(f.next(2 * QUIET).is_none());
+    assert!(f.pair(&row.job, Some("../../elsewhere")).is_err());
+    f.pair(&row.job, None).unwrap();
+    assert_ne!(
+        stem(Path::new("Budget 2026.xlsx")),
+        stem(Path::new("Budget 2027.xlsx"))
+    );
+    f.stop().unwrap();
+}
+
+#[test]
+fn partial_saves_and_limits_are_visible() {
+    assert!(online(0x1000) && online(0x40000) && online(0x400000) && !online(0x20));
+    let (root, mut f) = setup("partial");
+    let path = root.join("Plan.xlsx");
+    book(&path, 0);
+    f.scan(0, true).unwrap();
+    fs::write(&path, b"PK").unwrap();
+    f.scan(2, true).unwrap();
+    assert_eq!(f.rows()[0].message, UNREADABLE);
+    fs::File::create(&path)
+        .unwrap()
+        .set_len(stream::FULL_FILE + 1)
+        .unwrap();
+    f.scan(3, true).unwrap();
+    assert_eq!(f.rows()[0].message, LARGE);
+    let temp = root.join("tmp.tmp");
+    book(&temp, 123);
+    fs::rename(temp, &path).unwrap();
+    f.scan(4, true).unwrap();
+    assert!(f.rows()[0].comparable);
+    f.stop().unwrap();
+}
+
+// Optional local measurement. Supply a synthetic workbook, never a user file.
+#[test]
+#[ignore = "requires ATTESTORY_FOLDER_BENCH and a 32-second idle sample"]
+fn measure_folder_if_requested() {
+    let Some(file) = std::env::var_os("ATTESTORY_FOLDER_BENCH") else {
+        return;
+    };
+    let (root, mut f) = setup("measure");
+    for i in 0..500 {
+        fs::copy(&file, root.join(format!("Plan {i}.xlsx"))).unwrap();
+    }
+    f.scan(1, true).unwrap();
+    assert_eq!(f.books.len(), 500);
+    eprintln!(
+        "copies per 100: {} bytes; PID {}",
+        f.total() / 5,
+        std::process::id()
+    );
+    let mut watcher = notify::recommended_watcher(|_: notify::Result<notify::Event>| {}).unwrap();
+    let mut tracking = watch::Folders::new();
+    tracking.set(&mut watcher, vec![root.clone()]);
+    for i in 1..=32 {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        if i == 30 {
+            tracking.refresh(&mut watcher);
+            f.scan(30001, false).unwrap();
+        }
+        assert!(f.next(i * 1000).is_none());
+        assert!(f.alerts(i * 1000, false, |_| false).is_empty());
+    }
+    let dir = f.dir.clone();
+    f.stop().unwrap();
+    assert!(!dir.exists());
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 500);
+    drop(watcher);
+    fs::remove_dir_all(root.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn restart_between_comparison_and_notification_does_not_lose_the_alert() {
+    let (root, mut f) = setup("pending");
+    let path = root.join("Report.xlsx");
+    book(&path, 0);
+    f.scan(0, true).unwrap();
+    book(&path, 1);
+    f.scan(10, true).unwrap();
+    for i in 0..3 {
+        let now = QUIET + 10 + i * 10000;
+        let job = f.next(now).unwrap();
+        f.finish(&job, blocking(), now, false).unwrap();
+        if i > 0 {
+            assert_eq!(
+                f.alerts(now + 4000, false, |_| false).len(),
+                usize::from(i == 1)
+            );
+        }
+        f = Folder::load(f.dir.clone()).unwrap();
+        f.scan(now + 5000, true).unwrap();
+    }
+    f.stop().unwrap();
+}
+
+#[test]
+fn version_choice_cannot_silently_switch_to_a_newer_baseline() {
+    let (root, mut f) = setup("pair-race");
+    let path = root.join("Budget v3.xlsx");
+    book(&path, 0);
+    f.scan(0, true).unwrap();
+    book(&root.join("Budget v4.xlsx"), 1);
+    f.scan(1, true).unwrap();
+    let row = f.rows().remove(0);
+    let token = row.suggested.unwrap();
+    book(&path, 2);
+    f.scan(2, true).unwrap();
+    let previous = f.rows().into_iter().find(|r| !r.new_file).unwrap();
+    f.mark(&previous.job).unwrap();
+    assert!(f.pair(&row.job, Some(&token)).is_err());
+    let updated = f.rows().remove(0);
+    f.pair(&updated.job, updated.suggested.as_deref()).unwrap();
+    assert_eq!(f.rows()[0].job.base, previous.job.hash);
+    f.stop().unwrap();
+}
+
+#[test]
+fn coverage_separates_saved_copies_from_live_workbooks_and_recovers() {
+    let (root, mut f) = setup("coverage");
+    let path = root.join("Old.xlsx");
+    book(&path, 1);
+    book(&root.join("Other.xlsx"), 2);
+    let mut steps = vec![];
+    f.scan_with_progress(10, true, |done, total| steps.push((done, total)))
+        .unwrap();
+    assert_eq!(steps, [(0, 2), (1, 2), (2, 2)]);
+    assert_eq!(f.coverage().covered, 2);
+    fs::remove_file(&path).unwrap();
+    book(&root.join("New.xlsx"), 3);
+    f.scan(20, true).unwrap();
+    let view = f.view(false);
+    assert_eq!(view.count, 2);
+    let c = view.coverage.unwrap();
+    // A deleted file is counted on its own, not as a failed check.
+    assert_eq!(
+        (c.covered, c.missing, c.unavailable, c.pending),
+        (1, 1, 0, 1)
+    );
+    assert!(!c.limited());
+    f.interrupted = true;
+    assert_eq!(f.coverage().covered, 0);
+    book(&path, 1);
+    f.scan(30, true).unwrap();
+    assert_eq!(f.coverage().covered, 2);
+    assert!(!f.coverage().limited());
+    f.stop().unwrap();
+}
+
+#[test]
+fn switch_is_quiet_and_rejects_jobs_from_the_previous_folder() {
+    let (root, mut f) = setup("switch");
+    let other = root.with_extension("new");
+    fs::create_dir(&other).unwrap();
+    let source = root.join("Report.xlsx");
+    book(&source, 1);
+    f.scan(1, true).unwrap();
+    let id = f.books.keys().next().unwrap().clone();
+    let copy = f.copy(&id, &f.books[&id].seen);
+    book(&source, 2);
+    f.scan(2, true).unwrap();
+    let old_job = f.rows()[0].job.clone();
+    let target = other.join("Report.xlsx");
+    book(&target, 1);
+    let candidate = Folder::prepare(f.dir.clone(), other.clone()).unwrap();
+    f.switch_to(candidate, |_, _| {}).unwrap();
+    assert!(!copy.exists());
+    assert!(source.exists() && target.exists());
+    assert!(f.rows().is_empty());
+    assert!(f.next(QUIET + 100).is_none());
+    let mut reopened = Folder::load(f.dir.clone()).unwrap();
+    assert_eq!(reopened.root, other.canonicalize().unwrap());
+    book(&target, 2);
+    reopened.scan(100, true).unwrap();
+    assert!(reopened.mark(&old_job).is_err());
+    assert_eq!(reopened.rows().len(), 1);
+    reopened.stop().unwrap();
+}
+
+#[test]
+fn invalid_switch_preserves_index_and_copies() {
+    let (root, mut f) = setup("switch-failure");
+    book(&root.join("Report.xlsx"), 1);
+    f.scan(1, true).unwrap();
+    let index = || fs::read(f.dir.join("index.json")).unwrap();
+    let saved = index();
+    let other = root.with_extension("other");
+    fs::create_dir(&other).unwrap();
+    let candidate = Folder::prepare(f.dir.clone(), other.clone()).unwrap();
+    fs::remove_dir(&other).unwrap();
+    assert!(f.switch_to(candidate, |_, _| {}).is_err());
+    assert_eq!(fs::read(f.dir.join("index.json")).unwrap(), saved);
+    let original = Folder::load(f.dir.clone()).unwrap();
+    assert!(original
+        .bytes(original.books.keys().next().unwrap(), true)
+        .is_ok());
+    let same = Folder::prepare(f.dir.clone(), root).unwrap();
+    assert!(f.switch_to(same, |_, _| {}).is_err());
+    assert_eq!(fs::read(f.dir.join("index.json")).unwrap(), saved);
+    f.stop().unwrap();
+}
+
+#[test]
+fn switching_from_an_older_installation_to_an_empty_folder() {
+    let (root, mut f) = setup("legacy-switch");
+    f.scoped_ids = false;
+    book(&root.join("Original.xlsx"), 1);
+    f.scan(1, true).unwrap();
+    let mut f = Folder::load(f.dir.clone()).unwrap();
+    let sub = root.join("Archive");
+    fs::create_dir(&sub).unwrap();
+    fs::write(sub.join("Broken.xlsx"), b"partial").unwrap();
+    let candidate = Folder::prepare(f.dir.clone(), sub.clone()).unwrap();
+    assert!(f.switch_to(candidate, |_, _| {}).is_err());
+    assert_eq!(Folder::load(f.dir.clone()).unwrap().root, f.root);
+    fs::remove_file(sub.join("Broken.xlsx")).unwrap();
+    let candidate = Folder::prepare(f.dir.clone(), sub.clone()).unwrap();
+    f.switch_to(candidate, |_, _| {}).unwrap();
+    assert!(f.books.is_empty());
+    assert_eq!(fs::read_dir(&f.dir).unwrap().count(), 1);
+    assert_eq!(
+        Folder::load(f.dir.clone()).unwrap().root,
+        sub.canonicalize().unwrap()
+    );
+    let question = switch_message(Path::new("West/Budget"), Path::new("East/Budget"));
+    assert!(question.contains("West") && question.contains("East"));
+    f.stop().unwrap();
+}
+
+#[test]
+fn possible_mistakes_require_intent_and_cannot_be_bulk_reviewed() {
+    let (root, mut f) = setup("intent");
+    let path = root.join("Forecast.xlsx");
+    book(&path, 0);
+    f.scan(1, true).unwrap();
+    book(&path, 1);
+    f.scan(2, true).unwrap();
+    let job = f.rows()[0].job.clone();
+    let mut result = blocking();
+    assert!(f.acknowledge(&job, &result, false).is_err());
+    f.finish(&job, result.clone(), QUIET + 3, true).unwrap();
+    assert!(!f.rows()[0].bulk);
+    f.mark_all(&[job.clone()]).unwrap();
+    assert_eq!(f.rows()[0].job, job);
+    // The window can't make a possible mistake one click by leaving it out.
+    assert!(f.acknowledge(&job, &worth_reviewing(), false).is_err());
+    result.complete = false;
+    assert!(f.acknowledge(&job, &result, true).is_err());
+    result.complete = true;
+    f.acknowledge(&job, &result, true).unwrap();
+    assert!(f.rows().is_empty());
+    fs::remove_dir_all(root.parent().unwrap()).unwrap();
+}
+
+fn worth_reviewing() -> Summary {
+    Summary {
+        text: "Formula changed · Plan!B3".into(),
+        blocking: false,
+        complete: true,
+        unchanged: false,
+        alerts: vec![],
+    }
+}
+
+#[test]
+fn changes_worth_reviewing_take_one_click_and_join_bulk_review() {
+    let (root, mut f) = setup("reviewed");
+    for name in [
+        "A.xlsx",
+        "B.xlsx",
+        "Partial.xlsx",
+        "Waiting.xlsx",
+        "Mistake.xlsx",
+    ] {
+        book(&root.join(name), 0);
+    }
+    f.scan(1, true).unwrap();
+    for name in [
+        "A.xlsx",
+        "B.xlsx",
+        "Partial.xlsx",
+        "Waiting.xlsx",
+        "Mistake.xlsx",
+    ] {
+        book(&root.join(name), 1);
+    }
+    f.scan(2, true).unwrap();
+    let job = |name: &str| f.rows().into_iter().find(|r| r.name == name).unwrap().job;
+    let (a, b, partial, waiting, mistake) = (
+        job("A.xlsx"),
+        job("B.xlsx"),
+        job("Partial.xlsx"),
+        job("Waiting.xlsx"),
+        job("Mistake.xlsx"),
+    );
+    // One click, no confirmation, with or without the background result.
+    f.acknowledge(&a, &worth_reviewing(), false).unwrap();
+    let mut incomplete = worth_reviewing();
+    incomplete.complete = false;
+    for (item, summary) in [
+        (&b, worth_reviewing()),
+        (&partial, incomplete),
+        (&mistake, blocking()),
+    ] {
+        f.finish(item, summary, QUIET + 3, true).unwrap();
+    }
+    let bulk: Vec<_> = f
+        .rows()
+        .into_iter()
+        .filter(|r| r.bulk)
+        .map(|r| r.name)
+        .collect();
+    assert_eq!(bulk, ["B.xlsx"]);
+    f.mark_all(&[b.clone(), partial.clone(), waiting.clone(), mistake.clone()])
+        .unwrap();
+    let left: BTreeSet<_> = f.rows().into_iter().map(|r| r.name).collect();
+    assert_eq!(
+        left,
+        BTreeSet::from([
+            "Partial.xlsx".into(),
+            "Waiting.xlsx".into(),
+            "Mistake.xlsx".into()
+        ])
+    );
+    let mut window = worth_reviewing();
+    window.complete = false;
+    assert!(f.acknowledge(&partial, &window, false).is_err());
+    fs::remove_dir_all(root.parent().unwrap()).unwrap();
+}
+
+fn problem(key: &str, location: &str, open_key: &str) -> Summary {
+    Summary {
+        text: "A formula changed".into(),
+        blocking: true,
+        complete: true,
+        unchanged: false,
+        alerts: vec![Alert {
+            key: key.into(),
+            open_key: Some(open_key.into()),
+            place: None,
+            location: location.into(),
+            title: "Formula replaced".into(),
+        }],
+    }
+}
+
+#[test]
+fn an_alert_for_an_open_workbook_is_not_repeated_after_a_restart() {
+    let (root, mut f) = setup("open");
+    let path = root.join("Forecast.xlsx");
+    book(&path, 0);
+    f.scan(1, true).unwrap();
+    // Saved in Excel: the open-workbook check alerted with its own key.
+    book(&path, 1);
+    f.scan(2, true).unwrap();
+    let open = r#"["formula_replaced","Plan!B4"]"#;
+    let folder = r#"["formula_replaced","Plan!B4",0,0,"=B2*2"]"#;
+    f.remember(&f.root.join("Forecast.xlsx"), [open.to_string()]);
+    // Restart before the folder comparison of that save.
+    let mut f = Folder::load(f.dir.clone()).unwrap();
+    f.scan(QUIET, true).unwrap();
+    let job = f.next(2 * QUIET).unwrap();
+    f.finish(&job, problem(folder, "Plan!B4", open), 2 * QUIET, false)
+        .unwrap();
+    assert!(f.alerts(3 * QUIET, false, |_| false).is_empty());
+    // A row inserted above it: the folder key holds, the address doesn't.
+    book(&path, 2);
+    f.scan(4 * QUIET, true).unwrap();
+    let job = f.next(5 * QUIET).unwrap();
+    let moved = problem(folder, "Plan!B5", r#"["formula_replaced","Plan!B5"]"#);
+    f.finish(&job, moved.clone(), 5 * QUIET, false).unwrap();
+    assert!(f.alerts(6 * QUIET, false, |_| false).is_empty());
+    // A different problem still alerts.
+    book(&path, 3);
+    f.scan(7 * QUIET, true).unwrap();
+    let job = f.next(8 * QUIET).unwrap();
+    let mut second = moved;
+    second.alerts.push(Alert {
+        key: r#"["formula_removed","Plan!C9",0,0,"=C8*2"]"#.into(),
+        open_key: Some(r#"["formula_removed","Plan!C10"]"#.into()),
+        place: None,
+        location: "Plan!C10".into(),
+        title: "Formula removed".into(),
+    });
+    f.finish(&job, second, 8 * QUIET, false).unwrap();
+    let batch = f.alerts(9 * QUIET, false, |_| false);
+    assert_eq!(batch.len(), 1);
+    assert_eq!(batch[0].1.location, "Plan!C10");
+    f.stop().unwrap();
+}
+
+#[test]
+fn an_index_and_a_summary_from_the_earlier_version_still_load() {
+    let (root, mut f) = setup("earlier");
+    book(&root.join("Plan.xlsx"), 0);
+    f.scan(1, true).unwrap();
+    // The earlier version's alerts had no open-workbook key.
+    let summary: Summary = serde_json::from_str(
+        r#"{"text":"x","complete":true,"blocking":true,"review":false,
+            "alerts":[{"key":"[\"formula_replaced\",\"Plan!B3\"]","title":"t","location":"Plan!B3"}]}"#,
+    )
+    .unwrap();
+    assert!(summary.alerts[0].open_key.is_none());
+    let mut index: serde_json::Value =
+        serde_json::from_slice(&fs::read(f.dir.join("index.json")).unwrap()).unwrap();
+    for book in index["books"].as_object_mut().unwrap().values_mut() {
+        book["known"] = serde_json::json!([r#"["formula_replaced","Plan!B3"]"#]);
+    }
+    fs::write(
+        f.dir.join("index.json"),
+        serde_json::to_vec(&index).unwrap(),
+    )
+    .unwrap();
+    let loaded = Folder::load(f.dir.clone()).unwrap();
+    assert_eq!(loaded.books.len(), 1);
+    assert!(loaded.books.values().all(|b| b.known.len() == 1));
+    f.stop().unwrap();
+}
+
+// ---------------------------------------------------------------- testers
+
+fn workbook(path: &Path, sheets: &[&str], n: usize, age_days: u64) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    let mut w = zip::ZipWriter::new(fs::File::create(path).unwrap());
+    w.start_file("xl/workbook.xml", zip::write::FileOptions::default())
+        .unwrap();
+    let list: String = sheets
+        .iter()
+        .enumerate()
+        .map(|(i, s)| format!(r#"<sheet name="{s}" sheetId="{}"/>"#, i + 1))
+        .collect();
+    write!(w, "<workbook><sheets>{list}</sheets><!--{n}--></workbook>").unwrap();
+    w.finish().unwrap();
+    let when = SystemTime::now() - std::time::Duration::from_secs(age_days * 86_400 + 60);
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(when)
+        .unwrap();
+}
+
+fn named<'a>(rows: &'a [Row], name: &str) -> &'a Row {
+    rows.iter().find(|r| r.name == name).unwrap()
+}
+
+fn choice_of(f: &Folder, relative: &str) -> String {
+    let (id, b) = f
+        .books
+        .iter()
+        .find(|(_, b)| b.relative == Path::new(relative))
+        .unwrap();
+    b.choice(id)
+}
+
+#[test]
+fn names_of_the_same_spreadsheet_share_a_stem() {
+    let same = [
+        ("Budget v3.xlsx", "Budget v4.xlsx"),
+        ("Budget.xlsx", "Budget (1).xlsx"),
+        ("Budget.xlsx", "Budget - Copy.xlsx"),
+        ("Budget.xlsx", "Budget copy 2.xlsx"),
+        ("Budget.xlsx", "Budget - Copy (2).xlsx"),
+        ("Close Nov 2026.xlsx", "Close Dec 2026.xlsx"),
+        ("Cash forecast 12.21.26.xlsx", "Cash forecast 12.28.26.xlsx"),
+        ("Cash 2026-12-21.xlsx", "Cash 2026-12-28.xlsx"),
+        ("Cash 12-21-2026.xlsx", "Cash 12-28-2026.xlsx"),
+        ("Cash 21 Dec 2026.xlsx", "Cash 28 Dec 2026.xlsx"),
+        ("Cash 21.12.2026.xlsx", "Cash 12.28.2026.xlsx"),
+        ("Close Nov.xlsx", "Close Dec.xlsx"),
+        ("Close November 2026.xlsx", "Close Dec. 2026.xlsx"),
+        ("2026-11-30 Close.xlsx", "2026-12-31 Close.xlsx"),
+        ("Budget 2026 v2.xlsx", "Budget 2026 FINAL.xlsx"),
+        ("Budget 2026 Nov.xlsx", "Budget 2026 Dec.xlsx"),
+    ];
+    for (a, b) in same {
+        let (a, b) = (stem(Path::new(a)), stem(Path::new(b)));
+        assert!(!a.is_empty());
+        assert_eq!(a, b);
+    }
+    let different = [
+        ("Budget 2026.xlsx", "Budget 2027.xlsx"),
+        ("Budget 2026.xlsx", "Budget.xlsx"),
+        ("Budget.xlsx", "Forecast.xlsx"),
+        ("Plan 12.xlsx", "Plan 13.xlsx"),
+    ];
+    for (a, b) in different {
+        assert_ne!(stem(Path::new(a)), stem(Path::new(b)), "{a} {b}");
+    }
+    assert_eq!(stem(Path::new("Budget 2026.xlsx")), "budget 2026");
+}
+
+#[test]
+fn each_next_version_is_suggested() {
+    let pairs = [
+        ("Budget.xlsx", "Budget (1).xlsx"),
+        ("Budget.xlsx", "Budget - Copy.xlsx"),
+        ("Close Nov 2026.xlsx", "Close Dec 2026.xlsx"),
+        ("Cash forecast 12.21.26.xlsx", "Cash forecast 12.28.26.xlsx"),
+    ];
+    for (n, (earlier, next)) in pairs.into_iter().enumerate() {
+        let (root, mut f) = setup(&format!("pair{n}"));
+        workbook(&root.join(earlier), &["Plan"], 0, 7);
+        f.scan(clock(), true).unwrap();
+        workbook(&root.join(next), &["Plan"], 1, 0);
+        f.scan(clock(), true).unwrap();
+        let rows = f.rows();
+        let row = named(&rows, next);
+        assert_eq!(row.suggested, Some(choice_of(&f, earlier)), "{next}");
+        f.stop().unwrap();
+    }
+}
+
+#[test]
+fn the_most_recent_of_several_earlier_versions_is_suggested() {
+    let (root, mut f) = setup("latest");
+    workbook(&root.join("Budget v2.xlsx"), &["Plan", "Inputs"], 0, 9);
+    workbook(
+        &root.join("Budget v3.xlsx"),
+        &["Plan", "Inputs", "Old"],
+        1,
+        2,
+    );
+    workbook(&root.join("Forecast.xlsx"), &["Plan"], 2, 1);
+    workbook(&root.join("Budget 2027.xlsx"), &["Plan", "Inputs"], 3, 0);
+    f.scan(clock(), true).unwrap();
+    // A sheet added and one removed: still at least half shared.
+    workbook(
+        &root.join("Budget v4.xlsx"),
+        &["Plan", "Inputs", "Notes"],
+        4,
+        0,
+    );
+    f.scan(clock(), true).unwrap();
+    let rows = f.rows();
+    let row = named(&rows, "Budget v4.xlsx");
+    let (v2, v3) = (
+        choice_of(&f, "Budget v2.xlsx"),
+        choice_of(&f, "Budget v3.xlsx"),
+    );
+    assert_eq!(row.suggested.as_ref(), Some(&v3));
+    assert_eq!(row.likely[..2], [v3, v2]);
+    assert!(!row.likely.contains(&choice_of(&f, "Budget 2027.xlsx")));
+    f.stop().unwrap();
+}
+
+#[test]
+fn too_few_shared_sheets_means_no_suggestion_but_still_a_likely_choice() {
+    let (root, mut f) = setup("sheets");
+    workbook(&root.join("Budget v3.xlsx"), &["Plan", "Inputs"], 0, 2);
+    f.scan(clock(), true).unwrap();
+    workbook(&root.join("Budget v4.xlsx"), &["Plan", "A", "B", "C"], 1, 0);
+    f.scan(clock(), true).unwrap();
+    let rows = f.rows();
+    let row = named(&rows, "Budget v4.xlsx");
+    assert!(row.suggested.is_none());
+    assert_eq!(row.likely, [choice_of(&f, "Budget v3.xlsx")]);
+    f.stop().unwrap();
+}
+
+#[test]
+fn a_missing_file_can_be_removed_and_is_not_a_failed_check() {
+    let (root, mut f) = setup("removed");
+    let path = root.join("Plan.xlsx");
+    book(&path, 0);
+    book(&root.join("Other.xlsx"), 5);
+    f.scan(1, true).unwrap();
+    fs::remove_file(&path).unwrap();
+    f.scan(2, true).unwrap();
+    let rows = f.rows();
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].missing && rows[0].message == MISSING);
+    let c = f.coverage();
+    assert!(!c.limited());
+    assert_eq!((c.missing, c.unavailable, c.covered), (1, 0, 1));
+    let dir = f.dir.clone();
+    let copies = || fs::read_dir(&dir).unwrap().count();
+    assert_eq!(copies(), 3);
+    f.remove(&rows[0].job).unwrap();
+    assert!(f.rows().is_empty());
+    assert_eq!(f.books.len(), 1);
+    assert_eq!(copies(), 2);
+    // A present file can't be removed this way.
+    let other = f.books.iter().map(|(id, b)| b.job(id)).next().unwrap();
+    assert!(f.remove(&other).is_err());
+    // Back again: a new file.
+    book(&path, 0);
+    f.scan(3, true).unwrap();
+    assert!(f.rows()[0].new_file);
+    f.stop().unwrap();
+}
+
+#[test]
+fn a_renamed_or_moved_file_keeps_its_saved_copy_quietly() {
+    let (root, mut f) = setup("renamed");
+    book(&root.join("Plan.xlsx"), 0);
+    book(&root.join("Twin A.xlsx"), 7);
+    book(&root.join("Twin B.xlsx"), 7);
+    f.scan(1, true).unwrap();
+    let seen = f
+        .books
+        .values()
+        .find(|b| b.relative == Path::new("Plan.xlsx"))
+        .unwrap()
+        .seen
+        .clone();
+    fs::rename(root.join("Plan.xlsx"), root.join("Plan final.xlsx")).unwrap();
+    f.scan(2, true).unwrap();
+    assert!(f.rows().is_empty());
+    fs::create_dir(root.join("Archive")).unwrap();
+    fs::rename(
+        root.join("Plan final.xlsx"),
+        root.join("Archive/Plan final.xlsx"),
+    )
+    .unwrap();
+    f.scan(3, true).unwrap();
+    assert!(f.rows().is_empty());
+    let (id, b) = f.books.iter().find(|(_, b)| b.seen == seen).unwrap();
+    assert_eq!(b.relative, Path::new("Archive/Plan final.xlsx"));
+    assert!(f.copy(id, &seen).exists());
+    assert_eq!(f.books.len(), 3);
+    assert_eq!(fs::read_dir(&f.dir).unwrap().count(), 4);
+    // Two files with the same contents: which one moved can't be told.
+    fs::rename(root.join("Twin A.xlsx"), root.join("Twin C.xlsx")).unwrap();
+    fs::rename(root.join("Twin B.xlsx"), root.join("Twin D.xlsx")).unwrap();
+    f.scan(4, true).unwrap();
+    let rows = f.rows();
+    assert_eq!(rows.iter().filter(|r| r.missing).count(), 2);
+    assert_eq!(rows.iter().filter(|r| r.new_file).count(), 2);
+    // Survives a restart.
+    let reopened = Folder::load(f.dir.clone()).unwrap();
+    assert_eq!(reopened.books.len(), 5);
+    f.stop().unwrap();
+}
+
+#[test]
+fn online_only_files_are_grouped_and_become_a_quiet_starting_point() {
+    let (root, mut f) = setup("online");
+    book(&root.join("Plan.xlsx"), 0);
+    f.scan(1, true).unwrap();
+    // A new file arrives online only.
+    book(&root.join("Client.xlsx"), 1);
+    f.scan(2, true).unwrap();
+    for b in f.books.values_mut().filter(|b| b.seen.is_empty()) {
+        b.issue = ONLINE.into();
+        b.current.clear();
+    }
+    assert!(f.rows().is_empty());
+    let c = f.coverage();
+    assert_eq!((c.online, c.total, c.unavailable), (1, 2, 0));
+    assert!(!c.limited());
+    // Downloaded: its first copy is the starting point, with no question.
+    f.scan(3, true).unwrap();
+    assert!(f.rows().is_empty());
+    assert!(f.books.values().all(|b| !b.seen.is_empty()));
+    assert!(f.next(QUIET * 3).is_none());
+    assert!(f.alerts(QUIET * 3, false, |_| false).is_empty());
+    f.stop().unwrap();
+}
+
+#[test]
+fn password_protected_workbooks_are_recognized_without_reading_them() {
+    let (root, mut f) = setup("locked");
+    // An encrypted workbook is an OLE compound file holding an
+    // EncryptedPackage stream, not a ZIP.
+    let mut locked = vec![0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+    locked.resize(1024, 0);
+    locked.extend("EncryptedPackage".encode_utf16().flat_map(u16::to_le_bytes));
+    locked.resize(4096, 0);
+    fs::write(root.join("Locked.xlsx"), &locked).unwrap();
+    // The same signature without that stream is just unreadable.
+    let mut other = locked.clone();
+    other.truncate(1024);
+    other.resize(4096, 0);
+    fs::write(root.join("Odd.xlsx"), &other).unwrap();
+    book(&root.join("Plan.xlsx"), 0);
+    f.scan(1, true).unwrap();
+    let issue = |name: &str| {
+        f.books
+            .values()
+            .find(|b| b.relative == Path::new(name))
+            .unwrap()
+            .issue
+            .clone()
+    };
+    assert_eq!(issue("Locked.xlsx"), PROTECTED);
+    assert_eq!(issue("Odd.xlsx"), UNREADABLE);
+    let rows = f.rows();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].name, "Odd.xlsx");
+    let c = f.coverage();
+    assert_eq!((c.protected, c.unavailable, c.total), (1, 1, 3));
+    f.stop().unwrap();
+}
+
+#[test]
+fn notifications_name_the_cell_unless_details_are_hidden() {
+    let alert = Alert {
+        key: "k".into(),
+        open_key: None,
+        place: Some("Line 12, Total (Revenue!F13)".into()),
+        location: "Revenue!F13".into(),
+        title: "A formula was replaced by a number".into(),
+    };
+    let batch = [("Forecast.xlsx".to_string(), alert)];
+    assert_eq!(
+        notification(&batch, false).unwrap(),
+        ("Forecast".to_string(), "A formula was replaced by a number at Line 12, Total (Revenue!F13).".to_string())
+    );
+    assert_eq!(
+        notification(&batch, true).unwrap(),
+        ("Attestory".to_string(), "1 spreadsheet to check.".to_string())
+    );
+}
+
+// ---------------------------------------------------------------- first look
+
+fn look(f: &Folder) -> FirstLook {
+    f.first_look(|_| false).unwrap()
+}
+
+fn found(blocking: usize, complete: bool, text: &str) -> Found {
+    Found {
+        complete,
+        blocking,
+        text: text.into(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn the_newest_of_three_versions_is_compared_with_the_one_before_it() {
+    let (root, mut f) = setup("first-family");
+    workbook(&root.join("Budget v1.xlsx"), &["Plan", "Costs"], 1, 3);
+    workbook(&root.join("Budget v2.xlsx"), &["Plan", "Costs"], 2, 2);
+    workbook(&root.join("Budget v3.xlsx"), &["Plan", "Costs"], 3, 1);
+    f.scan(clock(), true).unwrap();
+    let l = look(&f);
+    assert_eq!(l.earlier.len(), 1);
+    let pair = &l.earlier[0];
+    assert_eq!(
+        (pair.name.as_str(), pair.older_name.as_str()),
+        ("Budget v3.xlsx", "Budget v2.xlsx")
+    );
+    assert_eq!(pair.newer, choice_of(&f, "Budget v3.xlsx"));
+    assert_eq!(pair.older, choice_of(&f, "Budget v2.xlsx"));
+    assert!(pair.text.is_none());
+    // The comparison runs in the background, then the lint of each file.
+    assert_eq!(
+        l.next,
+        Some(FirstJob {
+            token: pair.newer.clone(),
+            older: Some(pair.older.clone())
+        })
+    );
+    f.first_compared(&pair.newer, &pair.older, "2 inputs changed.")
+        .unwrap();
+    let l = look(&f);
+    assert_eq!(l.earlier[0].text.as_deref(), Some("2 inputs changed."));
+    assert!(l.next.as_ref().is_some_and(|j| j.older.is_none()));
+    f.stop().unwrap();
+}
+
+#[test]
+fn unrelated_files_and_different_years_have_no_earlier_version() {
+    let (root, mut f) = setup("first-unrelated");
+    workbook(&root.join("Plan.xlsx"), &["Plan"], 1, 2);
+    workbook(&root.join("Forecast.xlsx"), &["Plan"], 2, 1);
+    workbook(&root.join("Budget 2026.xlsx"), &["Plan"], 3, 2);
+    workbook(&root.join("Budget 2027.xlsx"), &["Plan"], 4, 1);
+    f.scan(clock(), true).unwrap();
+    assert!(look(&f).earlier.is_empty());
+    f.stop().unwrap();
+}
+
+#[test]
+fn earlier_versions_are_listed_newest_first() {
+    let (root, mut f) = setup("first-order");
+    workbook(&root.join("Budget v3.xlsx"), &["Plan"], 1, 4);
+    workbook(&root.join("Budget v4.xlsx"), &["Plan"], 2, 2);
+    workbook(&root.join("Close Nov.xlsx"), &["Close"], 3, 3);
+    workbook(&root.join("Close Dec.xlsx"), &["Close"], 4, 1);
+    // Too few shared sheets: not the same spreadsheet.
+    workbook(&root.join("Cash v1.xlsx"), &["A", "B", "C"], 5, 3);
+    workbook(&root.join("Cash v2.xlsx"), &["D"], 6, 1);
+    f.scan(clock(), true).unwrap();
+    let names: Vec<_> = look(&f).earlier.into_iter().map(|p| p.name).collect();
+    assert_eq!(names, ["Close Dec.xlsx", "Budget v4.xlsx"]);
+    f.stop().unwrap();
+}
+
+#[test]
+fn not_the_same_file_is_remembered_after_a_restart() {
+    let (root, mut f) = setup("first-not-same");
+    workbook(&root.join("Budget v1.xlsx"), &["Plan"], 1, 2);
+    workbook(&root.join("Budget v2.xlsx"), &["Plan"], 2, 1);
+    f.scan(clock(), true).unwrap();
+    let key = look(&f).earlier[0].key.clone();
+    f.not_same(&key).unwrap();
+    assert!(look(&f).earlier.is_empty());
+    let mut again = Folder::load(f.dir.clone()).unwrap();
+    again.scan(clock(), true).unwrap();
+    assert!(look(&again).earlier.is_empty());
+    assert!(again.not_same("not a pair").is_err());
+    again.stop().unwrap();
+}
+
+#[test]
+fn an_existing_ref_error_is_listed_and_never_alerts() {
+    let (root, mut f) = setup("first-ref");
+    let path = root.join("Plan.xlsx");
+    workbook(&path, &["Plan"], 1, 1);
+    f.scan(clock(), true).unwrap();
+    let token = choice_of(&f, "Plan.xlsx");
+    assert_eq!(
+        look(&f).next,
+        Some(FirstJob {
+            token: token.clone(),
+            older: None
+        })
+    );
+    f.first_found(&token, found(1, true, "14 cells show #REF!"))
+        .unwrap();
+    let l = look(&f);
+    assert_eq!(l.mistakes.len(), 1);
+    assert_eq!(l.mistakes[0].name, "Plan.xlsx");
+    assert_eq!(l.mistakes[0].text, "14 cells show #REF!");
+    assert!(l.next.is_none());
+    assert_eq!(l.unchecked, 0);
+    assert!(f.rows().is_empty());
+    assert!(f
+        .books
+        .values()
+        .all(|b| b.known.is_empty() && b.pending.is_none()));
+    assert!(f.alerts(clock() + 3 * QUIET, false, |_| false).is_empty());
+    // An unrelated save: its comparison with the starting copy has no new
+    // problem, so still no alert.
+    workbook(&path, &["Plan"], 2, 0);
+    let now = clock();
+    f.scan(now, true).unwrap();
+    let job = f.next(now + QUIET + 1).unwrap();
+    let quiet = Summary {
+        text: "1 cell changed.".into(),
+        complete: true,
+        blocking: false,
+        unchanged: false,
+        alerts: vec![],
+    };
+    f.finish(&job, quiet, now + QUIET + 2, false).unwrap();
+    assert!(f.alerts(now + 3 * QUIET, false, |_| false).is_empty());
+    // A stale token is refused.
+    assert!(f.first_found("x.y", found(1, true, "x")).is_err());
+    f.stop().unwrap();
+}
+
+#[test]
+fn a_file_with_only_warnings_is_not_mentioned() {
+    let (root, mut f) = setup("first-warnings");
+    workbook(&root.join("Plan.xlsx"), &["Plan"], 1, 1);
+    f.scan(clock(), true).unwrap();
+    f.first_found(&choice_of(&f, "Plan.xlsx"), found(0, true, ""))
+        .unwrap();
+    let l = look(&f);
+    assert!(l.mistakes.is_empty() && l.earlier.is_empty());
+    assert_eq!((l.unchecked, l.waiting), (0, 0));
+    assert!(l.next.is_none());
+    f.stop().unwrap();
+}
+
+#[test]
+fn incomplete_checks_and_online_files_are_counted_as_not_checked() {
+    let (root, mut f) = setup("first-unchecked");
+    workbook(&root.join("Large.xlsx"), &["Plan"], 1, 1);
+    workbook(&root.join("Client.xlsx"), &["Plan"], 2, 1);
+    workbook(&root.join("Plan.xlsx"), &["Plan"], 3, 1);
+    f.scan(clock(), true).unwrap();
+    // Client.xlsx was only online at the first scan: no copy, never read.
+    let client = choice_of(&f, "Client.xlsx");
+    for b in f.books.values_mut() {
+        if b.relative == Path::new("Client.xlsx") {
+            b.issue = ONLINE.into();
+            b.seen.clear();
+            b.current.clear();
+        }
+    }
+    assert!(f.saved(&client).is_err());
+    f.first_found(&choice_of(&f, "Large.xlsx"), found(0, false, ""))
+        .unwrap();
+    let l = look(&f);
+    assert_eq!(l.unchecked, 2);
+    assert_eq!(l.waiting, 1);
+    assert_eq!(l.next.unwrap().token, choice_of(&f, "Plan.xlsx"));
+    f.stop().unwrap();
+}
+
+#[test]
+fn files_open_in_excel_are_checked_first() {
+    let (root, mut f) = setup("first-open");
+    workbook(&root.join("A.xlsx"), &["Plan"], 1, 1);
+    workbook(&root.join("B.xlsx"), &["Plan"], 2, 1);
+    f.scan(clock(), true).unwrap();
+    let open = f.root.join("B.xlsx");
+    let l = f.first_look(|p| p == open).unwrap();
+    assert_eq!(l.next.unwrap().token, choice_of(&f, "B.xlsx"));
+    f.stop().unwrap();
+}
+
+#[test]
+fn done_hides_the_summary_for_good_until_another_folder() {
+    let (root, mut f) = setup("first-done");
+    workbook(&root.join("Plan.xlsx"), &["Plan"], 1, 1);
+    // Not before the first scan has finished.
+    assert!(f.first_look(|_| false).is_none());
+    f.scan(clock(), true).unwrap();
+    assert!(f.first_look(|_| false).is_some());
+    // Closing or restarting before "Done" keeps it, with its results.
+    f.first_found(
+        &choice_of(&f, "Plan.xlsx"),
+        found(1, true, "1 cell shows #REF!"),
+    )
+    .unwrap();
+    let mut again = Folder::load(f.dir.clone()).unwrap();
+    assert!(again.first_look(|_| false).is_none());
+    again.scan(clock(), true).unwrap();
+    assert_eq!(look(&again).mistakes.len(), 1);
+    again.first_done().unwrap();
+    assert!(again.first_look(|_| false).is_none());
+    let mut third = Folder::load(again.dir.clone()).unwrap();
+    third.scan(clock(), true).unwrap();
+    assert!(third.first_look(|_| false).is_none());
+    // Another folder starts over.
+    let other = root.parent().unwrap().join("other");
+    fs::create_dir_all(&other).unwrap();
+    workbook(&other.join("Plan.xlsx"), &["Plan"], 1, 1);
+    let next = Folder::prepare(third.dir.clone(), other).unwrap();
+    third.switch_to(next, |_, _| {}).unwrap();
+    let l = look(&third);
+    assert!(l.mistakes.is_empty());
+    assert_eq!(l.waiting, 1);
+    third.stop().unwrap();
+}
+
+#[test]
+fn a_folder_watched_with_the_earlier_version_gets_no_summary() {
+    let (root, mut f) = setup("first-old-index");
+    workbook(&root.join("Plan.xlsx"), &["Plan"], 1, 1);
+    f.scan(clock(), true).unwrap();
+    let mut index: serde_json::Value =
+        serde_json::from_slice(&fs::read(f.dir.join("index.json")).unwrap()).unwrap();
+    index.as_object_mut().unwrap().remove("first");
+    fs::write(
+        f.dir.join("index.json"),
+        serde_json::to_vec(&index).unwrap(),
+    )
+    .unwrap();
+    let mut loaded = Folder::load(f.dir.clone()).unwrap();
+    loaded.scan(clock(), true).unwrap();
+    assert!(loaded.first_look(|_| false).is_none());
+    loaded.stop().unwrap();
+}
+
+#[test]
+fn looking_at_the_summary_leaves_the_starting_copies_unchanged() {
+    let (root, mut f) = setup("first-copies");
+    workbook(&root.join("Budget v1.xlsx"), &["Plan"], 1, 2);
+    workbook(&root.join("Budget v2.xlsx"), &["Plan"], 2, 1);
+    workbook(&root.join("Plan.xlsx"), &["Plan"], 3, 1);
+    f.scan(clock(), true).unwrap();
+    let state = |f: &Folder| {
+        let mut files: Vec<_> = fs::read_dir(&f.dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "copy"))
+            .map(|e| (e.file_name(), fs::read(e.path()).unwrap()))
+            .collect();
+        files.sort();
+        let originals: Vec<_> = ["Budget v1.xlsx", "Budget v2.xlsx", "Plan.xlsx"]
+            .iter()
+            .map(|n| {
+                let p = root.join(n);
+                (
+                    fs::read(&p).unwrap(),
+                    fs::metadata(&p).unwrap().modified().unwrap(),
+                )
+            })
+            .collect();
+        let seen: Vec<_> = f.books.values().map(|b| b.seen.clone()).collect();
+        (files, originals, seen)
+    };
+    let before = state(&f);
+    let pair = look(&f).earlier.remove(0);
+    let newer = f.saved(&pair.newer).unwrap();
+    let older = f.saved(&pair.older).unwrap();
+    assert_eq!(digest(&newer), pair.newer.split_once('.').unwrap().1);
+    assert_eq!(digest(&older), pair.older.split_once('.').unwrap().1);
+    f.first_compared(&pair.newer, &pair.older, "1 cell changed.")
+        .unwrap();
+    for name in ["Budget v1.xlsx", "Budget v2.xlsx", "Plan.xlsx"] {
+        f.first_found(&choice_of(&f, name), found(1, true, "1 cell shows #REF!"))
+            .unwrap();
+    }
+    f.not_same(&pair.key).unwrap();
+    assert_eq!(state(&f), before);
+    f.first_done().unwrap();
+    assert_eq!(state(&f), before);
+    f.stop().unwrap();
+}
+
+#[test]
+fn the_first_look_at_500_files() {
+    let (root, mut f) = setup("first-500");
+    for n in 0..250 {
+        workbook(&root.join(format!("Report {n} v1.xlsx")), &["Plan"], n, 2);
+        workbook(&root.join(format!("Report {n} v2.xlsx")), &["Plan"], n, 1);
+    }
+    let start = Instant::now();
+    f.scan(clock(), true).unwrap();
+    let scanned = start.elapsed();
+    let start = Instant::now();
+    let l = look(&f);
+    let looked = start.elapsed();
+    assert_eq!(l.earlier.len(), 250);
+    assert_eq!(l.waiting, 500);
+    eprintln!("first scan of 500 files: {scanned:?}; summary: {looked:?}");
+    assert!(looked < Duration::from_secs(1));
+    f.stop().unwrap();
+}
+
+#[test]
+fn the_window_can_only_show_a_spreadsheet_of_the_folder() {
+    let (root, mut f) = setup("show");
+    book(&root.join("Plan.xlsx"), 0);
+    let path = f.root.join("Plan.xlsx");
+    f.scan(1, true).unwrap();
+    let (id, current) = f.books.iter().map(|(id, b)| (id.clone(), b.current.clone())).next().unwrap();
+    assert_eq!(f.source(&id, Some(&current)).unwrap(), (path.clone(), false));
+    assert_eq!(f.source(&id, Some("an older version")).unwrap(), (path.clone(), true));
+    let outside = root.parent().unwrap().join("Other.xlsx");
+    book(&outside, 0);
+    for made_up in [path.to_string_lossy().to_string(), outside.to_string_lossy().to_string(),
+                    "../Other.xlsx".to_string(), String::new()] {
+        assert!(f.source(&made_up, None).is_err(), "{made_up}");
+    }
+    // A book whose stored place leaves the folder is refused too.
+    f.books.get_mut(&id).unwrap().relative = PathBuf::from("../Other.xlsx");
+    assert!(f.source(&id, None).is_err());
+    fs::remove_file(outside).unwrap();
+}

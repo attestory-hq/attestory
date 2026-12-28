@@ -1,10 +1,10 @@
-// The small window that opens when you click the tray icon: the workbooks
+import {coverage} from "./coverage.js";
+// The small window that opens when you click the tray icon: the spreadsheets
 // in use, each with its latest result and report. The figures come from the
 // app side.
 import {coalesced} from "./redraw.js";
 
-import {timestamp, startClock, savePhase, canCheck, stableRows, resultLabel} from "./freshness.js";
-startClock();
+import {savePhase, canCheck, stableRows} from "./freshness.js";
 let order = [];
 
 const {invoke} = window.__TAURI__.core;
@@ -13,35 +13,47 @@ const $ = (id) => document.getElementById(id);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) =>
   ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 
+// The window's words: its heading, its lead and, for each spreadsheet open
+// in Excel, its title and sentence, with the orange tile for a possible
+// mistake. Text from a spreadsheet is escaped.
+const title = name => String(name ?? "").replace(/\.(xlsx|xlsm)$/i, "");
+const plural = (n, one, many) => n + " " + (n === 1 ? one : many);
 function row(w, monitoring) {
   const phase = savePhase(w);
   const last = !phase && !w.unavailable && w.last;
-  const message = w.unavailable || phase || resultLabel(last);
-  const time = last && timestamp(last, monitoring);
-  const review = last?.report
-    ? `<button class="link ${message ? "" : "context"}" data-action="report" data-path="${esc(w.path)}">Review</button>` : "";
+  const sentence = w.unavailable || phase || last?.headline || (monitoring ? "Save it to check it." : "Not checked while paused.");
+  const mistake = last?.outcome === "FAIL"
+    ? '<span class="tile" role="img" aria-label="Possible mistake"></span>' : "";
+  const copy = `<span class="copy"><b title="${esc(w.path)}">${esc(title(w.name))}</b><small>${esc(sentence)}</small></span>`;
+  if (last?.report) {
+    return `<button class="row" data-action="report" data-path="${esc(w.path)}">${mistake}${copy}<span class="chevron" aria-hidden="true">›</span></button>`;
+  }
   const check = canCheck(w, monitoring)
-    ? `<button class="check ${phase ? "" : "context"}" data-action="check" data-path="${esc(w.path)}" title="Check the saved file on disk">Check now</button>` : "";
-  return `<li class="book"><div class="name"><b title="${esc(w.path)}">${esc(w.name)}</b>
-    <div class="detail ${last?.outcome === "FAIL" ? "critical" : ""}">${esc(message) || time}</div>
-    ${message && time ? `<div class="meta">${time}</div>` : ""}</div>
-    <div class="actions">${review}${check}</div></li>`;
+    ? `<button class="plain" data-action="check" data-path="${esc(w.path)}">Check now</button>` : "";
+  return `<div class="row">${mistake}${copy}${check}</div>`;
 }
 
 async function render() {
   const s = await invoke("tray_summary");
-  $("pill").className = `pill ${s.light}`;
-  $("pill").textContent = s.label === "Up to date" ? "Monitoring" : s.label;
+  $("pill").textContent = s.label === "Up to date" ? "Watching" : s.label;
+  const c = s.folder;
+  const monitoring = !s.paused && !s.excel_message;
+  const mistakes = (c?.needs ?? 0) + s.workbooks.filter(w => !savePhase(w) && !w.unavailable && w.last?.outcome === "FAIL").length;
+  $("tray-title").textContent = mistakes ? plural(mistakes, "spreadsheet to check", "spreadsheets to check") : "Nothing to check";
+  const state = coverage(c, s.paused);
+  $("tray-lead").textContent = !c ? (s.workbooks.length ? "" : "Save a spreadsheet in Excel to check it.")
+    : s.paused ? "Checking is paused." : c.scanning || state.limited ? state.text
+    : "Watching " + plural(c.covered, "spreadsheet", "spreadsheets") + " in " + c.name + ".";
   order = stableRows(s.workbooks, order);
   const focus = document.activeElement?.dataset;
-  const message = s.excel_message ? `<li class="muted">${esc(s.excel_message)}</li>` : "";
-  $("books").innerHTML = message + (s.notices ?? []).map(n => `<li role="status">${esc(n)}</li>`).join("") + s.workbooks.map(w => row(w, !s.paused && !s.excel_message)).join("") ||
-    '<li class="muted">Open a workbook in Excel to start checking.</li>';
+  const notes = [s.excel_message, ...(s.notices ?? [])].filter(Boolean)
+    .map(n => `<div class="row" role="status"><small>${esc(n)}</small></div>`).join("");
+  $("books").innerHTML = notes + s.workbooks.map(w => row(w, monitoring)).join("");
   $("empty").hidden = true;
   for (const button of document.querySelectorAll("[data-action]")) {
     const {action, path} = button.dataset;
     if (focus?.action === action && focus.path === path) button.focus({preventScroll: true});
-    button.addEventListener("click", () => invoke("tray_action", {action, path}).catch(fail));
+    button.onclick = () => invoke("tray_action", {action, path: path ?? null}).catch(fail);
   }
 }
 

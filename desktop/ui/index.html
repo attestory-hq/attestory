@@ -12,40 +12,113 @@
 <body>
   <header class="masthead">
     <img src="attestory.svg" width="132" height="24" alt="Attestory">
-    <span id="monitoring" role="status">Checking locally</span>
-    <button id="settings" aria-expanded="false" aria-controls="preferences">Settings</button>
+    <span id="monitoring" class="sr" role="status">Checking on this computer</span>
+    <button id="settings" class="plain" aria-expanded="false" aria-controls="preferences">Settings</button>
+    <button id="folder-back" class="plain" hidden>← Back</button>
   </header>
   <main>
     <p id="active-status" role="status"></p>
     <section id="preferences" hidden>
-      <h2 tabindex="-1">Settings</h2>
-      <label id="login-row" hidden>Launch at login<input id="login" type="checkbox"></label>
-      <label>Alert me to new critical errors<input id="alerts" type="checkbox"></label>
-      <label>Hide workbook details in alerts<input id="private" type="checkbox"></label>
-      <details><summary>Local checking</summary><p>Attestory checks saved files on this computer. Unsaved edits are excluded. A final check can finish after you close a workbook.</p></details>
-      <section class="about" aria-labelledby="about-title">
-        <h3 id="about-title">About</h3>
-        <p>Attestory <span id="version"></span><br><span class="muted">Checked locally. No workbook uploads.</span></p>
-        <p class="links"><button type="button" class="textlink" data-link="whats-new">What’s new</button><button type="button" class="textlink" data-link="feedback">Send feedback</button><button type="button" class="textlink" data-link="website">Visit website</button></p>
+      <h1 tabindex="-1">Settings</h1>
+      <div class="rows">
+        <label id="login-row" class="row" hidden>Start Attestory when I sign in<input id="login" type="checkbox"></label>
+        <label class="row">Alert me to possible mistakes<input id="alerts" type="checkbox"></label>
+        <label class="row">Hide spreadsheet details in alerts<input id="private" type="checkbox"></label>
+      </div>
+      <details class="note"><summary>How checks work</summary><p>Attestory checks saved files on this computer. Unsaved edits aren’t checked. Checking stops when you close the spreadsheet, unless it’s in a watched folder. A final check can finish after you close it.</p></details>
+      <section id="folder-settings" hidden>
+        <h2>Watch a folder</h2>
+        <p class="lead">Choose a folder with your finished spreadsheets. Subfolders are included. Attestory keeps one copy of each spreadsheet on this computer to show you what changed. Nothing is uploaded.</p>
+        <p class="lead">Up to 500 spreadsheets and about 2.15 GB of saved copies. The first scan saves a starting copy of each spreadsheet. Then Attestory lists, once, the spreadsheets with an earlier version and those with a possible mistake. It never alerts for problems that were already there.</p>
+        <div class="actions"><button id="watch-folder" class="dark">Choose folder…</button></div>
+        <div id="folder-selected" hidden>
+          <p id="folder-storage"></p>
+          <p id="folder-health" class="lead" role="status"></p>
+          <progress id="settings-progress" aria-label="Preparing folder" hidden></progress>
+          <div class="actions">
+            <button id="settings-retry" class="plain" hidden>Try again</button>
+            <button id="change-folder" class="plain">Change folder…</button>
+            <button id="stop-folder" class="plain">Stop watching</button>
+          </div>
+          <p id="switch-progress" role="status" hidden></p>
+          <p class="lead">Changing folders or stopping deletes the saved copies and change list for this folder. Your original spreadsheets stay where they are.</p>
+        </div>
+        <p id="folder-error" role="status"></p>
       </section>
-      <div class="lineup"><button id="done" class="primary">Done</button><button id="pause">Pause checking</button><button id="quit">Quit Attestory</button></div>
+      <section class="about" aria-labelledby="about-title">
+        <h2 id="about-title">About</h2>
+        <p>Attestory <span id="version"></span></p>
+        <p id="version-age" class="lead"></p>
+        <p class="lead">Checked on this computer. Nothing is uploaded.</p>
+        <div class="actions"><button type="button" class="link" data-link="downloads">Check for updates</button><button type="button" class="link" data-link="whats-new">What’s new</button><button type="button" class="link" data-link="feedback">Send feedback</button><button type="button" class="link" data-link="website">Visit website</button></div>
+      </section>
+      <div class="actions"><button id="done" class="dark">Done</button><button id="pause" class="plain">Pause checking</button><button id="quit" class="plain">Quit Attestory</button></div>
+    </section>
+    <section id="welcome" hidden aria-labelledby="setup-title">
+      <h1 id="setup-title" tabindex="-1">Know when a spreadsheet you rely on changes.</h1>
+      <p id="setup-intro" class="lead">Attestory quietly checks your spreadsheets and lets you know when something needs a look.</p>
+      <div id="setup-folder" hidden>
+        <h2>Choose a folder to watch</h2>
+        <p id="setup-folder-hint" class="lead">Pick the folder where you keep finished spreadsheets. A OneDrive folder saved on this computer works too. Subfolders are included.</p>
+        <p class="lead">Attestory keeps one copy of each spreadsheet on this computer to show you what changed. Nothing is uploaded.</p>
+        <div class="actions">
+          <button id="setup-choose" class="dark">Choose folder…</button>
+          <button id="setup-skip" class="plain">Skip for now</button>
+        </div>
+      </div>
+      <div id="setup-result" hidden>
+        <h2 id="setup-name"></h2>
+        <p id="setup-coverage" class="lead" role="status"></p>
+        <p id="setup-online" class="lead" hidden></p>
+        <p id="setup-baseline" class="lead" hidden>These copies are your starting point. Attestory will check future changes. It’s also looking for earlier versions and possible mistakes in these copies. You’ll find what it finds in the list, without alerts.</p>
+        <progress id="setup-progress" aria-label="Preparing folder" hidden></progress>
+        <div class="actions"><button id="setup-retry" class="plain" hidden>Try again</button></div>
+        <p id="where-to-find" class="lead"></p>
+      </div>
+      <div class="rows"><label id="setup-login-row" class="row" hidden>Start Attestory when I sign in<input id="setup-login" type="checkbox" checked></label></div>
+      <p id="setup-error" role="alert"></p>
+      <div class="actions">
+        <button id="dismiss-welcome" class="dark" hidden>Done</button>
+        <button id="setup-review" class="plain" hidden>Finish and view details</button>
+      </div>
     </section>
     <div id="workspace">
     <section id="workbooks-section">
-      <div id="welcome" hidden>
-        <h2>Your spreadsheets, checked.</h2>
-        <p>Attestory checks open workbooks when you save them. Your spreadsheets stay on this computer.</p>
-        <p id="where-to-find"></p>
-        <button class="primary" id="dismiss-welcome">Got it</button>
-      </div>
-      <div class="lineup"><h2 id="books-title">Open workbooks</h2><span class="muted">Checked locally</span></div>
-      <p id="guidance" class="muted" hidden>Save to check your changes. Checking stops when you close the workbook, after any final save is checked.</p>
-      <ul id="active" class="rows"></ul>
+      <section id="folder-list">
+        <h1 id="folder-heading" tabindex="-1">Nothing to check</h1>
+        <p id="folder-notice" class="lead" role="status"></p>
+        <progress id="list-progress" aria-label="Preparing folder" hidden></progress>
+        <section id="first-look" class="first-look" aria-label="What the first scan found" hidden>
+          <div id="first-lines"></div>
+          <p id="first-status" class="lead" role="status"></p>
+          <div class="actions"><button id="first-done" class="dark">Done</button></div>
+        </section>
+        <div class="rows" id="folder-rows"></div>
+        <div hidden>
+          <button id="folder-all" class="dark">Mark all as seen</button>
+          <p id="folder-online"></p>
+          <button id="folder-retry" class="plain">Try again</button>
+          <button id="folder-manage">Folder settings</button>
+        </div>
+      </section>
     </section>
-    <section id="details" hidden>
-      <button id="close-report" class="text-button" type="button">← All workbooks</button>
-      <h2 id="report-name" tabindex="-1"></h2>
-      <div id="report"></div>
+    <section id="folder-details" hidden>
+      <h1 id="folder-name" tabindex="-1"></h1>
+      <p role="status" id="folder-progress" class="lead"></p>
+      <p role="status" id="folder-shown" class="lead"></p>
+      <div id="folder-items" class="rows"></div>
+      <div id="folder-confirm" class="confirm" hidden>
+        <p id="folder-confirm-text">Accept this version?</p>
+        <button id="folder-accept" class="dark">Yes</button>
+        <button id="folder-keep" class="plain">Cancel</button>
+      </div>
+      <div class="actions">
+        <button id="folder-latest" class="dark" hidden>Review latest version</button>
+        <button id="folder-seen" class="dark" hidden>Mark as reviewed</button>
+      </div>
+      <button id="folder-full" class="link" aria-expanded="false" aria-controls="folder-report" hidden>Details</button>
+      <div id="folder-report" hidden></div>
+      <div id="open-report" class="details" hidden></div>
     </section>
     </div>
   </main>

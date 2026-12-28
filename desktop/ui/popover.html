@@ -11,15 +11,17 @@
   <div class="card">
     <div class="top">
       <img src="attestory.svg" width="119" height="21" alt="Attestory">
-      <span id="pill" class="pill idle"></span>
+      <span id="pill" class="sr" role="status"></span>
     </div>
     <div id="lists">
-      <ul id="books" class="books"></ul>
+      <p id="tray-title" class="title">Nothing to check</p>
+      <p id="tray-lead" class="lead"></p>
+      <div id="books" class="rows"></div>
     </div>
-    <p id="empty" class="line muted" hidden></p>
+    <p id="empty" class="line" hidden></p>
     <div class="buttons">
-      <button id="open" type="button">Open Attestory</button>
-      <button id="settings" type="button">Settings</button>
+      <button id="open" type="button" class="dark">Open Attestory</button>
+      <button id="settings" type="button" class="plain">Settings</button>
     </div>
   </div>
 </body>

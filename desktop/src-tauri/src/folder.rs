@@ -1,0 +1,2058 @@
+//! The selected folder is independent of the transient open-workbook sessions.
+//! Paths never come from JavaScript. Only the native picker grants a root.
+use crate::{store::write_atomic, stream, watch};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    io::{Cursor, Read},
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+#[cfg(test)]
+mod tests;
+
+const QUIET: u64 = 600_000;
+const MAX_FILES: usize = 500;
+const MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const LARGE: &str = "Changed. Too large for a full comparison here";
+const ONLINE: &str = "Online only, not checked";
+const MISSING: &str = "Deleted or moved";
+const PROTECTED: &str = "Password-protected, can’t be checked";
+const UNREADABLE: &str = "Couldn’t read this spreadsheet";
+const LIMIT: &str = "Not watched. Folder storage limit reached";
+const STALE: &str = "This file changed again. Review its latest version.";
+const GONE: &str = "This spreadsheet is no longer in the watched folder.";
+const STORAGE: &str = "Couldn’t save the local copy";
+type Result<T> = std::result::Result<T, String>;
+fn clock() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+fn digest(bytes: &[u8]) -> String {
+    {
+        use std::fmt::Write;
+        let mut hash = String::with_capacity(64);
+        for b in Sha256::digest(bytes) {
+            write!(&mut hash, "{b:02x}").unwrap();
+        }
+        hash
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+struct Book {
+    relative: PathBuf,
+    seen: String,
+    size: u64,
+    current: String,
+    changed: u64,
+    due: u64,
+    sheets: Vec<String>,
+    seen_sheets: Vec<String>,
+    known: BTreeSet<String>,
+    new_file: bool,
+    #[serde(skip)]
+    stamp: Option<(u64, u64)>,
+    #[serde(skip)]
+    issue: String,
+    #[serde(skip)]
+    result: Option<Summary>,
+    #[serde(skip)]
+    pending: Option<Alert>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Job {
+    id: String,
+    hash: String,
+    base: String,
+}
+impl Book {
+    fn job(&self, id: &str) -> Job {
+        Job {
+            id: id.into(),
+            hash: self.current.clone(),
+            base: self.seen.clone(),
+        }
+    }
+    // Bind a suggestion to the exact earlier copy shown in the picker.
+    fn choice(&self, id: &str) -> String {
+        format!("{id}.{}", self.seen)
+    }
+    fn ready(&self) -> bool {
+        self.issue.is_empty() && !self.current.is_empty() && self.current != self.seen
+    }
+    fn needs(&self) -> bool {
+        self.result.as_ref().is_some_and(|s| s.blocking)
+    }
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Alert {
+    key: String,
+    /// The open-workbook check's key for the same problem, which open_alert
+    /// saves. Absent from summaries of the earlier version.
+    #[serde(default)]
+    open_key: Option<String>,
+    /// The cell's row label and column heading with its address, for the
+    /// notification. Hidden with the other details in private alerts.
+    #[serde(default)]
+    place: Option<String>,
+    title: String,
+    location: String,
+}
+impl Alert {
+    fn keys(&self) -> impl Iterator<Item = &String> {
+        std::iter::once(&self.key).chain(self.open_key.as_ref())
+    }
+    fn known(&self, known: &BTreeSet<String>) -> bool {
+        self.keys().any(|k| known.contains(k))
+    }
+}
+#[derive(Deserialize, Clone)]
+pub struct Summary {
+    #[serde(default)]
+    unchanged: bool,
+    text: String,
+    complete: bool,
+    blocking: bool,
+    alerts: Vec<Alert>,
+}
+fn reviewable(r: &Summary) -> bool {
+    r.complete && !r.blocking
+}
+#[derive(Serialize)]
+pub struct Row {
+    job: Job,
+    name: String,
+    parent: String,
+    changed: u64,
+    message: String,
+    needs: bool,
+    comparable: bool,
+    new_file: bool,
+    suggested: Option<String>,
+    /// Earlier files most likely to be this one's earlier version, best first.
+    likely: Vec<String>,
+    missing: bool,
+    bulk: bool,
+}
+#[derive(Serialize)]
+pub struct View {
+    switched: bool,
+    coverage: Option<Coverage>,
+    supported: bool,
+    name: Option<String>,
+    rows: Vec<Row>,
+    choices: Vec<(String, String)>,
+    notice: String,
+    next: Option<Job>,
+    count: usize,
+    bytes: u64,
+    first: Option<FirstLook>,
+}
+
+/// What the first scan found, kept until "Done": pairs that aren't the same
+/// file, the lint result of each starting copy and the background comparison
+/// of each pair. Only Attestory's own copies are read for it.
+#[derive(Serialize, Deserialize, Clone, Default)]
+struct First {
+    #[serde(default)]
+    not_same: BTreeSet<String>,
+    #[serde(default)]
+    found: BTreeMap<String, Found>,
+    #[serde(default)]
+    compared: BTreeMap<String, String>,
+    #[serde(default)]
+    seq: u64,
+}
+/// The lint of one starting copy: how many possible mistakes, and one short
+/// sentence about them. Warnings aren't counted.
+#[derive(Serialize, Deserialize, Clone, Default, Debug)]
+pub struct Found {
+    #[serde(default)]
+    copy: String,
+    complete: bool,
+    blocking: usize,
+    text: String,
+    #[serde(default)]
+    seq: u64,
+}
+#[derive(Serialize)]
+pub struct Earlier {
+    key: String,
+    newer: String,
+    older: String,
+    name: String,
+    older_name: String,
+    parent: String,
+    text: Option<String>,
+}
+#[derive(Serialize)]
+pub struct Mistake {
+    name: String,
+    parent: String,
+    text: String,
+}
+/// The next background check: the lint of a copy, or with `older` the
+/// comparison of a pair.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct FirstJob {
+    token: String,
+    older: Option<String>,
+}
+#[derive(Serialize)]
+pub struct FirstLook {
+    earlier: Vec<Earlier>,
+    mistakes: Vec<Mistake>,
+    unchecked: usize,
+    waiting: usize,
+    next: Option<FirstJob>,
+}
+
+fn file_name(relative: &Path) -> String {
+    relative
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}
+fn parent_name(relative: &Path) -> String {
+    relative
+        .parent()
+        .unwrap_or(Path::new(""))
+        .display()
+        .to_string()
+}
+
+#[derive(Serialize, Deserialize)]
+struct Folder {
+    #[serde(skip)]
+    dir: PathBuf,
+    root: PathBuf,
+    #[serde(default)]
+    scoped_ids: bool,
+    books: BTreeMap<String, Book>,
+    initialized: bool,
+    /// Absent from indexes of the earlier version: those folders had their
+    /// first scan already, so they get no summary.
+    #[serde(default)]
+    first: Option<First>,
+    #[serde(skip)]
+    notice: String,
+    #[serde(skip)]
+    offline: bool,
+    #[serde(skip)]
+    last_alert: u64,
+    #[serde(skip)]
+    checked: u64,
+    #[serde(skip)]
+    interrupted: bool,
+}
+
+#[cfg(any(windows, test))]
+fn online(attributes: u32) -> bool {
+    // OFFLINE, RECALL_ON_OPEN, RECALL_ON_DATA_ACCESS. Never probe contents.
+    attributes & (0x1000 | 0x40000 | 0x400000) != 0
+}
+fn local(meta: &fs::Metadata) -> Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if online(meta.file_attributes()) {
+            return Err(ONLINE.into());
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::macos::fs::MetadataExt;
+        // sys/stat.h SF_DATALESS: opening a cloud placeholder can download it.
+        if meta.st_flags() & 0x4000_0000 != 0 {
+            return Err(ONLINE.into());
+        }
+    }
+    if meta.file_type().is_symlink() {
+        return Err("Link, not checked".into());
+    }
+    Ok(())
+}
+
+fn safe(root: &Path, path: &Path) -> Result<()> {
+    if !watch::is_inside(root, path) {
+        return Err(UNREADABLE.into());
+    }
+    for parent in path.ancestors() {
+        let m = fs::symlink_metadata(parent).map_err(|_| UNREADABLE)?;
+        local(&m)?;
+        if parent == root {
+            break;
+        }
+    }
+    let actual = path.canonicalize().map_err(|_| UNREADABLE)?;
+    if !actual.starts_with(root) || actual != path {
+        return Err(UNREADABLE.into());
+    }
+    Ok(())
+}
+
+fn collect(root: &Path) -> Result<(Vec<PathBuf>, Vec<String>)> {
+    let meta = fs::symlink_metadata(root)
+        .map_err(|_| "Folder unavailable. Checking will resume when it returns.")?;
+    local(&meta)?;
+    if root.canonicalize().ok().as_deref() != Some(root) {
+        return Err("Folder moved. Checking paused.".into());
+    }
+    let mut todo = vec![root.to_owned()];
+    let mut found = vec![];
+    let mut skipped = vec![];
+    while let Some(dir) = todo.pop() {
+        let label = dir.strip_prefix(root).unwrap_or(&dir).to_string_lossy();
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(_) if dir == root => {
+                return Err("Folder unavailable. Checking will resume when it returns.".into())
+            }
+            Err(_) => {
+                skipped.push(label.into_owned());
+                continue;
+            }
+        };
+        for item in entries {
+            let Ok(entry) = item else {
+                skipped.push("Unreadable entry".into());
+                continue;
+            };
+            let path = entry.path();
+            if !watch::is_inside(root, &path) {
+                continue;
+            }
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                skipped.push(entry.file_name().to_string_lossy().into_owned());
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                skipped.push(path.strip_prefix(root).unwrap().display().to_string());
+            } else if meta.is_dir() {
+                if safe(root, &path).is_ok() {
+                    todo.push(path)
+                } else {
+                    skipped.push(path.strip_prefix(root).unwrap().display().to_string())
+                }
+            } else if watch::is_workbook(&path) {
+                found.push(path)
+            }
+        }
+    }
+    found.sort();
+    Ok((found, skipped))
+}
+
+// Read one immutable ZIP image. Check both compressed and expanded limits
+// before giving it to the portable engine. The scan never extracts parts.
+fn read(root: &Path, path: &Path) -> Result<Vec<u8>> {
+    safe(root, path)?;
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(0x00100000); // FILE_FLAG_OPEN_NO_RECALL
+    }
+    let file = options.open(path).map_err(|_| UNREADABLE)?;
+    let meta = file.metadata().map_err(|_| UNREADABLE)?;
+    local(&meta)?;
+    if meta.len() > stream::FULL_FILE {
+        return Err(LARGE.into());
+    }
+    let mut buf = Vec::new();
+    file.take(stream::FULL_FILE + 1)
+        .read_to_end(&mut buf)
+        .map_err(|_| UNREADABLE)?;
+    if buf.len() as u64 != meta.len() {
+        return Err(UNREADABLE.into());
+    }
+    if !watch::is_complete_zip(&buf) {
+        return Err(if encrypted(&buf) {
+            PROTECTED
+        } else {
+            UNREADABLE
+        }
+        .into());
+    }
+    Ok(buf)
+}
+
+// Excel saves a password-protected workbook as an OLE compound file holding
+// an EncryptedPackage stream instead of a ZIP. Recognize the file signature
+// and the stream's name (UTF-16) in the bytes already read. Nothing is
+// decrypted or parsed, and no password is ever asked for.
+fn encrypted(bytes: &[u8]) -> bool {
+    const SIGNATURE: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+    let name: Vec<u8> = "EncryptedPackage"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    bytes.starts_with(&SIGNATURE) && bytes.windows(name.len()).any(|w| w == name.as_slice())
+}
+
+fn sheets(bytes: &[u8]) -> Result<Vec<String>> {
+    use quick_xml::{events::Event, Reader};
+    let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|_| UNREADABLE)?;
+    if zip.len() > stream::MAX_PARTS {
+        return Err(LARGE.into());
+    }
+    let mut total = 0u64;
+    let mut names = BTreeSet::new();
+    for i in 0..zip.len() {
+        let part = zip.by_index_raw(i).map_err(|_| UNREADABLE)?;
+        if part.name().ends_with(".xml") || part.name().ends_with(".rels") {
+            total = total.saturating_add(part.size());
+            if total > stream::FULL_XML {
+                return Err(LARGE.into());
+            }
+            if part.name().len() > 1024 || !names.insert(part.name().to_string()) {
+                return Err(UNREADABLE.into());
+            }
+        }
+    }
+    let mut xml = Vec::new();
+    zip.by_name("xl/workbook.xml")
+        .map_err(|_| UNREADABLE)?
+        .take(stream::FULL_XML + 1)
+        .read_to_end(&mut xml)
+        .map_err(|_| UNREADABLE)?;
+    if xml.len() as u64 > stream::FULL_XML {
+        return Err(LARGE.into());
+    }
+    let mut reader = Reader::from_reader(xml.as_slice());
+    let mut list = vec![];
+    loop {
+        match reader.read_event().map_err(|_| UNREADABLE)? {
+            Event::Start(tag) | Event::Empty(tag) if tag.local_name().as_ref() == "sheet" => {
+                list.push(
+                    stream::attr(&tag, "name")
+                        .map_err(|_| UNREADABLE)?
+                        .to_lowercase(),
+                );
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+    if list.is_empty() {
+        return Err(UNREADABLE.into());
+    }
+    list.sort();
+    Ok(list)
+}
+
+const MONTHS: &[&str] = &[
+    "jan",
+    "january",
+    "feb",
+    "february",
+    "mar",
+    "march",
+    "apr",
+    "april",
+    "may",
+    "jun",
+    "june",
+    "jul",
+    "july",
+    "aug",
+    "august",
+    "sep",
+    "sept",
+    "september",
+    "oct",
+    "october",
+    "nov",
+    "november",
+    "dec",
+    "december",
+];
+
+// A name without what changes from one version to the next: copy numbers in
+// parentheses, "copy", version suffixes and dates in common forms (2026-12-28,
+// 12.28.26, 12-28-2026, 28 Dec 2026, Dec 2026, Dec). A date is only removed,
+// never read, so day and month order doesn't matter. A year standing alone
+// stays: "Budget 2026" and "Budget 2027" are different files. A shared stem
+// only suggests a pair: the person still confirms it.
+fn stem(path: &Path) -> String {
+    let name = path
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_lowercase();
+    let mut words: Vec<&str> = name
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
+    let number = |s: &str, most: usize, top: u32| {
+        digits(s) && s.len() <= most && s.parse::<u32>().is_ok_and(|n| (1..=top).contains(&n))
+    };
+    let year = |s: &str| s.len() == 4 && (s.starts_with("19") || s.starts_with("20")) && digits(s);
+    let month = |s: &str| !s.is_empty() && MONTHS.contains(&s);
+    let day = |s: &str| number(s, 2, 31);
+    let mut kept = vec![];
+    let mut i = 0;
+    while i < words.len() {
+        let at = |k: usize| words.get(i + k).copied().unwrap_or("");
+        let skip = if year(at(0)) && number(at(1), 2, 12) && day(at(2)) {
+            3 // 2026-12-28
+        } else if day(at(0))
+            && day(at(1))
+            && (year(at(2)) || number(at(2), 2, 99) && at(2).len() == 2)
+        {
+            3 // 12.28.26, 12-28-2026, 28.12.2026
+        } else if at(0).len() == 8
+            && digits(at(0))
+            && (at(0).starts_with("20") || at(0).starts_with("19"))
+        {
+            1 // 20261228
+        } else if day(at(0)) && month(at(1)) {
+            2 + usize::from(year(at(2))) // 28 Dec 2026, 28 Dec
+        } else if month(at(0)) {
+            // Dec, Dec 2026, Dec 28 2026, Dec 28
+            let mut n = 1;
+            if day(at(n)) && !year(at(n)) {
+                n += 1;
+            }
+            if year(at(n)) {
+                n += 1;
+            }
+            n
+        } else if year(at(0)) && month(at(1)) {
+            // 2026 Dec: the year belongs to the date
+            2
+        } else {
+            0
+        };
+        if skip == 0 {
+            kept.push(words[i]);
+            i += 1;
+        } else {
+            i += skip;
+        }
+    }
+    words = kept;
+    if words.len() > 2 && words[0] == "copy" && words[1] == "of" {
+        words.drain(..2);
+    }
+    while let Some(&last) = words.last() {
+        let n = words.len();
+        if matches!(last, "final" | "revised" | "copy" | "draft")
+            || ["v", "rev", "version"]
+                .iter()
+                .any(|p| last.strip_prefix(p).is_some_and(digits))
+        {
+            words.pop();
+        } else if n >= 2 && digits(last) && matches!(words[n - 2], "v" | "version" | "rev" | "copy")
+        {
+            words.truncate(n - 2);
+        } else if n >= 2 && digits(last) && last.len() <= 3 && copy_number(&name, last) {
+            words.pop(); // Budget (1)
+        } else {
+            break;
+        }
+    }
+    words.join(" ")
+}
+
+// At least half of the sheet names in the larger workbook are in both.
+fn shared_sheets(a: &[String], b: &[String]) -> bool {
+    let shared = a.iter().filter(|name| b.contains(name)).count();
+    shared > 0 && shared * 2 >= a.len().max(b.len())
+}
+
+// Whether the name ends with this number in parentheses: "Budget (1)".
+fn copy_number(name: &str, number: &str) -> bool {
+    name.trim_end().ends_with(&format!("({number})"))
+}
+
+impl Folder {
+    fn create(dir: PathBuf, root: PathBuf) -> Result<Self> {
+        if dir.exists() {
+            return Err("Stop watching the previous folder first".into());
+        }
+        let f = Self::prepare(dir, root)?;
+        f.save()?;
+        Ok(f)
+    }
+
+    fn prepare(dir: PathBuf, root: PathBuf) -> Result<Self> {
+        local(&fs::symlink_metadata(&root).map_err(|_| UNREADABLE)?)?;
+        let root = root.canonicalize().map_err(|_| UNREADABLE)?;
+        if !root.is_dir() || root.file_name().is_none() {
+            return Err("Choose a folder on this computer".into());
+        }
+        #[cfg(windows)]
+        if root
+            .to_string_lossy()
+            .to_uppercase()
+            .starts_with(r"\\?\UNC\")
+        {
+            return Err("Choose a folder saved on this computer".into());
+        }
+        local(&fs::symlink_metadata(&root).map_err(|_| UNREADABLE)?)?;
+        let parent = dir.parent().ok_or(STORAGE)?;
+        fs::create_dir_all(parent).map_err(|_| STORAGE)?;
+        let parent = parent.canonicalize().map_err(|_| STORAGE)?;
+        #[cfg(windows)]
+        for env in ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"] {
+            if std::env::var_os(env)
+                .and_then(|p| PathBuf::from(p).canonicalize().ok())
+                .is_some_and(|sync| parent.starts_with(sync))
+            {
+                return Err("Private storage must be outside OneDrive".into());
+            }
+        }
+        if parent.starts_with(&root) || root.starts_with(parent.join("watched")) {
+            return Err("Choose a folder separate from Attestory’s private storage".into());
+        }
+        Ok(Self {
+            dir,
+            root,
+            scoped_ids: true,
+            books: BTreeMap::new(),
+            initialized: false,
+            first: Some(First::default()),
+            offline: false,
+            notice: "Preparing the first copies…".into(),
+            last_alert: 0,
+            checked: 0,
+            interrupted: false,
+        })
+    }
+
+    // Keep the current index authoritative until the replacement is fully
+    // prepared. New copies have distinct IDs, even for identical relative paths.
+    fn switch_to(&mut self, mut next: Self, progress: impl FnMut(usize, usize)) -> Result<()> {
+        if self.root == next.root {
+            return Err("You’re already watching this folder.".into());
+        }
+        let staged = next
+            .scan_contents(clock(), true, progress)
+            .and_then(|_| next.commit_replacement());
+        if let Err(error) = staged {
+            self.cleanup();
+            return Err(error);
+        }
+        *self = next;
+        self.cleanup();
+        Ok(())
+    }
+    fn commit_replacement(&self) -> Result<()> {
+        if self.books.values().any(|b| b.issue == STORAGE) {
+            return Err(STORAGE.into());
+        }
+        if self.total() == 0 && (!self.books.is_empty() || !self.notice.is_empty()) {
+            return Err(
+                "No spreadsheets could be read. Check access or save the files on this computer."
+                    .into(),
+            );
+        }
+        self.save()
+    }
+    fn load(dir: PathBuf) -> Result<Self> {
+        let mut f: Self =
+            serde_json::from_slice(&fs::read(dir.join("index.json")).map_err(|_| STORAGE)?)
+                .map_err(|_| STORAGE)?;
+        f.dir = dir;
+        f.offline = true;
+        f.notice = "Checking folder…".into();
+        for (id, b) in &f.books {
+            if *id != f.id(&b.relative)
+                || !watch::is_inside(&f.root, &f.root.join(&b.relative))
+                || (!b.seen.is_empty()
+                    && (b.seen.len() != 64 || !b.seen.bytes().all(|c| c.is_ascii_hexdigit())))
+            {
+                return Err(STORAGE.into());
+            }
+        }
+        f.cleanup();
+        Ok(f)
+    }
+    fn id(&self, relative: &Path) -> String {
+        // Existing installations still need their original relative-path IDs.
+        if self.scoped_ids {
+            let scoped = format!("{}\0{}", self.root.display(), relative.display());
+            return digest(scoped.as_bytes());
+        }
+        digest(relative.to_string_lossy().as_bytes())
+    }
+    fn copy(&self, id: &str, hash: &str) -> PathBuf {
+        self.dir.join(format!("{id}-{hash}.copy"))
+    }
+    fn save(&self) -> Result<()> {
+        write_atomic(
+            &self.dir.join("index.json"),
+            &serde_json::to_vec(self).map_err(|_| STORAGE)?,
+        )
+        .map_err(|_| STORAGE.into())
+    }
+    fn cleanup(&self) {
+        let wanted: BTreeSet<_> = self
+            .books
+            .iter()
+            .filter(|(_, b)| !b.seen.is_empty())
+            .map(|(id, b)| self.copy(id, &b.seen))
+            .collect();
+        if let Ok(list) = fs::read_dir(&self.dir) {
+            for e in list.flatten() {
+                let p = e.path();
+                if matches!(
+                    p.extension().and_then(|s| s.to_str()),
+                    Some("copy" | "partial")
+                ) && !wanted.contains(&p)
+                {
+                    let _ = fs::remove_file(p);
+                }
+            }
+        }
+    }
+    fn stop(&self) -> Result<()> {
+        if self.dir.exists() {
+            fs::remove_dir_all(&self.dir)
+                .map_err(|_| "Local copies could not be deleted. Try again.")?
+        }
+        Ok(())
+    }
+    fn total(&self) -> u64 {
+        self.books.values().map(|b| b.size).sum()
+    }
+    fn scan(&mut self, now: u64, force: bool) -> Result<()> {
+        self.scan_with_progress(now, force, |_, _| {})
+    }
+    fn scan_with_progress(
+        &mut self,
+        now: u64,
+        force: bool,
+        progress: impl FnMut(usize, usize),
+    ) -> Result<()> {
+        if self.scan_contents(now, force, progress)? {
+            self.save()?;
+        }
+        Ok(())
+    }
+    fn scan_contents(
+        &mut self,
+        now: u64,
+        force: bool,
+        mut progress: impl FnMut(usize, usize),
+    ) -> Result<bool> {
+        let (paths, skipped) = collect(&self.root)?;
+        let total = paths.len();
+        if total == 0 {
+            progress(0, 0);
+        }
+        self.notice = if skipped.is_empty() {
+            String::new()
+        } else {
+            format!("Not checked: {}", skipped.join(", "))
+        };
+        let mut present = BTreeSet::new();
+        let mut used = self.total();
+        let mut slots = self
+            .books
+            .values()
+            .filter(|b| b.size > 0 || !b.current.is_empty())
+            .count();
+        let mut dirty = !self.initialized || self.offline;
+        for (done, path) in paths.into_iter().enumerate() {
+            progress(done, total);
+            let relative = path.strip_prefix(&self.root).unwrap().to_owned();
+            let id = self.id(&relative);
+            present.insert(id.clone());
+            let available = fs::symlink_metadata(&path)
+                .map_err(|_| UNREADABLE.to_owned())
+                .and_then(|m| local(&m));
+            let stamp = available
+                .is_ok()
+                .then(|| watch::fingerprint(&path))
+                .flatten();
+            if let Some(b) = self.books.get(&id) {
+                if !force && b.stamp == stamp && b.issue.is_empty() && stamp.is_some() {
+                    continue;
+                }
+            }
+            let mut b = self.books.remove(&id).unwrap_or_else(|| Book {
+                relative,
+                new_file: self.initialized,
+                ..Default::default()
+            });
+            let old_issue = b.issue.clone();
+            // A file that was only online or password-protected had no copy
+            // yet: its first readable version is a starting point, as on the
+            // first scan, with no question and no alert.
+            if (old_issue == ONLINE || old_issue == PROTECTED) && b.seen.is_empty() {
+                b.new_file = false;
+            }
+            let outcome = (|| -> Result<()> {
+                available?;
+                let len = stamp.ok_or(UNREADABLE)?.0;
+                safe(&self.root, &path)?;
+                if len > stream::FULL_FILE {
+                    return Err(LARGE.into());
+                }
+                let extra = b.size == 0 && b.current.is_empty();
+                if extra && slots >= MAX_FILES || used - b.size + len > MAX_BYTES {
+                    return Err(LIMIT.into());
+                }
+                let bytes = read(&self.root, &path)?;
+                if stamp != watch::fingerprint(&path) {
+                    return Err(UNREADABLE.into());
+                }
+                let hash = digest(&bytes);
+                if b.current != hash {
+                    b.sheets = sheets(&bytes)?;
+                    if b.seen.is_empty() && !b.new_file {
+                        write_atomic(&self.copy(&id, &hash), &bytes).map_err(|_| STORAGE)?;
+                        b.seen = hash.clone();
+                        b.size = len;
+                        b.seen_sheets = b.sheets.clone();
+                        used += len;
+                    }
+                    if extra {
+                        slots += 1
+                    }
+                    b.current = hash;
+                    b.changed = stamp.unwrap().1.min(now);
+                    b.due = now.saturating_add(QUIET);
+                    b.result = None;
+                    b.pending = None;
+                    if b.current == b.seen {
+                        b.known.clear()
+                    }
+                    dirty = true;
+                }
+                b.stamp = stamp;
+                Ok(())
+            })();
+            b.issue = outcome.err().unwrap_or_default();
+            if !b.issue.is_empty() {
+                b.stamp = None;
+                b.pending = None;
+                b.result = None;
+            }
+            if b.issue != old_issue {
+                dirty = true
+            }
+            self.books.insert(id, b);
+        }
+        for (id, b) in &mut self.books {
+            if !present.contains(id) {
+                b.issue = if skipped.is_empty() {
+                    MISSING
+                } else {
+                    UNREADABLE
+                }
+                .into();
+                b.pending = None;
+                b.result = None;
+            }
+        }
+        if self.carry_renamed() {
+            dirty = true;
+        }
+        if total > 0 {
+            progress(total, total);
+        }
+        self.initialized = true;
+        self.offline = false;
+        self.checked = now.max(1);
+        self.interrupted = false;
+        Ok(dirty)
+    }
+
+    // A file that disappeared while exactly one new file has its contents was
+    // renamed or moved: the new file takes over its saved copy and state,
+    // quietly. Only the private copy is renamed, never a workbook.
+    fn carry_renamed(&mut self) -> bool {
+        let mut gone: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut fresh: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (id, b) in &self.books {
+            if b.issue == MISSING && !b.seen.is_empty() && !b.current.is_empty() {
+                gone.entry(b.current.clone()).or_default().push(id.clone());
+            } else if b.issue.is_empty() && b.seen.is_empty() && b.new_file && !b.current.is_empty()
+            {
+                fresh.entry(b.current.clone()).or_default().push(id.clone());
+            }
+        }
+        let mut carried = false;
+        for (hash, old) in gone {
+            let (Some([new]), [old]) = (fresh.get(&hash).map(Vec::as_slice), old.as_slice()) else {
+                continue;
+            };
+            let previous = &self.books[old];
+            if fs::rename(
+                self.copy(old, &previous.seen),
+                self.copy(new, &previous.seen),
+            )
+            .is_err()
+            {
+                continue;
+            }
+            let previous = self.books.remove(old).unwrap();
+            let b = self.books.get_mut(new).unwrap();
+            b.seen = previous.seen;
+            b.seen_sheets = previous.seen_sheets;
+            b.size = previous.size;
+            b.known = previous.known;
+            b.new_file = false;
+            b.result = None;
+            b.pending = None;
+            carried = true;
+        }
+        carried
+    }
+
+    // "Remove from list" for a deleted or moved file: its saved copy and its
+    // entry go. If it comes back, it is a new file.
+    fn remove(&mut self, job: &Job) -> Result<()> {
+        let b = self
+            .books
+            .get(&job.id)
+            .filter(|b| b.issue == MISSING && b.job(&job.id) == *job)
+            .ok_or(STALE)?
+            .clone();
+        self.books.remove(&job.id);
+        if let Err(e) = self.save() {
+            self.books.insert(job.id.clone(), b);
+            return Err(e);
+        }
+        if !b.seen.is_empty() {
+            let _ = fs::remove_file(self.copy(&job.id, &b.seen));
+        }
+        Ok(())
+    }
+
+    fn rows(&self) -> Vec<Row> {
+        let mut rows = vec![];
+        // Earlier versions a new file can be compared with, by name.
+        let earlier: Vec<_> = self
+            .books
+            .iter()
+            .filter(|(_, b)| !b.seen.is_empty())
+            .map(|(id, b)| (id, b, stem(&b.relative)))
+            .collect();
+        for (id, b) in &self.books {
+            // Files only online or password-protected are one line each in
+            // the window, from the coverage counts.
+            if b.issue == ONLINE || b.issue == PROTECTED {
+                continue;
+            }
+            if b.issue.is_empty()
+                && (!b.ready() || b.result.as_ref().is_some_and(|s| s.complete && s.unchanged))
+            {
+                continue;
+            }
+            let new_file = !self.offline && b.ready() && b.seen.is_empty();
+            let comparable = !self.offline && b.ready() && !new_file;
+            let (suggested, likely) = if new_file {
+                let base = stem(&b.relative);
+                // Same name once dates, copy and version marks are left out,
+                // most shared sheets first, then the most recently changed.
+                let mut matches: Vec<_> = earlier
+                    .iter()
+                    .filter(|(_, other, name)| {
+                        !base.is_empty() && *name == base && other.seen_sheets.len() > 0
+                    })
+                    .map(|(id, other, _)| {
+                        (shared_sheets(&b.sheets, &other.seen_sheets), *id, *other)
+                    })
+                    .collect();
+                matches.sort_by_key(|(fits, id, other)| {
+                    (std::cmp::Reverse((*fits, other.changed)), *id)
+                });
+                let suggested = matches
+                    .iter()
+                    .find(|(fits, _, other)| {
+                        *fits && b.relative.parent() == other.relative.parent()
+                    })
+                    .map(|(_, id, other)| other.choice(id));
+                let likely = matches
+                    .iter()
+                    .take(5)
+                    .map(|(_, id, other)| other.choice(id))
+                    .collect();
+                (suggested, likely)
+            } else {
+                (None, vec![])
+            };
+            let message = if !b.issue.is_empty() {
+                b.issue.clone()
+            } else if new_file {
+                "New spreadsheet".into()
+            } else if let Some(r) = &b.result {
+                r.text.clone()
+            } else {
+                "Changed. Waiting for saves to finish.".into()
+            };
+            rows.push(Row {
+                job: b.job(id),
+                name: b
+                    .relative
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+                parent: b
+                    .relative
+                    .parent()
+                    .unwrap_or(Path::new(""))
+                    .display()
+                    .to_string(),
+                changed: b.changed,
+                message,
+                needs: b.needs(),
+                new_file,
+                comparable,
+                suggested,
+                likely,
+                missing: b.issue == MISSING,
+                bulk: comparable && b.result.as_ref().is_some_and(reviewable),
+            });
+        }
+        rows.sort_by_key(|r| (!r.needs, std::cmp::Reverse(r.changed)));
+        rows
+    }
+    fn next(&self, now: u64) -> Option<Job> {
+        if self.offline {
+            return None;
+        }
+        self.books
+            .iter()
+            .find(|(_, b)| b.ready() && !b.seen.is_empty() && b.result.is_none() && now >= b.due)
+            .map(|(id, b)| b.job(id))
+    }
+    fn bytes(&self, id: &str, prior: bool) -> Result<Vec<u8>> {
+        let b = self.books.get(id).ok_or(STALE)?;
+        let (buf, hash) = if prior {
+            if b.seen.is_empty() {
+                return Err(STALE.into());
+            }
+            let bytes = fs::read(self.copy(id, &b.seen)).map_err(|_| "Earlier copy unavailable")?;
+            (bytes, &b.seen)
+        } else {
+            if self.offline || !b.ready() {
+                return Err(STALE.into());
+            }
+            (read(&self.root, &self.root.join(&b.relative))?, &b.current)
+        };
+        if digest(&buf) != *hash {
+            return Err(STALE.into());
+        }
+        Ok(buf)
+    }
+    // A starting copy by its token, "id.hash", as Attestory saved it. The
+    // workbook itself is never read for it, so nothing is downloaded.
+    fn saved(&self, token: &str) -> Result<Vec<u8>> {
+        let (id, hash) = token.split_once('.').ok_or(STALE)?;
+        let b = self.books.get(id).ok_or(STALE)?;
+        if b.seen.is_empty() || b.seen != hash {
+            return Err(STALE.into());
+        }
+        let bytes = fs::read(self.copy(id, hash)).map_err(|_| "Earlier copy unavailable")?;
+        if digest(&bytes) != hash {
+            return Err(STALE.into());
+        }
+        Ok(bytes)
+    }
+    fn valid(&self, job: &Job) -> Result<&Book> {
+        self.books
+            .get(&job.id)
+            .filter(|b| b.ready() && b.job(&job.id) == *job && !self.offline)
+            .ok_or_else(|| STALE.into())
+    }
+    /// The file to show in Excel, and whether it changed since the version
+    /// compared (`hash`). Only a spreadsheet of this folder, by its ID.
+    fn source(&self, id: &str, hash: Option<&str>) -> Result<(PathBuf, bool)> {
+        let book = self.books.get(id).ok_or(GONE)?;
+        let path = self.root.join(&book.relative);
+        if !watch::is_inside(&self.root, &path) || !watch::is_workbook(&path) || !path.is_file() {
+            return Err(GONE.into());
+        }
+        Ok((path, hash.is_some_and(|h| h != book.current)))
+    }
+    fn pair(&mut self, job: &Job, earlier: Option<&str>) -> Result<()> {
+        if !self.valid(job)?.seen.is_empty() {
+            return Err(STALE.into());
+        }
+        let source = earlier
+            .map(|token| {
+                let (id, hash) = token.split_once('.').ok_or(STALE)?;
+                let book = self.books.get(id).ok_or(STALE)?;
+                if book.seen.is_empty() || book.seen != hash {
+                    return Err(STALE);
+                }
+                Ok(id)
+            })
+            .transpose()?;
+        self.replace(job, source)
+    }
+    // Only possible mistakes need "Mark as intentional…" and its
+    // confirmation. Changes worth reviewing are one click, so the
+    // confirmation keeps its meaning. Either check, the window's or the
+    // background one, can name a possible mistake.
+    fn acknowledge(&mut self, job: &Job, summary: &Summary, intentional: bool) -> Result<()> {
+        let book = self.valid(job)?;
+        let mistake = |s: &Summary| s.blocking;
+        if !summary.complete
+            || (!intentional && (mistake(summary) || book.result.as_ref().is_some_and(mistake)))
+        {
+            return Err("Review these changes before accepting this version.".into());
+        }
+        self.mark(job)
+    }
+    // "Mark all as reviewed": complete checks with no possible mistake.
+    // Incomplete checks and files waiting for comparison have no result yet.
+    fn mark_all(&mut self, batch: &[Job]) -> Result<()> {
+        for item in batch {
+            if self
+                .valid(item)
+                .is_ok_and(|b| b.result.as_ref().is_some_and(reviewable))
+            {
+                self.mark(item)?;
+            }
+        }
+        Ok(())
+    }
+    fn mark(&mut self, job: &Job) -> Result<()> {
+        self.replace(job, None)
+    }
+    fn replace(&mut self, job: &Job, earlier: Option<&str>) -> Result<()> {
+        let old = self.valid(job)?.clone();
+        let current = self.bytes(&job.id, false)?;
+        let buf = if let Some(id) = earlier {
+            self.bytes(id, true)?
+        } else {
+            current
+        };
+        if self.total() - old.size + buf.len() as u64 > MAX_BYTES {
+            return Err(LIMIT.into());
+        }
+        let mut next = old.clone();
+        next.seen = digest(&buf);
+        next.size = buf.len() as u64;
+        next.seen_sheets = sheets(&buf)?;
+        next.known.clear();
+        next.pending = None;
+        next.result = None;
+        // A confirmed version is available immediately. Its first comparison
+        // is explicitly requested, not a reason to interrupt the user.
+        next.new_file = earlier.is_some() && next.current != next.seen;
+        next.due = 0;
+        let copy = self.copy(&job.id, &next.seen);
+        write_atomic(&copy, &buf).map_err(|_| STORAGE)?;
+        self.books.insert(job.id.clone(), next);
+        if let Err(e) = self.save() {
+            self.books.insert(job.id.clone(), old);
+            let _ = fs::remove_file(copy);
+            return Err(e);
+        }
+        if !old.seen.is_empty() {
+            fs::remove_file(self.copy(&job.id, &old.seen))
+                .map_err(|_| "Couldn’t remove the earlier copy")?
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self, job: &Job, summary: Summary, now: u64, silent: bool) -> Result<()> {
+        self.valid(job)?;
+        self.bytes(&job.id, false)?;
+        let b = self.books.get_mut(&job.id).unwrap();
+        if summary.complete && now >= b.due {
+            let fresh = summary.alerts.iter().find(|a| !a.known(&b.known));
+            if !silent && !b.new_file && summary.blocking && !summary.unchanged {
+                if let Some(alert) = fresh {
+                    b.pending = Some(alert.clone());
+                    self.last_alert = now;
+                }
+            }
+            b.known = summary
+                .alerts
+                .iter()
+                .flat_map(Alert::keys)
+                .cloned()
+                .collect();
+            // Until dispatch, a restart must re-evaluate the pending finding.
+            if let Some(alert) = &b.pending {
+                for k in alert.keys() {
+                    b.known.remove(k);
+                }
+            }
+            b.new_file = false;
+        }
+        b.result = Some(summary);
+        self.save()
+    }
+}
+
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_notification::NotificationExt;
+
+// A separate snapshot keeps the tray responsive while the scanner owns the index.
+#[derive(Clone, Serialize, Default, PartialEq)]
+pub(crate) struct Coverage {
+    name: String,
+    covered: usize,
+    unavailable: usize,
+    pending: usize,
+    pub(crate) needs: usize,
+    changed: usize,
+    /// Neither is a failed check: deleted or moved files, files only online
+    /// and password-protected files are counted on their own.
+    missing: usize,
+    online: usize,
+    protected: usize,
+    total: usize,
+    mac: bool,
+    pub(crate) scanning: bool,
+    offline: bool,
+    gaps: bool,
+    index_unavailable: bool,
+    checked: u64,
+    progress: Option<(usize, usize)>,
+}
+
+impl Coverage {
+    pub(crate) fn limited(&self) -> bool {
+        self.offline || self.gaps || self.unavailable > 0
+    }
+}
+
+impl Folder {
+    fn retry(&mut self) {
+        // A failed comparison can have unchanged metadata. Allow the next
+        // full scan to schedule it again without replaying completed work.
+        for book in self.books.values_mut() {
+            if book.result.as_ref().is_some_and(|s| !s.complete) {
+                book.result = None;
+            }
+        }
+    }
+    fn coverage(&self) -> Coverage {
+        let mut c = Coverage {
+            name: crate::active::name_of(&self.root),
+            scanning: self.checked == 0 && !self.interrupted,
+            offline: self.interrupted,
+            gaps: self.checked != 0 && !self.notice.is_empty(),
+            checked: self.checked,
+            mac: cfg!(target_os = "macos"),
+            ..Default::default()
+        };
+        if c.scanning || c.offline {
+            return c;
+        }
+        c.total = self.books.len();
+        for b in self.books.values() {
+            if b.issue == MISSING {
+                c.missing += 1;
+                c.total -= 1;
+            } else if b.issue == ONLINE {
+                c.online += 1;
+            } else if b.issue == PROTECTED {
+                c.protected += 1;
+            } else if !b.issue.is_empty() {
+                c.unavailable += 1;
+            } else if b.seen.is_empty() {
+                c.pending += 1;
+            } else {
+                c.covered += 1;
+                if b.ready() && !b.result.as_ref().is_some_and(|r| r.complete && r.unchanged) {
+                    c.changed += 1;
+                    if b.needs() {
+                        c.needs += 1;
+                    }
+                    if b.result.as_ref().is_some_and(|r| !r.complete) {
+                        c.gaps = true;
+                    }
+                }
+            }
+        }
+        c
+    }
+}
+
+pub(crate) fn tray_coverage(app: &AppHandle) -> Option<Coverage> {
+    app.try_state::<Service>()?.coverage.lock().unwrap().clone()
+}
+
+struct Service {
+    coverage: Mutex<Option<Coverage>>,
+    dir: PathBuf,
+    folder: Mutex<Option<Folder>>,
+    rescan: AtomicBool,
+    recent: Mutex<BTreeMap<String, u64>>,
+}
+
+fn key(path: &Path) -> String {
+    path.to_string_lossy()
+        .trim_start_matches(r"\\?\")
+        .to_lowercase()
+}
+pub(crate) fn open_alert(app: &AppHandle, path: &Path, problems: &[crate::active::Problem]) {
+    if let Some(s) = app.try_state::<Service>() {
+        s.recent.lock().unwrap().insert(key(path), clock());
+        // Persist notification identities off the Excel completion path.
+        // Otherwise a restart during the quiet period could repeat the alert.
+        let keys: Vec<_> = problems.iter().map(|p| p.key.clone()).collect();
+        let app = app.clone();
+        let path = path.to_path_buf();
+        tauri::async_runtime::spawn_blocking(move || {
+            let service = app.state::<Service>();
+            let mut guard = service.folder.lock().unwrap();
+            if let Some(f) = guard.as_mut() {
+                f.remember(&path, keys);
+            }
+        });
+    }
+}
+fn excel_busy(app: &AppHandle) -> bool {
+    app.state::<crate::checker::Checker>()
+        .active
+        .lock()
+        .unwrap()
+        .busy()
+        .is_some()
+}
+// Workbooks open in Excel, whose first-scan check goes first.
+fn open_books(app: &AppHandle) -> BTreeSet<String> {
+    app.state::<crate::checker::Checker>()
+        .active
+        .lock()
+        .unwrap()
+        .books
+        .keys()
+        .map(|p| key(p))
+        .collect()
+}
+fn covered(app: &AppHandle, path: &Path) -> bool {
+    let k = key(path);
+    let s = app.state::<Service>();
+    let mut recent = s.recent.lock().unwrap();
+    recent.retain(|_, ms| clock().saturating_sub(*ms) < QUIET * 2);
+    let notified = recent.contains_key(&k);
+    drop(recent);
+    notified
+        || app
+            .state::<crate::checker::Checker>()
+            .active
+            .lock()
+            .unwrap()
+            .books
+            .keys()
+            .any(|p| key(p) == k)
+}
+fn preferences(app: &AppHandle) -> Result<crate::Settings> {
+    Ok(crate::load_settings(&crate::settings_path(app)?))
+}
+
+fn notification(batch: &[(String, Alert)], private: bool) -> Option<(String, String)> {
+    let (name, first) = batch.first()?;
+    // The window's words: its heading for several, else the file's title
+    // and the sentence its row shows.
+    if batch.len() > 1 || private {
+        return Some(("Attestory".into(), crate::active::to_check(batch.len()) + "."));
+    }
+    let place = first.place.as_deref().unwrap_or(&first.location);
+    Some((
+        crate::active::title_of(name),
+        format!("{} at {place}.", first.title),
+    ))
+}
+
+impl Folder {
+    fn alerts(
+        &mut self,
+        now: u64,
+        muted: bool,
+        skip: impl Fn(&Path) -> bool,
+    ) -> Vec<(String, Alert)> {
+        let mut batch = vec![];
+        if !muted
+            && (self.offline || self.next(now + 3000).is_some() || now < self.last_alert + 3000)
+        {
+            return batch;
+        }
+        let mut dispatched = false;
+        for b in self.books.values_mut() {
+            if let Some(alert) = b.pending.take() {
+                let path = self.root.join(&b.relative);
+                // Metadata alone cannot distinguish a sync that preserved the timestamp.
+                if !muted
+                    && (!b.ready()
+                        || !read(&self.root, &path).is_ok_and(|bytes| digest(&bytes) == b.current))
+                {
+                    b.stamp = None;
+                    b.result = None;
+                    continue;
+                }
+                dispatched = true;
+                let fresh = !alert.known(&b.known);
+                b.known.extend(alert.keys().cloned());
+                if fresh && !muted && !skip(&path) {
+                    batch.push((crate::active::name_of(&path), alert));
+                }
+            }
+        }
+        if dispatched {
+            if let Err(message) = self.save() {
+                self.notice = message;
+                batch.clear();
+            }
+        }
+        batch
+    }
+    // Keys of problems the open-workbook check alerted for this file. Folder
+    // alerts carry the same key as open_key, so the folder comparison of the
+    // same save stays quiet, also after a restart.
+    fn remember(&mut self, path: &Path, keys: impl IntoIterator<Item = String>) {
+        let wanted = key(path);
+        let root = self.root.clone();
+        if let Some(book) = self
+            .books
+            .values_mut()
+            .find(|b| key(&root.join(&b.relative)) == wanted)
+        {
+            book.known.extend(keys);
+            if let Err(message) = self.save() {
+                self.notice = message;
+            }
+        }
+    }
+    // The newest file of each family, by the name matching of "Compare
+    // with…?", with the one before it. Both need a starting copy and must
+    // be readable now.
+    fn earlier_pairs(&self) -> Vec<(String, String)> {
+        let mut families: BTreeMap<(PathBuf, String), Vec<(&String, &Book)>> = BTreeMap::new();
+        for (id, b) in &self.books {
+            if b.issue.is_empty() && !b.seen.is_empty() && !b.seen_sheets.is_empty() {
+                let base = stem(&b.relative);
+                if !base.is_empty() {
+                    let parent = b.relative.parent().unwrap_or(Path::new("")).to_owned();
+                    families.entry((parent, base)).or_default().push((id, b));
+                }
+            }
+        }
+        let mut pairs = vec![];
+        for mut family in families.into_values() {
+            if family.len() < 2 {
+                continue;
+            }
+            family
+                .sort_by(|(_, a), (_, b)| (b.changed, &b.relative).cmp(&(a.changed, &a.relative)));
+            let (newer, older) = (family[0], family[1]);
+            if shared_sheets(&newer.1.seen_sheets, &older.1.seen_sheets) {
+                pairs.push((newer.0.clone(), older.0.clone(), newer.1.changed));
+            }
+        }
+        pairs.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+        pairs.into_iter().map(|(n, o, _)| (n, o)).collect()
+    }
+    // The summary after the first scan, until "Done". Nothing here changes a
+    // starting copy, and nothing here alerts.
+    fn first_look(&self, open: impl Fn(&Path) -> bool) -> Option<FirstLook> {
+        let first = self.first.as_ref()?;
+        if self.checked == 0 || self.offline || self.interrupted {
+            return None;
+        }
+        let mut earlier = vec![];
+        let mut compare = None;
+        for (newer, older) in self.earlier_pairs() {
+            let key = format!("{newer} {older}");
+            if first.not_same.contains(&key) {
+                continue;
+            }
+            let (n, o) = (&self.books[&newer], &self.books[&older]);
+            let (nt, ot) = (n.choice(&newer), o.choice(&older));
+            let text = first.compared.get(&format!("{nt} {ot}")).cloned();
+            if text.is_none() && compare.is_none() {
+                compare = Some(FirstJob {
+                    token: nt.clone(),
+                    older: Some(ot.clone()),
+                });
+            }
+            earlier.push(Earlier {
+                key,
+                newer: nt,
+                older: ot,
+                name: file_name(&n.relative),
+                older_name: file_name(&o.relative),
+                parent: parent_name(&n.relative),
+                text: text.filter(|t| !t.is_empty()),
+            });
+        }
+        let mut mistakes = vec![];
+        let mut unchecked = 0;
+        let mut waiting = vec![];
+        for (id, b) in &self.books {
+            if b.issue == MISSING {
+                continue;
+            }
+            if b.seen.is_empty() {
+                // Only online, password-protected or unreadable at the
+                // first scan: never read for this.
+                if !b.issue.is_empty() {
+                    unchecked += 1;
+                }
+                continue;
+            }
+            match first.found.get(id).filter(|f| f.copy == b.seen) {
+                Some(found) => {
+                    if found.blocking > 0 {
+                        mistakes.push((
+                            found.seq,
+                            Mistake {
+                                name: file_name(&b.relative),
+                                parent: parent_name(&b.relative),
+                                text: found.text.clone(),
+                            },
+                        ));
+                    }
+                    if !found.complete {
+                        unchecked += 1;
+                    }
+                }
+                None if b.issue.is_empty() => waiting.push((
+                    !open(&self.root.join(&b.relative)),
+                    b.relative.clone(),
+                    b.choice(id),
+                )),
+                None => unchecked += 1,
+            }
+        }
+        // Results stay in the order they arrived, so rows never jump.
+        mistakes.sort_by_key(|(seq, _)| *seq);
+        waiting.sort();
+        let lint = |t: &(bool, PathBuf, String)| FirstJob {
+            token: t.2.clone(),
+            older: None,
+        };
+        // Files open in Excel first, then the comparisons, then the rest.
+        let next = waiting
+            .first()
+            .filter(|t| !t.0)
+            .map(lint)
+            .or(compare)
+            .or_else(|| waiting.first().map(lint));
+        Some(FirstLook {
+            earlier,
+            mistakes: mistakes.into_iter().map(|(_, m)| m).collect(),
+            unchecked,
+            waiting: waiting.len(),
+            next,
+        })
+    }
+    fn first_mut(&mut self) -> Result<&mut First> {
+        self.first.as_mut().ok_or_else(|| STALE.into())
+    }
+    // Only records the result: no alert, no finding key, no copy changes.
+    fn first_found(&mut self, token: &str, mut found: Found) -> Result<()> {
+        self.saved_token(token)?;
+        let (id, hash) = token.split_once('.').unwrap();
+        let first = self.first_mut()?;
+        first.seq += 1;
+        found.seq = first.seq;
+        found.copy = hash.into();
+        found.text = found.text.chars().take(200).collect();
+        first.found.insert(id.into(), found);
+        self.save()
+    }
+    fn first_compared(&mut self, newer: &str, older: &str, text: &str) -> Result<()> {
+        self.saved_token(newer)?;
+        self.saved_token(older)?;
+        let text = text.chars().take(200).collect();
+        self.first_mut()?
+            .compared
+            .insert(format!("{newer} {older}"), text);
+        self.save()
+    }
+    fn not_same(&mut self, key: &str) -> Result<()> {
+        let known = self
+            .earlier_pairs()
+            .iter()
+            .any(|(n, o)| format!("{n} {o}") == key);
+        if !known {
+            return Err(STALE.into());
+        }
+        self.first_mut()?.not_same.insert(key.into());
+        self.save()
+    }
+    fn first_done(&mut self) -> Result<()> {
+        let first = self.first.take();
+        if let Err(e) = self.save() {
+            self.first = first;
+            return Err(e);
+        }
+        Ok(())
+    }
+    // A token names a book's current starting copy.
+    fn saved_token(&self, token: &str) -> Result<()> {
+        let (id, hash) = token.split_once('.').ok_or(STALE)?;
+        self.books
+            .get(id)
+            .filter(|b| !b.seen.is_empty() && b.seen == hash)
+            .map(|_| ())
+            .ok_or_else(|| STALE.into())
+    }
+    fn view(&self, paused: bool) -> View {
+        self.view_with(paused, |_| false)
+    }
+    fn view_with(&self, paused: bool, open: impl Fn(&Path) -> bool) -> View {
+        View {
+            switched: false,
+            coverage: Some(self.coverage()),
+            supported: true,
+            name: Some(crate::active::name_of(&self.root)),
+            rows: self.rows(),
+            choices: self
+                .books
+                .iter()
+                .filter(|(_, b)| b.size > 0)
+                .map(|(id, b)| (b.choice(id), b.relative.display().to_string()))
+                .collect(),
+            notice: if paused {
+                "Checking paused".into()
+            } else {
+                self.notice.clone()
+            },
+            next: if paused { None } else { self.next(clock()) },
+            count: self.books.values().filter(|b| b.size > 0).count(),
+            bytes: self.total(),
+            first: self.first_look(open).map(|mut look| {
+                if paused {
+                    look.next = None;
+                }
+                look
+            }),
+        }
+    }
+}
+
+pub(crate) fn start(app: &AppHandle) {
+    if !cfg!(any(windows, target_os = "macos")) {
+        return;
+    }
+    let Ok(dir) = app.path().app_local_data_dir().map(|d| d.join("watched")) else {
+        return;
+    };
+    let folder = Folder::load(dir.clone()).ok();
+    let coverage = folder.as_ref().map(Folder::coverage).or_else(|| {
+        dir.exists().then(|| Coverage {
+            offline: true,
+            name: "Folder unavailable".into(),
+            index_unavailable: true,
+            ..Default::default()
+        })
+    });
+    app.manage(Service {
+        coverage: Mutex::new(coverage),
+        dir,
+        folder: Mutex::new(folder),
+        rescan: AtomicBool::new(true),
+        recent: Default::default(),
+    });
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let changed = Arc::new(AtomicBool::new(true));
+        let signal = changed.clone();
+        let lost = Arc::new(AtomicBool::new(false));
+        let loss = lost.clone();
+        let touched = Arc::new(Mutex::new(BTreeSet::new()));
+        let writes = touched.clone();
+        let mut watcher = notify::recommended_watcher(move |e: notify::Result<notify::Event>| {
+            if watch::lost_events(&e) {
+                loss.store(true, Ordering::Release);
+            } else if let Ok(event) = e {
+                if event.kind.is_access() {
+                    return;
+                }
+                let mut paths = writes.lock().unwrap();
+                for path in event.paths {
+                    if paths.len() >= MAX_FILES {
+                        loss.store(true, Ordering::Release);
+                        break;
+                    }
+                    if watch::is_workbook(&path) {
+                        paths.insert(key(&path));
+                    }
+                }
+                signal.store(true, Ordering::Release);
+            }
+        })
+        .ok();
+        let mut tracking = watch::Folders::new();
+        let service = app.state::<Service>();
+        let mut last = Instant::now();
+        let mut tick = clock();
+        let mut previous = None;
+        let mut wake = 0;
+        let mut paused = false;
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+            let mut guard = service.folder.lock().unwrap();
+            let root = guard.as_ref().map(|f| f.root.clone());
+            if previous != root {
+                if let Some(w) = watcher.as_mut() {
+                    tracking.set(w, root.iter().cloned().collect());
+                }
+                previous = root;
+                changed.store(true, Ordering::Release);
+            }
+            let Some(f) = guard.as_mut() else { continue };
+            let Ok(prefs) = preferences(&app) else {
+                continue;
+            };
+            if prefs.paused_all != paused {
+                paused = prefs.paused_all;
+                let _ = app.emit_to("main", "folder-update", ());
+            }
+            if prefs.paused_all {
+                f.alerts(clock(), true, |_| true);
+                service.rescan.store(true, Ordering::Release);
+                continue;
+            }
+            if excel_busy(&app) {
+                continue;
+            }
+            let now = clock();
+            let resumed = now.saturating_sub(tick) > 90_000;
+            tick = now;
+            let force = resumed
+                || lost.swap(false, Ordering::AcqRel)
+                || service.rescan.swap(false, Ordering::AcqRel)
+                || last.elapsed() > Duration::from_secs(90);
+            let event = changed.swap(false, Ordering::AcqRel);
+            let mut refresh = false;
+            if event || force || last.elapsed() >= Duration::from_secs(30) {
+                if let Some(w) = watcher.as_mut() {
+                    tracking.refresh(w);
+                }
+                let paths = std::mem::take(&mut *touched.lock().unwrap());
+                // A sync client may preserve both the file size and its timestamp.
+                if !paths.is_empty() {
+                    for b in f.books.values_mut() {
+                        if paths.contains(&key(&f.root.join(&b.relative))) {
+                            b.stamp = None;
+                        }
+                    }
+                }
+                let full = force || f.offline;
+                let scan = if f.checked == 0 || f.interrupted {
+                    let mut status = f.coverage();
+                    status.scanning = true;
+                    status.offline = false;
+                    let mut sent = None::<Instant>;
+                    f.scan_with_progress(now, full, |done, total| {
+                        if done != total
+                            && sent.is_some_and(|t| t.elapsed() < Duration::from_millis(120))
+                        {
+                            return;
+                        }
+                        sent = Some(Instant::now());
+                        status.progress = Some((done, total));
+                        *service.coverage.lock().unwrap() = Some(status.clone());
+                        let _ = app.emit_to("main", "folder-progress", &status);
+                        crate::checker::refresh(&app);
+                    })
+                } else {
+                    f.scan(now, full)
+                };
+                if let Err(message) = scan {
+                    f.interrupted = true;
+                    f.offline = true;
+                    f.notice = message;
+                }
+                last = Instant::now();
+                refresh = true;
+            }
+            if f.next(now).is_some() && now >= wake {
+                refresh = true;
+                wake = now + 5000
+            }
+            let batch = f.alerts(now, prefs.alerts_muted, |path| covered(&app, path));
+            if let Some((title, body)) = notification(&batch, prefs.private_alerts) {
+                let _ = app.notification().builder().title(title).body(body).show();
+            }
+            if refresh {
+                *service.coverage.lock().unwrap() = Some(f.coverage());
+            }
+            drop(guard);
+            if refresh {
+                crate::checker::refresh(&app);
+                let _ = app.emit_to("main", "folder-update", ());
+            }
+        }
+    });
+}
+
+/// For "Show in Excel": a spreadsheet of the watched folder, by its ID.
+pub fn show_source(app: &AppHandle, id: &str, hash: Option<&str>) -> Result<(PathBuf, bool)> {
+    let svc = app.try_state::<Service>().ok_or(GONE)?;
+    let guard = svc.folder.lock().unwrap();
+    guard.as_ref().ok_or(GONE)?.source(id, hash)
+}
+
+fn main_only(window: &WebviewWindow) -> Result<()> {
+    if window.label() != "main" {
+        return Err("Unavailable".into());
+    }
+    Ok(())
+}
+
+fn switch_message(previous: &Path, candidate: &Path) -> String {
+    let mut old = crate::active::name_of(previous);
+    let mut new = crate::active::name_of(candidate);
+    // Only the native confirmation needs the full paths for duplicate names.
+    if old.eq_ignore_ascii_case(&new) {
+        old = previous.display().to_string();
+        new = candidate.display().to_string();
+    }
+    format!("Watch “{new}” instead of “{old}”?\n\nAttestory will delete its saved copies and change list for the previous folder. Your original spreadsheets won’t change. The first check of the new folder won’t send alerts.")
+}
+
+// Wait for confirmation without holding the index lock. Recheck the selection
+// after the dialog closes, since the old folder may have been stopped meanwhile.
+fn change_folder(app: &AppHandle, service: &Service, root: &Path) -> Result<bool> {
+    let previous = service
+        .folder
+        .lock()
+        .unwrap()
+        .as_ref()
+        .ok_or(STALE)?
+        .root
+        .clone();
+    let candidate = Folder::prepare(service.dir.clone(), root.to_owned())?;
+    if previous == candidate.root {
+        return Err("You’re already watching this folder.".into());
+    }
+    fs::read_dir(&candidate.root)
+        .map_err(|_| "We can’t open this folder. Check your access and try again.")?;
+    let confirmed = app
+        .dialog()
+        .message(switch_message(&previous, &candidate.root))
+        .title("Change folder")
+        .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancelCustom(
+            "Change folder".into(),
+            "Cancel".into(),
+        ))
+        .blocking_show();
+    if !confirmed {
+        return Ok(false);
+    }
+    let mut guard = service.folder.lock().unwrap();
+    let f = guard.as_mut().filter(|f| f.root == previous).ok_or(STALE)?;
+    let mut last = None::<Instant>;
+    f.switch_to(candidate, |done, total| {
+        if done == total || last.map_or(true, |t| t.elapsed() >= Duration::from_millis(120)) {
+            last = Some(Instant::now());
+            let _ = app.emit_to("main", "folder-switch-progress", (done, total));
+        }
+    })
+    .map_err(|e| format!("{e} Your previous folder is still selected."))?;
+    service.recent.lock().unwrap().clear();
+    service.rescan.store(true, Ordering::Release);
+    *service.coverage.lock().unwrap() = Some(f.coverage());
+    crate::checker::refresh(app);
+    Ok(true)
+}
+
+// All operations that touch disk or wait for the native dialog run off
+// the UI thread. No filesystem permission is granted to the webview.
+#[tauri::command]
+pub async fn folder_action(
+    window: WebviewWindow,
+    app: AppHandle,
+    action: String,
+    job: Option<Job>,
+    earlier: Option<String>,
+    summary: Option<Summary>,
+    batch: Option<Vec<Job>>,
+    token: Option<String>,
+    found: Option<Found>,
+    text: Option<String>,
+    key: Option<String>,
+) -> Result<View> {
+    main_only(&window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let service = app
+            .try_state::<Service>()
+            .ok_or("Folder checking is unavailable")?;
+        let selected = if matches!(action.as_str(), "choose" | "change") {
+            app.dialog()
+                .file()
+                .blocking_pick_folder()
+                .map(|file| {
+                    file.into_path()
+                        .map_err(|_| "Choose a folder on this computer")
+                })
+                .transpose()?
+        } else {
+            None
+        };
+        let switched = match (action.as_str(), selected.as_ref()) {
+            ("change", Some(root)) => change_folder(&app, &service, root)?,
+            _ => false,
+        };
+        let mut guard = service.folder.lock().unwrap();
+        if let Some(root) = selected.filter(|_| action == "choose") {
+            if guard.is_some() {
+                return Err("Stop watching the previous folder first".into());
+            }
+            *guard = Some(Folder::create(service.dir.clone(), root)?);
+            service.rescan.store(true, Ordering::Release);
+        }
+        if action == "stop" {
+            if let Some(f) = guard.as_ref() {
+                f.stop()?
+            } else if service.dir.exists() {
+                fs::remove_dir_all(&service.dir).map_err(|_| STORAGE)?
+            }
+            *guard = None;
+            *service.coverage.lock().unwrap() = None;
+            crate::checker::refresh(&app);
+            service.recent.lock().unwrap().clear();
+        }
+        let Some(f) = guard.as_mut() else {
+            let broken = service.dir.exists();
+            return Ok(View {
+                switched: false,
+                coverage: service.coverage.lock().unwrap().clone(),
+                supported: true,
+                name: broken.then(|| "Unavailable".into()),
+                rows: vec![],
+                choices: vec![],
+                notice: if broken {
+                    "Local index unavailable. Stop watching to remove its copies.".into()
+                } else {
+                    String::new()
+                },
+                next: None,
+                count: 0,
+                bytes: 0,
+                first: None,
+            });
+        };
+        let prefs = preferences(&app)?;
+        match action.as_str() {
+            "status" | "choose" | "change" => {}
+            "retry" => {
+                f.retry();
+                service.rescan.store(true, Ordering::Release);
+            }
+            "all" => f.mark_all(&batch.unwrap_or_default())?,
+            "remove" => f.remove(&job.ok_or(STALE)?)?,
+            "first-found" => f.first_found(&token.ok_or(STALE)?, found.ok_or(STALE)?)?,
+            "first-compared" => f.first_compared(
+                &token.ok_or(STALE)?,
+                &earlier.ok_or(STALE)?,
+                &text.unwrap_or_default(),
+            )?,
+            "not-same" => f.not_same(&key.ok_or(STALE)?)?,
+            "first-done" => f.first_done()?,
+            _ => {
+                let job = job.ok_or(STALE)?;
+                let path = f.root.join(&f.valid(&job)?.relative);
+                if matches!(action.as_str(), "finish" | "failed")
+                    && (prefs.paused_all || excel_busy(&app))
+                {
+                    return Ok(f.view(true));
+                }
+                match action.as_str() {
+                    "seen" | "intentional" => {
+                        f.acknowledge(&job, &summary.ok_or(STALE)?, action == "intentional")?
+                    }
+                    "pair" => f.pair(&job, earlier.as_deref())?,
+                    "finish" => {
+                        let silent = prefs.alerts_muted || prefs.paused_all || covered(&app, &path);
+                        f.finish(&job, summary.ok_or(STALE)?, clock(), silent)?;
+                    }
+                    "failed" => {
+                        let b = f.books.get_mut(&job.id).unwrap();
+                        b.result = Some(Summary {
+                            text: "Changed. Couldn’t complete the comparison.".into(),
+                            complete: false,
+                            unchanged: false,
+                            blocking: false,
+                            alerts: vec![],
+                        });
+                    }
+                    _ => return Err(STALE.into()),
+                }
+            }
+        }
+        let open = open_books(&app);
+        let mut view = f.view_with(prefs.paused_all, |p| open.contains(&crate::folder::key(p)));
+        view.switched = switched;
+        if action != "status" {
+            *service.coverage.lock().unwrap() = view.coverage.clone();
+            crate::checker::refresh(&app);
+        }
+        // Checks of workbooks open in Excel come first, also before the
+        // first scan's checks.
+        if excel_busy(&app) {
+            view.next = None;
+            if let Some(look) = view.first.as_mut() {
+                look.next = None;
+            }
+        }
+        Ok(view)
+    })
+    .await
+    .map_err(|_| "Folder check interrupted".to_string())?
+}
+
+#[tauri::command]
+pub async fn folder_bytes(
+    window: WebviewWindow,
+    app: AppHandle,
+    job: Job,
+    prior: bool,
+) -> Result<tauri::ipc::Response> {
+    main_only(&window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let svc = app.try_state::<Service>().ok_or(STALE)?;
+        let guard = svc.folder.lock().unwrap();
+        let f = guard.as_ref().ok_or(STALE)?;
+        f.valid(&job)?;
+        let bytes = f.bytes(&job.id, prior)?;
+        Ok(tauri::ipc::Response::new(bytes))
+    })
+    .await
+    .map_err(|_| "Folder read interrupted".to_string())?
+}
+
+// A starting copy for the first scan's summary, by its token. Only
+// Attestory's own copies are served: never a workbook, never a path.
+#[tauri::command]
+pub async fn folder_copy(
+    window: WebviewWindow,
+    app: AppHandle,
+    token: String,
+) -> Result<tauri::ipc::Response> {
+    main_only(&window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let svc = app.try_state::<Service>().ok_or(STALE)?;
+        let guard = svc.folder.lock().unwrap();
+        let f = guard.as_ref().ok_or(STALE)?;
+        f.first.as_ref().ok_or(STALE)?;
+        Ok(tauri::ipc::Response::new(f.saved(&token)?))
+    })
+    .await
+    .map_err(|_| "Folder read interrupted".to_string())?
+}

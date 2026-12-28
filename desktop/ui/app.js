@@ -1,3 +1,6 @@
+import {relayInflate} from "./inflate.js";
+import {createSetup} from "./setup.js";
+import {createFolder} from "./folder.js";
 // The desktop app's window. It stays loaded while hidden: the checks of
 // saved workbooks run here. The checks are web/attestory-core.mjs, copied in
 // unchanged at build time (scripts/sync-core.mjs): the same checks, and the
@@ -5,11 +8,13 @@
 import {Cache} from "./session.js";
 import {coalesced} from "./redraw.js";
 import {fullCheck} from "./report.js";
-import {esc, renderReview, jumpButton, revealFinding} from "./review-view.js";
+import {esc, renderReview, jumpButton} from "./review-view.js";
 import {alertKey, describeReview, recognizeRestoration} from "./review.js";
+import {itemSentence, openModel, openSentence} from "./open-model.js";
+import {fileTitle} from "./words.js";
 import {feedbackEmail} from "./vendor/attestory-core.mjs";
 
-import {timestamp, startClock, savePhase, canCheck, stableRows, resultLabel} from "./freshness.js";
+import {startClock, savePhase, canCheck, stableRows} from "./freshness.js";
 startClock();
 let order = [];
 
@@ -46,6 +51,27 @@ const snapshots = new Cache(24 * 1024 * 1024);
 const reports = new Cache(8 * 1024 * 1024);
 const current = new Map();
 let visible = null;
+const folders = createFolder(invoke, listen, closeReport, (c, paused) => {
+  setup.update(c, paused);
+  updateMonitoring();
+});
+const setup = createSetup(invoke, folders, showFolder);
+let activeLabel = "Watching";
+function updateMonitoring() {
+  const folder = folders.status;
+  $("monitoring").textContent = activeLabel === "Paused" ? activeLabel :
+    folder.limited || folder.label === "Setting up" || folder.label === "Needs a look" ? folder.label : activeLabel;
+}
+async function showFolder() {
+  if (setup.active) return;
+  closeSettings();
+  closeReport();
+  await folders.refresh();
+  if (!$("folder-list").hidden) $("folder-heading").focus();
+  else await openSettings();
+}
+$("folder-manage").onclick = () => openSettings().catch(showError);
+await listen("show-folder", () => showFolder().catch(showError));
 let queue = Promise.resolve();
 let running;
 
@@ -61,9 +87,9 @@ function discardIdle() {
 
 async function analyze(path, bytes, previous, name, reuseHash) {
   const early = kind => {
-    const label = {formula_replaced: "Formula replaced", formula_removed: "Formula removed",
-      range_narrowed: "Range shortened", reference_error: "Reference error"}[kind];
-    if (label) progress(path, label + " · Checking remaining formulas…");
+    const label = {formula_replaced: "A formula was replaced", formula_removed: "A formula was deleted",
+      range_narrowed: "A formula’s range got shorter", reference_error: "A formula may point to deleted cells"}[kind];
+    if (label) progress(path, label + ". Checking the other formulas…");
   };
   if (idle && idle.path !== path) discardIdle();
   const warm = !!idle;
@@ -98,12 +124,7 @@ async function analyze(path, bytes, previous, name, reuseHash) {
           ready = true;
           send();
         } else if (data.inflate) {
-          try {
-            const inflated = await invoke("inflate_entry", data.inflate);
-            worker.postMessage({inflated}, [inflated]);
-          } catch (error) {
-            worker.postMessage({error: String(error)});
-          }
+          await relayInflate(worker, data.inflate, invoke);
         } else if (data.error) reject(new Error(data.error));
         else {
           reusable = true;
@@ -123,14 +144,11 @@ async function analyze(path, bytes, previous, name, reuseHash) {
 }
 
 function closeReport() {
+  folders.close();
   visible = null;
   $("workbooks-section").hidden = false;
-  $("details").hidden = true;
-  $("report").replaceChildren();
-  $("report-name").textContent = "";
   window.scrollTo(0, 0);
 }
-$("close-report").addEventListener("click", closeReport);
 await listen("forget-workbook", ({payload: path}) => {
   if (idle?.path === path) discardIdle();
   current.delete(path);
@@ -143,7 +161,11 @@ await listen("forget-workbook", ({payload: path}) => {
   if (visible === path) closeReport();
 });
 
+// A spreadsheet open in Excel, on the same screen as a folder's file.
+// "Details" is its full report as before.
+const ids = new Map();
 function showReport(path, keepPosition = false) {
+  if (setup.active) setup.leave();
   const data = reports.get(path);
   if (!data) {
     closeReport();
@@ -151,57 +173,59 @@ function showReport(path, keepPosition = false) {
     return;
   }
   const entry = JSON.parse(new TextDecoder().decode(data));
-  const preserve = visible === path && keepPosition;
+  const ignored = exceptions.get(path) ?? new Set();
+  const report = $("open-report");
+  const opened = keepPosition && visible === path
+    ? [...report.querySelectorAll("[data-section][open]")].map(d => d.dataset.section) : [];
   const scroll = window.scrollY;
-  const sections = new Map(preserve ? [...$("report").querySelectorAll("[data-section]")].map(d => [d.dataset.section, d.open]) : []);
+  if (!keepPosition) closeSettings();
+  const model = entry.review ? openModel(entry.review, ignored)
+    : {complete: false, compared: true, mistakes: [], changes: []};
+  folders.showOpen({id: ids.get(path) ?? "", name: entry.name, path, model,
+    details: renderReview(entry, ignored, historyByPath.get(path) ?? [], canNavigate),
+    onIntentional: signature => toggle(path, signature).catch(showError)});
   visible = path;
-  $("report-name").textContent = entry.name;
-  $("report-name").removeAttribute("data-phase");
-  $("report").innerHTML = renderReview(entry, exceptions.get(path) ?? new Set(), historyByPath.get(path) ?? [], canNavigate);
-  for (const section of $("report").querySelectorAll("[data-section]")) {
-    if (sections.has(section.dataset.section)) section.open = sections.get(section.dataset.section);
+  for (const id of opened) {
+    const section = report.querySelector(`[data-section="${id}"]`);
+    if (section) section.open = true;
   }
-  $("workbooks-section").hidden = true;
-  $("details").hidden = false;
   $("active-status").textContent = "";
-  if (preserve) window.scrollTo(0, scroll);
-  if (!keepPosition) {
-    closeSettings();
-    $("report-name").focus({preventScroll: true});
-    window.scrollTo(0, 0);
-  }
+  if (keepPosition) window.scrollTo(0, scroll);
 }
 
-$("report").addEventListener("click", async event => {
+// Mark one finding intentional, or restore it.
+async function toggle(path, signature) {
+  const data = reports.get(path);
+  if (!data) throw Error("Reopen the latest check before changing a finding.");
+  const {review, checkedLabel} = JSON.parse(new TextDecoder().decode(data));
+  const ignored = new Set(exceptions.get(path));
+  if (!ignored.delete(signature)) ignored.add(signature);
+  const status = describeReview(review, ignored);
+  const headline = openSentence(openModel(review, ignored));
+  await invoke("review_status", {path, checkedLabel, outcome: status.outcome, headline, issues: status.issues, summary: status.summary});
+  if (reports.get(path) !== data) return;
+  exceptions.set(path, ignored);
+  if (visible === path) showReport(path, true);
+}
+
+$("open-report").addEventListener("click", async event => {
   const button = event.target.closest("button");
   const path = visible;
   if (!button || !path) return;
-  const {sheet, cell, toggle, feedback, rule} = button.dataset;
+  const {sheet, cell, toggle: index, feedback, rule} = button.dataset;
   button.disabled = true;
   try {
     if (feedback) {
       await invoke("open_link", {url: feedbackEmail(feedback, {rule, ...about})});
     } else if (cell) {
-      await invoke("go_to_cell", {path, sheet, cell});
-    } else if (toggle !== undefined) {
-      const data = reports.get(path);
-      if (!data) throw Error("Reopen the latest check before changing a finding.");
-      const {review, checkedLabel} = JSON.parse(new TextDecoder().decode(data));
-      const signature = review.items[Number(toggle)].signature;
-      const ignored = new Set(exceptions.get(path));
-      if (!ignored.delete(signature)) ignored.add(signature);
-      const {outcome, headline, issues, summary} = describeReview(review, ignored);
-      await invoke("review_status", {path, checkedLabel, outcome, headline, issues, summary});
-      if (reports.get(path) !== data) return;
-      exceptions.set(path, ignored);
-      if (visible === path) {
-        const opened = [...$("report").querySelectorAll("[data-section][open]")].map(d => d.dataset.section);
-        showReport(path, true);
-        for (const id of opened) {
-          const section = $("report").querySelector(`[data-section="${id}"]`);
-          if (section) section.open = true;
-        }
-      }
+      // Only the file's ID goes to Rust, never its path.
+      const message = await invoke("show_cell", {source: "open", id: ids.get(path) ?? "", hash: null, sheet, cell});
+      $("folder-shown").textContent = message;
+    } else if (index !== undefined) {
+      const {review} = JSON.parse(new TextDecoder().decode(reports.get(path) ?? new Uint8Array()) || "{}");
+      const signature = review?.items[Number(index)]?.signature;
+      if (!signature) throw Error("Reopen the latest check before changing a finding.");
+      await toggle(path, signature);
     }
   } catch (error) { showError(error); }
   finally { button.disabled = false; }
@@ -214,12 +238,12 @@ await listen("show-finding", ({payload}) => {
   const data = reports.get(path);
   if (!data) {
     closeReport();
-    showError("This report is no longer available. Reopen the workbook to check it again.");
+    showError("This report is no longer available. Reopen the spreadsheet to check it again.");
     return;
   }
   showReport(path);
   const {review} = JSON.parse(new TextDecoder().decode(data));
-  if (!revealFinding($("report"), review, key)) {
+  if (!review?.items.some(f => f.signature && alertKey(f) === key)) {
     showError("The alert is no longer in the latest report.");
   }
 });
@@ -227,6 +251,7 @@ await listen("show-finding", ({payload}) => {
 function enqueue(request) {
   const {path, id} = request;
   if (current.get(path) >= id) return;
+  folders.interrupt();
   current.set(path, id);
   progress(path, "Queued");
   if (running?.path === path) running.cancel();
@@ -245,14 +270,15 @@ function limited(scan) {
     Formula dependencies, circular references and other full checks were skipped.</p>
     <ul>${details.map(([address, reason]) => `<li><b>${esc(address)}</b> — ${esc(reason)} ${jumpButton(address, canNavigate)}</li>`).join("")}</ul>
     ${details.length < errors + overwritten + deleted ? "<p>Showing the first 80 findings.</p>" : ""}`;
-  return {outcome: "INCOMPLETE", headline, summary, html, issues: errors + overwritten + deleted, problems: []};
+  return {outcome: "INCOMPLETE", headline: "Only partly checked, because it’s very large", summary, html,
+    issues: errors + overwritten + deleted, problems: []};
 }
 
 async function checkSave({id, path, name}, queued) {
   const live = () => current.get(path) === id;
   if (!live()) return;
   try {
-    progress(path, "Reading workbook…");
+    progress(path, "Reading spreadsheet…");
     const started = performance.now();
     const bytes = new Uint8Array(await invoke("check_bytes", {id}));
     const loaded = performance.now();
@@ -289,11 +315,15 @@ async function checkSave({id, path, name}, queued) {
       const prior = exceptions.get(path);
       ignored = new Set(review.items.map(i => i.signature).filter(k => k && prior?.has(k)));
       Object.assign(status, describeReview(review, ignored));
+      // The tray and alerts say what the window says: the same sentence.
+      status.headline = openSentence(openModel(review, ignored));
+      const sentences = new Map(review.items.filter(f => f.signature).map(f => [alertKey(f), itemSentence(f)]));
+      status.problems = status.problems.map(p => ({...p, title: sentences.get(p.key) ?? p.title}));
       // Keep unresolved keys even on unrelated saves. Only new blocking
       // findings may notify. The payload never includes formula contents.
       for (const f of review.items) {
         if (f.section === "existing" && f.severity === "blocking" && f.notify !== false) {
-          status.problems.push({key: alertKey(f), severity: "existing", location: f.location, title: f.title});
+          status.problems.push({key: alertKey(f), severity: "existing", location: f.location, title: itemSentence(f)});
         }
       }
     }
@@ -329,49 +359,33 @@ async function checkSave({id, path, name}, queued) {
 }
 // ------------------------------------------------------------------ workbooks in use
 
-function row(w, i, monitoring) {
-  const last = w.last;
-  const phase = w.settling ? savePhase(w) : phases.get(w.path) || savePhase(w);
-  const tone = !monitoring || w.unavailable ? "idle" : phase ? "busy" : !last ? "idle" :
-    last.outcome === "PASS" && last.issues ? "review" : last.outcome.toLowerCase();
-  const message = w.unavailable || phase || resultLabel(last);
-  const time = last && !phase && !w.unavailable ? timestamp(last, monitoring) : "";
-  const check = canCheck(w, monitoring) && !phases.has(w.path);
-  return `<li class="${tone}"><div class="grow">
-    <b class="filename" title="${esc(w.path)}">${esc(w.name)}</b>
-    ${message ? `<div class="state">${esc(message)}</div>` : ""}
-    <div class="where">${esc(w.label)}${time ? " · " + time : ""}</div></div>
-    ${check ? `<button class="${phase ? "" : "context"}" data-check="${i}" title="Check the saved file on disk">Check now</button>` : ""}
-    ${last?.report && !w.unavailable && !phase ? `<button class="${message ? "primary" : "context"}" data-report="${i}">Review</button>` : ""}
-    </li>`;
-}
-
+// Open spreadsheets, for the list: the title, one sentence, and the tile
+// when one has a possible mistake.
 async function renderActive() {
   const status = await invoke("active_status");
   const list = status.workbooks;
   order = stableRows(list, order);
-  const focus = document.activeElement;
-  const focusedPath = focus.closest("#active li")?.querySelector(".filename")?.title;
   $("pause").textContent = status.paused ? "Resume checking" : "Pause checking";
-  $("guidance").hidden = list.length > 0 || status.paused || !!status.excel_message;
-  $("monitoring").textContent = status.paused ? "Paused" : status.excel_message ? "Waiting" :
-    list.some(w => w.unavailable) ? "Monitoring limited" : phases.size ? "Checking…" : "Monitoring";
-  if (visible) {
-    const book = list.find(w => w.path === visible);
-    $("report-name").setAttribute("data-phase", status.paused ? "Paused · Previous result" :
-      book?.unavailable || (book && savePhase(book)) || phases.get(visible) || "");
-  }
-  const message = status.excel_message ? `<li class="muted">${esc(status.excel_message)}</li>` : "";
-  $("active").innerHTML = message + status.notices.map(n => `<li role="status">${esc(n)}</li>`).join("") + list.map((w, i) => row(w, i, !status.paused && !status.excel_message)).join("");
-  for (const button of $("active").querySelectorAll("[data-check]")) {
-    const {path} = list[Number(button.dataset.check)];
-    if (path === focusedPath && focus.hasAttribute("data-check")) button.focus({preventScroll: true});
-    button.addEventListener("click", () => invoke("tray_action", {action: "check", path}).catch(showError));
-  }
-  for (const button of $("active").querySelectorAll("[data-report]")) {
-    const {path} = list[Number(button.dataset.report)];
-    if (path === focusedPath && focus.hasAttribute("data-report")) button.focus({preventScroll: true});
-    button.addEventListener("click", () => showReport(path));
+  activeLabel = status.paused ? "Paused" : status.excel_message ? "Waiting" :
+    list.some(w => w.unavailable) ? "Some files couldn’t be checked" : phases.size ? "Checking…" : "Watching";
+  updateMonitoring();
+  const monitoring = !status.paused && !status.excel_message;
+  for (const w of list) ids.set(w.path, w.id);
+  const rows = list.map(w => {
+    const phase = w.settling ? savePhase(w) : phases.get(w.path) || savePhase(w);
+    const last = w.last;
+    const sentence = w.unavailable || phase || last?.headline || (monitoring ? "Save it to check it." : "Not checked while paused.");
+    const report = !!last?.report && !w.unavailable && !phase;
+    return {id: w.id || w.path, title: fileTitle(w.name), hover: w.path, sentence,
+      mistake: !phase && last?.outcome === "FAIL",
+      onClick: report ? () => showReport(w.path) : null,
+      onCheck: !report && canCheck(w, monitoring) && !phases.has(w.path)
+        ? () => invoke("tray_action", {action: "check", path: w.path}).catch(showError) : null};
+  });
+  folders.setOpen(rows, [status.excel_message, ...status.notices].filter(Boolean));
+  if (visible && !list.some(w => w.path === visible && w.last?.report)) {
+    // Closed with no report left: back to the list.
+    if (!reports.get(visible)) closeReport();
   }
 }
 
@@ -384,6 +398,7 @@ function showError(error) {
 let about = {version: "", platform: ""};
 const LINKS = {
   website: () => "https://getattestory.com/",
+  downloads: () => "https://getattestory.com/#downloads",
   "whats-new": () => "https://github.com/attestory-hq/attestory/blob/main/CHANGELOG.md",
   feedback: () => feedbackEmail("general", about),
 };
@@ -392,13 +407,17 @@ for (const button of document.querySelectorAll("[data-link]")) {
 }
 
 async function displayPlatform() {
-  const {platform, welcomed, version} = await invoke("get_settings");
+  const {platform, welcomed, version, built} = await invoke("get_settings");
   about = {version: `Desktop ${version}`, platform: {macos: "macOS", windows: "Windows", linux: "Linux"}[platform] ?? platform};
   $("version").textContent = version;
-  $("welcome").hidden = welcomed !== false;
-  $("where-to-find").textContent = platform === "macos" ? "Find Attestory in the menu bar." : "Find Attestory in the system tray.";
+  // How old this version is. The app never asks the network: "Check for
+  // updates" only opens the website.
+  const days = built ? Math.floor((Date.now() - built) / 86400000) : 0;
+  $("version-age").textContent = days > 90 ? "This version is " + Math.floor(days / 30) + " months old." : "";
+  if (welcomed === false) setup.start(platform);
   canNavigate = platform === "macos" || platform === "windows";
-  $("books-title").textContent = platform === "linux" ? "Open in LibreOffice Calc" : "Open in Excel";
+  folders.setPlatform(platform);
+  if (["macos", "windows"].includes(platform)) await folders.start();
 }
 
 function closeSettings() {
@@ -410,6 +429,7 @@ function closeSettings() {
 }
 
 async function openSettings() {
+  if (setup.active) setup.leave();
   const settings = await invoke("get_settings");
   $("alerts").checked = !settings.alerts_muted;
   $("private").checked = settings.private_alerts;
@@ -418,7 +438,7 @@ async function openSettings() {
   $("preferences").hidden = false;
   $("workspace").hidden = true;
   $("settings").setAttribute("aria-expanded", "true");
-  $("preferences").querySelector("h2").focus();
+  $("preferences").querySelector("h1").focus();
   if (["macos", "windows"].includes(settings.platform)) {
     $("login").checked = await invoke("launch_at_login", {enabled: null});
     $("login-row").hidden = false;
@@ -437,12 +457,6 @@ $("pause").onclick = async () => {
   } catch (error) { showError(error); }
   finally { $("pause").disabled = false; }
 };
-$("dismiss-welcome").onclick = async () => {
-  try {
-    await invoke("set_preferences", {welcomed: true});
-    $("welcome").hidden = true;
-  } catch (error) { showError(error); }
-};
 for (const id of ["alerts", "private", "login"]) {
   const box = $(id);
   box.onchange = async () => {
@@ -457,7 +471,7 @@ for (const id of ["alerts", "private", "login"]) {
 document.addEventListener("keydown", event => {
   if (event.key !== "Escape") return;
   if (!$("preferences").hidden) closeSettings();
-  else if (visible) closeReport();
+  else if (!$("folder-details").hidden) closeReport();
 });
 await listen("show-settings", () => openSettings().catch(showError));
 

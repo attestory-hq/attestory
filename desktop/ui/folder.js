@@ -1,0 +1,686 @@
+import {relayInflate} from "./inflate.js";
+import {compareFolder, lintFolder} from "./folder-report.js";
+import {coverage, onlineOnly, progress, savedCopies} from "./coverage.js";
+import {capped, cellLabel, el, linkRow, textButton, tile} from "./screens.js";
+import {count as plural, fileTitle} from "./words.js";
+// Only Rust knows paths. Keep the job that produced a displayed receipt,
+// even when a subsequent scan has already discovered another save.
+const $ = id => document.getElementById(id);
+function element(tag, text, style = "") {
+  const node = document.createElement(tag);
+  node.className = style;
+  node.textContent = text;
+  return node;
+}
+
+export function createFolder(invoke, listen, back, notify) {
+  // Nodes that move between the list and their place: keep them by reference.
+  const kept = new Map(["folder-all", "folder-online", "folder-retry", "folder-confirm", "folder-confirm-text",
+    "folder-accept", "folder-keep"].map(id => [id, document.getElementById(id)]));
+  const $ = id => kept.get(id) ?? document.getElementById(id);
+  let task, review, reviewedSummary, stale, revision = 0;
+  const receipt = $("folder-report").attachShadow({mode: "open"});
+  const action = (action, args = {}) => invoke("folder_action", {action, ...args});
+  function interrupt() {
+    if (!task) return;
+    // An interrupted first-scan check runs again later.
+    if (task.first) tried.delete(task.first);
+    task.worker?.terminate();
+    task.cancel?.();
+    task = null;
+    if (review && $("folder-seen").disabled) {
+      $("folder-progress").textContent = "Checking Excel first. Reopen this comparison in a moment.";
+    }
+  }
+  function clearReport() {
+    reviewedSummary = null;
+    file = null;
+    receipt.replaceChildren();
+    $("folder-report").hidden = true;
+    $("open-report").hidden = true;
+    $("open-report").replaceChildren();
+    $("folder-shown").textContent = "";
+    $("folder-full").setAttribute("aria-expanded", "false");
+    $("folder-items").replaceChildren();
+    $("folder-full").hidden = true;
+    $("folder-seen").hidden = $("folder-seen").disabled = true;
+    $("folder-confirm").hidden = $("folder-latest").hidden = true;
+    $("folder-latest").onclick = null;
+  }
+  function close() {
+    if (task?.show) interrupt();
+    review = null;
+    $("folder-details").hidden = true;
+    $("folder-back").hidden = true;
+    $("settings").hidden = false;
+    clearReport();
+    $("folder-name").textContent = "";
+  }
+  // Run one job in a worker, or in the window where WebKit has no module
+  // workers. The only copies of the bytes are transferred.
+  function work(run, message, transfer, fallback) {
+    try { run.worker = new Worker("./folder-worker.js", {type: "module"}); }
+    catch { run.worker = null; }
+    const worker = run.worker;
+    if (!worker) return fallback();
+    return new Promise((resolve, reject) => {
+      let ready = false;
+      run.cancel = () => resolve(null);
+      run.timer = setTimeout(() => reject(Error("Comparison timed out.")), 120000);
+      worker.onmessage = ({data}) => {
+        if (task !== run) return;
+        if (data.ready) {
+          ready = true;
+          worker.postMessage(message, transfer);
+        } else if (data.inflate) {
+          relayInflate(worker, data.inflate, invoke);
+        } else if (data.error) reject(Error(data.error));
+        else resolve(data);
+      };
+      worker.onerror = () => {
+        if (ready) reject(Error("Comparison unavailable."));
+        else resolve(fallback());
+      };
+    });
+  }
+  // A save of a watched file against its saved copy (job), or for the first
+  // scan's summary two starting copies (pair), which only reads Attestory's
+  // own copies and never offers "Mark as seen".
+  async function compare(job, show, pair = null) {
+    const run = task = {show};
+    try {
+      const bytes = async prior => new Uint8Array(pair
+        ? await invoke("folder_copy", {token: prior ? pair.older : pair.newer})
+        : await invoke("folder_bytes", {job, prior}));
+      const original = await bytes(true);
+      if (task !== run) return;
+      const edited = await bytes(false);
+      if (task !== run) return;
+      const result = await work(run, {original, edited, show}, [original.buffer, edited.buffer],
+        () => compareFolder(original, edited, show));
+      if (task !== run) return;
+      if (show) {
+        // "Details": the full report as it is today, every finding included.
+        receipt.innerHTML = '<link rel="stylesheet" href="vendor/receipt.css">' + result.html;
+        $("folder-full").hidden = false;
+        file = {source: "folder", screen: result.screen, pair, othersOpen: false, allChanges: false};
+        if (!pair) reviewedSummary = result.summary;
+        drawFile();
+      } else if (pair) {
+        await action("first-compared", {token: pair.newer, earlier: pair.older, text: result.summary.text});
+      } else {
+        await action("finish", {job, summary: result.summary});
+      }
+    } catch (e) {
+      if (task !== run) return;
+      if (show) $("folder-progress").textContent = String(e);
+      else if (pair) await action("first-compared", {token: pair.newer, earlier: pair.older, text: ""}).catch(() => {});
+      else await action("failed", {job}).catch(() => {});
+    } finally {
+      clearTimeout(run.timer);
+      run.worker?.terminate();
+      if (task === run) {
+        task = null;
+        refresh();
+      }
+    }
+  }
+  // The first scan's check of one starting copy. The result is only
+  // recorded: it never alerts.
+  async function lintCopy(token) {
+    const run = task = {show: false};
+    let found = {complete: false, blocking: 0, text: ""};
+    try {
+      const edited = new Uint8Array(await invoke("folder_copy", {token}));
+      if (task !== run) return;
+      const result = await work(run, {lint: true, edited}, [edited.buffer], async () => ({found: await lintFolder(edited)}));
+      if (task !== run) return;
+      if (result?.found) found = result.found;
+    } catch {
+      if (task !== run) return;
+    } finally {
+      clearTimeout(run.timer);
+      run.worker?.terminate();
+    }
+    try { if (task === run) await action("first-found", {token, found}); }
+    catch {}
+    finally {
+      if (task === run) {
+        task = null;
+        refresh();
+      }
+    }
+  }
+  // A spreadsheet's screen: each possible mistake with "Show in Excel", then
+  // every other change in one line. Only a file without a possible mistake
+  // offers "Mark as reviewed"; accepting one with a possible mistake asks
+  // once, in the same place.
+  let file = null, canShow = true, appName = "Excel";
+  // "Show in Excel": only the file's ID, the sheet and the cell go to Rust,
+  // which holds the path. Its answer is one line, or nothing when the cell
+  // is selected.
+  async function showCell(item) {
+    const location = item.location;
+    const at = location.lastIndexOf("!");
+    const where = {sheet: location.slice(0, at), cell: location.slice(at + 1)};
+    const target = file.source === "open" ? {source: "open", id: file.id, hash: null}
+      : file.pair ? {source: "folder", id: file.pair.newer.split(".")[0], hash: file.pair.newer.split(".")[1] ?? null}
+      : {source: "folder", id: review.id, hash: review.hash};
+    const line = $("folder-shown");
+    line.textContent = "Opening in " + appName + "…";
+    try {
+      line.textContent = await invoke("show_cell", {...target, ...where});
+    } catch (e) {
+      line.textContent = String(e);
+    }
+  }
+  function copyFormula(button, formula) {
+    navigator.clipboard?.writeText(formula).then(() => { button.textContent = "Old formula copied"; },
+      () => { $("folder-shown").textContent = "Couldn’t copy the old formula."; });
+  }
+  function intentional(changes) {
+    const button = textButton("It’s intentional", () => {
+      const confirm = $("folder-confirm");
+      $("folder-confirm-text").textContent = changes
+        ? "Accept this version, with its " + plural(changes, "other change", "other changes") + "?"
+        : "Accept this version?";
+      button.replaceWith(confirm);
+      confirm.hidden = false;
+      $("folder-keep").onclick = () => {
+        confirm.replaceWith(button);
+        confirm.hidden = true;
+        button.focus();
+      };
+      $("folder-accept").focus();
+    });
+    return button;
+  }
+  function changeRow(change) {
+    const row = el("button", "row change");
+    row.type = "button";
+    row.append(cellLabel(change));
+    const shown = el("span", "value");
+    if (change.phrase) shown.append(el("span", "was", change.phrase));
+    else shown.append(el("span", "was", change.before + " → "), change.after);
+    row.append(shown);
+    if (canShow) row.onclick = () => showCell(change);
+    else row.disabled = true;
+    return row;
+  }
+  function drawFile() {
+    if (!file) return;
+    const {screen, pair} = file;
+    const {mistakes, changes, complete} = screen;
+    // A file open in Excel: each possible mistake on its own, as before. A
+    // folder file: the whole version, asked once.
+    const open = file.source === "open";
+    const items = [];
+    // Changes counted by cell: "Volume growth, 4 years" is 4 changes.
+    const edits = changes.reduce((n, c) => n + (c.locations?.length ?? 1), 0);
+    for (const m of mistakes) {
+      const row = el("div", "row mistake");
+      const copy = el("div", "copy");
+      copy.append(cellLabel(m), el("small", "", m.sentence));
+      const actions = el("div", "actions");
+      if (canShow) actions.append(textButton("Show in " + appName, () => showCell(m), "go"));
+      if (m.oldFormula) {
+        const copyButton = textButton("Copy old formula", () => copyFormula(copyButton, m.oldFormula));
+        actions.append(copyButton);
+      }
+      if (open) actions.append(textButton("It’s intentional", () => file.onIntentional(m.signature)));
+      else if (mistakes.length === 1 && !pair) actions.append(intentional(edits));
+      copy.append(actions);
+      row.append(tile(), copy);
+      items.push(row);
+    }
+    if (mistakes.length > 1 && !pair && !open) {
+      const once = el("div", "row actions");
+      once.append(intentional(edits));
+      items.push(once);
+    }
+    const list = () => capped(changes, changeRow, file.allChanges, () => { file.allChanges = true; drawFile(); });
+    if (mistakes.length && changes.length) {
+      items.push(linkRow({title: plural(edits, "other change", "other changes"), quiet: true,
+        onClick: () => { file.othersOpen = !file.othersOpen; drawFile(); }}));
+      if (file.othersOpen) items.push(...list());
+    } else items.push(...list());
+    $("folder-items").replaceChildren(...items);
+    const lead = mistakes.length ? plural(mistakes.length, "possible mistake", "possible mistakes") + "."
+      : changes.length ? plural(edits, "change", "changes") + (canShow ? ". Click one to see it in " + appName + "." : ".")
+      : open && !screen.compared ? "Save it to see what changed." : "No changes to show.";
+    $("folder-progress").textContent = [lead, complete ? "" : "Some checks couldn’t finish."].filter(Boolean).join(" ");
+    $("folder-seen").textContent = "Mark as reviewed";
+    $("folder-seen").hidden = $("folder-seen").disabled = open || !!pair || !!mistakes.length || !complete;
+  }
+
+  function showScreen(title, hover) {
+    $("folder-name").textContent = title;
+    $("folder-name").title = hover;
+    $("workbooks-section").hidden = true;
+    $("folder-details").hidden = false;
+    $("folder-back").hidden = false;
+    $("settings").hidden = true;
+  }
+  // A spreadsheet open in Excel, on the same screen. "Details" is its full
+  // report as before, with "Mark as intentional" and "Restore finding".
+  // Redrawn in place after each save; the place on the page stays.
+  function showOpen({id, name, path, model, details, onIntentional}) {
+    const same = file?.source === "open" && file.id === id && !$("folder-details").hidden;
+    if (!same) {
+      close();
+      showScreen(fileTitle(name), path);
+    }
+    file = {source: "open", id, screen: model, onIntentional,
+      othersOpen: same ? file.othersOpen : false, allChanges: same ? file.allChanges : false};
+    $("open-report").innerHTML = details;
+    $("folder-full").hidden = false;
+    drawFile();
+    if (!same) {
+      $("folder-name").focus();
+      window.scrollTo(0, 0);
+    }
+  }
+  const openId = () => file?.source === "open" ? file.id : null;
+
+  function open(row) {
+    interrupt();
+    clearReport();
+    stale = false;
+    review = row.job;
+    showScreen(fileTitle(row.name), row.name);
+    $("folder-progress").textContent = "Comparing with your saved copy…";
+    $("folder-name").focus();
+    window.scrollTo(0, 0);
+    compare(review, true);
+  }
+  // A pair from the first scan's summary: the normal report, nothing to accept.
+  function openPair(pair) {
+    interrupt();
+    clearReport();
+    stale = false;
+    review = null;
+    showScreen(pairName(pair), pairName(pair));
+    $("folder-progress").textContent = "Comparing…";
+    $("folder-name").focus();
+    window.scrollTo(0, 0);
+    return compare(null, true, pair);
+  }
+  const pairName = pair => pair.name + ", compared with " + pair.older_name;
+  const spreadsheets = (n, one, many) => n + (n === 1 ? " spreadsheet " + one : " spreadsheets " + many);
+
+  // After the first scan, once: earlier versions, then possible mistakes.
+  // A line with nothing to say is left out; with neither, nothing changes.
+  // Rows are added in the order results arrive, so nothing jumps.
+  let earlierOpen = false, earlierAll = false, mistakesAll = false, firstShown;
+  const tried = new Set();
+  function firstLook(first) {
+    const show = !!first && (first.earlier.length > 0 || first.mistakes.length > 0);
+    $("first-look").hidden = !show;
+    if (!show) return;
+    const status = [];
+    if (first.waiting) status.push("Still checking " + spreadsheets(first.waiting, "", "").trim() + ".");
+    if (first.unchecked) status.push(spreadsheets(first.unchecked, "couldn’t be checked.", "couldn’t be checked."));
+    $("first-status").textContent = paused && first.waiting ? "Checking paused." : status.join(" ");
+    const data = JSON.stringify([first.earlier, first.mistakes, earlierOpen, earlierAll, mistakesAll]);
+    if (firstShown === data) return;
+    firstShown = data;
+    const more = (rows, all, expand) => {
+      if (all || rows.length <= 5) return [];
+      const button = element("button", (rows.length - 5) + " more", "row quiet");
+      button.onclick = () => { expand(); firstLook(first); };
+      return [button];
+    };
+    const lines = [];
+    if (first.earlier.length) {
+      const line = element("div", "", "first-line");
+      const words = element("p", "");
+      words.append(element("span", spreadsheets(first.earlier.length, "has an earlier version.", "have an earlier version.")));
+      const see = element("button", "See what changed", "link");
+      see.setAttribute("aria-expanded", String(earlierOpen));
+      see.onclick = () => { earlierOpen = !earlierOpen; firstLook(first); };
+      words.append(see);
+      line.append(words);
+      if (earlierOpen) {
+        const list = element("div", "", "rows");
+        for (const pair of earlierAll ? first.earlier : first.earlier.slice(0, 5)) {
+          const li = el("div", "row");
+          const copy = element("div", "", "folder-copy");
+          const name = element("button", pairName(pair), "link pair");
+          name.onclick = () => openPair(pair);
+          copy.append(name);
+          if (pair.parent) copy.append(element("small", pair.parent, "muted"));
+          if (pair.text) copy.append(element("div", pair.text));
+          const differ = element("button", "Not the same file", "plain");
+          differ.onclick = () => refresh("not-same", {key: pair.key});
+          li.append(copy, differ);
+          list.append(li);
+        }
+        line.append(list, ...more(first.earlier, earlierAll, () => { earlierAll = true; }));
+      }
+      lines.push(line);
+    }
+    if (first.mistakes.length) {
+      const line = element("div", "", "first-line");
+      line.append(element("p", spreadsheets(first.mistakes.length, "has a possible mistake", "have a possible mistake")));
+      const list = element("div", "", "rows");
+      for (const m of mistakesAll ? first.mistakes : first.mistakes.slice(0, 5)) {
+        const li = el("div", "row mistake");
+        li.append(tile());
+        const copy = element("div", "", "folder-copy");
+        copy.append(element("strong", m.name));
+        if (m.parent) copy.append(element("small", m.parent, "muted"));
+        copy.append(element("div", m.text));
+        li.append(copy);
+        list.append(li);
+      }
+      line.append(list, ...more(first.mistakes, mistakesAll, () => { mistakesAll = true; }));
+      lines.push(line);
+    }
+    $("first-lines").replaceChildren(...lines);
+  }
+
+  function rowNode(row, choices) {
+    if (row.comparable && !row.suggested) {
+      return linkRow({title: fileTitle(row.name), hover: row.name, sentence: row.message, mistake: row.needs, onClick: () => open(row)});
+    }
+    const li = el("div", "row");
+    const copy = element("div", "", "folder-copy");
+    li.append(copy);
+    const button = (label, click, style = "plain") => {
+      const node = element("button", label, style);
+      node.onclick = click;
+      li.append(node);
+      return node;
+    };
+    const title = element("strong", fileTitle(row.name));
+    title.title = row.name;
+    copy.append(title);
+    const when = row.changed ? new Date(row.changed).toLocaleString(undefined, {dateStyle:"medium",timeStyle:"short"}) : "";
+    copy.append(element("small", [row.parent, when].filter(Boolean).join(" · "), "muted"));
+    const pair = earlier => refresh("pair", {job: row.job, earlier});
+    // Another earlier file, the most likely ones first. Never compared
+    // without the person's choice.
+    const another = label => {
+      const node = button(label, () => {
+        const select = document.createElement("select");
+        select.setAttribute("aria-label", "Earlier version of " + row.name);
+        select.add(new Option("Choose earlier file…", ""));
+        const likely = (row.likely ?? []).filter(id => choices.has(id));
+        for (const id of likely) select.add(new Option(choices.get(id), id));
+        for (const [id, label] of choices) if (!likely.includes(id)) select.add(new Option(label, id));
+        select.onchange = () => { if (select.value) pair(select.value); };
+        node.replaceWith(select);
+        select.focus();
+      });
+    };
+    if (row.suggested) {
+      copy.append(element("div", "Compare with " + choices.get(row.suggested) + "?"));
+      button("Compare", () => pair(row.suggested), "dark");
+      button("No", () => pair(null));
+      if (choices.size > 1) another("Choose another earlier file");
+    } else {
+      copy.append(element("div", row.message, row.needs ? "needs" : ""));
+      if (row.missing) button("Remove from list", () => refresh("remove", {job: row.job}));
+      if (row.new_file) {
+        if (choices.size) another("Choose earlier file");
+        button("Treat as new", () => pair(null));
+      }
+    }
+    return li;
+  }
+  let current, paused = false;
+  function health(c, notice = "") {
+    current = c;
+    notify(c, paused);
+    const state = coverage(c, paused);
+    // "Watching 46 spreadsheets in Clients." What wasn't checked has its own line.
+    const message = !c ? "" : paused ? "Checking is paused." : c.scanning ? state.text
+      : c.offline ? "We can’t reach this folder. We’ll keep trying."
+      : "Watching " + plural(c.covered, "spreadsheet", "spreadsheets") + " in " + c.name + ".";
+    $("folder-notice").textContent = message;
+    $("folder-notice").classList.toggle("limited", state.limited);
+    $("folder-health").textContent = state.text;
+    if (!c || !state.limited) $("folder-error").textContent = "";
+    for (const id of ["settings-progress", "list-progress"]) progress($(id), c, paused);
+    $("folder-retry").hidden = $("settings-retry").hidden = paused || !state.limited || c?.index_unavailable;
+    $("folder-manage").hidden = true;
+  }
+  // The list: spreadsheets with a possible mistake, each with its orange
+  // tile and one sentence; everything else folded into "3 others changed";
+  // and one line whenever anything wasn't checked, even with nothing else.
+  const home = {mistakesAll: false, othersOpen: false, othersAll: false, uncheckedOpen: false};
+  // Whole sentences: "2 spreadsheets are only online, so they aren’t checked".
+  function uncheckedParts(c, issues) {
+    const parts = [];
+    const some = (n, one, many) => [n, plural(n, "spreadsheet", "spreadsheets") + " " + (n === 1 ? one : many)];
+    if (c?.online) parts.push(some(c.online, "is only online, so it isn’t checked", "are only online, so they aren’t checked"));
+    if (c?.protected) parts.push(some(c.protected, "is password-protected, so it isn’t checked", "are password-protected, so they aren’t checked"));
+    if (issues.length) parts.push(some(issues.length, "couldn’t be read", "couldn’t be read"));
+    if (c?.gaps) parts.push([0, "Some checks couldn’t finish"]);
+    if (c?.index_unavailable) parts.push([0, "The saved list can’t be opened"]);
+    return parts;
+  }
+  // Spreadsheets open in Excel join the same list: those with a possible
+  // mistake among the folder's, the others right after, one line each.
+  let openRows = [], openNotes = [], homeArgs = [[], new Map(), null], homeKey;
+  function setOpen(rows, notes = []) {
+    openRows = rows;
+    openNotes = notes;
+    drawHome(...homeArgs);
+  }
+  function openNode(r) {
+    if (r.onClick) {
+      const node = linkRow({title: r.title, hover: r.hover, sentence: r.sentence, mistake: r.mistake, onClick: r.onClick});
+      node.dataset.key = "open " + r.id;
+      return node;
+    }
+    const node = el("div", "row");
+    node.dataset.key = "open " + r.id;
+    const copy = el("span", "copy");
+    const name = el("b", "", r.title);
+    name.title = r.hover;
+    copy.append(name, el("small", "", r.sentence));
+    node.append(copy);
+    if (r.onCheck) node.append(textButton("Check now", r.onCheck));
+    return node;
+  }
+  function drawHome(rows, labels, c) {
+    homeArgs = [rows, labels, c];
+    const needs = rows.filter(r => r.needs);
+    const issues = rows.filter(r => !r.needs && !r.comparable && !r.new_file && !r.missing && !r.suggested);
+    const others = rows.filter(r => !r.needs && !issues.includes(r));
+    const openMistakes = openRows.filter(r => r.mistake);
+    const openOthers = openRows.filter(r => !r.mistake);
+    const key = JSON.stringify([rows, c, home, openRows, openNotes]);
+    if (key === homeKey) return;
+    homeKey = key;
+    const focused = document.activeElement?.dataset?.key;
+    const total = needs.length + openMistakes.length;
+    $("folder-heading").textContent = total
+      ? plural(total, "spreadsheet to check", "spreadsheets to check") : "Nothing to check";
+    if (!c) {
+      $("folder-notice").textContent = openRows.length || openNotes.length ? "" : "Save a spreadsheet in " + appName + " to check it.";
+    }
+    const folderRow = r => {
+      const node = linkRow({title: fileTitle(r.name), hover: r.name, sentence: r.message, mistake: true, onClick: () => open(r)});
+      node.dataset.key = "folder " + r.job.id;
+      return node;
+    };
+    const mistakes = [...openMistakes.map(r => () => openNode(r)), ...needs.map(r => () => folderRow(r))];
+    const items = capped(mistakes, make => make(), home.mistakesAll, () => { home.mistakesAll = true; homeKey = null; drawHome(...homeArgs); });
+    items.push(...openNotes.map(text => {
+      const note = el("div", "row quiet", text);
+      note.setAttribute("role", "status");
+      return note;
+    }));
+    items.push(...openOthers.map(openNode));
+    if (others.length) {
+      items.push(linkRow({title: total ? plural(others.length, "other changed", "others changed")
+        : plural(others.length, "changed", "changed"), quiet: true,
+        onClick: () => { home.othersOpen = !home.othersOpen; drawHome(...homeArgs); }}));
+      items.at(-1).setAttribute("aria-expanded", String(home.othersOpen));
+      if (home.othersOpen) {
+        items.push(...capped(others, r => rowNode(r, labels), home.othersAll, () => { home.othersAll = true; drawHome(...homeArgs); }));
+        if (!$("folder-all").hidden) {
+          const bulk = el("div", "row actions");
+          bulk.append($("folder-all"));
+          items.push(bulk);
+        }
+      }
+    }
+    const parts = uncheckedParts(c, issues);
+    if (parts.length) {
+      const total = parts.reduce((n, [k]) => n + k, 0);
+      const title = parts.length === 1 ? parts[0][1]
+        : total ? plural(total, "spreadsheet wasn’t checked", "spreadsheets weren’t checked") : "Some checks couldn’t finish";
+      items.push(linkRow({title, quiet: true, onClick: () => { home.uncheckedOpen = !home.uncheckedOpen; drawHome(...homeArgs); }}));
+      items.at(-1).setAttribute("aria-expanded", String(home.uncheckedOpen));
+      if (home.uncheckedOpen) {
+        const why = el("div", "row note");
+        // The hint on files only online already says they aren't checked.
+        const hint = !$("folder-online").hidden;
+        why.append(...parts.filter(([, text]) => !(hint && text.includes("only online"))).map(([, text]) => el("p", "", text + ".")));
+        if (hint) why.append($("folder-online"));
+        if (!$("folder-retry").hidden) why.append($("folder-retry"));
+        items.push(why, ...issues.map(r => rowNode(r, labels)));
+      }
+    }
+    $("folder-rows").replaceChildren(...items);
+    // Keep the keyboard where it was when a row is redrawn.
+    if (focused) items.find(n => n.dataset?.key === focused)?.focus?.({preventScroll: true});
+  }
+  function render(view) {
+    const {name, rows, choices, notice, count, bytes} = view;
+    if (notice === "Checking paused" && task && !task.show) interrupt();
+    if (review) {
+      const latest = rows.find(row => row.job.id === review.id && row.comparable);
+      if (stale || !latest || latest.job.hash !== review.hash || latest.job.base !== review.base) {
+        // A worker for the previous save must never restore its verdict.
+        if (task?.show) interrupt();
+        if (!stale) {
+          clearReport();
+          $("folder-name").focus();
+          window.scrollTo(0, 0);
+        }
+        stale = true;
+        $("folder-progress").textContent = latest ? "A newer version is available."
+          : "This version is no longer available. Return to the list to check again.";
+        $("folder-latest").hidden = !latest;
+        $("folder-latest").onclick = latest ? () => open(latest) : null;
+      }
+    }
+    $("folder-settings").hidden = !view.supported;
+    $("watch-folder").hidden = !!name;
+    $("change-folder").hidden = !!view.coverage?.index_unavailable;
+    $("folder-selected").hidden = !name;
+    $("folder-storage").textContent = name ? name + " · " + savedCopies(count, bytes) : "";
+    const batch = rows.filter(r => r.bulk).map(r => r.job);
+    $("folder-all").hidden = !batch.length;
+    // Nobody opened these: they are seen, not reviewed.
+    $("folder-all").textContent = batch.length === rows.length ? "Mark all as seen" : "Mark " + batch.length + " as seen";
+    $("folder-all").onclick = () => refresh("all", {batch});
+    paused = notice === "Checking paused";
+    health(view.coverage, view.coverage?.scanning ? "" : notice);
+    const c = view.coverage;
+    $("folder-online").textContent = c?.scanning ? "" : onlineOnly(c);
+    $("folder-online").hidden = !$("folder-online").textContent;
+    drawHome(rows, new Map(choices), c);
+    firstLook(view.first);
+    if (view.next && !task) compare(view.next, false);
+    else if (view.first?.next && !task) {
+      // Once per session: a result that can't be saved isn't retried in a loop.
+      const next = view.first.next, id = next.token + " " + next.older;
+      if (tried.has(id)) return;
+      tried.add(id);
+      if (next.older) compare(null, false, {newer: next.token, older: next.older});
+      else lintCopy(next.token);
+      task.first = id;
+    }
+  }
+  async function refresh(kind = "status", args = {}) {
+    const ticket = ++revision;
+    try {
+      if (kind !== "status") $("folder-error").textContent = "";
+      if (kind === "stop") interrupt();
+      const view = await action(kind, args);
+      if (view.switched) interrupt();
+      if (((kind === "seen" || kind === "intentional") && review === args.job) || ((kind === "stop" || view.switched) && review)) back();
+      if (ticket === revision) render(view);
+      else if (kind !== "status") refresh();
+    } catch (e) {
+      const id = !$("welcome").hidden ? "setup-error" : !$("preferences").hidden ? "folder-error" : review ? "folder-progress" : "folder-notice";
+      $(id).textContent = String(e);
+    }
+  }
+  async function choose() {
+    $("setup-choose").disabled = $("setup-skip").disabled = $("watch-folder").disabled = true;
+    $("setup-error").textContent = "";
+    try { await refresh("choose"); }
+    finally { $("setup-choose").disabled = $("setup-skip").disabled = $("watch-folder").disabled = false; }
+  }
+  async function retry() {
+    $("setup-error").textContent = "";
+    await refresh("retry");
+  }
+  async function start() {
+    $("watch-folder").onclick = choose;
+    const switching = $("switch-progress");
+    let changing = false;
+    await listen("folder-switch-progress", ({payload: [done, total]}) => {
+      if (!changing) return;
+      switching.hidden = false;
+      switching.textContent = total ? "Preparing the new folder · " + done + " of " + total : "Preparing the new folder…";
+    });
+    $("change-folder").onclick = async () => {
+      changing = true;
+      $("change-folder").disabled = $("stop-folder").disabled = $("settings-retry").disabled = true;
+      try { await refresh("change"); }
+      finally {
+        changing = false;
+        switching.hidden = true;
+        $("change-folder").disabled = $("stop-folder").disabled = $("settings-retry").disabled = false;
+      }
+    };
+    $("folder-retry").onclick = $("settings-retry").onclick = retry;
+    await listen("folder-progress", ({payload}) => health(payload));
+    $("stop-folder").onclick = () => refresh("stop");
+    $("folder-back").onclick = back;
+    $("folder-full").onclick = () => {
+      const report = $(file?.source === "open" ? "open-report" : "folder-report");
+      report.hidden = !report.hidden;
+      $("folder-full").setAttribute("aria-expanded", String(!report.hidden));
+      $("folder-full").setAttribute("aria-controls", report.id);
+    };
+    $("first-done").onclick = () => refresh("first-done");
+    $("folder-seen").onclick = () => {
+      if (!reviewedSummary?.complete) return;
+      if (!reviewedSummary.blocking) {
+        return refresh("seen", {job: review, summary: reviewedSummary});
+      }
+      $("folder-confirm").hidden = false;
+      $("folder-seen").hidden = true;
+      $("folder-keep").focus();
+    };
+    $("folder-keep").onclick = () => {
+      $("folder-confirm").hidden = true;
+      $("folder-seen").hidden = false;
+      $("folder-seen").focus();
+    };
+    $("folder-accept").onclick = () => {
+      if (!$("folder-confirm").hidden && reviewedSummary?.complete) {
+        return refresh("intentional", {job: review, summary: reviewedSummary});
+      }
+    };
+    await listen("folder-update", () => refresh());
+    await refresh();
+  }
+  // macOS and Windows show a cell in Excel; Linux opens LibreOffice Calc, which can't be told a cell.
+  function setPlatform(platform) {
+    canShow = platform === "macos" || platform === "windows";
+    appName = platform === "linux" ? "LibreOffice Calc" : "Excel";
+    homeKey = null;
+    drawHome(...homeArgs);
+  }
+  return {start, interrupt, close, choose, retry, refresh, setOpen, showOpen, setPlatform, openId,
+    get status() { return coverage(current, paused); }};
+}

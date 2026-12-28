@@ -766,7 +766,7 @@ def _rescaled_inputs(
             for dc, dr in ((1, 0), (-1, 0), (0, 1), (0, -1))
             if position[0] + dc >= 1 and position[1] + dr >= 1
         )
-        if not block and not reached(candidate, candidate, [finding.location]):
+        if not block and not reached(candidate, candidate, [finding.location], include_unknown=False):
             out.append(finding)  # no formula uses it: not an input
             continue
         out.append(
@@ -832,7 +832,7 @@ def _new_text_numbers(
             column is not None
             and numbers[column] >= 3
             and numbers[column] >= 2 * texts[column]
-            and reached(candidate, candidate, [location])
+            and reached(candidate, candidate, [location], include_unknown=False)
         ):
             flagged.add(location)
     return [
@@ -1836,6 +1836,8 @@ def _moved_to(
     - The same formula, as copied, further along the same row in a column
       added since the original, with the old cell and the cells between now
       0 or empty like the one before it: a sale moved to a new last year.
+      The formula must read a cell through a reference whose column isn't
+      fixed, or have moved with one from its old column that does.
 
     Only a cell that doesn't hold that formula in the original counts, and
     only one: with several, the move can't be told."""
@@ -1846,23 +1848,76 @@ def _moved_to(
     col, row = position
     form = relative_form(old.normalized_formula, col, row, absolute=True)
 
-    def copies(by: str, key, keep=lambda at: True) -> list[str]:
-        return [
-            at for at in _sheet_formulas(candidate, sheet, by, cache).get((form, key), ())
-            if at != location and keep(at)
-            and not _same_contents(layout.cells.get(at), candidate.cells[at])
-        ]
-
     label = _row_label(layout.cells, location)
     now = _row_label(candidate.cells, location)
     if label is not None and (now is None or now.casefold() != label.casefold()):
-        found = copies("label", label.casefold())
+        found = [
+            at for at in _sheet_formulas(candidate, sheet, "label", cache).get((form, label.casefold()), ())
+            if at != location and not _same_contents(layout.cells.get(at), candidate.cells[at])
+        ]
         if len(found) == 1:
             return found[0], label
     if col == 1 or not _zero_or_empty(new) or not _zero_or_empty(
         candidate.cells.get(f"{sheet}!{get_column_letter(col - 1)}{row}")
     ):
         return None
+    found = _along_row(layout, location, candidate, cache)
+    if found is None:
+        return None
+    # A formula reads its own period through a reference whose column isn't
+    # fixed; =10 or =$F$3*10 in a new column alone proves nothing. One with
+    # only fixed references (a loan payoff) moves with a formula from its old
+    # column that does read its period, when that one went to the same column.
+    if _free_column(form) or _moved_with(layout, location, found, candidate, cache):
+        return found, None
+    return None
+
+
+def _free_column(form: str) -> bool:
+    """Whether a formula, in its form as copied, reads a cell through a
+    reference whose column isn't fixed (C[0], C[-1])."""
+    return "C[" in re.sub(r'"[^"]*"', "", form)
+
+
+def _moved_with(
+    layout: _Layout, location: str, found: str, candidate: WorkbookSnapshot, cache: dict
+) -> bool:
+    """Whether another formula from the old column of ``location``, one that
+    reads its period, moved along its row to the column of ``found``."""
+    sheet, (col, _) = _position(location)
+    column = split_cell_id(found.rpartition("!")[2])[0]
+    if ("old column", sheet, col) not in cache:
+        cache["old column", sheet, col] = [
+            at for at, cell in layout.cells.items()
+            if cell.normalized_formula and at.rpartition("!")[0] == sheet
+            and (p := split_cell_id(at.rpartition("!")[2])) is not None and p[0] == col
+        ]
+    for other in cache["old column", sheet, col]:
+        if other == location:
+            continue
+        position = split_cell_id(other.rpartition("!")[2])
+        cell = layout.cells[other]
+        if not _free_column(relative_form(cell.normalized_formula, *position, absolute=True)):
+            continue
+        if not _zero_or_empty(candidate.cells.get(other)) or not _zero_or_empty(
+            candidate.cells.get(f"{sheet}!{get_column_letter(col - 1)}{position[1]}")
+        ):
+            continue
+        moved = _along_row(layout, other, candidate, cache)
+        if moved is not None and split_cell_id(moved.rpartition("!")[2])[0] == column:
+            return True
+    return False
+
+
+def _along_row(layout: _Layout, location: str, candidate: WorkbookSnapshot, cache: dict) -> str | None:
+    """The one cell further along the row of ``location``, in a column added
+    since the original, with the cells between 0 or empty, that holds its
+    old formula as copied; None when there is none or several."""
+    if ("along", location) in cache:
+        return cache["along", location]
+    old = layout.cells[location]
+    sheet, (col, row) = _position(location)
+    form = relative_form(old.normalized_formula, col, row, absolute=True)
     alignment = layout.alignments.get(sheet.upper())
     if ("last column", sheet) not in cache:
         cache["last column", sheet] = max(
@@ -1880,8 +1935,13 @@ def _moved_to(
             for between in range(col + 1, c)
         )
 
-    found = copies("row", row, further)
-    return (found[0], None) if len(found) == 1 else None
+    found = [
+        at for at in _sheet_formulas(candidate, sheet, "row", cache).get((form, row), ())
+        if at != location and further(at)
+        and not _same_contents(layout.cells.get(at), candidate.cells[at])
+    ]
+    cache["along", location] = found[0] if len(found) == 1 else None
+    return cache["along", location]
 
 
 def _swapped_terms_finding(

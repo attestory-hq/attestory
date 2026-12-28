@@ -54,9 +54,8 @@ there is no matching copy, the workbook remains listed with an explanation.
 “Couldn’t connect to Excel” means the list may be stale while Attestory
 retries.
 
-The desktop app only checks workbooks reported open by the spreadsheet
-application. No folder selection, recursive scanning, pinning, manual file
-selection or agent inbox is involved. When an observed workbook closes, Attestory compares its last observed size
+By default, the app checks workbooks reported open by the spreadsheet
+application. Windows and macOS can also watch one folder. When an observed workbook closes, Attestory compares its last observed size
 and modification time with the file on disk once more. A changed or pending
 save skips the quiet period. A check already running can finish. A workbook
 opened and closed between discovery polls may never be seen. Files changed
@@ -74,8 +73,28 @@ still match. Rules still run across the workbook, including dependencies
 between sheets. The in-memory worker can stay warm for up to one minute
 between saves of the same workbook.
 
-Hover over a workbook or tab to its actions for **Check now** and **Review**.
-A new issue keeps Review visible. Press Escape to dismiss the tray or leave a review.
+## The window
+
+Spreadsheets saved in Excel and spreadsheets in the watched folder share one
+list and one screen. The list shows each spreadsheet with a possible mistake,
+marked with an orange tile and the words "possible mistake" for screen
+readers, and one sentence such as "A formula was replaced by a number". The
+rest is folded into one line, "3 others changed". When anything wasn't
+checked, one line says so, also when nothing else needs a look. At most five
+rows of a kind are shown, then "8 more".
+
+Opening a spreadsheet shows each possible mistake by the cell's row label and
+column heading, such as "Net income", or by its address when there is no
+clear label; the address is also on hover and read by screen readers. Each
+has **Show in Excel**, **Copy old formula** when a formula was lost, and
+**It's intentional**. Other changes are folded into "13 other changes".
+**Details** opens the full report, unchanged. The tray and alerts use the
+same titles and sentences as the window (`ui/words.js`), and none of them
+says a spreadsheet is correct. Colours, text sizes, spacing and corners all
+come from `ui/brand.css`.
+
+In the tray, click a spreadsheet to open it in the window, or **Check now**
+while a save is waiting. Press Escape to dismiss the tray or go back.
 Open **Settings** from the tray or main window to pause, resume, mute critical
 alerts, hide workbook details in new notifications or quit. Closing the window keeps the app in the menu bar. Use
 Quit Attestory to stop it. Set `ATTESTORY_APP_DIR` to an isolated directory
@@ -101,22 +120,173 @@ highlights changed cell references and leaves editing decisions to you. A resolv
 rule ran again and no longer reported that location. A change in layout
 can move a finding to another address.
 
-**Mark as intentional** hides a finding from the active count for the current
+For a spreadsheet open in Excel, **It's intentional** (**Mark as intentional**
+in Details) hides one finding from the active count for the current
 workbook session. Restore it from the Intentional section, or change the
 affected cell to have it reviewed again. The session history shows up to
 20 check summaries. Only new blocking findings from full comparisons
 trigger notifications. Large-workbook checks have a separate limited report.
 
-**Go to cell** selects a cell in an already open Excel workbook on Windows
-and macOS. Attestory matches the full workbook path and sheet name. Finish
-editing in Excel before clicking it.
+**Show in Excel** selects the cell on Windows and macOS. A spreadsheet that
+isn't open is opened the system's normal way; Attestory waits for Excel to
+report it, then selects the cell. The window sends only an ID, the sheet and
+the cell: Attestory looks up the path itself and only shows a watched or
+open spreadsheet. In Protected View, while Excel is busy or when selection
+fails, it says "Opened in Excel. Go to LBO!F57." If the sheet is hidden it
+says so. If the file changed since the comparison it says that first.
+Attestory never unhides, edits, saves or enables anything. **Copy old
+formula** copies text only. Finish editing in Excel before clicking.
 
-**Launch at login** in Settings is opt-in. It registers the
+On first run, Attestory on Windows and macOS offers **Choose folder** or **Skip for now**. Choosing
+starts a local scan. The setup screen shows progress and how many workbooks
+are watched. Files that need a version choice or are unavailable appear
+separately. Open the tray to see the last scan and select the folder to
+review changes. When access is interrupted, reconnect the folder and choose
+**Try again** or wait for the automatic retry. Use **Settings → Change folder** to switch
+without stopping first.
+
+On Windows and macOS, **Start Attestory when I sign in** is preselected on
+the final setup screen. Clear it to opt out. Finishing setup applies your
+choice and hides the main window when a tray or menu bar icon is available.
+Existing users keep their settings. **Start Attestory when I sign in** in Settings registers the
 current executable for your account using the Windows Run key or a macOS
 LaunchAgent. The app starts in the background. Enable this from the installed
 app and turn it off before moving or removing the executable.
 
-## Memory and coverage
+## Changed inputs
+
+In a comparison, **Changed inputs** shows the cell and both saved values when
+a typed number changes and a formula in the newer version references it.
+A changed input alone adds no warning or alert. A separate issue such as
+a likely change of units may still need a look. Other edits stay in the report.
+
+This view uses the references Attestory can read, including ranges and simple
+defined names. It cannot infer the meaning of pasted numbers or reliably
+trace dynamic references. Values are the numbers saved in the workbook,
+without Excel display formatting.
+
+## Watch a folder (Windows and macOS preview)
+
+In Settings, choose one local folder of finished .xlsx and .xlsm files.
+Subfolders count too. For synced folders, download the workbooks first.
+On macOS, allow access to the folder if prompted.
+Attestory keeps one copy of each workbook on this computer, so it can show
+you what changed. Nothing is uploaded. The first scan saves a starting copy for future comparisons.
+
+After the first scan, a short summary appears once, only when there is
+something to say: "6 spreadsheets have an earlier version. See what changed"
+and "2 spreadsheets have a possible mistake". Earlier versions use the name
+matching below; in each family the newest file is compared with the one
+before it, newest first, five at a time. A click opens the normal report,
+with nothing to accept; **Not the same file** removes the pair for good.
+Possible mistakes come from the same rules as `attestory lint`, run on each
+starting copy in the background, one at a time, files open in Excel first.
+Only possible mistakes are counted, in one sentence such as "14 cells show
+#REF!". Files only online, password-protected or unreadable, and checks that
+couldn't finish, are counted as not checked. The summary never claims that
+the other files are correct. It reads Attestory's own copies only, never
+downloads a file, changes no starting copy and never alerts: problems found
+there existed before, so only a later save that adds a new one can alert.
+**Done** hides it for this folder, also after a restart; another folder
+starts over. Pausing pauses it, and checks of open Excel workbooks go first.
+
+**Changed since you last looked** lists changes, including moved or missing
+files. Review a change immediately or wait for ten quiet minutes. Saving
+again restarts that wait. Opening a report or going back keeps your saved copy.
+If the spreadsheet changes during review, the old report disappears.
+Choose **Review latest version** to check the new save.
+
+**Mark as seen** uses the version you looked at for future comparisons,
+with one click, also when the report lists changes worth reviewing.
+For possible mistakes, leave the review pending unless you intend all the
+changes: **It's intentional** asks once, in place, "Accept this version,
+with its 13 other changes?" and **Yes** accepts the whole version. With
+several possible mistakes the button appears once, below them. Neither action edits your spreadsheet.
+**Mark all as seen** (or **Mark 2 as seen**) accepts files you haven't opened
+and skips possible mistakes, incomplete checks and files waiting for
+comparison. A formula check cannot verify the business assumptions
+behind changed inputs.
+
+A new file whose name matches an earlier one in the same folder, once copy
+numbers ("(1)", "copy"), version marks (v3, final) and dates (2026-12-28,
+12.28.26, 12-28-2026, 28 Dec 2026, Dec 2026, Dec) are left out, asks
+**Compare with Budget v3.xlsx?** with **Compare** and **No**. A year standing
+alone stays part of the name: "Budget 2026" and "Budget 2027" are different
+files. At least half of the sheet names must be shared, and with several
+matches the most recently changed one is suggested. **Choose another earlier
+file** lists the most likely ones first. Nothing is compared without your
+choice. **No** treats it as a new file.
+
+Changes are named by their row label and column heading in the newer
+version, such as "Revenue growth, 2027: 0.065 → 0.07 (Assumptions!C25)". With
+no clear label, only the address is shown. Neighbouring inputs with the same
+label are one row ("Price, 2025–2029"). In the window, values are rounded;
+Details shows them as saved.
+
+A file that disappears while one new file with the same contents appears was
+renamed or moved: it keeps its saved copy quietly. A deleted file is listed
+as **Deleted or moved**, which isn't a failed check. **Remove from list**
+deletes its saved copy; if it comes back, it is a new file.
+
+Open Excel workbooks go first. Only a new blocking finding in a complete
+comparison can trigger a folder alert. A problem is remembered by its rule
+and the cell it is about in your saved copy, so inserting a line above it
+doesn't alert again. A batch gets one alert. Pause, mute
+and private alerts apply; private alerts also hide the row and column names.
+Files that are unreadable or above the full check limits below are listed
+without a partial verdict.
+
+Files that are only online (OneDrive Files On-Demand) are never downloaded.
+They are counted on one line, with how to include them: right-click the
+folder in File Explorer or Finder and choose **Always keep on this device**.
+Once a file is on this computer, its first copy is a starting point, with no
+alert. Password-protected workbooks are recognized by their file signature
+and an `EncryptedPackage` stream, without being opened, and are counted on
+one line: "Password-protected, can’t be checked". Attestory never asks for a
+password. Neither kind is a failed check. If the
+folder disappears, keep the copies and check again when it returns.
+
+The limit is 500 workbooks and 2 GiB of copies. Files beyond it are listed.
+The app stores the full workbook copies, including any private data, in
+`watched` under its local app data directory (normally
+`%LOCALAPPDATA%\io.github.attestory-hq.attestory\watched` on Windows or
+`~/Library/Application Support/io.github.attestory-hq.attestory/watched` on macOS). The local
+index includes the folder path, relative names, sheet names, fingerprints,
+times and finding keys. It stores no reports. Missing files retain their
+last seen copy until you remove them from the list. Network drives aren't
+supported yet: see [docs/NETWORK_DRIVES.md](../docs/NETWORK_DRIVES.md). Use **Settings → Change folder** to pick a replacement. Cancel either
+dialog to keep the current folder. Attestory prepares the new copies before
+removing the old ones, so the switch temporarily needs space for both sets.
+If the new folder cannot be opened or none of its spreadsheets are readable,
+the old list stays in place. An empty folder is allowed. The first check
+of a new folder sends no alerts and shows its own summary once.
+
+**Settings → Stop watching** deletes the entire watched
+directory, including the list, without changing the source files.
+
+### Windows checks with Excel and OneDrive
+
+1. Start with no folder. Choose a synced folder with nested local files,
+   duplicate names, a conflict copy and an online-only file. Verify no
+   initial alert, no placeholder download and no changes to the originals.
+   Check the summary: earlier versions, possible mistakes with a #REF!
+   file, the online file counted as not checked, **Done** and a restart.
+2. Replace a formula with a number. Save five times, then close Excel.
+   Check for one alert at most, the correct file and cell, and the original
+   formula in Review. Repeat with a changed assumption and expect silence.
+3. Save while a report is open. Verify the old report cannot mark that save
+   as reviewed. Restore the original and check that the row clears. Test bulk
+   marking with one blocking change and one incomplete file.
+4. Try versioned names, Compare, No and "Choose another earlier file". Move and
+   delete files. Disconnect the folder, reconnect, sleep and restart after
+   edits on a second computer. Confirm no flood of alerts or missing rows.
+5. Sync 200 changes among 500 files. Time a simultaneous Excel save,
+   check for one grouped alert and test pause, mute and hidden details.
+   Check resource use and recovery after a failed or interrupted sync.
+6. Try a 501st file and a file above 10 MiB. Stop watching during a check.
+   Verify the private directory is gone after restart and originals remain.
+
+## Memory and coverage for open workbooks
 
 The desktop app queues paths and checks one workbook at a time. New reports
 and comparison data stay in memory. Closing a workbook drops its session after any final check.
@@ -200,11 +370,14 @@ Look for **Save detected** after saving. The default settling time is half a sec
    scrolls, and the bottom buttons remain accessible.
 2. In two Excel processes (start the second with `excel.exe /x`), open
    same-named workbooks from different directories. Save a change in each,
-   review the findings and use **Go to cell**. Confirm the correct workbook,
+   review the findings and use **Show in Excel**. Confirm the correct workbook,
    sheet and cell are selected. Close one book and verify it leaves the list.
 3. Repeat with a locally synced OneDrive workbook. An unmapped cloud URL
    should show a message and never open a second copy.
-4. Enable **Launch at login**, sign out and back in, and check that Attestory
+4. Use **Show in Excel** on a closed folder spreadsheet, an open one, one in
+   Protected View and one on a hidden sheet. Check the message for each and
+   that nothing is unhidden, edited or saved.
+5. Enable **Start Attestory when I sign in**, sign out and back in, and check that Attestory
    starts in the tray. Disable it and verify it stays off after signing in.
 
 ## Measuring desktop saves

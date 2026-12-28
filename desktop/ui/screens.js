@@ -1,0 +1,63 @@
+// The pieces every screen is made of: rows on one background, thin lines
+// between them, the orange tile for a possible mistake, and text actions.
+// Everything from a spreadsheet is set with textContent, never as HTML.
+import {count} from "./words.js";
+
+export function el(tag, className = "", text = null) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text != null) node.textContent = text;
+  return node;
+}
+
+// The orange tile marks a possible mistake, and nothing else.
+export function tile() {
+  const node = el("span", "tile");
+  node.setAttribute("role", "img");
+  node.setAttribute("aria-label", "Possible mistake");
+  return node;
+}
+
+// A cell by its name, or its address without a clear label. The address is
+// also on hover and for screen readers.
+export function cellLabel(item, className = "name") {
+  const node = el("b", className, item.name ?? item.location);
+  if (item.name) {
+    node.title = item.locations?.join(", ") ?? item.location;
+    node.append(el("span", "sr", " (" + node.title + ")"));
+  }
+  return node;
+}
+
+// A row that opens something: the whole row is one button.
+export function linkRow({title, sentence = null, mistake = false, quiet = false, hover = null, onClick}) {
+  const row = el("button", "row" + (quiet ? " quiet" : ""));
+  row.type = "button";
+  if (mistake) row.append(tile());
+  const copy = el("span", "copy");
+  const name = el("b", "", title);
+  if (hover) name.title = hover;
+  copy.append(name);
+  if (sentence) copy.append(el("small", "", sentence));
+  const chevron = el("span", "chevron", "›");
+  chevron.setAttribute("aria-hidden", "true");
+  row.append(copy, chevron);
+  row.onclick = onClick;
+  return row;
+}
+
+// At most five rows of a kind, then "8 more".
+export function capped(items, render, open = false, onMore = () => {}) {
+  if (open || items.length <= 5) return items.map(render);
+  const more = el("button", "row quiet", count(items.length - 5, "more", "more"));
+  more.type = "button";
+  more.onclick = onMore;
+  return [...items.slice(0, 5).map(render), more];
+}
+
+export function textButton(label, onClick, className = "plain") {
+  const node = el("button", className, label);
+  node.type = "button";
+  node.onclick = onClick;
+  return node;
+}

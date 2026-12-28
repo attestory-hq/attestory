@@ -34,7 +34,7 @@ function finding(f, canNavigate) {
     : f.to != null ? `<code class="formula">${value(f.to)}</code>` : "";
   const resolved = f.section === "resolved";
   const severity = f.severity === "blocking" ? "Error" : "Warning";
-  const badge = resolved ? "Resolved" : f.section === "other" ? "Edit" : f.ignored ? "Intentional" : severity;
+  const badge = resolved ? "Resolved" : f.section === "inputs" ? "Input" : f.section === "other" ? "Edit" : f.ignored ? "Intentional" : severity;
   const amount = n => n.toLocaleString(undefined, {maximumSignificantDigits: 15});
   const results = f.results && !f.ignored && amount(f.results[0]) !== amount(f.results[1])
     ? `<div class="amount"><span>${amount(f.results[0])}</span> → <strong>${amount(f.results[1])}</strong></div>
@@ -71,21 +71,22 @@ function timeline(history) {
 
 export function renderReview({review, html, checkedLabel}, ignored, history, canNavigate) {
   if (!review) return html + timeline(history);
-  const sections = [["new", "New issues"], ["resolved", "Resolved"], ["existing", "Existing issues"],
+  const sections = [["new", "New issues"], ["resolved", "Resolved"], ["inputs", "Changed inputs"], ["existing", "Existing issues"],
     ["other", "Other edits"], ["intentional", "Intentional"]];
   const status = describeReview(review, ignored);
   const items = consolidate(review.items.map((f, index) => ({...f, index, ignored: ignored.has(f.signature)})));
   const buckets = sections.map(([id, title]) => ({id, title,
     rows: items.filter(f => (f.ignored ? "intentional" : f.section) === id)}));
   const body = buckets.filter(b => b.rows.length).map(({id, title, rows}) => {
-    const expand = id === "new" || (id === "resolved" && !buckets[0].rows.length) || (id === "existing" && !review.compared) || (id === "other" && !buckets[0].rows.length && !buckets[1].rows.length);
+    const expand = id === "new" || (id === "inputs" && !buckets[0].rows.length) || (id === "resolved" && !buckets[0].rows.length) || (id === "existing" && !review.compared) || (id === "other" && !buckets[0].rows.length && !buckets[1].rows.length);
     if (expand && rows.length === 1 && ["new", "resolved", "existing"].includes(id)) {
       // One finding needs no panel. Keep its section for the page and tests.
       return finding(rows[0], canNavigate).replace("<article ", `<article data-section="${id}" `);
     }
     return `<details class="panel" data-section="${id}" ${expand ? "open" : ""}>
       <summary>${title} <b>${rows.length}</b></summary>
-      ${groupFindings(rows).map(g => group(g, canNavigate)).join("")}</details>`;
+      ${id === "inputs" && rows.length <= 8 ? rows.map(f => finding(f, canNavigate)).join("") :
+        groupFindings(rows).map(g => group(g, canNavigate)).join("")}</details>`;
   }).join("");
   const quantity = (n, word) => n.toLocaleString() + " " + word + (n === 1 ? "" : "s");
   const scope = review.incomplete ? "Incomplete" : review.compared ? "Compared with previous check" : "Current workbook only";

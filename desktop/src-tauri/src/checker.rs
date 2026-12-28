@@ -60,8 +60,8 @@ pub struct Checker {
     alerts: Mutex<BTreeMap<i32, (PathBuf, String)>>,
     notices: Mutex<BTreeMap<PathBuf, (Instant, String)>>,
     snapshots: Mutex<BTreeMap<PathBuf, Arc<Snapshot>>>,
-    active: Mutex<Active>,
-    excel: std::sync::Arc<Mutex<crate::watch::excel::Snapshot>>,
+    pub(crate) active: Mutex<Active>,
+    pub(crate) excel: std::sync::Arc<Mutex<crate::watch::excel::Snapshot>>,
     tx: Mutex<Option<Sender<Msg>>>,
     /// Something shown changed: the tray and the windows are redrawn by the
     /// checker's loop, at most every [`REDRAW_EVERY`].
@@ -400,6 +400,8 @@ pub enum Light {
 /// One workbook in use, for the window and the popover.
 #[derive(Clone, Serialize)]
 pub struct BookStatus {
+    /// The ID the window uses for "Show in Excel": never the path.
+    id: String,
     excel: bool,
     unavailable: Option<String>,
     path: String,
@@ -422,6 +424,7 @@ fn statuses(active: &Active) -> Vec<BookStatus> {
         .books
         .iter()
         .map(|(path, book)| BookStatus {
+            id: crate::show::file_id(path),
             excel: matches!(book.baseline, crate::watch::sources::Baseline::CopyNow { .. }),
             unavailable: None,
             path: path.to_string_lossy().into_owned(),
@@ -452,6 +455,7 @@ fn display(checker: &Checker) -> (Vec<BookStatus>, Option<&'static str>) {
             let path = book.file.as_ref().map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_else(|_| book.location.clone());
             let mut row = sessions.iter().find(|s| s.path == path).cloned().unwrap_or_else(|| BookStatus {
+                id: book.file.as_ref().map(|p| crate::show::file_id(p)).unwrap_or_default(),
                 name: book.name.clone(), path, label: String::new(), since_ms: now_ms(),
                 excel: true, unavailable: None, checking: false, settling: false, last: None,
                 pinned: false, last_pinned: None, pin_since_ms: None,
@@ -470,7 +474,7 @@ fn display(checker: &Checker) -> (Vec<BookStatus>, Option<&'static str>) {
             rows.push(row);
         }
         if snapshot.disconnected {
-            for row in &mut rows { row.unavailable = Some("Monitoring interrupted · Reconnecting…".into()); }
+            for row in &mut rows { row.unavailable = Some("Connection lost · Trying again…".into()); }
         }
         let message = if snapshot.disconnected {
             if cfg!(target_os = "macos") {
@@ -481,7 +485,7 @@ fn display(checker: &Checker) -> (Vec<BookStatus>, Option<&'static str>) {
                 "Couldn’t connect to Excel"
             }
         } else if rows.is_empty() {
-            "No workbooks open"
+            "No spreadsheets open"
         } else {
             ""
         };
@@ -501,7 +505,7 @@ fn worst(book: &BookStatus) -> Option<&Check> {
 fn overall(books: &[BookStatus], paused: bool, recent: bool) -> (Light, String) {
     let result = light(books, paused, false);
     if !paused && recent && matches!(result.0, Light::Pass | Light::Idle) {
-        return (Light::Fail, "Attestory — Review a closed workbook".into());
+        return (Light::Fail, "Attestory — Review a closed spreadsheet".into());
     }
     result
 }
@@ -528,17 +532,17 @@ pub fn light(books: &[BookStatus], paused: bool, pinned_only: bool) -> (Light, S
     }
     if books.iter().any(|b| b.unavailable.is_some() || worst(b).is_none()) {
         return (Light::Idle, if books.len() == 1 && books[0].unavailable.is_none() {
-            "Attestory — 1 workbook in use".into()
-        } else { "Attestory — Some workbooks have not been checked".into() });
+            "Attestory — 1 spreadsheet open".into()
+        } else { "Attestory — Some spreadsheets haven’t been checked".into() });
     }
     if let Some((book, check)) = checked.first() {
         return (Light::Pass, format!("Attestory — {} • {} • {}", outcome_label(check), book.name, check.checked_label));
     }
     let what = match (books.len(), pinned_only) {
         (0, true) => "no pinned workbook".to_string(),
-        (0, false) => "no workbook in use".to_string(),
-        (1, _) => "1 workbook in use".to_string(),
-        (n, _) => format!("{n} workbooks in use"),
+        (0, false) => "no spreadsheets open".to_string(),
+        (1, _) => "1 spreadsheet open".to_string(),
+        (n, _) => format!("{n} spreadsheets open"),
     };
     (Light::Idle, format!("Attestory — {what}"))
 }
@@ -555,21 +559,15 @@ pub fn outcome_label(check: &Check) -> String {
     }
 }
 
-/// The notification for a save that brought new problems, naming the file
-/// and the first cell: `None` when nothing is new.
+/// The notification for a save that brought new problems: the file's title,
+/// then the window's sentence and the first cell. `None` when nothing is new.
 pub fn notification(name: &str, new: &[Problem]) -> Option<(String, String)> {
     let first = new.iter().find(|p| p.severity == "blocking").or_else(|| new.first())?;
-    let title = if first.severity == "blocking" {
-        format!("{name}: a new problem")
-    } else {
-        format!("{name}: a change worth a look")
-    };
     let more = match new.len() - 1 {
         0 => String::new(),
-        1 => " And 1 more in the report.".to_string(),
-        n => format!(" And {n} more in the report."),
+        n => format!(" And {n} more."),
     };
-    Some((title, format!("{} at {}.{more}", first.title, first.location)))
+    Some((crate::active::title_of(name), format!("{} at {}.{more}", first.title, first.location)))
 }
 
 /// Something the tray or the windows show changed. They're redrawn by the
@@ -627,6 +625,14 @@ fn redraw(app: &AppHandle) {
         Some(msg) if !msg.is_empty() && state == Light::Idle && settings.watching() => format!("Attestory — {msg}"),
         _ => tooltip,
     };
+    let folder = crate::folder::tray_coverage(app);
+    let (state, tooltip) = match folder.filter(|_| settings.watching() && state != Light::Fail) {
+        Some(c) if c.needs > 0 => (Light::Fail, format!("Attestory — {}", crate::active::to_check(c.needs as usize))),
+        Some(c) if c.scanning => (Light::Busy, "Attestory — Checking folder".into()),
+        Some(c) if c.limited() => (Light::Idle, "Attestory — Some files couldn’t be checked".into()),
+        Some(_) if books.is_empty() && message.is_none() => (Light::Idle, "Attestory — Watching folder".into()),
+        _ => (state, tooltip),
+    };
     if let Some(tray) = app.tray_by_id("main") {
         let bytes = match state {
             Light::Idle => ICON_IDLE,
@@ -661,7 +667,7 @@ fn latest_report(books: &[BookStatus]) -> Option<String> {
 }
 
 fn show_report(app: &AppHandle, name: Option<String>) -> Result<(), String> {
-    let id = name.ok_or("No report for this workbook yet.")?;
+    let id = name.ok_or("No report for this spreadsheet yet.")?;
     crate::show_main_window(app);
     app.emit_to("main", "show-report", id).map_err(|e| e.to_string())
 }
@@ -829,8 +835,9 @@ pub fn finish_check(
         }
         let alerts: Vec<_> = finished.new.into_iter().filter(|p| p.severity == "blocking").collect();
         if let Some((title, body)) = notification(&name_of(&finished.path), &alerts) {
+            crate::folder::open_alert(&app, &finished.path, &alerts);
             let (title, body) = if settings.private_alerts {
-                ("Attestory".to_string(), "A workbook needs your attention.".to_string())
+                ("Attestory".to_string(), crate::active::to_check(1) + ".")
             } else { (title, body) };
             let token = id as i32;
             {
@@ -854,7 +861,7 @@ pub fn review_status(app: AppHandle, path: String, checked_label: String, outcom
     let mut active = checker.active.lock().unwrap();
     let check = active.books.get_mut(Path::new(&path)).and_then(|b| b.last.as_mut())
         .filter(|c| c.checked_label == checked_label && c.report.as_ref() == Some(&path))
-        .ok_or("A newer check is available. Reopen the workbook details.")?;
+        .ok_or("A newer check is available. Reopen the spreadsheet details.")?;
     check.headline = headline;
     check.outcome = known_outcome(outcome);
     check.issues = issues;
@@ -862,35 +869,6 @@ pub fn review_status(app: AppHandle, path: String, checked_label: String, outcom
     drop(active);
     refresh(&app);
     Ok(())
-}
-
-#[cfg(any(windows, target_os = "macos"))]
-#[tauri::command]
-pub async fn go_to_cell(app: AppHandle, path: String, sheet: String, cell: String) -> Result<(), String> {
-    let open = {
-        let checker = app.state::<Checker>();
-        let snapshot = checker.excel.lock().unwrap();
-        !snapshot.disconnected && snapshot.books.iter().any(|book|
-            book.file.as_ref().is_ok_and(|file| file == Path::new(&path)))
-    };
-    if !open || sheet.is_empty() || sheet.chars().count() > 31 || !crate::stream::valid_cell(&cell) {
-        return Err("This cell is unavailable. Check that the workbook is still open in Excel.".into());
-    }
-    tauri::async_runtime::spawn_blocking(move || {
-        #[cfg(windows)]
-        { crate::excel::go_to_cell(Path::new(&path), &sheet, &cell) }
-        #[cfg(target_os = "macos")]
-        {
-            let output = std::process::Command::new("/usr/bin/osascript")
-                .args(["-l", "JavaScript", "-e", include_str!("excel_macos.js"), &path, &sheet, &cell])
-                .output().map_err(|e| e.to_string())?;
-            if output.status.success() && output.stdout == b"selected\n" {
-                Ok(())
-            } else {
-                Err("Excel could not select that cell. Check the sheet name, visibility and Automation access.".to_string())
-            }
-        }
-    }).await.map_err(|e| e.to_string())?
 }
 
 fn notices(app: &AppHandle) -> Vec<String> {
@@ -929,6 +907,7 @@ pub fn open_report(app: AppHandle, path: String, pinned: Option<bool>) -> Result
 /// What the tray popover shows.
 #[derive(Serialize)]
 pub struct TraySummary {
+    folder: Option<crate::folder::Coverage>,
     notices: Vec<String>,
     excel_message: Option<&'static str>,
     /// idle, busy, pass or fail: the tray icon's state.
@@ -956,11 +935,12 @@ pub fn tray_summary(app: AppHandle) -> TraySummary {
         (Light::Fail, _) => "Needs review".to_string(),
         (Light::Pass, _) if all.iter().any(|b| worst(b).is_some_and(|c| c.issues > 0)) => "Review available".to_string(),
         (Light::Pass, _) => "Up to date".to_string(),
-        (Light::Idle, _) if all.iter().any(|b| b.unavailable.is_some()) => "Monitoring limited".to_string(),
+        (Light::Idle, _) if all.iter().any(|b| b.unavailable.is_some()) => "Some files couldn’t be checked".to_string(),
         (Light::Idle, _) if !all.is_empty() => "Waiting for check".to_string(),
         _ => "Ready".to_string(),
     };
     TraySummary {
+        folder: crate::folder::tray_coverage(&app),
         notices,
         excel_message,
         light: match state {
@@ -1024,7 +1004,7 @@ pub fn tray_action(app: AppHandle, action: String, path: Option<String>) -> Resu
         let file = snapshot.books.iter().filter_map(|book| book.file.as_ref().ok())
             .find(|file| Some(file.to_string_lossy().as_ref()) == path.as_deref())
             .filter(|_| !snapshot.disconnected)
-            .ok_or("Workbook is no longer available.")?;
+            .ok_or("This spreadsheet is no longer available.")?;
         checker.send(Msg::CheckNow(file.clone()));
         return Ok(());
     }
@@ -1035,6 +1015,18 @@ pub fn tray_action(app: AppHandle, action: String, path: Option<String>) -> Resu
         ("report", Some(path)) => open_report(app, path, None),
         ("report", None) => open_latest_report(&app),
         ("dismiss", None) => Ok(()),
+        ("finish-setup", None) => {
+            if app.state::<crate::HasTray>().0 {
+                if let Some(main) = app.get_webview_window("main") {
+                    main.hide().map_err(|e| e.to_string())?;
+                }
+            }
+            Ok(())
+        }
+        ("folder", None) => {
+            crate::show_main_window(&app);
+            app.emit_to("main", "show-folder", ()).map_err(|e| e.to_string())
+        }
         ("settings", None) => {
             crate::show_main_window(&app);
             app.emit_to("main", "show-settings", ()).map_err(|e| e.to_string())
@@ -1107,6 +1099,7 @@ mod tests {
 
     fn book(name: &str, checking: bool, last: Option<(&str, u32, u64)>) -> BookStatus {
         BookStatus {
+            id: String::new(),
             excel: false,
             unavailable: None,
             path: format!("/w/{name}"),
@@ -1130,8 +1123,8 @@ mod tests {
 
     #[test]
     fn the_tray_shows_checking_then_problems_then_passes() {
-        assert_eq!(light(&[], false, false), (Light::Idle, "Attestory — no workbook in use".into()));
-        assert_eq!(light(&[book("A.xlsx", false, None)], false, false).1, "Attestory — 1 workbook in use");
+        assert_eq!(light(&[], false, false), (Light::Idle, "Attestory — no spreadsheets open".into()));
+        assert_eq!(light(&[book("A.xlsx", false, None)], false, false).1, "Attestory — 1 spreadsheet open");
         assert_eq!(light(&[book("A.xlsx", true, None)], true, false).0, Light::Idle, "paused");
         let pass = book("Q4.xlsx", false, Some(("PASS", 0, 5)));
         assert_eq!(light(std::slice::from_ref(&pass), false, false), (Light::Pass, "Attestory — PASS • Q4.xlsx • t5".into()));
@@ -1173,14 +1166,14 @@ mod tests {
         let review = p("formula_changed|S!C9", "Formula changed", "S!C9", "review");
         assert_eq!(
             notification("M.xlsx", std::slice::from_ref(&review)),
-            Some(("M.xlsx: a change worth a look".into(), "Formula changed at S!C9.".into()))
+            Some(("M".into(), "Formula changed at S!C9.".into()))
         );
-        let blocking = p("formula_replaced|Revenue!B4", "Formula replaced by a typed value", "Revenue!B4", "blocking");
+        let blocking = p("formula_replaced|Revenue!B4", "A formula was replaced by a number", "Revenue!B4", "blocking");
         assert_eq!(
             notification("Q4 Forecast.xlsx", &[review, blocking]),
             Some((
-                "Q4 Forecast.xlsx: a new problem".into(),
-                "Formula replaced by a typed value at Revenue!B4. And 1 more in the report.".into()
+                "Q4 Forecast".into(),
+                "A formula was replaced by a number at Revenue!B4. And 1 more.".into()
             ))
         );
     }

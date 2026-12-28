@@ -2146,6 +2146,22 @@ class AxisMap {
       && [...this.mapping].every(([old, now]) => old === now);
   }
 
+  // JavaScript only, for desktop alerts: where a line of the edited sheet
+  // was in the original, as [line, 0]. A line inserted since then is the
+  // next original line after it and how many lines above that it sits, so
+  // a line inserted above it later doesn't change the answer.
+  originOf(index) {
+    if (!this.mapping.size) return [index, 0];
+    this.inverse ??= new Map([...this.mapping].map(([old, now]) => [now, old]));
+    if (this.inverse.has(index)) return [this.inverse.get(index), 0];
+    const shifted = index - this.mapping.get(this.lastOld) + this.lastOld;
+    if (shifted > this.lastOld && this.mapIndex(shifted) === index) return [shifted, 0];
+    for (let next = index + 1; next <= index + this.newCount; next++) {
+      if (this.inverse.has(next)) return [this.inverse.get(next), next - index];
+    }
+    return [index, 0];
+  }
+
   mapIndex(index) {
     if (this.mapping.has(index)) return this.mapping.get(index);
     if (!this.mapping.size) return index;
@@ -4150,15 +4166,58 @@ function movedTo(layout, location, candidate, cache) {
   if (!old || position === null || !old.normalized_formula) return null;
   const [col, row] = position;
   const form = relativeForm(old.normalized_formula, col, row, true);
-  const copies = (by, key, keep = () => true) => (sheetFormulas(candidate, sheet, by, cache).get(`${form}\u0000${key}`) || [])
-    .filter((at) => at !== location && keep(at) && !sameCellContents(layout.cells[at], candidate.cells[at]));
   const label = rowLabel(layout.cells, location);
   const here = rowLabel(candidate.cells, location);
   if (label !== null && !sameLabel(here, label)) {
-    const found = copies("label", fold(label));
+    const found = (sheetFormulas(candidate, sheet, "label", cache).get(`${form}\u0000${fold(label)}`) || [])
+      .filter((at) => at !== location && !sameCellContents(layout.cells[at], candidate.cells[at]));
     if (found.length === 1) return [found[0], label];
   }
   if (col === 1 || !zeroOrEmpty(now) || !zeroOrEmpty(candidate.cells[`${sheet}!${columnLetter(col - 1)}${row}`])) return null;
+  const found = alongRow(layout, location, candidate, cache);
+  if (found === null) return null;
+  // A formula reads its own period through a reference whose column isn't
+  // fixed; =10 or =$F$3*10 in a new column alone proves nothing. One with
+  // only fixed references (a loan payoff) moves with a formula from its old
+  // column that does read its period, when that one went to the same column.
+  return freeColumn(form) || movedWith(layout, location, found, candidate, cache) ? [found, null] : null;
+}
+
+// Port of _free_column: a reference whose column isn't fixed (C[0], C[-1]).
+function freeColumn(form) {
+  return form.replace(/"[^"]*"/g, "").includes("C[");
+}
+
+// Port of _moved_with.
+function movedWith(layout, location, found, candidate, cache) {
+  const [sheet, [col]] = positionOf(location);
+  const column = splitCellId(found.slice(found.lastIndexOf("!") + 1))[0];
+  const key = `old column\u0000${sheet}\u0000${col}`;
+  if (!cache.has(key)) {
+    cache.set(key, Object.keys(layout.cells).filter((at) => {
+      if (!layout.cells[at].normalized_formula || at.slice(0, at.lastIndexOf("!")) !== sheet) return false;
+      const p = splitCellId(at.slice(at.lastIndexOf("!") + 1));
+      return p !== null && p[0] === col;
+    }));
+  }
+  for (const other of cache.get(key)) {
+    if (other === location) continue;
+    const position = splitCellId(other.slice(other.lastIndexOf("!") + 1));
+    if (!freeColumn(relativeForm(layout.cells[other].normalized_formula, ...position, true))) continue;
+    if (!zeroOrEmpty(candidate.cells[other])
+      || !zeroOrEmpty(candidate.cells[`${sheet}!${columnLetter(col - 1)}${position[1]}`])) continue;
+    const moved = alongRow(layout, other, candidate, cache);
+    if (moved !== null && splitCellId(moved.slice(moved.lastIndexOf("!") + 1))[0] === column) return true;
+  }
+  return false;
+}
+
+// Port of _along_row.
+function alongRow(layout, location, candidate, cache) {
+  const memo = `along\u0000${location}`;
+  if (cache.has(memo)) return cache.get(memo);
+  const [sheet, [col, row]] = positionOf(location);
+  const form = relativeForm(layout.cells[location].normalized_formula, col, row, true);
   const alignment = layout.alignments.get(sheet.toUpperCase());
   const key = `last column\u0000${sheet}`;
   if (!cache.has(key)) {
@@ -4172,7 +4231,8 @@ function movedTo(layout, location, candidate, cache) {
   }
   const last = cache.get(key);
   const added = new Set(alignment ? alignment.cols.inserted : []);
-  const found = copies("row", row, (at) => {
+  const found = (sheetFormulas(candidate, sheet, "row", cache).get(`${form}\u0000${row}`) || []).filter((at) => {
+    if (at === location || sameCellContents(layout.cells[at], candidate.cells[at])) return false;
     const c = splitCellId(at.slice(at.lastIndexOf("!") + 1))[0];
     if (c <= col || !(c > last || added.has(c))) return false;
     for (let between = col + 1; between < c; between++) {
@@ -4180,7 +4240,8 @@ function movedTo(layout, location, candidate, cache) {
     }
     return true;
   });
-  return found.length === 1 ? [found[0], null] : null;
+  cache.set(memo, found.length === 1 ? found[0] : null);
+  return cache.get(memo);
 }
 
 function swappedTermsFinding(layout, candidate, location, expected, actual, where) {
@@ -4329,7 +4390,52 @@ function nameBoxes(info, sheets) {
   return boxes.map(([sheet, c1, r1, c2, r2]) => [sheet.toUpperCase(), [c1, r1, c2, r2]]);
 }
 
-function reached(baseline, candidate, edited) {
+// A direct numeric edit is an input when a formula explicitly references it.
+// Index edits only. Whole-column references never expand to a million cells.
+export function changedInputs(report, candidate) {
+  const direct = new Set(report.direct_edits);
+  const edits = report.findings.filter(f => f.kind === "value_changed" && direct.has(f.location)
+    && f.before?.value_type === "number" && f.after?.value_type === "number"
+    && !f.before.formula && !f.after.formula && f.before.value !== f.after.value);
+  if (!edits.length) return [];
+  const index = new Map(), used = new Set();
+  for (const f of edits) {
+    const point = splitLocation(f.location);
+    if (!point) continue;
+    const [sheet, col, row] = point;
+    if (!index.has(sheet)) index.set(sheet, new Map());
+    const columns = index.get(sheet);
+    if (!columns.has(col)) columns.set(col, new Map());
+    columns.get(col).set(row, f);
+  }
+  const ordered = map => [...map.keys()].sort((a, b) => a - b);
+  const sheets = new Set(candidate.sheets.map(s => s.toUpperCase()));
+  const names = upperNames(candidate), changed = new Set(), boxes = new Map();
+  const sorted = new Map();
+  function within(map, low, high, visit) {
+    if (low === high) {
+      if (map.has(low)) visit(map.get(low));
+      return;
+    }
+    if (!sorted.has(map)) sorted.set(map, ordered(map));
+    const keys = sorted.get(map);
+    for (let i = bisectLeft(keys, low); i < keys.length && keys[i] <= high; i++) visit(map.get(keys[i]));
+  }
+  for (const [location, cell] of Object.entries(candidate.cells)) {
+    if (!cell.formula) continue;
+    const point = splitLocation(location);
+    if (!point) continue;
+    const inputs = formulaInputs(point[0], cell.formula, sheets, names, changed, boxes);
+    for (const [sheet, [left, top, right, bottom]] of inputs ?? []) {
+      const columns = index.get(sheet);
+      if (columns) within(columns, left, right, rows => within(rows, top, bottom, f => used.add(f)));
+    }
+    if (used.size === edits.length) break;
+  }
+  return edits.filter(f => used.has(f));
+}
+
+function reached(baseline, candidate, edited, {includeUnknown = true} = {}) {
   const names = upperNames(candidate);
   const before = upperNames(baseline);
   const changed = new Set();
@@ -4358,6 +4464,8 @@ function reached(baseline, candidate, edited) {
     if (!isFormula(cell) || !cell.formula) continue;
     const point = splitLocation(location);
     const inputs = point === null ? null : formulaInputs(point[0], cell.formula, sheets, names, changed, boxes);
+    // Unresolved dependencies affect coverage, but prove no specific input.
+    if (inputs === null && !includeUnknown) continue;
     if (inputs === null || editedSet.has(location)) { reach(location); continue; }
     for (const [sheet, [c1, r1, c2, r2]] of inputs) {
       if ((c2 - c1 + 1) * (r2 - r1 + 1) <= INDEXED_CELLS) {
@@ -5000,7 +5108,7 @@ function rescaledInputs(layout, candidate, findings) {
     const block = many || position === null || [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dc, dr]) =>
       position[0] + dc >= 1 && position[1] + dr >= 1
       && scaled.get(`${sheet}!${columnLetter(position[0] + dc)}${position[1] + dr}`) === factor);
-    if (!block && !reached(candidate, candidate, [f.location]).size) return f; // no formula uses it
+    if (!block && !reached(candidate, candidate, [f.location], {includeUnknown: false}).size) return f; // no formula uses it
     return finding("input_rescaled", f.location, block ? REVIEW : BLOCKING,
       {detail: factor, block, before: f.before, after: f.after, moved_from: f.moved_from});
   });
@@ -5034,7 +5142,7 @@ function newTextNumbers(layout, candidate, findings) {
     if (position === null) continue;
     const key = JSON.stringify([sheet, position[0]]);
     const n = numbers.get(key) || 0;
-    if (n >= 3 && n >= 2 * (texts.get(key) || 0) && reached(candidate, candidate, [location]).size) flagged.add(location);
+    if (n >= 3 && n >= 2 * (texts.get(key) || 0) && reached(candidate, candidate, [location], {includeUnknown: false}).size) flagged.add(location);
   }
   return findings.map((f) => (f.kind === "value_changed" && flagged.has(f.location)
     ? finding("number_stored_as_text", f.location, BLOCKING, {before: f.before, after: f.after, moved_from: f.moved_from})
@@ -6263,8 +6371,10 @@ function headline(outcome, checks, findings) {
 }
 
 /** Port of attestory.core.audit: returns the same dict as AuditReport.to_dict(). */
-export function audit(baseline, candidate, rules = null, options = {}) {
-  try { return auditSnapshots(baseline, candidate, rules, options); } finally { forgetTokens(); }
+// ``save``, when given, is the hook analyzeSave passes (lint, early), and
+// it receives save.origin (see auditSnapshots). It never changes the report.
+export function audit(baseline, candidate, rules = null, options = {}, save = null) {
+  try { return auditSnapshots(baseline, candidate, rules, options, save); } finally { forgetTokens(); }
 }
 
 // Run both passes under one bounded token cache. Only reuse lint findings
@@ -6279,11 +6389,10 @@ export function analyzeSave(before, after, options, limit, timings, early) {
     return linted;
   };
   try {
-    const compared = before ? auditSnapshots(before, after, null, options, {
-      early, lint: candidate => candidate === after ? check() : null,
-    }) : null;
+    const save = {early, lint: candidate => candidate === after ? check() : null};
+    const compared = before ? auditSnapshots(before, after, null, options, save) : null;
     timings.compareMs = performance.now() - started - (timings.lintMs || 0);
-    return {compared, linted: linted ?? check()};
+    return {compared, linted: linted ?? check(), alignment: save.alignment};
   } finally {
     forgetTokens();
   }
@@ -6315,6 +6424,35 @@ function auditSnapshots(baseline, candidate, rules = null, {artifact = null, cha
   } else {
     checks.push({id: "baseline", label: "Original available for comparison", status: "passed", required: true, detail: ""});
     layout = layoutOf(baseline, candidate);
+    // Reuse the comparison's alignment for open-workbook lint identities.
+    // This transient map never becomes part of a receipt or saved snapshot.
+    if (save && (layout.alignments.size || layout.renames.size)) {
+      const {alignments, renames} = layout;
+      save.alignment = (location) => {
+        const [name, pos] = positionOf(location);
+        if (!pos) return location;
+        const sheet = renames.get(name) ?? name;
+        const alignment = alignments.get(sheet.toUpperCase());
+        const mapped = alignment ? mapCell(alignment, ...pos) : pos;
+        return mapped ? sheet + "!" + columnLetter(mapped[0]) + mapped[1] : null;
+      };
+    }
+    // Where an edited cell was in the original, for desktop alerts that must
+    // not repeat when a line is inserted above a problem: [the original cell,
+    // or the one an inserted column and line sit before, columns before,
+    // lines above]. Transient like save.alignment.
+    if (save) {
+      const {alignments, renames} = layout;
+      const back = new Map([...renames].map(([was, now]) => [now, was]));
+      save.origin = (location) => {
+        const [name, pos] = positionOf(location);
+        if (!pos) return null;
+        const alignment = alignments.get(name.toUpperCase());
+        const [col, left] = alignment ? alignment.cols.originOf(pos[0]) : [pos[0], 0];
+        const [row, above] = alignment ? alignment.rows.originOf(pos[1]) : [pos[1], 0];
+        return [(back.get(name) ?? name) + "!" + columnLetter(col) + row, left, above];
+      };
+    }
     // Rows a sort reordered: one finding for the block, not each moved cell.
     sortedBlocks = reorderedRows(layout.cells, candidate.cells);
     const comparison = compare(layout, candidate).filter((f) => !onList(state, f.location) && !inBlocks(f.location, sortedBlocks));
@@ -8627,10 +8765,10 @@ function receiptCompare(f) {
     + `<div class="vs">vs</div><div class="after"><span>After</span>${receiptSide(f.after)}</div></div>`;
 }
 
-function receiptCard(f) {
+function receiptCard(f, levels = null) {
   const moved = f.moved_from ? ` (was ${splitSheet(f.moved_from)[1]})` : "";
   const where = (f.code ? `${f.code} • ` : "") + (f.count ? `${f.count} cells from ${f.location}` : f.location + moved);
-  return `<article class="card ${receiptEsc(f.severity)}"${f.code ? ` data-code="${receiptEsc(f.code)}"` : ""}><h4>${receiptLevel(f.severity)}${receiptEsc(f.title)} <span class="where">• ${receiptEsc(where)}</span></h4>`
+  return `<article class="card ${receiptEsc(f.severity)}"${f.code ? ` data-code="${receiptEsc(f.code)}"` : ""}><h4>${receiptLevel(f.severity, levels)}${receiptEsc(f.title)} <span class="where">• ${receiptEsc(where)}</span></h4>`
     + (f.count ? "" : receiptCompare(f)) + `<p>${receiptEsc(f.explanation)}</p>`
     + (f.next_step ? `<p class="next">What to do: ${receiptEsc(f.next_step)}</p>` : "") + "</article>";
 }
@@ -8752,8 +8890,8 @@ function receiptChangeList(list) {
 }
 
 // Port of receipt._level: the finding's level in words, not only colour.
-function receiptLevel(severity) {
-  return `<span class="level ${receiptEsc(severity)}">${receiptEsc(SEVERITY_NAMES[severity] || severity)}</span>`;
+function receiptLevel(severity, levels = null) {
+  return `<span class="level ${receiptEsc(severity)}">${receiptEsc(levels?.[severity] || SEVERITY_NAMES[severity] || severity)}</span>`;
 }
 
 // Port of receipt._coverage: what a lint report covered, in one line.
@@ -8777,7 +8915,13 @@ export function receiptBody(report, meta = {}) {
   const info = f.filter((x) => x.severity === INFO);
   const blocking = receiptRelinked(f.filter((x) => x.severity === BLOCKING));
   const review = receiptRelinked(receiptCollapse(f.filter((x) => x.severity === REVIEW), report.groups));
-  const other = receiptCollapse(info.filter((x) => !result(x)), report.groups);
+  // JavaScript only, for the desktop folder report: meta.levels names the
+  // levels, meta.afterBlocking (HTML, escaped by the caller) follows the
+  // blocking findings, and meta.omitOther leaves cells it lists elsewhere out
+  // of "Other changes". Without them the receipt is the Python port's.
+  const omitted = new Set(meta.omitOther || []);
+  const card = (x) => receiptCard(x, meta.levels || null);
+  const other = receiptCollapse(info.filter((x) => !result(x) && !omitted.has(x.location)), report.groups);
   const results = info.filter(result);
   const checks = report.checks.map((c) => `<li><span class="mark ${receiptEsc(c.status)}">${RECEIPT_MARK[c.status] || "–"}</span>`
     + `<span class="grow">${receiptEsc(c.label)} <span class="st ${receiptEsc(c.status)}">${receiptEsc(RECEIPT_LABEL[c.status] || c.status)}</span>`
@@ -8785,11 +8929,13 @@ export function receiptBody(report, meta = {}) {
   const calculated = report.calculated_results || [];
   const details = (meta.details || []).map(([label, value]) => `<dt>${receiptEsc(label)}</dt><dd>${receiptEsc(value)}</dd>`).join("");
   return '<div class="receipt">'
-    + `<p class="lead"><span class="pill ${receiptEsc(report.outcome)}">${receiptEsc(receiptPill(report))}</span> ${noFormulas(report) ? "" : receiptEsc(report.headline)}</p>`
+    + (meta.reviewHeading ? `<p class="lead">${receiptEsc(meta.reviewHeading)}</p>`
+      : `<p class="lead"><span class="pill ${receiptEsc(report.outcome)}">${receiptEsc(receiptPill(report))}</span> ${noFormulas(report) ? "" : receiptEsc(report.headline)}</p>`)
     + (report.edit_summary ? `<p class="where">${receiptEsc(report.edit_summary)}</p>` : "")
     + receiptStats(report, meta)
-    + receiptMore(blocking, receiptCard)
-    + receiptMore(review, receiptCard)
+    + receiptMore(blocking, card)
+    + (meta.afterBlocking || "")
+    + receiptMore(review, card)
     + receiptChangeList(report.change_list)
     + (other.length ? receiptPanel(`${report.baseline_sha256 ? "Other changes" : "Advisories"} (${other.length})`, `<ul class="rows">${receiptMore(other, receiptLine)}</ul>`) : "")
     + (results.length ? receiptPanel(`Values changed as a result (${results.length})`, `<ul class="rows">${receiptMore(results, receiptLine)}</ul>`) : "")

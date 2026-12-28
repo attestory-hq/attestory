@@ -810,6 +810,7 @@ def _cases(tmp_path: Path) -> list[dict]:
     cases.extend(_inserted_line_cases())
     cases.extend(_moved_formula_cases())
     cases.extend(_repeated_label_cases())
+    cases.extend(_moved_column_cases())
     cases.extend(_column_reorder_cases())
     cases.extend(_layout_cases())
     cases.extend(_input_cases())
@@ -982,6 +983,24 @@ def _moved_formula_cases() -> list[tuple]:
         pair("moved_side_table_one_left", (moved.side_table()[0], moved.integration_above("=B6"))),
         pair("moved_side_table_both", (moved.side_table()[0], moved.integration_above("=B7"))),
         pair("moved_side_table_changed_line", changed_line),
+    ]
+
+
+def _moved_column_cases() -> list[tuple]:
+    """Formulas that seem to move into a new column, with and without a
+    reference that ties them to their period."""
+    import test_moved_columns as columns
+
+    book = layouts._book
+    return [
+        (f"column_{name}", book(before), book(after), None)
+        for name, (before, after) in (
+            ("fixed_alone", columns.fixed_alone()),
+            ("fixed_with_sibling", columns.fixed_with_sibling()),
+            ("fixed_sibling_elsewhere", columns.fixed_sibling_elsewhere()),
+            ("fixed_siblings_only", columns.fixed_siblings_only()),
+            ("mixed_reference", columns.mixed_reference()),
+        )
     ]
 
 

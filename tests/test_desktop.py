@@ -48,10 +48,11 @@ def test_the_window_imports_only_the_synced_core():
     assert "./report.js" in app
 
 
-def test_desktop_only_offers_checks_of_open_workbooks():
+def test_desktop_offers_open_workbooks_and_one_optional_folder():
     ui = DESKTOP / "ui"
     page = (ui / "index.html").read_text(encoding="utf-8")
-    assert 'id="active"' in page
+    # Open spreadsheets share the folder's list and file screen.
+    assert 'id="folder-rows"' in page and 'id="open-report"' in page
     assert 'id="preferences" hidden' in page
     assert 'type="file"' not in page
     for name in ("pause", "login", "alerts", "private", "quit"):

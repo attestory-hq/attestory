@@ -1,3 +1,4 @@
+import {workbookInflater} from "./inflate.js";
 // Checking a workbook and its report. The checks and the report page are the
 // core's (web/attestory-core.mjs, copied in unchanged): audit, lint,
 // receiptBody and receiptPage, as in the browser checker and attestory
@@ -8,6 +9,7 @@ import {RECEIPT_CSS, analyzeSave, lint, readWorkbook, receiptBody, receiptPage} 
 
 import {errorReview} from "./error-review.js";
 import {buildReview} from "./review.js";
+import {cellName} from "./names.js";
 import {pack, unpack, sameWorkbook} from "./session.js";
 export {RECEIPT_CSS as REPORT_CSS};
 
@@ -88,16 +90,7 @@ export async function checkSaved(opened, saved, {artifact = null, changeList = n
   const started = performance.now();
   // Earlier macOS WebKit lacks raw DEFLATE streams. Use the local Rust decoder there.
   const timings = {inflateMs: 0, xmlMs: 0, rules: {}, inflateCalls: 0};
-  let inflate;
-  try {
-    new DecompressionStream("deflate-raw");
-  } catch {
-    const decode = fallback ?? (async data => new Uint8Array(await window.__TAURI__.core.invoke("inflate_entry", data.slice().buffer)));
-    inflate = data => {
-      timings.inflateCalls++;
-      return decode(data);
-    };
-  }
+  const inflate = workbookInflater(fallback, timings);
   const cached = previous ? unpack(previous) : null;
   const before = cached?.snapshot ?? (opened?.byteLength ? await readWorkbook(opened, {inflate}) : null);
   timings.unpackMs = performance.now() - started;
@@ -115,7 +108,7 @@ export async function checkSaved(opened, saved, {artifact = null, changeList = n
   phase?.("Checking formulas…");
   if (before) phase?.("Comparing changes…");
   let signalled = false;
-  const {linted, compared} = analyzeSave(before, after, {artifact, changeList}, LINT_TIME_LIMIT, timings, kind => {
+  const {linted, compared, alignment} = analyzeSave(before, after, {artifact, changeList}, LINT_TIME_LIMIT, timings, kind => {
     if (signalled) return;
     signalled = true;
     timings.firstSignalMs = performance.now() - started;
@@ -127,10 +120,24 @@ export async function checkSaved(opened, saved, {artifact = null, changeList = n
   const formulas = Object.values(after.cells).filter(cell => cell.formula).length;
   const current = retain ? errorReview(after, linted) : null;
   const previousReview = retain && before ? cached?.reviewLint ?? errorReview(before, prior) : null;
-  const review = retain ? buildReview(report, current, previousReview, before, after) : null;
+  const review = retain ? buildReview(report, current, previousReview, before, after, alignment) : null;
+  // How the window names each cell: its row label and column heading.
+  if (review) review.names = cellNames(review.items, after.cells);
   const next = retain ? pack(after, linted, current, reuse.index) : null;
   timings.reviewMs = performance.now() - reviewStart;
   return {report, review, next, facts: {...facts(), formulas}};
+}
+
+function cellNames(items, cells) {
+  const names = {};
+  for (const f of items) {
+    for (const location of [f.location, ...(f.affected ?? [])]) {
+      if (!location || names[location]) continue;
+      const {name, label, heading} = cellName(cells, location);
+      names[location] = {name, label, heading};
+    }
+  }
+  return names;
 }
 
 /** Problems and things worth a look, for the tray and the list. */
@@ -163,7 +170,8 @@ export function summaryLine(report, facts) {
 
 /** The report in the window, for workbooks the user picked. */
 export function reportHtml(report, facts) {
-  return receiptBody(report, {formulas: facts.formulas});
+  const {formulas, reviewHeading, levels, afterBlocking, omitOther} = facts;
+  return receiptBody(report, {formulas, reviewHeading, levels, afterBlocking, omitOther});
 }
 
 /** The report page for a save checked automatically. It loads nothing. */

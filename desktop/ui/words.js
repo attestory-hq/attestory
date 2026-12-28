@@ -1,0 +1,113 @@
+// One vocabulary for the window, the tray menu and alerts: spreadsheet,
+// possible mistake, changed, reviewed, seen, intentional. Each sentence says
+// what the finding proves and no more. An unknown kind keeps its title.
+// Display only: findings, severities and codes don't change.
+
+const states = {number: "a number", text: "text", bool: "TRUE or FALSE", date: "a date"};
+
+const plural = (n, one, many) => n + " " + (n === 1 ? one : many);
+
+const rescaled = {x1000: "multiplied by 1,000", "/1000": "divided by 1,000", x100: "multiplied by 100", "/100": "divided by 100"};
+
+// A possible mistake, in one short sentence.
+const MISTAKES = {
+  formula_replaced: f => {
+    const after = f.after ?? {};
+    if (after.value_type === "text" && String(after.value).startsWith("=")) return "A formula was turned into text";
+    return "A formula was replaced by " + (states[after.value_type] ?? "a typed value");
+  },
+  formula_removed: () => "A formula was deleted",
+  number_stored_as_text: () => "A number is stored as text",
+  input_rescaled: f => rescaled[f.detail] ? "An input was " + rescaled[f.detail] : null,
+  constant_added: () => "A typed number was added to a formula",
+  reference_replaced: () => "A cell reference was replaced by a typed number",
+  limit_added: () => "A limit was added to a formula",
+  range_narrowed: () => "A formula’s range got shorter",
+  references_not_updated: () => "A formula may still point to the old cells",
+  lookup_columns_reordered: () => "A lookup reads columns that moved",
+  total_misses_inserted: f => "A total leaves out the inserted " +
+    (/^[A-Z]+:[A-Z]+$/.test(String(f.inserted ?? "").split("!").pop()) ? "columns" : "rows"),
+  reads_empty_cells: () => "A formula now reads an empty cell",
+  lookup_key_changed: () => "A lookup key no longer matches its row’s label",
+  error_hidden: () => "A formula now hides an error",
+  lookup_made_approximate: () => "A lookup was changed to an approximate match",
+  new_error: f => f.after?.value ? "This cell now shows " + f.after.value : null,
+  missing_sheet: () => "A formula refers to a sheet that doesn’t exist",
+  subtotal_counted_twice: () => "A total counts a subtotal twice",
+  cell_counted_twice: () => "A sum adds some cells twice",
+  name_redirected: () => "A named range now points elsewhere",
+  name_removed: () => "A name that formulas use was deleted",
+  inconsistent_with_neighbours: () => "A typed number is used where its neighbours use a cell",
+  result_out_of_date: () => "The saved result doesn’t match its inputs",
+  rule_failed: () => "One of your rules isn’t met",
+  request_done_wrong: () => "A requested change was done differently",
+  ranges_misaligned: () => "Ranges in a formula don’t line up",
+  lookup_on_unsorted_data: () => "An approximate lookup reads unsorted data",
+  deleted_reference_hidden: () => "A formula refers to deleted cells",
+  circular_reference: () => "A formula uses its own result",
+  spill_blocked: () => "A dynamic array is blocked (#SPILL!)",
+  rule_not_checked: () => "One of your rules couldn’t be checked",
+  no_baseline: () => "There’s no earlier version to compare with",
+  not_calculated: () => "Some formulas have no saved result",
+  error_shown: f => {
+    const n = f.locations?.length ?? 1;
+    const error = f.after?.value;
+    if (!error) return null;
+    return n === 1 ? "This cell shows " + error : plural(n, "cell shows", "cells show") + " " + error;
+  },
+};
+
+// A change worth a look, in a few words, where a list shows old → new.
+const CHANGES = {
+  formula_changed: () => "formula changed",
+  formula_added: () => "new formula",
+  formula_deleted: () => "formula deleted",
+  formula_replaced: () => "formula moved",
+  formula_removed: () => "formula moved",
+  sign_flipped: () => "sign flipped",
+  reference_repointed: () => "reads other cells",
+  range_not_extended: () => "range not extended",
+  inconsistent_with_neighbours: () => "differs from its neighbours",
+  partially_applied: () => "changed in only some cells",
+  total_leaves_out_above: () => "may leave out a row",
+  input_rescaled: f => rescaled[f.detail] ?? null,
+  error_shown: f => f.after?.value ? "shows " + f.after.value : null,
+  new_error: f => f.after?.value ? "shows " + f.after.value : null,
+  lookup_on_unsorted_data: () => "lookup reads unsorted data",
+  cell_counted_twice: () => "adds some cells twice",
+  circular_reference: () => "uses its own result",
+  date_typed_as_text: () => "date typed as text",
+  sheet_name_in_text: () => "sheet name typed as text",
+};
+
+const title = f => String(f.title ?? "").replace(/\.$/, "");
+
+export function mistakeSentence(f) {
+  return MISTAKES[f.kind]?.(f) ?? title(f);
+}
+
+export function changePhrase(f) {
+  return CHANGES[f.kind]?.(f) ?? (f.title ? title(f).toLowerCase() : null);
+}
+
+export const BLOCKING_KINDS = Object.keys(MISTAKES);
+
+// A value as a person would read it: never a long decimal. Number formats
+// aren't read from the file yet, so 0.065 stays 0.065.
+export function value(state) {
+  if (!state || state.value_type === "empty" || state.value == null) return "empty";
+  const v = state.value;
+  if (state.value_type === "number" && typeof v === "number") {
+    const digits = Math.abs(v) >= 100 ? 2 : Math.abs(v) >= 1 ? 3 : 4;
+    return Number(v.toPrecision(12)).toLocaleString("en-US", {maximumFractionDigits: digits});
+  }
+  if (state.value_type === "date") return String(v).replace(/T00:00:00$/, "");
+  if (state.value_type === "bool") return v ? "TRUE" : "FALSE";
+  const text = String(v).replace(/[\u0000-\u001f\u007f]+/g, " ");
+  return [...text].length > 30 ? [...text].slice(0, 29).join("") + "…" : text;
+}
+
+export const count = plural;
+
+// "Budget v4.xlsx" is shown as "Budget v4"; the full name stays on hover.
+export const fileTitle = name => String(name ?? "").replace(/\.(xlsx|xlsm)$/i, "");

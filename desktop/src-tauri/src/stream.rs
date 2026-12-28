@@ -17,11 +17,11 @@ use std::{
 use zip::ZipArchive;
 
 const MIB: u64 = 1024 * 1024;
-const FULL_FILE: u64 = 10 * MIB;
-const FULL_XML: u64 = 20 * MIB;
+pub(crate) const FULL_FILE: u64 = 10 * MIB;
+pub(crate) const FULL_XML: u64 = 20 * MIB;
 const MAX_XML: u64 = 512 * MIB;
 const MAX_CELLS: usize = 1_000_000;
-const MAX_PARTS: usize = 4096;
+pub(crate) const MAX_PARTS: usize = 4096;
 const MAX_DETAILS: usize = 80;
 // Cancellation is checked on compressed reads during XML parsing.
 // Buffer the underlying file so this does not lock the session on every byte.
@@ -177,7 +177,7 @@ fn address(text: &str) -> Result<u64> {
     Ok(row << 15 | col)
 }
 
-fn attr(tag: &BytesStart<'_>, name: &str) -> Result<String> {
+pub(crate) fn attr(tag: &BytesStart<'_>, name: &str) -> Result<String> {
     for pair in tag.attributes() {
         let a = pair.map_err(err)?;
         if a.key.local_name().as_ref() == name {
