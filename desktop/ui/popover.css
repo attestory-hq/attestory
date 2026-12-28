@@ -22,3 +22,7 @@ button { font-size:13px; padding:6px 9px; }
 .buttons { padding:10px 12px; background:#fbfbf8; border-top:1px solid var(--line); }
 #settings,.check { color:var(--muted); }
 #empty { margin:0; padding:8px 18px; max-height:64px; overflow:auto; }
+#tray-folder { padding: 15px 21px; border-bottom: 1px solid var(--line) }
+#tray-folder[hidden] { display: none }
+#tray-folder-detail.limited, .pill.limited { color: var(--warn) }
+#tray-folder-time:empty { display: none }

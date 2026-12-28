@@ -110,7 +110,18 @@ trigger notifications. Large-workbook checks have a separate limited report.
 and macOS. Attestory matches the full workbook path and sheet name. Finish
 editing in Excel before clicking it.
 
-**Launch at login** in Settings is opt-in. It registers the
+On first run, Windows offers **Choose folder** or **Skip for now**. Choosing
+starts a local scan. The setup screen shows progress and how many workbooks
+are watched. Files that need a version choice or are unavailable appear
+separately. Open the tray to see the last scan and select the folder to
+review changes. When access is interrupted, reconnect the folder and choose
+**Try again** or wait for the automatic retry. Settings also lets you stop
+watching and choose another folder.
+
+On Windows and macOS, **Start Attestory when I sign in** is preselected on
+the final setup screen. Clear it to opt out. Finishing setup applies your
+choice and hides the main window when a tray or menu bar icon is available.
+Existing users keep their settings. **Launch at login** in Settings registers the
 current executable for your account using the Windows Run key or a macOS
 LaunchAgent. The app starts in the background. Enable this from the installed
 app and turn it off before moving or removing the executable.

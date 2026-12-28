@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- First-run setup offers launch at login on Windows and macOS. Windows also shows folder setup, scan progress, live coverage in the tray and recovery options for interrupted checks.
+
 - Desktop reviews highlight changed numeric inputs. Moving an existing error with an inserted row no longer triggers a new alert.
 - Comparisons show a final-period formula carried into an extended series for review when the period headers and formula pattern agree. Unresolved references alone no longer make unrelated edits fail the input checks.
 

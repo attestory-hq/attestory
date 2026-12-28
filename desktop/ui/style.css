@@ -78,3 +78,17 @@ summary { color:var(--muted); cursor:pointer; font-size:14px; }
 #folder-list .lineup, #folder-details .lineup { justify-content: space-between }
 #folder-details .lineup { margin: 18px 0 }
 #folder-report { background: white; border-radius: 14px; padding: 0 20px }
+
+#welcome { max-width: 530px; line-height: 1.5; overflow-wrap: anywhere }
+#welcome h2 { font-size: 32px }
+#welcome h3 { font-size: 19px }
+#setup-folder, #setup-result { margin: 24px 0 }
+#setup-folder, #setup-login-row { border-top: 1px solid #dedfd6; padding-top: 18px }
+#setup-login-row { border-bottom: none }
+#setup-error, #folder-error, #folder-notice.limited { color: var(--warn) }
+#setup-error:empty { display: none }
+#setup-name { font-size: 18px }
+#welcome > .lineup { margin-top: 12px }
+progress { display: block; width: 100%; margin: 12px 0; accent-color: var(--ink); height: 8px }
+progress[hidden] { display: none }
+#folder-heading:focus, #setup-title:focus { outline: none }

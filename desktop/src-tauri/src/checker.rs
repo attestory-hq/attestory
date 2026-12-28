@@ -627,6 +627,14 @@ fn redraw(app: &AppHandle) {
         Some(msg) if !msg.is_empty() && state == Light::Idle && settings.watching() => format!("Attestory — {msg}"),
         _ => tooltip,
     };
+    let folder = crate::folder::tray_coverage(app);
+    let (state, tooltip) = match folder.filter(|_| settings.watching() && state != Light::Fail) {
+        Some(c) if c.needs > 0 => (Light::Fail, "Attestory — Folder needs a look".into()),
+        Some(c) if c.scanning => (Light::Busy, "Attestory — Checking folder".into()),
+        Some(c) if c.limited() => (Light::Idle, "Attestory — Folder monitoring limited".into()),
+        Some(_) if books.is_empty() && message.is_none() => (Light::Idle, "Attestory — Monitoring folder".into()),
+        _ => (state, tooltip),
+    };
     if let Some(tray) = app.tray_by_id("main") {
         let bytes = match state {
             Light::Idle => ICON_IDLE,
@@ -930,6 +938,7 @@ pub fn open_report(app: AppHandle, path: String, pinned: Option<bool>) -> Result
 /// What the tray popover shows.
 #[derive(Serialize)]
 pub struct TraySummary {
+    folder: Option<crate::folder::Coverage>,
     notices: Vec<String>,
     excel_message: Option<&'static str>,
     /// idle, busy, pass or fail: the tray icon's state.
@@ -962,6 +971,7 @@ pub fn tray_summary(app: AppHandle) -> TraySummary {
         _ => "Ready".to_string(),
     };
     TraySummary {
+        folder: crate::folder::tray_coverage(&app),
         notices,
         excel_message,
         light: match state {
@@ -1036,6 +1046,18 @@ pub fn tray_action(app: AppHandle, action: String, path: Option<String>) -> Resu
         ("report", Some(path)) => open_report(app, path, None),
         ("report", None) => open_latest_report(&app),
         ("dismiss", None) => Ok(()),
+        ("finish-setup", None) => {
+            if app.state::<crate::HasTray>().0 {
+                if let Some(main) = app.get_webview_window("main") {
+                    main.hide().map_err(|e| e.to_string())?;
+                }
+            }
+            Ok(())
+        }
+        ("folder", None) => {
+            crate::show_main_window(&app);
+            app.emit_to("main", "show-folder", ()).map_err(|e| e.to_string())
+        }
         ("settings", None) => {
             crate::show_main_window(&app);
             app.emit_to("main", "show-settings", ()).map_err(|e| e.to_string())

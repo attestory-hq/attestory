@@ -1,3 +1,4 @@
+import {createSetup} from "./setup.js";
 import {createFolder} from "./folder.js";
 // The desktop app's window. It stays loaded while hidden: the checks of
 // saved workbooks run here. The checks are web/attestory-core.mjs, copied in
@@ -47,7 +48,27 @@ const snapshots = new Cache(24 * 1024 * 1024);
 const reports = new Cache(8 * 1024 * 1024);
 const current = new Map();
 let visible = null;
-const folders = createFolder(invoke, listen, closeReport);
+const folders = createFolder(invoke, listen, closeReport, (c, paused) => {
+  setup.update(c, paused);
+  updateMonitoring();
+});
+const setup = createSetup(invoke, folders, showFolder);
+let activeLabel = "Monitoring";
+function updateMonitoring() {
+  const folder = folders.status;
+  $("monitoring").textContent = activeLabel === "Paused" ? activeLabel :
+    folder.limited || folder.label === "Setting up" || folder.label === "Needs a look" ? folder.label : activeLabel;
+}
+async function showFolder() {
+  if (setup.active) return;
+  closeSettings();
+  closeReport();
+  await folders.refresh();
+  if (!$("folder-list").hidden) $("folder-heading").focus();
+  else await openSettings();
+}
+$("folder-manage").onclick = () => openSettings().catch(showError);
+await listen("show-folder", () => showFolder().catch(showError));
 let queue = Promise.resolve();
 let running;
 
@@ -147,6 +168,7 @@ await listen("forget-workbook", ({payload: path}) => {
 });
 
 function showReport(path, keepPosition = false) {
+  if (setup.active) setup.leave();
   const data = reports.get(path);
   if (!data) {
     closeReport();
@@ -359,8 +381,9 @@ async function renderActive() {
   const focusedPath = focus.closest("#active li")?.querySelector(".filename")?.title;
   $("pause").textContent = status.paused ? "Resume checking" : "Pause checking";
   $("guidance").hidden = list.length > 0 || status.paused || !!status.excel_message;
-  $("monitoring").textContent = status.paused ? "Paused" : status.excel_message ? "Waiting" :
+  activeLabel = status.paused ? "Paused" : status.excel_message ? "Waiting" :
     list.some(w => w.unavailable) ? "Monitoring limited" : phases.size ? "Checking…" : "Monitoring";
+  updateMonitoring();
   if (visible) {
     const book = list.find(w => w.path === visible);
     $("report-name").setAttribute("data-phase", status.paused ? "Paused · Previous result" :
@@ -400,8 +423,7 @@ async function displayPlatform() {
   const {platform, welcomed, version} = await invoke("get_settings");
   about = {version: `Desktop ${version}`, platform: {macos: "macOS", windows: "Windows", linux: "Linux"}[platform] ?? platform};
   $("version").textContent = version;
-  $("welcome").hidden = welcomed !== false;
-  $("where-to-find").textContent = platform === "macos" ? "Find Attestory in the menu bar." : "Find Attestory in the system tray.";
+  if (welcomed === false) setup.start(platform);
   canNavigate = platform === "macos" || platform === "windows";
   $("books-title").textContent = platform === "linux" ? "Open in LibreOffice Calc" : "Open in Excel";
   if (platform === "windows") await folders.start();
@@ -416,6 +438,7 @@ function closeSettings() {
 }
 
 async function openSettings() {
+  if (setup.active) setup.leave();
   const settings = await invoke("get_settings");
   $("alerts").checked = !settings.alerts_muted;
   $("private").checked = settings.private_alerts;
@@ -442,12 +465,6 @@ $("pause").onclick = async () => {
     await renderActive();
   } catch (error) { showError(error); }
   finally { $("pause").disabled = false; }
-};
-$("dismiss-welcome").onclick = async () => {
-  try {
-    await invoke("set_preferences", {welcomed: true});
-    $("welcome").hidden = true;
-  } catch (error) { showError(error); }
 };
 for (const id of ["alerts", "private", "login"]) {
   const box = $(id);

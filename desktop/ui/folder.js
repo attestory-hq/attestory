@@ -1,3 +1,4 @@
+import {coverage, progress} from "./coverage.js";
 // Only Rust knows paths. Keep the job that produced a displayed receipt,
 // even when a subsequent scan has already discovered another save.
 const $ = id => document.getElementById(id);
@@ -8,7 +9,7 @@ function element(tag, text, style = "") {
   return node;
 }
 
-export function createFolder(invoke, listen, back) {
+export function createFolder(invoke, listen, back, notify) {
   let task, review, revision = 0, previous;
   const receipt = $("folder-report").attachShadow({mode: "open"});
   const action = (action, args = {}) => invoke("folder_action", {action, ...args});
@@ -112,6 +113,20 @@ export function createFolder(invoke, listen, back) {
     }
     return li;
   }
+  let current, paused = false;
+  function health(c, notice = "") {
+    current = c;
+    notify(c, paused);
+    const state = coverage(c, paused);
+    const message = [c?.name, state.text, notice && !paused && !c?.offline ? notice : ""].filter(Boolean).join(" · ");
+    $("folder-notice").textContent = message;
+    $("folder-notice").classList.toggle("limited", state.limited);
+    $("folder-health").textContent = state.text;
+    if (!c || !state.limited) $("folder-error").textContent = "";
+    for (const id of ["settings-progress", "list-progress"]) progress($(id), c, paused);
+    $("folder-retry").hidden = $("settings-retry").hidden = paused || !state.limited || c?.index_unavailable;
+    $("folder-manage").hidden = !state.limited;
+  }
   function render(view) {
     const {name, rows, choices, notice, count, bytes} = view;
     if (notice === "Checking paused" && task && !task.show) interrupt();
@@ -122,12 +137,13 @@ export function createFolder(invoke, listen, back) {
     $("folder-settings").hidden = !view.supported;
     $("watch-folder").hidden = !!name;
     $("folder-selected").hidden = $("folder-list").hidden = !name;
-    $("folder-storage").textContent = name ? name + " · " + count + " copies · " + (bytes / 1048576).toFixed(1) + " MiB" : "";
+    $("folder-storage").textContent = name ? name + " · " + count + (count === 1 ? " copy · " : " copies · ") + (bytes / 1048576).toFixed(1) + " MiB" : "";
     const batch = rows.filter(r => r.bulk).map(r => r.job);
     $("folder-all").hidden = !batch.length;
     $("folder-all").textContent = batch.length === rows.length ? "Mark all as seen" : "Mark " + batch.length + " as seen";
     $("folder-all").onclick = () => refresh("all", {batch});
-    $("folder-notice").textContent = [name, notice || (!rows.length ? "No changes to review" : "")].filter(Boolean).join(" · ");
+    paused = notice === "Checking paused";
+    health(view.coverage, view.coverage?.scanning ? "" : notice);
     const data = JSON.stringify([rows, choices]);
     if (previous !== data) {
       previous = data;
@@ -146,17 +162,29 @@ export function createFolder(invoke, listen, back) {
       if (ticket === revision) render(view);
       else if (kind !== "status") refresh();
     } catch (e) {
-      const id = !$("preferences").hidden ? "folder-error" : review ? "folder-progress" : "folder-notice";
+      const id = !$("welcome").hidden ? "setup-error" : !$("preferences").hidden ? "folder-error" : review ? "folder-progress" : "folder-notice";
       $(id).textContent = String(e);
     }
   }
+  async function choose() {
+    $("setup-choose").disabled = $("setup-skip").disabled = $("watch-folder").disabled = true;
+    $("setup-error").textContent = "";
+    try { await refresh("choose"); }
+    finally { $("setup-choose").disabled = $("setup-skip").disabled = $("watch-folder").disabled = false; }
+  }
+  async function retry() {
+    $("setup-error").textContent = "";
+    await refresh("retry");
+  }
   async function start() {
-    $("watch-folder").onclick = () => refresh("choose");
+    $("watch-folder").onclick = choose;
+    $("folder-retry").onclick = $("settings-retry").onclick = retry;
+    await listen("folder-progress", ({payload}) => health(payload));
     $("stop-folder").onclick = () => refresh("stop");
     $("folder-back").onclick = back;
     $("folder-seen").onclick = () => refresh("seen", {job: review});
     await listen("folder-update", () => refresh());
     await refresh();
   }
-  return {start, interrupt, close};
+  return {start, interrupt, close, choose, retry, refresh, get status() { return coverage(current, paused); }};
 }

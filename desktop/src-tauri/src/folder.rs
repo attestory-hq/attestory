@@ -121,6 +121,7 @@ pub struct Row {
 }
 #[derive(Serialize)]
 pub struct View {
+    coverage: Option<Coverage>,
     supported: bool,
     name: Option<String>,
     rows: Vec<Row>,
@@ -144,6 +145,10 @@ struct Folder {
     offline: bool,
     #[serde(skip)]
     last_alert: u64,
+    #[serde(skip)]
+    checked: u64,
+    #[serde(skip)]
+    interrupted: bool,
 }
 
 #[cfg(any(windows, test))]
@@ -394,6 +399,8 @@ impl Folder {
             offline: false,
             notice: "Preparing the first copies…".into(),
             last_alert: 0,
+            checked: 0,
+            interrupted: false,
         };
         f.save()?;
         Ok(f)
@@ -461,7 +468,19 @@ impl Folder {
         self.books.values().map(|b| b.size).sum()
     }
     fn scan(&mut self, now: u64, force: bool) -> Result<()> {
+        self.scan_with_progress(now, force, |_, _| {})
+    }
+    fn scan_with_progress(
+        &mut self,
+        now: u64,
+        force: bool,
+        mut progress: impl FnMut(usize, usize),
+    ) -> Result<()> {
         let (paths, skipped) = collect(&self.root)?;
+        let total = paths.len();
+        if total == 0 {
+            progress(0, 0);
+        }
         self.notice = if skipped.is_empty() {
             String::new()
         } else {
@@ -475,7 +494,8 @@ impl Folder {
             .filter(|b| b.size > 0 || !b.current.is_empty())
             .count();
         let mut dirty = !self.initialized || self.offline;
-        for path in paths {
+        for (done, path) in paths.into_iter().enumerate() {
+            progress(done, total);
             let relative = path.strip_prefix(&self.root).unwrap().to_owned();
             let id = Self::id(&relative);
             present.insert(id.clone());
@@ -561,11 +581,16 @@ impl Folder {
                 b.result = None;
             }
         }
+        if total > 0 {
+            progress(total, total);
+        }
         self.initialized = true;
         self.offline = false;
         if dirty {
             self.save()?
         }
+        self.checked = now.max(1);
+        self.interrupted = false;
         Ok(())
     }
 
@@ -751,7 +776,79 @@ use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_notification::NotificationExt;
 
+// A separate snapshot keeps the tray responsive while the scanner owns the index.
+#[derive(Clone, Serialize, Default, PartialEq)]
+pub(crate) struct Coverage {
+    name: String,
+    covered: usize,
+    unavailable: usize,
+    pending: usize,
+    pub(crate) needs: usize,
+    changed: usize,
+    pub(crate) scanning: bool,
+    offline: bool,
+    gaps: bool,
+    index_unavailable: bool,
+    checked: u64,
+    progress: Option<(usize, usize)>,
+}
+
+impl Coverage {
+    pub(crate) fn limited(&self) -> bool {
+        self.offline || self.gaps || self.unavailable > 0
+    }
+}
+
+impl Folder {
+    fn retry(&mut self) {
+        // A failed comparison can have unchanged metadata. Allow the next
+        // full scan to schedule it again without replaying completed work.
+        for book in self.books.values_mut() {
+            if book.result.as_ref().is_some_and(|s| !s.complete) {
+                book.result = None;
+            }
+        }
+    }
+    fn coverage(&self) -> Coverage {
+        let mut c = Coverage {
+            name: crate::active::name_of(&self.root),
+            scanning: self.checked == 0 && !self.interrupted,
+            offline: self.interrupted,
+            gaps: self.checked != 0 && !self.notice.is_empty(),
+            checked: self.checked,
+            ..Default::default()
+        };
+        if c.scanning || c.offline {
+            return c;
+        }
+        for b in self.books.values() {
+            if !b.issue.is_empty() {
+                c.unavailable += 1;
+            } else if b.seen.is_empty() {
+                c.pending += 1;
+            } else {
+                c.covered += 1;
+                if b.ready() && !b.result.as_ref().is_some_and(|r| r.complete && r.unchanged) {
+                    c.changed += 1;
+                    if b.needs() {
+                        c.needs += 1;
+                    }
+                    if b.result.as_ref().is_some_and(|r| !r.complete) {
+                        c.gaps = true;
+                    }
+                }
+            }
+        }
+        c
+    }
+}
+
+pub(crate) fn tray_coverage(app: &AppHandle) -> Option<Coverage> {
+    app.try_state::<Service>()?.coverage.lock().unwrap().clone()
+}
+
 struct Service {
+    coverage: Mutex<Option<Coverage>>,
     dir: PathBuf,
     folder: Mutex<Option<Folder>>,
     rescan: AtomicBool,
@@ -877,6 +974,7 @@ impl Folder {
     }
     fn view(&self, paused: bool) -> View {
         View {
+            coverage: Some(self.coverage()),
             supported: true,
             name: Some(crate::active::name_of(&self.root)),
             rows: self.rows(),
@@ -906,7 +1004,16 @@ pub(crate) fn start(app: &AppHandle) {
         return;
     };
     let folder = Folder::load(dir.clone()).ok();
+    let coverage = folder.as_ref().map(Folder::coverage).or_else(|| {
+        dir.exists().then(|| Coverage {
+            offline: true,
+            name: "Folder unavailable".into(),
+            index_unavailable: true,
+            ..Default::default()
+        })
+    });
     app.manage(Service {
+        coverage: Mutex::new(coverage),
         dir,
         folder: Mutex::new(folder),
         rescan: AtomicBool::new(true),
@@ -997,7 +1104,29 @@ pub(crate) fn start(app: &AppHandle) {
                         }
                     }
                 }
-                if let Err(message) = f.scan(now, force || f.offline) {
+                let full = force || f.offline;
+                let scan = if f.checked == 0 || f.interrupted {
+                    let mut status = f.coverage();
+                    status.scanning = true;
+                    status.offline = false;
+                    let mut sent = None::<Instant>;
+                    f.scan_with_progress(now, full, |done, total| {
+                        if done != total
+                            && sent.is_some_and(|t| t.elapsed() < Duration::from_millis(120))
+                        {
+                            return;
+                        }
+                        sent = Some(Instant::now());
+                        status.progress = Some((done, total));
+                        *service.coverage.lock().unwrap() = Some(status.clone());
+                        let _ = app.emit_to("main", "folder-progress", &status);
+                        crate::checker::refresh(&app);
+                    })
+                } else {
+                    f.scan(now, full)
+                };
+                if let Err(message) = scan {
+                    f.interrupted = true;
                     f.offline = true;
                     f.notice = message;
                 }
@@ -1012,8 +1141,12 @@ pub(crate) fn start(app: &AppHandle) {
             if let Some((title, body)) = notification(&batch, prefs.private_alerts) {
                 let _ = app.notification().builder().title(title).body(body).show();
             }
+            if refresh {
+                *service.coverage.lock().unwrap() = Some(f.coverage());
+            }
             drop(guard);
             if refresh {
+                crate::checker::refresh(&app);
                 let _ = app.emit_to("main", "folder-update", ());
             }
         }
@@ -1068,11 +1201,14 @@ pub async fn folder_action(
                 fs::remove_dir_all(&service.dir).map_err(|_| STORAGE)?
             }
             *guard = None;
+            *service.coverage.lock().unwrap() = None;
+            crate::checker::refresh(&app);
             service.recent.lock().unwrap().clear();
         }
         let Some(f) = guard.as_mut() else {
             let broken = service.dir.exists();
             return Ok(View {
+                coverage: service.coverage.lock().unwrap().clone(),
                 supported: true,
                 name: broken.then(|| "Unavailable".into()),
                 rows: vec![],
@@ -1090,6 +1226,10 @@ pub async fn folder_action(
         let prefs = preferences(&app)?;
         match action.as_str() {
             "status" | "choose" => {}
+            "retry" => {
+                f.retry();
+                service.rescan.store(true, Ordering::Release);
+            }
             "all" => {
                 for item in batch.unwrap_or_default() {
                     if f.valid(&item)
@@ -1129,6 +1269,10 @@ pub async fn folder_action(
             }
         }
         let mut view = f.view(prefs.paused_all);
+        if action != "status" {
+            *service.coverage.lock().unwrap() = view.coverage.clone();
+            crate::checker::refresh(&app);
+        }
         if excel_busy(&app) {
             view.next = None;
         }

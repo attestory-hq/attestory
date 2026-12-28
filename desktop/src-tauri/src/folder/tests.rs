@@ -194,6 +194,11 @@ fn suppressed_and_incomplete_checks_stay_quiet() {
         if mode == "restored" {
             assert!(f.rows().is_empty());
         }
+        if mode == "incomplete" {
+            assert!(f.coverage().limited());
+            f.retry();
+            assert_eq!(f.next(3 * QUIET), Some(job.clone()));
+        }
         if mode == "warning" {
             assert!(f.rows()[0].bulk);
             f.mark(&job).unwrap();
@@ -333,5 +338,33 @@ fn version_choice_cannot_silently_switch_to_a_newer_baseline() {
     let updated = f.rows().remove(0);
     f.pair(&updated.job, updated.suggested.as_deref()).unwrap();
     assert_eq!(f.rows()[0].job.base, previous.job.hash);
+    f.stop().unwrap();
+}
+
+#[test]
+fn coverage_separates_saved_copies_from_live_workbooks_and_recovers() {
+    let (root, mut f) = setup("coverage");
+    let path = root.join("Old.xlsx");
+    book(&path, 1);
+    book(&root.join("Other.xlsx"), 2);
+    let mut steps = vec![];
+    f.scan_with_progress(10, true, |done, total| steps.push((done, total)))
+        .unwrap();
+    assert_eq!(steps, [(0, 2), (1, 2), (2, 2)]);
+    assert_eq!(f.coverage().covered, 2);
+    fs::remove_file(&path).unwrap();
+    book(&root.join("New.xlsx"), 3);
+    f.scan(20, true).unwrap();
+    let view = f.view(false);
+    assert_eq!(view.count, 2);
+    let c = view.coverage.unwrap();
+    assert_eq!((c.covered, c.unavailable, c.pending), (1, 1, 1));
+    assert!(c.limited());
+    f.interrupted = true;
+    assert_eq!(f.coverage().covered, 0);
+    book(&path, 1);
+    f.scan(30, true).unwrap();
+    assert_eq!(f.coverage().covered, 2);
+    assert!(!f.coverage().limited());
     f.stop().unwrap();
 }

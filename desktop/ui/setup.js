@@ -1,0 +1,90 @@
+import {coverage, progress} from "./coverage.js";
+
+const $ = id => document.getElementById(id);
+
+export function createSetup(invoke, folders, showDetails) {
+  let active = false, windows = false, login = false, skipped = false;
+  let latest = null, paused = false, failedLogin = false;
+
+  function update(c, stopped) {
+    latest = c;
+    paused = stopped;
+    if (!active) return;
+    const choosing = windows && !c && !skipped;
+    const busy = c?.scanning && !paused;
+    const health = coverage(c, paused);
+    $("setup-folder").hidden = !choosing;
+    $("setup-result").hidden = choosing;
+    $("setup-login-row").hidden = choosing || !login;
+    $("dismiss-welcome").hidden = choosing || !!busy;
+    $("setup-title").textContent = choosing ? "Know when your spreadsheets change."
+      : busy ? "Preparing your folder…" : health.limited ? "Check your folder setup"
+      : "Your setup is ready";
+    $("setup-name").textContent = c?.name ?? "";
+    $("setup-coverage").textContent = c ? health.text : "You can change these settings at any time.";
+    $("setup-retry").hidden = !health.limited || paused || c?.index_unavailable;
+    $("setup-review").hidden = !health.limited && !c?.pending;
+    progress($("setup-progress"), c, paused);
+  }
+
+  function leave() {
+    active = false;
+    $("welcome").hidden = true;
+    $("workspace").hidden = false;
+    $("settings").hidden = false;
+  }
+
+  async function finish(details) {
+    const done = $("dismiss-welcome");
+    if (!active || done.disabled) return;
+    done.disabled = $("setup-review").disabled = true;
+    $("setup-error").textContent = "";
+    try {
+      if (login && !failedLogin) {
+        const enabled = $("setup-login").checked;
+        try {
+          const current = await invoke("launch_at_login", {enabled: null});
+          if (current !== enabled && await invoke("launch_at_login", {enabled}) !== enabled) throw Error();
+        } catch {
+          failedLogin = true;
+          $("setup-login").disabled = true;
+          $("setup-login").checked = false;
+          $("setup-error").textContent = "Couldn’t confirm startup at sign-in. You can try again in Settings.";
+          done.textContent = "Continue";
+          return;
+        }
+      }
+      await invoke("set_preferences", {welcomed: true});
+      leave();
+      if (details) await showDetails();
+      else await invoke("tray_action", {action: "finish-setup", path: null});
+    } catch (e) {
+      $(active ? "setup-error" : "active-status").textContent = String(e);
+    } finally {
+      done.disabled = $("setup-review").disabled = false;
+    }
+  }
+
+  function start(platform) {
+    windows = platform === "windows";
+    login = windows || platform === "macos";
+    active = true;
+    $("settings").hidden = $("workspace").hidden = true;
+    $("welcome").hidden = false;
+    if (platform === "linux") $("setup-intro").textContent = "Attestory checks open workbooks you save in LibreOffice Calc.";
+    $("where-to-find").textContent = platform === "macos" ? "Find Attestory in the menu bar." : "Find Attestory in the system tray.";
+    $("setup-choose").onclick = () => folders.choose();
+    $("setup-skip").onclick = () => {
+      skipped = true;
+      $("setup-error").textContent = "";
+      update(latest, paused);
+      $("setup-title").focus();
+    };
+    $("setup-retry").onclick = () => folders.retry();
+    $("setup-review").onclick = () => finish(true);
+    $("dismiss-welcome").onclick = () => finish(false);
+    update(latest, paused);
+    $("setup-title").focus();
+  }
+  return {start, update, leave, get active() { return active; }};
+}
