@@ -9,6 +9,7 @@ import {RECEIPT_CSS, analyzeSave, lint, readWorkbook, receiptBody, receiptPage} 
 
 import {errorReview} from "./error-review.js";
 import {buildReview} from "./review.js";
+import {cellName} from "./names.js";
 import {pack, unpack, sameWorkbook} from "./session.js";
 export {RECEIPT_CSS as REPORT_CSS};
 
@@ -120,9 +121,23 @@ export async function checkSaved(opened, saved, {artifact = null, changeList = n
   const current = retain ? errorReview(after, linted) : null;
   const previousReview = retain && before ? cached?.reviewLint ?? errorReview(before, prior) : null;
   const review = retain ? buildReview(report, current, previousReview, before, after, alignment) : null;
+  // How the window names each cell: its row label and column heading.
+  if (review) review.names = cellNames(review.items, after.cells);
   const next = retain ? pack(after, linted, current, reuse.index) : null;
   timings.reviewMs = performance.now() - reviewStart;
   return {report, review, next, facts: {...facts(), formulas}};
+}
+
+function cellNames(items, cells) {
+  const names = {};
+  for (const f of items) {
+    for (const location of [f.location, ...(f.affected ?? [])]) {
+      if (!location || names[location]) continue;
+      const {name, label, heading} = cellName(cells, location);
+      names[location] = {name, label, heading};
+    }
+  }
+  return names;
 }
 
 /** Problems and things worth a look, for the tray and the list. */

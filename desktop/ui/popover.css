@@ -1,28 +1,16 @@
-body { font-size: 14px; overflow: hidden; background: white; user-select: none; }
+/* The tray window: the window's list, small. Colours and sizes from brand.css only. */
+body { overflow: hidden; user-select: none; }
 .card { display: flex; flex-direction: column; max-height: 100vh; }
 .card.fit { max-height: 480px; }
-.top,.buttons,.book { display:flex; align-items:center; justify-content:space-between; gap:10px; }
-.top { padding: 19px 21px; border-bottom: 1px solid var(--line); }
-.pill { font-size:13px; color: var(--muted); }
-.pill::before { display:inline-block; content:""; background:currentColor; width:6px; height:6px; border-radius:50%; margin:0 7px 2px 0; }
-.fail,.critical,#empty { color: var(--fail); }
-#lists { overflow-y:auto; }
-.books { list-style:none; margin:0; padding:0 21px; }
-.books li { padding:15px 0; overflow-wrap:anywhere; }
-.books li + li { border-top:1px solid #e5e6de; }
-.book { min-height:84px; }
-.name { min-width:0; }
-.name b { display:block; font-size:15px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.detail,.meta { margin-top:3px; font-size:13px; }
-.detail:not(.critical) { color: var(--muted); }
-.actions { display:grid; flex:none; gap:2px; }
-button { font-size:13px; padding:6px 9px; }
-.link:not(.context) { background:var(--ink); color:white; }
-.link:not(.context):hover:enabled { background:#33362e; }
-.buttons { padding:10px 12px; background:#fbfbf8; border-top:1px solid var(--line); }
-#settings,.check { color:var(--muted); }
-#empty { margin:0; padding:8px 18px; max-height:64px; overflow:auto; }
-#tray-folder { padding: 15px 21px; border-bottom: 1px solid var(--line) }
-#tray-folder[hidden] { display: none }
-#tray-folder-detail.limited, .pill.limited { color: var(--warn) }
-#tray-folder-time:empty { display: none }
+.top, .buttons { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.top { padding: var(--space-4) var(--space-4) 0; }
+#lists { overflow-y: auto; padding: var(--space-3) var(--space-4) 0; }
+.title { margin: 0; font-size: var(--size-body); font-weight: 600; }
+.lead { font-size: var(--size-small); }
+.rows { margin-top: var(--space-2); }
+.row { padding: var(--space-3) 0; }
+.row b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row > button { flex: none; }
+.buttons { padding: var(--space-3) var(--space-4); border-top: 1px solid var(--rule); }
+#settings { color: var(--quiet); font-weight: 400; }
+#empty { margin: 0; padding: var(--space-2) var(--space-4); max-height: 64px; overflow: auto; font-weight: 600; }

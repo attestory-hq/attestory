@@ -73,8 +73,28 @@ still match. Rules still run across the workbook, including dependencies
 between sheets. The in-memory worker can stay warm for up to one minute
 between saves of the same workbook.
 
-Hover over a workbook or tab to its actions for **Check now** and **Review**.
-A new issue keeps Review visible. Press Escape to dismiss the tray or leave a review.
+## The window
+
+Spreadsheets saved in Excel and spreadsheets in the watched folder share one
+list and one screen. The list shows each spreadsheet with a possible mistake,
+marked with an orange tile and the words "possible mistake" for screen
+readers, and one sentence such as "A formula was replaced by a number". The
+rest is folded into one line, "3 others changed". When anything wasn't
+checked, one line says so, also when nothing else needs a look. At most five
+rows of a kind are shown, then "8 more".
+
+Opening a spreadsheet shows each possible mistake by the cell's row label and
+column heading, such as "Net income", or by its address when there is no
+clear label; the address is also on hover and read by screen readers. Each
+has **Show in Excel**, **Copy old formula** when a formula was lost, and
+**It's intentional**. Other changes are folded into "13 other changes".
+**Details** opens the full report, unchanged. The tray and alerts use the
+same titles and sentences as the window (`ui/words.js`), and none of them
+says a spreadsheet is correct. Colours, text sizes, spacing and corners all
+come from `ui/brand.css`.
+
+In the tray, click a spreadsheet to open it in the window, or **Check now**
+while a save is waiting. Press Escape to dismiss the tray or go back.
 Open **Settings** from the tray or main window to pause, resume, mute critical
 alerts, hide workbook details in new notifications or quit. Closing the window keeps the app in the menu bar. Use
 Quit Attestory to stop it. Set `ATTESTORY_APP_DIR` to an isolated directory
@@ -100,15 +120,22 @@ highlights changed cell references and leaves editing decisions to you. A resolv
 rule ran again and no longer reported that location. A change in layout
 can move a finding to another address.
 
-**Mark as intentional** hides a finding from the active count for the current
+For a spreadsheet open in Excel, **It's intentional** (**Mark as intentional**
+in Details) hides one finding from the active count for the current
 workbook session. Restore it from the Intentional section, or change the
 affected cell to have it reviewed again. The session history shows up to
 20 check summaries. Only new blocking findings from full comparisons
 trigger notifications. Large-workbook checks have a separate limited report.
 
-**Go to cell** selects a cell in an already open Excel workbook on Windows
-and macOS. Attestory matches the full workbook path and sheet name. Finish
-editing in Excel before clicking it.
+**Show in Excel** selects the cell on Windows and macOS. A spreadsheet that
+isn't open is opened the system's normal way; Attestory waits for Excel to
+report it, then selects the cell. The window sends only an ID, the sheet and
+the cell: Attestory looks up the path itself and only shows a watched or
+open spreadsheet. In Protected View, while Excel is busy or when selection
+fails, it says "Opened in Excel. Go to LBO!F57." If the sheet is hidden it
+says so. If the file changed since the comparison it says that first.
+Attestory never unhides, edits, saves or enables anything. **Copy old
+formula** copies text only. Finish editing in Excel before clicking.
 
 On first run, Attestory on Windows and macOS offers **Choose folder** or **Skip for now**. Choosing
 starts a local scan. The setup screen shows progress and how many workbooks
@@ -172,8 +199,9 @@ Choose **Review latest version** to check the new save.
 **Mark as seen** uses the version you looked at for future comparisons,
 with one click, also when the report lists changes worth reviewing.
 For possible mistakes, leave the review pending unless you intend all the
-changes: **Mark as intentional…** asks for confirmation and accepts the
-whole version. Neither action edits your spreadsheet.
+changes: **It's intentional** asks once, in place, "Accept this version,
+with its 13 other changes?" and **Yes** accepts the whole version. With
+several possible mistakes the button appears once, below them. Neither action edits your spreadsheet.
 **Mark all as seen** (or **Mark 2 as seen**) accepts files you haven't opened
 and skips possible mistakes, incomplete checks and files waiting for
 comparison. A formula check cannot verify the business assumptions
@@ -191,7 +219,9 @@ choice. **No** treats it as a new file.
 
 Changes are named by their row label and column heading in the newer
 version, such as "Revenue growth, 2027: 0.065 → 0.07 (Assumptions!C25)". With
-no clear label, only the address is shown. Values are shown as saved.
+no clear label, only the address is shown. Neighbouring inputs with the same
+label are one row ("Price, 2025–2029"). In the window, values are rounded;
+Details shows them as saved.
 
 A file that disappears while one new file with the same contents appears was
 renamed or moved: it keeps its saved copy quietly. A deleted file is listed
@@ -340,11 +370,14 @@ Look for **Save detected** after saving. The default settling time is half a sec
    scrolls, and the bottom buttons remain accessible.
 2. In two Excel processes (start the second with `excel.exe /x`), open
    same-named workbooks from different directories. Save a change in each,
-   review the findings and use **Go to cell**. Confirm the correct workbook,
+   review the findings and use **Show in Excel**. Confirm the correct workbook,
    sheet and cell are selected. Close one book and verify it leaves the list.
 3. Repeat with a locally synced OneDrive workbook. An unmapped cloud URL
    should show a message and never open a second copy.
-4. Enable **Start Attestory when I sign in**, sign out and back in, and check that Attestory
+4. Use **Show in Excel** on a closed folder spreadsheet, an open one, one in
+   Protected View and one on a hidden sheet. Check the message for each and
+   that nothing is unhidden, edited or saved.
+5. Enable **Start Attestory when I sign in**, sign out and back in, and check that Attestory
    starts in the tray. Disable it and verify it stays off after signing in.
 
 ## Measuring desktop saves

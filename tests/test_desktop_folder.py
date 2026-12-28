@@ -379,14 +379,18 @@ import {compareFolder} from './ui/folder-report.js';
 const files = JSON.parse(process.argv[1]);
 const read = name => new Uint8Array(readFileSync(files[name]));
 const out = {};
-for (const name of ["moved", "typed"]) out[name] = (await compareFolder(read(name + ".before"), read(name + ".after"))).summary.text;
+for (const name of ["moved", "typed"]) {
+  const {summary, screen} = await compareFolder(read(name + ".before"), read(name + ".after"), true);
+  out[name] = [summary.text, screen.mistakes.map(m => m.name + ": " + m.sentence)];
+}
 process.stdout.write(JSON.stringify(out));
 """
     result = subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(files)],
                             cwd=DESKTOP, check=True, capture_output=True, text=True)
+    # The list says what happened in one sentence; the file's screen names the cell.
     assert json.loads(result.stdout) == {
-        "moved": "Formula moved and changed · Fee (Plan!F4)",
-        "typed": "A formula in Fee (Plan!F4) was replaced by a typed number.",
+        "moved": ["Formula moved and changed · Fee (Plan!F4)", []],
+        "typed": ["A formula was replaced by a number", ["Fee: A formula was replaced by a number"]],
     }
 
 
@@ -491,7 +495,8 @@ def test_changes_are_named_by_their_row_and_column(tmp_path):
     assert "<svg" not in out["hostile"]["html"] and "&lt;svg onload" in out["hostile"]["html"]
     assert out["long"]["text"] == "Revenue growth for the consolidated gro…, 2027: 0.065 → 0.07 (Assumptions!C25)"
     # A possible mistake: the list and the notification.
-    assert out["typed"]["text"] == "A formula in Line 12, Total (Revenue!F13) was replaced by a typed number."
+    assert out["typed"]["text"] == "A formula was replaced by a number"
+    assert out["typed"]["alerts"][0]["title"] == "A formula was replaced by a number"
     assert out["typed"]["alerts"][0]["place"] == "Line 12, Total (Revenue!F13)"
     assert out["typed"]["alerts"][0]["location"] == "Revenue!F13"
 

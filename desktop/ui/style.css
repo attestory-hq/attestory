@@ -1,102 +1,94 @@
-.masthead,.lineup,#active li,label { display:flex; align-items:center; gap:12px; }
-.masthead { padding:15px 28px; border-bottom:1px solid #dedfd6; background:var(--paper); }
-#monitoring { margin-left:auto; font-size:13px; color:var(--muted); }
-#monitoring::before { display:inline-block; width:6px; height:6px; margin:0 7px 2px 0; background:currentColor; border-radius:50%; content:""; }
-main { max-width:846px; padding:35px 32px 56px; margin:auto; }
-h2,h3 { letter-spacing:-.04em; line-height:1.16; margin:0; font-size:28px; font-weight:600; }
-.lineup { flex-wrap:wrap; }
-#workbooks-section > .lineup { justify-content:space-between; }
-#active,.history { padding:0; list-style:none; }
-#active, #preferences, #welcome, #report { border:1px solid #dedfd6; background:white; border-radius:14px; }
-#active { margin:22px 0; padding:0 24px; }
-#active:empty,#active-status:empty { display:none; }
-#active li { min-height:84px; padding:17px 0; }
-li+li { border-top:1px solid #e5e6de; }
-.grow { flex:1; min-width:0; overflow-wrap:anywhere; }
-.filename { font-size:17px; letter-spacing:-.02em; }
-.state,.where { margin-top:4px; font-size:14px; }
-.fail .state,.error .state,.blocking>.address .flag { color:var(--fail); }
-.incomplete .state { color:var(--warn); }
-#active-status { padding:12px; background:var(--warnbg); border-radius:7px; }
-#preferences,#welcome { padding:30px; margin:0 auto 30px; }
-#preferences { max-width:480px; }
-#preferences h2 { margin-bottom:16px; }
-label { justify-content:space-between; padding:16px 0; border-bottom:1px solid var(--tray); }
-input { width:18px; height:18px; }
-#preferences .lineup { margin-top:24px; }
-#quit { margin-left:auto; color:var(--muted); }
-#close-report { margin:0 0 14px -12px; color:var(--muted); }
-#report-name { overflow-wrap:anywhere; font-size:22px; margin:0 0 16px; }
-#report-name[data-phase]:not([data-phase=""])::after { display:block; content:attr(data-phase); color:var(--muted); font:14px/1.6 "Segoe UI",sans-serif; letter-spacing:normal; }
-#report { padding:26px 32px; overflow-wrap:anywhere; }
-.overview,.address { font-size:14px; color:var(--muted); }
-.overview p { color:var(--warn); }
-.finding { margin:22px 0; }
-.finding+.finding,.panel { border-top:1px solid #e5e6de; padding-top:16px; }
-.flag { font-weight:600; }
-.resolved .flag { color:var(--pass); }
-.finding h3 { margin:9px 0 15px; }
-.finding p { max-width:66ch; color:#41443c; font-size:16px; }
-.amount { color:#74776d; font-size:36px; letter-spacing:-.04em; line-height:1.24; }
-.amount span,.amount strong { font-size:clamp(36px,5vw,48px); }
-.amount strong { color:var(--ink); font-weight:600; }
-.diff { display:grid; grid-template-columns:62px minmax(0,1fr); gap:10px; align-items:center; }
-.diff,.formula { margin:19px 0; padding:17px 0; border-block:1px solid #e5e6de; }
-code { white-space:pre-wrap; font:15px/1.55 ui-monospace,Consolas,monospace; }
-.formula { display:block; }
-mark { border-radius:3px; color:#44473e; background:#eef0e7; font-weight:600; }
-.blocking>.diff mark { color:#982906; background:#ffe3d9; }
-.blocking>.diff code:first-of-type mark { color:#44473e; background:#eef0e7; }
-button.jump { padding:11px 19px; background:var(--lime); }
-button.jump:hover:enabled { background:#d6ec23; }
-details { margin-top:18px; }
-button.textlink { padding:0; min-height:0; color:var(--muted); font-weight:400; text-decoration:underline; text-underline-offset:3px; }
-button.textlink:hover:enabled { background:none; color:var(--ink); }
-.feedback { font-size:14px; color:var(--muted); margin:14px 0 0; }
-.about { margin-top:24px; font-size:14px; }
-.about h3 { font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); margin-bottom:8px; }
-.about p { margin:0 0 10px; }
-.about .muted { color:var(--muted); }
-.about .links { display:flex; flex-wrap:wrap; gap:18px; }
-summary { color:var(--muted); cursor:pointer; font-size:14px; }
-.history li { padding:11px 0; display:flex; gap:20px; }
-.history time { font-size:13px; color:var(--muted); }
+/* The main window. Colours, text sizes, spaces and corners come from
+   brand.css only. Works down to a 360 px window and at 200% zoom. */
 
-#folder-list { margin-top: 36px }
-#folder-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 18px 0 }
-.folder-copy { flex: 1 1 240px; overflow-wrap: anywhere; line-height: 1.65 }
-.folder-copy strong { display: block; font-size: 17px }
-.folder-copy small { display: block; font-size: 14px }
-#folder-list select { max-width: 100%; font: inherit; padding: 6px }
-#folder-list .lineup, #folder-details .lineup { flex-wrap: wrap }
-#folder-notice, #folder-storage, #folder-name { overflow-wrap: anywhere }
-#folder-list .needs { color: var(--fail, #af3010) }
-#folder-settings { margin: 24px 0 }
-#folder-rows { list-style: none; padding: 0 24px; background: white; border-radius: 14px; border: 1px solid #dedfd6 }
-#folder-rows li + li { border-top: 1px solid #dedfd6 }
-#folder-rows:empty { display: none }
-#folder-list .lineup, #folder-details .lineup { justify-content: space-between }
-#folder-details .lineup { margin: 18px 0 }
-#folder-report { background: white; border-radius: 14px; padding: 0 20px }
+.masthead { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-4) var(--space-5) 0; }
+.masthead #settings, .masthead #folder-back { margin-left: auto; font-weight: 400; color: var(--quiet); padding: var(--space-2); }
+main { max-width: calc(var(--width) + 2 * var(--space-5)); margin: auto; padding: var(--space-6) var(--space-5); }
+h1 { font-size: var(--size-title); letter-spacing: -.04em; line-height: 1.2; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
+h2 { font-size: var(--size-body); font-weight: 600; margin: var(--space-5) 0 0; overflow-wrap: anywhere; }
+/* Headings take focus only to move a screen reader to a new screen. */
+h1[tabindex]:focus, h2[tabindex]:focus, h1:focus, h2:focus { outline: none; }
+p { margin: var(--space-2) 0 0; }
+.rows { margin-top: var(--space-5); }
+progress { display: block; width: 100%; height: var(--space-2); margin: var(--space-3) 0; accent-color: var(--text); }
+#active-status { margin: 0 0 var(--space-3); color: var(--text); font-weight: 600; }
+#active-status:empty { display: none; }
 
-#welcome { max-width: 530px; line-height: 1.5; overflow-wrap: anywhere }
-#welcome h2 { font-size: 32px; text-wrap: balance }
-#welcome h3 { font-size: 19px }
-#setup-folder, #setup-result { margin: 24px 0 }
-#setup-folder, #setup-login-row { border-top: 1px solid #dedfd6; padding-top: 18px }
-#setup-login-row { border-bottom: none }
-#setup-error, #folder-error, #folder-notice.limited { color: var(--warn) }
-#setup-error:empty { display: none }
-#setup-name { font-size: 18px }
-#welcome > .lineup { margin-top: 12px }
-progress { display: block; width: 100%; margin: 12px 0; accent-color: var(--ink); height: 8px }
-progress[hidden] { display: none }
-#folder-heading:focus, #setup-title:focus { outline: none }
-.notice { padding:12px 14px; background:white; border:1px solid #dedfd6; border-radius:7px; line-height:1.45; }
+/* The list and a spreadsheet's screen. */
+.row.mistake { align-items: flex-start; }
+.row.mistake .tile { margin-top: var(--space-2); }
+button.row .tile { align-self: center; }
+.row.note { display: block; }
+.row.note p { margin: 0 0 var(--space-2); color: var(--quiet); }
+.row.change { padding: var(--space-3) 0; }
+.row.change b { font-weight: 400; flex: 1; min-width: 0; }
+.row.change:disabled { opacity: 1; cursor: default; }
+.value { margin-left: auto; text-align: right; font-variant-numeric: tabular-nums; }
+.value .was { color: var(--quiet); }
+.row .actions { margin-top: var(--space-3); }
+.row.actions { margin-top: 0; }
+#folder-items .row.actions { padding-left: calc(var(--tile) + var(--space-3)); }
+.confirm { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--space-5); }
+.confirm p { margin: 0; flex-basis: 100%; }
+#folder-details > .actions { margin-top: var(--space-5); }
+#folder-full { display: block; margin-top: var(--space-5); }
+#folder-report, #open-report { margin-top: var(--space-5); }
+.row .folder-copy { flex: 1; min-width: 0; }
+.row .folder-copy > div { color: var(--quiet); font-size: var(--size-small); }
 
-.first-look {margin:14px 0; padding:14px 16px; background:white; border:1px solid #dedfd6; border-radius:7px;}
-.first-look .first-line + .first-line {margin-top:10px; padding-top:10px; border-top:1px solid #ecede6;}
-.first-look .first-line > p {margin:0; display:flex; gap:10px; align-items:baseline; flex-wrap:wrap;}
-.first-look .rows {margin:6px 0 0; padding:0;}
-.first-look button.pair {font-weight:600; text-align:left; padding:0; color:var(--ink);}
-.first-look #first-status:empty {display:none;}
+/* What the first scan found: the same rows. */
+.first-look { margin-top: var(--space-5); }
+.first-look .first-line + .first-line { margin-top: var(--space-5); }
+.first-look .first-line > p { margin: 0; display: flex; flex-wrap: wrap; column-gap: var(--space-3); align-items: baseline; }
+.first-look .rows { margin-top: var(--space-2); }
+.first-look button.link.pair { display: block; text-align: left; font-weight: 600; color: var(--text); text-decoration: none; }
+.first-look .row > button { flex: none; }
+.first-look .actions { margin-top: var(--space-4); }
+
+/* Settings and setup: the same page. */
+#preferences label.row, #welcome label.row { justify-content: space-between; cursor: pointer; }
+#preferences input, #welcome input { flex: none; width: var(--space-4); height: var(--space-4); }
+#preferences > .actions, #welcome > .actions, #preferences .about .actions { margin-top: var(--space-5); }
+#preferences details, #welcome details { margin-top: var(--space-5); }
+summary { cursor: pointer; color: var(--quiet); font-size: var(--size-small); }
+details p { color: var(--quiet); }
+#folder-error, #setup-error { color: var(--text); font-weight: 600; }
+#folder-error:empty, #setup-error:empty { display: none; }
+#setup-name { margin-top: var(--space-5); }
+
+/* "Details" of a spreadsheet open in Excel: its full report, as before,
+   in the same type and colours. */
+.details { overflow-wrap: anywhere; }
+.details .overview, .details .address, .details small, .details .muted, .details time, .details .feedback {
+  color: var(--quiet); font-size: var(--size-small); }
+.details .overview p { color: var(--text); }
+.details .finding { margin: var(--space-5) 0; }
+.details .finding + .finding, .details .panel { border-top: 1px solid var(--rule); padding-top: var(--space-4); }
+.details .flag { font-weight: 600; color: var(--text); }
+.details h3 { margin: var(--space-2) 0 var(--space-3); font-size: var(--size-body); font-weight: 600; }
+.details p { max-width: 66ch; }
+.details .amount { color: var(--quiet); font-size: var(--size-body); }
+.details .amount strong { color: var(--text); font-weight: 600; }
+.details .diff { display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: var(--space-2); align-items: center; }
+.details .diff, .details .formula { margin: var(--space-4) 0; padding: var(--space-3) 0; border-block: 1px solid var(--rule); }
+.details code { white-space: pre-wrap; font: var(--size-small)/1.55 var(--mono); }
+.details .formula { display: block; }
+.details mark { border-radius: var(--corner-tile); color: var(--text); background: var(--rule); font-weight: 600; }
+.details .lineup { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.details button { padding: var(--space-2) 0; }
+.details button.jump { background: var(--go); padding: var(--space-2) var(--space-3); }
+.details button.jump:hover:enabled { background: var(--go-hover); }
+.details button.textlink { padding: 0; font-weight: 400; color: var(--quiet); text-decoration: underline; text-underline-offset: 3px; }
+.details details { margin-top: var(--space-3); }
+.details .history { padding: 0; list-style: none; }
+.details .history li { padding: var(--space-2) 0; display: flex; gap: var(--space-4); }
+.details ul { padding-left: var(--space-4); }
+
+@media (max-width: 420px) {
+  main { padding: var(--space-5) var(--space-4); }
+  .masthead { padding: var(--space-3) var(--space-4) 0; }
+  .row.change { flex-wrap: wrap; }
+  .value { margin-left: 0; text-align: left; }
+  .details .diff { grid-template-columns: 1fr; }
+}
+.row strong { display: block; font-weight: 600; }

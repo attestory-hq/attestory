@@ -136,50 +136,66 @@ assert(actions.every(x=>Object.keys(x).length===1));
                    cwd=Path(__file__).resolve().parents[1] / "desktop", check=True)
 
 
-@pytest.mark.skipif(not shutil.which("node"), reason="requires Node")
-def test_review_is_bound_to_the_saved_version():
-    script = """
+STUB = """
 import assert from 'node:assert/strict';
 import {createFolder} from './ui/folder.js';
 const nodes = new Map(), events = {}, workers = [], actions = [];
 const receipt = {replaceChildren(){this.innerHTML = ""}};
-function node() {
-  return {attachShadow(){return receipt}, removeAttribute(){}, classList:{toggle(){}}, focus(){},
-    append(x){(this.children ??= []).push(x)}, replaceChildren(...xs){this.children=xs}};
+function node(tag) {
+  return {tag, dataset:{}, attachShadow(){return receipt}, removeAttribute(){}, setAttribute(){}, classList:{toggle(){}}, focus(){},
+    append(...xs){(this.children ??= []).push(...xs)}, replaceChildren(...xs){this.children=xs},
+    add(o){(this.options ??= []).push(o)}, replaceWith(x){this.replaced = x}};
 }
 function get(id) {
   if (!nodes.has(id)) nodes.set(id,node());
   return nodes.get(id);
 }
+const all = n => [n, ...(n.children ?? []).flatMap(all)];
+const find = (root, label) => all(get(root)).find(n => n.textContent === label);
+const text = n => all(n).map(x => x.textContent ?? "").join(" ").replace(/ +/g, " ").trim();
+const buttons = li => li.children.filter(c => c.tag === "button");
 globalThis.document = {getElementById:get, createElement:node};
 globalThis.window = {scrollTo(){}};
+globalThis.Option = class { constructor(label, value){ this.label = label; this.value = value; } };
 globalThis.Worker = class {
   constructor(){workers.push(this)}
   terminate(){this.stopped = true}
 };
+const tick = () => new Promise(resolve=>setImmediate(resolve));
+// A file's screen: one possible mistake and one other change.
+const screen = {complete:true, mistakes:[{location:"Plan!F4", name:"Fee", sentence:"A formula was deleted", oldFormula:"=B4*C4"}],
+  changes:[{location:"Plan!B2", name:"Price, 2027", before:"49", after:"52", phrase:null}]};
+const ordinary = {complete:true, mistakes:[], changes:screen.changes};
+"""
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node")
+def test_review_is_bound_to_the_saved_version():
+    script = STUB + """
 let hash = "a";
 const invoke = async (cmd, args) => {
   if (cmd === "folder_bytes") return new Uint8Array(1);
   actions.push(args);
   return {name:"Board",coverage:{covered:1},choices:[],rows:[
-    {name:"Plan.xlsx",job:{id:"plan",base:"old",hash},comparable:true}
+    {name:"Plan.xlsx",job:{id:"plan",base:"old",hash},comparable:true,needs:true}
   ]};
 };
 const ui = createFolder(invoke,async (n,cb)=>{events[n]=cb},()=>ui.close(),()=>{});
-const tick = () => new Promise(resolve=>setImmediate(resolve));
 await ui.start();
-get("folder-rows").children[0].children[1].onclick();
+get("folder-rows").children[0].onclick();
 await tick();
 const flagged = {complete:true, review:true, blocking:true};
-workers[0].onmessage({data:{summary:flagged,html:"old report"}});
+workers[0].onmessage({data:{summary:flagged,html:"old report",screen}});
 await tick();
 assert(receipt.innerHTML.includes("old report"));
-get("folder-seen").onclick();
+// "It's intentional" accepts the whole version, asking once in the same place.
+find("folder-items", "It’s intentional").onclick();
 assert(!get("folder-confirm").hidden);
+assert.equal(get("folder-confirm-text").textContent, "Accept this version, with its 1 other change?");
 get("folder-keep").onclick();
 assert(get("folder-confirm").hidden);
 assert(actions.every(a=>a.action==="status"));
-get("folder-seen").onclick();
+find("folder-items", "It’s intentional").onclick();
 hash="b";
 await events["folder-update"]();
 assert.equal(receipt.innerHTML,"");
@@ -190,14 +206,14 @@ await tick();
 hash="c";
 await events["folder-update"]();
 assert(workers[1].stopped);
-workers[1].onmessage({data:{summary:flagged,html:"late report"}});
+workers[1].onmessage({data:{summary:flagged,html:"late report",screen}});
 await tick();
 assert.equal(receipt.innerHTML,"");
 get("folder-latest").onclick();
 await tick();
-workers[2].onmessage({data:{summary:flagged,html:"current report"}});
+workers[2].onmessage({data:{summary:flagged,html:"current report",screen}});
 await tick();
-get("folder-seen").onclick();
+find("folder-items", "It’s intentional").onclick();
 await get("folder-accept").onclick();
 assert.equal(actions.at(-1).action,"intentional");
 assert.equal(actions.at(-1).job.hash,"c");
@@ -209,56 +225,40 @@ assert.equal(actions.at(-1).summary,flagged);
 
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node")
 def test_only_possible_mistakes_ask_for_confirmation():
-    """Changes worth reviewing are accepted with one click. A confirmation on
-    every ordinary update would be clicked through without reading, and then
-    mean nothing for a possible mistake."""
-    script = """
-import assert from 'node:assert/strict';
-import {createFolder} from './ui/folder.js';
-const nodes = new Map(), workers = [], actions = [];
-const receipt = {replaceChildren(){this.innerHTML = ""}};
-function node() {
-  return {attachShadow(){return receipt}, removeAttribute(){}, classList:{toggle(){}}, focus(){},
-    append(x){(this.children ??= []).push(x)}, replaceChildren(...xs){this.children=xs}};
-}
-function get(id) {
-  if (!nodes.has(id)) nodes.set(id,node());
-  return nodes.get(id);
-}
-globalThis.document = {getElementById:get, createElement:node};
-globalThis.window = {scrollTo(){}};
-globalThis.Worker = class {
-  constructor(){workers.push(this)}
-  terminate(){this.stopped = true}
-};
+    """Ordinary changes are accepted with one click. A confirmation on every
+    ordinary update would be clicked through without reading, and then mean
+    nothing for a possible mistake."""
+    script = STUB + """
 const invoke = async (cmd, args) => {
   if (cmd === "folder_bytes") return new Uint8Array(1);
   actions.push(args);
   return {name:"Board",coverage:{covered:1},choices:[],rows:[
-    {name:"Plan.xlsx",job:{id:"plan",base:"old",hash:"a"},comparable:true}
+    {name:"Plan.xlsx",job:{id:"plan",base:"old",hash:"a"},comparable:true,needs:true}
   ]};
 };
 const ui = createFolder(invoke,async()=>{},()=>ui.close(),()=>{});
-const tick = () => new Promise(resolve=>setImmediate(resolve));
 await ui.start();
-const show = async summary => {
-  get("folder-rows").children[0].children[1].onclick();
+const show = async (summary, screen) => {
+  get("folder-rows").children[0].onclick();
   await tick();
-  workers.at(-1).onmessage({data:{summary,html:"report"}});
+  workers.at(-1).onmessage({data:{summary,html:"report",screen}});
   await tick();
 };
 const warnings = {complete:true, review:true, blocking:false};
-await show(warnings);
-assert.equal(get("folder-seen").textContent,"Mark as seen");
+await show(warnings, ordinary);
+assert.equal(get("folder-seen").textContent,"Mark as reviewed");
+assert(!get("folder-seen").hidden);
+assert(!find("folder-items", "It’s intentional"));
 await get("folder-seen").onclick();
 assert(get("folder-confirm").hidden);
 assert.equal(actions.at(-1).action,"seen");
 assert.equal(actions.at(-1).summary,warnings);
 const mistake = {complete:true, review:true, blocking:true};
-await show(mistake);
-assert.equal(get("folder-seen").textContent,"Mark as intentional…");
+await show(mistake, screen);
+assert(get("folder-seen").hidden);
+assert(find("folder-items", "Show in Excel") && find("folder-items", "Copy old formula"));
 const before = actions.length;
-get("folder-seen").onclick();
+find("folder-items", "It’s intentional").onclick();
 assert(!get("folder-confirm").hidden);
 assert.equal(actions.length,before);
 await get("folder-accept").onclick();
@@ -270,26 +270,9 @@ assert.equal(actions.at(-1).action,"intentional");
 
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node")
 def test_the_list_for_testers():
-    script = """
-import assert from 'node:assert/strict';
-import {createFolder} from './ui/folder.js';
+    script = STUB + r"""
 import {createSetup} from './ui/setup.js';
 import {coverage, onlineOnly} from './ui/coverage.js';
-const nodes = new Map(), actions = [];
-function node(tag) {
-  return {tag, attachShadow(){return {replaceChildren(){}}}, removeAttribute(){}, setAttribute(){}, classList:{toggle(){}}, focus(){},
-    append(...xs){(this.children ??= []).push(...xs)}, replaceChildren(...xs){this.children=xs},
-    add(o){(this.options ??= []).push(o)}, replaceWith(x){this.replaced = x}};
-}
-function get(id) {
-  if (!nodes.has(id)) nodes.set(id,node());
-  return nodes.get(id);
-}
-const text = n => [n.textContent ?? "", ...(n.children ?? []).map(text)].join(" ").replace(/ +/g, " ").trim();
-const buttons = li => li.children.filter(c => c.tag === "button");
-globalThis.document = {getElementById:get, createElement:node};
-globalThis.window = {scrollTo(){}};
-globalThis.Option = class { constructor(label, value){ this.label = label; this.value = value; } };
 const folder = {name:"Clients", covered:4, online:38, protected:2, total:46, missing:1, unavailable:0, pending:1, mac:false};
 const job = id => ({id, hash:"h-" + id, base:"b-" + id});
 const view = {name:"Clients", coverage:folder, count:5, bytes:1, choices:[["v2.x","Budget v2.xlsx"],["f.x","Forecast.xlsx"],["v3.x","Budget v3.xlsx"]],
@@ -297,15 +280,22 @@ const view = {name:"Clients", coverage:folder, count:5, bytes:1, choices:[["v2.x
     {name:"Budget v4.xlsx", parent:"", job:job("b4"), new_file:true, suggested:"v3.x", likely:["v3.x","v2.x"]},
     {name:"Old.xlsx", parent:"", job:job("old"), missing:true, message:"Deleted or moved"},
     {name:"A.xlsx", parent:"", job:job("a"), comparable:true, bulk:true, message:"2 inputs changed."},
-    {name:"B.xlsx", parent:"", job:job("b"), comparable:true, bulk:true, message:"Workbook changed."},
+    {name:"B.xlsx", parent:"", job:job("b"), comparable:true, bulk:true, message:"Spreadsheet changed."},
   ]};
 const invoke = async (cmd, args) => { actions.push(args); return view; };
 const ui = createFolder(invoke, async()=>{}, ()=>{}, ()=>{});
 await ui.start();
-const rows = get("folder-rows").children;
+// Nothing with a possible mistake: everything else is folded into one line.
+assert.equal(get("folder-heading").textContent, "Nothing to check");
+assert.equal(get("folder-notice").textContent, "Watching 4 spreadsheets in Clients.");
+let rows = get("folder-rows").children;
+assert.equal(rows.length, 2);
+assert.match(text(rows[0]), /^4 changed/);
+rows[0].onclick();
+rows = get("folder-rows").children;
 // 1. The next version: ask, with the earlier file named.
-const [next, old, a, b, online, locked] = rows;
-assert.match(text(next), /Compare with Budget v3\\.xlsx\\?/);
+const [, next, old, a, b, bulk, unchecked] = rows;
+assert.match(text(next), /Compare with Budget v3\.xlsx\?/);
 assert.deepEqual(buttons(next).map(x => x.textContent), ["Compare", "No", "Choose another earlier file"]);
 await buttons(next)[0].onclick();
 assert.deepEqual([actions.at(-1).action, actions.at(-1).earlier], ["pair", "v3.x"]);
@@ -320,13 +310,18 @@ assert(!coverage(folder).limited);
 assert(get("folder-retry").hidden);
 // 4. Several files: seen, not reviewed.
 assert.equal(get("folder-all").textContent, "Mark 2 as seen");
-// 6. One line each for files only online and password-protected files.
-assert.equal(text(online), "38 spreadsheets Only online, not checked");
-assert.equal(text(locked), "2 spreadsheets Password-protected, can’t be checked");
-assert.equal(buttons(online).length + buttons(locked).length, 0);
+assert(bulk.children.includes(get("folder-all")));
+// 6. One line for what wasn't checked, then why, file by file.
+assert.equal(text(unchecked), "40 spreadsheets weren’t checked ›");
+unchecked.onclick();
+const why = get("folder-rows").children.at(-1);
+// The hint on files only online says it once, not twice.
+assert.doesNotMatch(text(why), /38 spreadsheets are only online, so they aren’t checked/);
+assert.match(text(why), /38 of 46 spreadsheets are only online/);
+assert.match(text(why), /2 spreadsheets are password-protected, so they aren’t checked\./);
 const message = "38 of 46 spreadsheets are only online, so Attestory can’t check them. To include them, right-click the folder in File Explorer and choose ‘Always keep on this device’.";
 assert.equal(get("folder-online").textContent, message);
-assert(!get("folder-online").hidden);
+assert(why.children.includes(get("folder-online")));
 assert.equal(onlineOnly({...folder, online:1, mac:true}),
   "1 of 46 spreadsheets is only online, so Attestory can’t check it. To include it, right-click the folder in Finder and choose ‘Always keep on this device’.");
 assert.equal(onlineOnly({...folder, online:0}), "");
@@ -335,6 +330,36 @@ const setup = createSetup(async()=>{}, {choose(){}, retry(){}}, ()=>{});
 setup.start("windows");
 setup.update(folder, false);
 assert.equal(get("setup-online").textContent, message);
+"""
+    subprocess.run(["node", "--input-type=module", "-e", script],
+                   cwd=Path(__file__).resolve().parents[1] / "desktop", check=True)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node")
+def test_an_unchecked_file_is_always_mentioned():
+    """"Nothing to check" never hides a file that wasn't checked: with nothing
+    else in the list, with ordinary changes, and with possible mistakes."""
+    script = STUB + """
+const cases = [
+  [{online:2}, [], "2 spreadsheets are only online, so they aren’t checked"],
+  [{protected:1}, [{comparable:true, message:"3 cells changed."}], "1 spreadsheet is password-protected, so it isn’t checked"],
+  [{gaps:true}, [{comparable:true, needs:true, message:"A formula was deleted"}], "Some checks couldn’t finish"],
+  [{}, [{message:"Couldn’t be read"}], "1 spreadsheet couldn’t be read"],
+  [{index_unavailable:true}, [], "The saved list can’t be opened"],
+  [{online:3, protected:1}, [], "4 spreadsheets weren’t checked"],
+];
+for (const [cover, rows, line] of cases) {
+  const view = {name:"Clients", coverage:{name:"Clients", covered:4, total:9, ...cover}, count:1, bytes:1, choices:[],
+    rows: rows.map((r, i) => ({name:"F" + i + ".xlsx", parent:"", job:{id:"f" + i, hash:"h", base:"b"}, ...r}))};
+  const ui = createFolder(async () => view, async()=>{}, ()=>{}, ()=>{});
+  await ui.start();
+  const lines = get("folder-rows").children.map(text);
+  assert(lines.some(t => t.startsWith(line)), JSON.stringify([line, lines]));
+  if (!rows.some(r => r.needs)) assert.equal(get("folder-heading").textContent, "Nothing to check");
+  // Open spreadsheets in the same list never push it out either.
+  ui.setOpen([{id:"o", title:"Open", hover:"/o.xlsx", sentence:"3 changes", mistake:false, onClick(){}}]);
+  assert(get("folder-rows").children.map(text).some(t => t.startsWith(line)));
+}
 """
     subprocess.run(["node", "--input-type=module", "-e", script],
                    cwd=Path(__file__).resolve().parents[1] / "desktop", check=True)
