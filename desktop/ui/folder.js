@@ -1,4 +1,4 @@
-import {coverage, progress} from "./coverage.js";
+import {coverage, progress, savedCopies} from "./coverage.js";
 // Only Rust knows paths. Keep the job that produced a displayed receipt,
 // even when a subsequent scan has already discovered another save.
 const $ = id => document.getElementById(id);
@@ -137,7 +137,7 @@ export function createFolder(invoke, listen, back, notify) {
     $("folder-settings").hidden = !view.supported;
     $("watch-folder").hidden = !!name;
     $("folder-selected").hidden = $("folder-list").hidden = !name;
-    $("folder-storage").textContent = name ? name + " · " + count + (count === 1 ? " copy · " : " copies · ") + (bytes / 1048576).toFixed(1) + " MiB" : "";
+    $("folder-storage").textContent = name ? name + " · " + savedCopies(count, bytes) : "";
     const batch = rows.filter(r => r.bulk).map(r => r.job);
     $("folder-all").hidden = !batch.length;
     $("folder-all").textContent = batch.length === rows.length ? "Mark all as seen" : "Mark " + batch.length + " as seen";

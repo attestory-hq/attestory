@@ -17,9 +17,9 @@ export function createSetup(invoke, folders, showDetails) {
     $("setup-result").hidden = choosing;
     $("setup-login-row").hidden = choosing || !login;
     $("dismiss-welcome").hidden = choosing || !!busy;
-    $("setup-title").textContent = choosing ? "Know when your spreadsheets change."
+    $("setup-title").textContent = choosing ? "Know when a spreadsheet you rely on changes."
       : busy ? "Preparing your folder…" : health.limited ? "Check your folder setup"
-      : "Your setup is ready";
+      : "You’re all set.";
     $("setup-name").textContent = c?.name ?? "";
     $("setup-coverage").textContent = c ? health.text : "You can change these settings at any time.";
     $("setup-retry").hidden = !health.limited || paused || c?.index_unavailable;
@@ -49,7 +49,7 @@ export function createSetup(invoke, folders, showDetails) {
           failedLogin = true;
           $("setup-login").disabled = true;
           $("setup-login").checked = false;
-          $("setup-error").textContent = "Couldn’t confirm startup at sign-in. You can try again in Settings.";
+          $("setup-error").textContent = "We couldn’t confirm whether Attestory will start when you sign in. You can try again in Settings.";
           done.textContent = "Continue";
           return;
         }
@@ -71,8 +71,9 @@ export function createSetup(invoke, folders, showDetails) {
     active = true;
     $("settings").hidden = $("workspace").hidden = true;
     $("welcome").hidden = false;
-    if (platform === "linux") $("setup-intro").textContent = "Attestory checks open workbooks you save in LibreOffice Calc.";
-    $("where-to-find").textContent = platform === "macos" ? "Find Attestory in the menu bar." : "Find Attestory in the system tray.";
+    if (platform === "linux") $("setup-intro").textContent = "Attestory checks spreadsheets you save in LibreOffice Calc.";
+    $("where-to-find").textContent = "Attestory will keep checking in the background. " +
+      (platform === "macos" ? "You’ll find it in the menu bar." : "You’ll find it in the system tray, near the clock.");
     $("setup-choose").onclick = () => folders.choose();
     $("setup-skip").onclick = () => {
       skipped = true;

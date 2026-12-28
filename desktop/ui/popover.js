@@ -32,7 +32,7 @@ function row(w, monitoring) {
 async function render() {
   const s = await invoke("tray_summary");
   $("pill").className = `pill ${s.light}`;
-  $("pill").textContent = s.label === "Up to date" ? "Monitoring" : s.label;
+  $("pill").textContent = s.label === "Up to date" ? "Watching" : s.label;
   const c = s.folder;
   $("tray-folder").hidden = !c;
   if (c) {
@@ -42,9 +42,9 @@ async function render() {
     $("tray-folder-name").textContent = c.name;
     $("tray-folder-detail").textContent = state.text;
     $("tray-folder-detail").classList.toggle("limited", state.limited);
-    const scanned = c.checked && !s.paused && !c.offline && !c.scanning
-      ? "Scanned " + new Date(c.checked).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"}) : "";
-    $("tray-folder-time").textContent = [hint, scanned].filter(Boolean).join(" · ");
+    const checked = c.checked && !s.paused && !c.offline && !c.scanning
+      ? "Last checked at " + new Date(c.checked).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"}) : "";
+    $("tray-folder-time").textContent = [hint, checked].filter(Boolean).join(" · ");
     $("tray-folder-open").textContent = c.needs ? "Review" : state.limited ? "Details" : "View";
     $("tray-folder-open").className = c.needs ? "link" : "link context";
     if (!s.paused && s.light !== "fail" && (state.limited || c.needs || c.scanning || s.label === "Ready")) {
@@ -56,7 +56,7 @@ async function render() {
   const focus = document.activeElement?.dataset;
   const message = s.excel_message ? `<li class="muted">${esc(s.excel_message)}</li>` : "";
   $("books").innerHTML = message + (s.notices ?? []).map(n => `<li role="status">${esc(n)}</li>`).join("") + s.workbooks.map(w => row(w, !s.paused && !s.excel_message)).join("") ||
-    (c ? "" : '<li class="muted">Open a workbook in Excel to start checking.</li>');
+    (c ? "" : '<li class="muted">Open a spreadsheet in Excel to start checking.</li>');
   $("empty").hidden = true;
   for (const button of document.querySelectorAll("[data-action]")) {
     const {action, path} = button.dataset;

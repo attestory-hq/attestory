@@ -11,7 +11,7 @@ def test_first_run_consent_progress_and_recovery():
     script = """
 import assert from 'node:assert/strict';
 import {createSetup} from './ui/setup.js';
-import {coverage} from './ui/coverage.js';
+import {coverage, savedCopies} from './ui/coverage.js';
 
 function fixture(platform, denied = false) {
   const nodes = new Map();
@@ -39,7 +39,7 @@ setup.update({...folder,scanning:true,progress:[8,47]},false);
 assert.equal(get('setup-progress').value,8);
 assert(get('dismiss-welcome').hidden);
 setup.update(folder,false);
-assert.equal(get('setup-coverage').textContent,'47 workbooks watched');
+assert.equal(get('setup-coverage').textContent,'Watching 47 spreadsheets');
 assert.equal(calls.length,0);
 await get('dismiss-welcome').onclick();
 assert.deepEqual(calls.map(([cmd,args])=>args.action ?? cmd),
@@ -63,8 +63,14 @@ await linux.get('dismiss-welcome').onclick();
 assert(!linux.calls.some(([cmd])=>cmd==='launch_at_login'));
 assert(coverage({...folder,offline:true}).limited);
 assert(!coverage({...folder,offline:true}).text.includes("47"));
-assert(coverage({...folder,unavailable:2}).text.includes("2 unavailable"));
+assert(coverage({...folder,unavailable:2}).text.includes("2 files unavailable"));
 assert(coverage({...folder,index_unavailable:true}).text.includes("Settings"));
+assert.equal(coverage(folder).label,"Watching");
+assert.equal(coverage({...folder,covered:1,pending:1}).text,"Watching 1 spreadsheet · 1 new file to review");
+assert.equal(coverage({...folder,pending:2}).text,"Watching 47 spreadsheets · 2 new files to review");
+assert.equal(coverage({...folder,scanning:true,progress:[12,47]}).text,"Getting started · 12 of 47 spreadsheets");
+assert.equal(savedCopies(47,12400000),"47 saved copies · 12.4 MB");
+assert.equal(savedCopies(1,5000),"1 saved copy · <0.1 MB");
 assert.equal(coverage(folder,true).label,'Paused');
 assert.equal(coverage({...folder,needs:2}).label,'Needs a look');
 """

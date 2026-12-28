@@ -2,26 +2,33 @@
 // missing files, so storage is never used as a proxy for live coverage.
 export function coverage(c, paused = false) {
   if (!c) return {text: "", label: "", limited: false};
-  if (c.index_unavailable) return {text: "Can’t open the saved list. In Settings, stop watching to delete local copies, then choose the folder again.",
+  if (c.index_unavailable) return {text: "We can’t open the saved list. In Settings, stop watching to delete the saved copies, then choose the folder again.",
     label: "Interrupted", limited: true};
   if (paused) return {text: "Checking paused. Resume in Settings.", label: "Paused", limited: true};
   if (c.scanning) {
-    const text = c.progress ? "Preparing " + c.progress[0] + " of " + c.progress[1] + " workbooks…" : "Finding workbooks…";
+    const text = c.progress ? "Getting started · " + c.progress[0] + " of " + c.progress[1] +
+      (c.progress[1] === 1 ? " spreadsheet" : " spreadsheets") : "Finding spreadsheets…";
     return {text, label: "Setting up", limited: false};
   }
-  if (c.offline) return {text: "Folder unavailable. Reconnect it or check access. Attestory will retry automatically.",
+  if (c.offline) return {text: "We can’t reach this folder. We’ll keep trying.",
     label: "Interrupted", limited: true};
   const limited = !!(c.gaps || c.unavailable);
-  const text = [c.covered + (c.covered === 1 ? " workbook watched" : " workbooks watched")];
-  if (c.pending) text.push(c.pending + " awaiting a version choice");
-  if (c.unavailable) text.push(c.unavailable + " unavailable");
+  const text = ["Watching " + c.covered + (c.covered === 1 ? " spreadsheet" : " spreadsheets")];
+  if (c.pending) text.push(c.pending + (c.pending === 1 ? " new file to review" : " new files to review"));
+  if (c.unavailable) text.push(c.unavailable + (c.unavailable === 1 ? " file unavailable" : " files unavailable"));
   if (c.gaps) text.push("Some checks couldn’t finish");
   if (!c.covered && !c.pending && !limited) text.push("Waiting for .xlsx or .xlsm files");
-  return {text: text.join(" · "), label: c.needs ? "Needs a look" : limited ? "Monitoring limited" : "Monitoring", limited};
+  return {text: text.join(" · "), label: c.needs ? "Needs a look" : limited ? "Some files couldn’t be checked" : "Watching", limited};
 }
 
 export function progress(bar, c, paused) {
   bar.hidden = !c?.scanning || paused;
   if (!c?.progress?.[1]) bar.removeAttribute("value");
   else { bar.max = c.progress[1]; bar.value = c.progress[0]; }
+}
+
+export function savedCopies(count, bytes) {
+  const mb = bytes / 1_000_000;
+  const size = bytes > 0 && mb < 0.1 ? "<0.1" : mb.toFixed(1);
+  return count + (count === 1 ? " saved copy" : " saved copies") + " · " + size + " MB";
 }

@@ -12,21 +12,21 @@
 <body>
   <header class="masthead">
     <img src="attestory.svg" width="132" height="24" alt="Attestory">
-    <span id="monitoring" role="status">Checking locally</span>
+    <span id="monitoring" role="status">Checking on this computer</span>
     <button id="settings" aria-expanded="false" aria-controls="preferences">Settings</button>
   </header>
   <main>
     <p id="active-status" role="status"></p>
     <section id="preferences" hidden>
       <h2 tabindex="-1">Settings</h2>
-      <label id="login-row" hidden>Launch at login<input id="login" type="checkbox"></label>
+      <label id="login-row" hidden>Start Attestory when I sign in<input id="login" type="checkbox"></label>
       <label>Alert me to new critical errors<input id="alerts" type="checkbox"></label>
-      <label>Hide workbook details in alerts<input id="private" type="checkbox"></label>
-      <details><summary>Local checking</summary><p>Attestory checks saved files on this computer. Unsaved edits are excluded. A final check can finish after you close a workbook.</p></details>
+      <label>Hide spreadsheet details in alerts<input id="private" type="checkbox"></label>
+      <details><summary>How checks work</summary><p>Attestory checks saved files on this computer. Unsaved edits aren’t checked. A final check can finish after you close a spreadsheet.</p></details>
       <section id="folder-settings" hidden>
         <h3>Watch a folder</h3>
-        <p>Choose a folder of finished workbooks, including subfolders. Attestory keeps one copy of each workbook on this computer, so it can show you what changed. Nothing is uploaded.</p>
-        <p class="muted">Up to 500 workbooks and 2 GiB. The first scan is quiet.</p>
+        <p>Choose a folder with your finished spreadsheets. Subfolders are included. Attestory keeps one copy of each spreadsheet on this computer to show you what changed. Nothing is uploaded.</p>
+        <p class="muted">Up to 500 spreadsheets and about 2.15 GB of saved copies. The first check won’t send alerts.</p>
         <button id="watch-folder">Choose folder…</button>
         <div id="folder-selected" hidden>
           <p id="folder-storage"></p>
@@ -34,24 +34,24 @@
           <progress id="settings-progress" aria-label="Preparing folder" hidden></progress>
           <button id="settings-retry" hidden>Try again</button>
           <button id="stop-folder">Stop watching</button>
-          <p class="muted">Stopping deletes the copies and list. Your files stay where they are.</p>
+          <p class="muted">Stopping deletes the saved copies and the list of changes. Your original spreadsheets stay where they are.</p>
         </div>
         <p id="folder-error" role="status"></p>
       </section>
       <section class="about" aria-labelledby="about-title">
         <h3 id="about-title">About</h3>
-        <p>Attestory <span id="version"></span><br><span class="muted">Checked locally. No workbook uploads.</span></p>
+        <p>Attestory <span id="version"></span><br><span class="muted">Checked on this computer. Nothing is uploaded.</span></p>
         <p class="links"><button type="button" class="textlink" data-link="whats-new">What’s new</button><button type="button" class="textlink" data-link="feedback">Send feedback</button><button type="button" class="textlink" data-link="website">Visit website</button></p>
       </section>
       <div class="lineup"><button id="done" class="primary">Done</button><button id="pause">Pause checking</button><button id="quit">Quit Attestory</button></div>
     </section>
     <section id="welcome" hidden aria-labelledby="setup-title">
-      <h2 id="setup-title" tabindex="-1">Know when your spreadsheets change.</h2>
-      <p id="setup-intro">Attestory checks workbooks you save in Excel. You’ll hear about new critical issues.</p>
+      <h2 id="setup-title" tabindex="-1">Know when a spreadsheet you rely on changes.</h2>
+      <p id="setup-intro">Attestory quietly checks your spreadsheets and lets you know when something needs a look.</p>
       <div id="setup-folder" hidden>
-        <h3>Where do finished workbooks arrive?</h3>
-        <p>Choose a folder on this computer, including a synced OneDrive folder. Subfolders are included.</p>
-        <p class="muted">Attestory keeps one copy of each workbook on this computer, so it can show you what changed. Nothing is uploaded.</p>
+        <h3>Choose a folder to watch</h3>
+        <p>Pick the folder where you keep finished spreadsheets. A OneDrive folder saved on this computer works too. Subfolders are included.</p>
+        <p class="muted">Attestory keeps one copy of each spreadsheet on this computer to show you what changed. Nothing is uploaded.</p>
         <div class="lineup">
           <button id="setup-choose" class="primary">Choose folder…</button>
           <button id="setup-skip">Skip for now</button>
@@ -74,8 +74,8 @@
     </section>
     <div id="workspace">
     <section id="workbooks-section">
-      <div class="lineup"><h2 id="books-title">Open workbooks</h2><span class="muted">Checked locally</span></div>
-      <p id="guidance" class="muted" hidden>Save to check your changes. Checking stops when you close the workbook, after any final save is checked.</p>
+      <div class="lineup"><h2 id="books-title">Open spreadsheets</h2><span class="muted">Checked on this computer</span></div>
+      <p id="guidance" class="muted" hidden>Save to check your changes. Checking stops when you close the spreadsheet, unless it’s in a watched folder.</p>
       <ul id="active" class="rows"></ul>
       <section id="folder-list" hidden>
         <div class="lineup"><h2 id="folder-heading" tabindex="-1">Changed since you last looked</h2><button id="folder-all">Mark all as seen</button></div>
@@ -87,13 +87,13 @@
       </section>
     </section>
     <section id="folder-details" hidden>
-      <button class="text-button" id="folder-back">← All workbooks</button>
+      <button class="text-button" id="folder-back">← All spreadsheets</button>
       <div class="lineup"><h2 id="folder-name" tabindex="-1"></h2><button id="folder-seen" class="primary">Mark as seen</button></div>
       <p role="status" id="folder-progress"></p>
       <div id="folder-report"></div>
     </section>
     <section id="details" hidden>
-      <button id="close-report" class="text-button" type="button">← All workbooks</button>
+      <button id="close-report" class="text-button" type="button">← All spreadsheets</button>
       <h2 id="report-name" tabindex="-1"></h2>
       <div id="report"></div>
     </section>

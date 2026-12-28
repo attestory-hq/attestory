@@ -21,7 +21,7 @@ const LARGE: &str = "Changed. Too large for a full comparison here";
 #[cfg(windows)]
 const ONLINE: &str = "Online only, not checked";
 const MISSING: &str = "Deleted or moved";
-const UNREADABLE: &str = "Couldn’t read this workbook";
+const UNREADABLE: &str = "Couldn’t read this spreadsheet";
 const LIMIT: &str = "Not watched. Folder storage limit reached";
 const STALE: &str = "This file changed again. Review its latest version.";
 const STORAGE: &str = "Couldn’t save the local copy";
@@ -362,7 +362,7 @@ impl Folder {
         local(&fs::symlink_metadata(&root).map_err(|_| UNREADABLE)?)?;
         let root = root.canonicalize().map_err(|_| UNREADABLE)?;
         if !root.is_dir() || root.file_name().is_none() {
-            return Err("Choose a local folder".into());
+            return Err("Choose a folder on this computer".into());
         }
         #[cfg(windows)]
         if root
@@ -370,7 +370,7 @@ impl Folder {
             .to_uppercase()
             .starts_with(r"\\?\UNC\")
         {
-            return Err("Choose a locally synced folder".into());
+            return Err("Choose a folder saved on this computer".into());
         }
         local(&fs::symlink_metadata(&root).map_err(|_| UNREADABLE)?)?;
         let parent = dir.parent().ok_or(STORAGE)?;
@@ -621,7 +621,7 @@ impl Folder {
             let message = if !b.issue.is_empty() {
                 b.issue.clone()
             } else if new_file {
-                "New workbook".into()
+                "New spreadsheet".into()
             } else if let Some(r) = &b.result {
                 r.text.clone()
             } else {
@@ -920,11 +920,11 @@ fn notification(batch: &[(String, Alert)], private: bool) -> Option<(String, Str
     if batch.len() > 1 {
         return Some((
             "Attestory".into(),
-            format!("{} workbooks need a look.", batch.len()),
+            format!("{} spreadsheets need a look.", batch.len()),
         ));
     }
     if private {
-        return Some(("Attestory".into(), "A workbook needs a look.".into()));
+        return Some(("Attestory".into(), "A spreadsheet needs a look.".into()));
     }
     Some((
         format!("{name} needs a look"),
@@ -1181,7 +1181,7 @@ pub async fn folder_action(
             app.dialog()
                 .file()
                 .blocking_pick_folder()
-                .map(|file| file.into_path().map_err(|_| "Choose a local folder"))
+                .map(|file| file.into_path().map_err(|_| "Choose a folder on this computer"))
                 .transpose()?
         } else {
             None

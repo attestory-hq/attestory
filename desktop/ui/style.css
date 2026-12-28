@@ -80,7 +80,7 @@ summary { color:var(--muted); cursor:pointer; font-size:14px; }
 #folder-report { background: white; border-radius: 14px; padding: 0 20px }
 
 #welcome { max-width: 530px; line-height: 1.5; overflow-wrap: anywhere }
-#welcome h2 { font-size: 32px }
+#welcome h2 { font-size: 32px; text-wrap: balance }
 #welcome h3 { font-size: 19px }
 #setup-folder, #setup-result { margin: 24px 0 }
 #setup-folder, #setup-login-row { border-top: 1px solid #dedfd6; padding-top: 18px }

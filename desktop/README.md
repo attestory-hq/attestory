@@ -121,7 +121,7 @@ watching and choose another folder.
 On Windows and macOS, **Start Attestory when I sign in** is preselected on
 the final setup screen. Clear it to opt out. Finishing setup applies your
 choice and hides the main window when a tray or menu bar icon is available.
-Existing users keep their settings. **Launch at login** in Settings registers the
+Existing users keep their settings. **Start Attestory when I sign in** in Settings registers the
 current executable for your account using the Windows Run key or a macOS
 LaunchAgent. The app starts in the background. Enable this from the installed
 app and turn it off before moving or removing the executable.
@@ -277,7 +277,7 @@ Look for **Save detected** after saving. The default settling time is half a sec
    sheet and cell are selected. Close one book and verify it leaves the list.
 3. Repeat with a locally synced OneDrive workbook. An unmapped cloud URL
    should show a message and never open a second copy.
-4. Enable **Launch at login**, sign out and back in, and check that Attestory
+4. Enable **Start Attestory when I sign in**, sign out and back in, and check that Attestory
    starts in the tray. Disable it and verify it stays off after signing in.
 
 ## Measuring desktop saves

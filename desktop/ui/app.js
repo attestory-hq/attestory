@@ -53,7 +53,7 @@ const folders = createFolder(invoke, listen, closeReport, (c, paused) => {
   updateMonitoring();
 });
 const setup = createSetup(invoke, folders, showFolder);
-let activeLabel = "Monitoring";
+let activeLabel = "Watching";
 function updateMonitoring() {
   const folder = folders.status;
   $("monitoring").textContent = activeLabel === "Paused" ? activeLabel :
@@ -240,7 +240,7 @@ await listen("show-finding", ({payload}) => {
   const data = reports.get(path);
   if (!data) {
     closeReport();
-    showError("This report is no longer available. Reopen the workbook to check it again.");
+    showError("This report is no longer available. Reopen the spreadsheet to check it again.");
     return;
   }
   showReport(path);
@@ -279,7 +279,7 @@ async function checkSave({id, path, name}, queued) {
   const live = () => current.get(path) === id;
   if (!live()) return;
   try {
-    progress(path, "Reading workbook…");
+    progress(path, "Reading spreadsheet…");
     const started = performance.now();
     const bytes = new Uint8Array(await invoke("check_bytes", {id}));
     const loaded = performance.now();
@@ -382,7 +382,7 @@ async function renderActive() {
   $("pause").textContent = status.paused ? "Resume checking" : "Pause checking";
   $("guidance").hidden = list.length > 0 || status.paused || !!status.excel_message;
   activeLabel = status.paused ? "Paused" : status.excel_message ? "Waiting" :
-    list.some(w => w.unavailable) ? "Monitoring limited" : phases.size ? "Checking…" : "Monitoring";
+    list.some(w => w.unavailable) ? "Some files couldn’t be checked" : phases.size ? "Checking…" : "Watching";
   updateMonitoring();
   if (visible) {
     const book = list.find(w => w.path === visible);

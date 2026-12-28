@@ -146,13 +146,13 @@ fn batch_alerts_once_even_after_reopening() {
         if n == 1 {
             assert_eq!(
                 notification(&batch, false).unwrap().1,
-                "2 workbooks need a look."
+                "2 spreadsheets need a look."
             );
             let single = notification(&batch[..1], false).unwrap();
             assert!(single.0.contains(".xlsx") && single.1.contains("Plan!B3"));
             assert_eq!(
                 notification(&batch[..1], true).unwrap().1,
-                "A workbook needs a look."
+                "A spreadsheet needs a look."
             );
         } else {
             assert!(batch.is_empty());
