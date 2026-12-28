@@ -21,9 +21,15 @@ button.row .tile { align-self: center; }
 .row.note { display: block; }
 .row.note p { margin: 0 0 var(--space-2); color: var(--quiet); }
 .row.change { padding: var(--space-3) 0; }
-.row.change b { font-weight: 400; flex: 1; min-width: 0; }
+/* A change: the name keeps at least half of the row, the value the rest.
+   Each is cut at two lines; the full text is on hover. */
+.row.change b, .row.change .value, .row.mistake .copy > b {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+  overflow: hidden; overflow-wrap: anywhere; }
+.row.change b { font-weight: 400; flex: 1 1 50%; min-width: 50%; }
 .row.change:disabled { opacity: 1; cursor: default; }
-.value { margin-left: auto; text-align: right; font-variant-numeric: tabular-nums; }
+.value { flex: 0 1 auto; max-width: calc(50% - var(--space-3)); margin-left: auto; text-align: right;
+  font-variant-numeric: tabular-nums; }
 .value .was { color: var(--quiet); }
 .row .actions { margin-top: var(--space-3); }
 .row.actions { margin-top: 0; }
@@ -34,6 +40,9 @@ button.row .tile { align-self: center; }
 #folder-full { display: block; margin-top: var(--space-5); }
 #folder-report, #open-report { margin-top: var(--space-5); }
 .row .folder-copy { flex: 1; min-width: 0; }
+/* "Compare", "No" and "Choose another earlier file" under the file's name. */
+.row.choose { flex-wrap: wrap; column-gap: var(--space-5); row-gap: 0; }
+.row.choose .folder-copy { flex-basis: 100%; }
 .row .folder-copy > div { color: var(--quiet); font-size: var(--size-small); }
 
 /* What the first scan found: the same rows. */
@@ -48,7 +57,20 @@ button.row .tile { align-self: center; }
 /* Settings and setup: the same page. */
 #preferences label.row, #welcome label.row { justify-content: space-between; cursor: pointer; }
 #preferences input, #welcome input { flex: none; width: var(--space-4); height: var(--space-4); }
+/* A switch reads "On" or "Off", as the other rows read "Change". */
+#preferences input[role=switch] { appearance: none; -webkit-appearance: none; width: auto; height: auto; margin: 0;
+  color: var(--quiet); font: inherit; cursor: pointer; }
+#preferences input[role=switch]::after { content: "Off"; }
+#preferences input[role=switch]:checked::after { content: "On"; }
+#preferences input[role=switch]:disabled { opacity: .55; }
+#folder-settings .copy b { font-weight: 400; }
 #preferences > .actions, #welcome > .actions, #preferences .about .actions { margin-top: var(--space-5); }
+#preferences .links { column-gap: var(--space-4); }
+#preferences .links button.link { text-decoration: none; }
+#preferences .links button.link:hover:enabled { text-decoration: underline; }
+#preferences .about p, #stop-confirm p { color: var(--quiet); }
+#stop-confirm { margin-top: var(--space-4); }
+#setup-folder .actions { margin-top: var(--space-5); }
 #preferences details, #welcome details { margin-top: var(--space-5); }
 summary { cursor: pointer; color: var(--quiet); font-size: var(--size-small); }
 details p { color: var(--quiet); }
@@ -87,8 +109,9 @@ details p { color: var(--quiet); }
 @media (max-width: 420px) {
   main { padding: var(--space-5) var(--space-4); }
   .masthead { padding: var(--space-3) var(--space-4) 0; }
-  .row.change { flex-wrap: wrap; }
-  .value { margin-left: 0; text-align: left; }
+  .row.change { flex-wrap: wrap; row-gap: var(--space-1); }
+  .row.change b { flex-basis: 100%; min-width: 0; }
+  .value { margin-left: 0; max-width: 100%; text-align: left; }
   .details .diff { grid-template-columns: 1fr; }
 }
 .row strong { display: block; font-weight: 600; }

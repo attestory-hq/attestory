@@ -107,6 +107,21 @@ export function value(state) {
   return [...text].length > 30 ? [...text].slice(0, 29).join("") + "…" : text;
 }
 
+// The same value in full, for hover: nothing shortened, nothing rounded.
+export function fullValue(state) {
+  if (!state || state.value_type === "empty" || state.value == null) return "empty";
+  if (state.value_type === "date") return String(state.value).replace(/T00:00:00$/, "");
+  if (state.value_type === "bool") return state.value ? "TRUE" : "FALSE";
+  return String(state.value).replace(/[\u0000-\u001f\u007f]+/g, " ");
+}
+
+// What kind of change a cell's old and new contents make: a typed number
+// (or date) is an input, anything else typed is text.
+export function typedKind(old, now) {
+  const numeric = s => s?.value_type === "number" || s?.value_type === "date";
+  return numeric(old) || numeric(now) ? "input" : "text";
+}
+
 export const count = plural;
 
 // "Budget v4.xlsx" is shown as "Budget v4"; the full name stays on hover.

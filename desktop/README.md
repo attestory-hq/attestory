@@ -88,15 +88,32 @@ column heading, such as "Net income", or by its address when there is no
 clear label; the address is also on hover and read by screen readers. Each
 has **Show in Excel**, **Copy old formula** when a formula was lost, and
 **It's intentional**. Other changes are folded into "13 other changes".
-**Details** opens the full report, unchanged. The tray and alerts use the
+They come in this order: changes worth a look, changed numeric inputs, new
+or changed formulas, then text and labels in one row, "12 text changes";
+each group keeps the sheets' order. Neighbouring inputs with the same label
+are one row, and so are neighbouring formulas with the same label, edit and
+relative formula ("Total revenue ($M), 5 years: new formula"). A row whose
+sides look the same once shortened ("-72 → -72") is left out, and a text that
+differs only after the cut says "text changed". The count, such as "58
+changes", is what the screen shows with everything unfolded. A name keeps at
+least half of its row; name and value are each cut at two lines, with the
+full text on hover. **Details** opens the full report, unchanged.
+
+A column heading is a year, a date, or short text (at most 20 characters and
+three words). It can come from a heading row further up, above other rows of
+text and numbers, when that row has a heading over most of the row's filled
+columns and its years run in order. Otherwise the row label stands alone. The tray and alerts use the
 same titles and sentences as the window (`ui/words.js`), and none of them
 says a spreadsheet is correct. Colours, text sizes, spacing and corners all
 come from `ui/brand.css`.
 
 In the tray, click a spreadsheet to open it in the window, or **Check now**
 while a save is waiting. Press Escape to dismiss the tray or go back.
-Open **Settings** from the tray or main window to pause, resume, mute critical
-alerts, hide workbook details in new notifications or quit. Closing the window keeps the app in the menu bar. Use
+Open **Settings** from the tray or main window: one row for the watched folder
+with **Change**, switches for alerts, hiding details in alerts and starting
+when you sign in, then quiet links to pause, stop watching (which asks first,
+because it deletes the saved copies), send feedback, check for updates, read
+**About your data** or quit. Closing the window keeps the app in the menu bar. Use
 Quit Attestory to stop it. Set `ATTESTORY_APP_DIR` to an isolated directory
 for development settings.
 

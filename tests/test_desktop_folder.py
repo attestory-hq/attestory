@@ -493,7 +493,8 @@ def test_changes_are_named_by_their_row_and_column(tmp_path):
     assert out["unnamed"]["text"] == "Assumptions!F40: 5 → 6"
     # Labels come from workbooks: escaped and shortened.
     assert "<svg" not in out["hostile"]["html"] and "&lt;svg onload" in out["hostile"]["html"]
-    assert out["long"]["text"] == "Revenue growth for the consolidated gro…, 2027: 0.065 → 0.07 (Assumptions!C25)"
+    # Cut at a word, not inside one.
+    assert out["long"]["text"] == "Revenue growth for the consolidated…, 2027: 0.065 → 0.07 (Assumptions!C25)"
     # A possible mistake: the list and the notification.
     assert out["typed"]["text"] == "A formula was replaced by a number"
     assert out["typed"]["alerts"][0]["title"] == "A formula was replaced by a number"
@@ -568,8 +569,9 @@ process.stdout.write(JSON.stringify(out));
     result = subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(files)],
                             cwd=DESKTOP, check=True, capture_output=True, text=True, encoding="utf-8")
     out = json.loads(result.stdout)
-    assert out["refs"] == {"complete": True, "blocking": 1, "text": "14 cells show #REF!"}
-    assert out["warnings"] == {"complete": True, "blocking": 0, "text": ""}
+    # With the first cell to show in Excel.
+    assert out["refs"] == {"complete": True, "blocking": 1, "text": "14 cells show #REF!", "location": "Plan!B2"}
+    assert out["warnings"] == {"complete": True, "blocking": 0, "text": "", "location": None}
     assert out["mixed"]["text"] == "2 cells show Excel errors"
     assert out["broken"] == {"complete": False, "blocking": 0, "text": ""}
     assert out["later"]["alerts"] == [] and not out["later"]["blocking"]

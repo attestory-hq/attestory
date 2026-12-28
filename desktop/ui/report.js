@@ -133,8 +133,8 @@ function cellNames(items, cells) {
   for (const f of items) {
     for (const location of [f.location, ...(f.affected ?? [])]) {
       if (!location || names[location]) continue;
-      const {name, label, heading} = cellName(cells, location);
-      names[location] = {name, label, heading};
+      const {name, full, label, heading} = cellName(cells, location);
+      names[location] = {name, full, label, heading};
     }
   }
   return names;

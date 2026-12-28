@@ -15,7 +15,11 @@ export function coverage(c, paused = false) {
   const limited = !!(c.gaps || c.unavailable);
   const text = ["Watching " + c.covered + (c.covered === 1 ? " spreadsheet" : " spreadsheets")];
   if (c.pending) text.push(c.pending + (c.pending === 1 ? " new file to review" : " new files to review"));
-  if (c.unavailable) text.push(c.unavailable + (c.unavailable === 1 ? " file unavailable" : " files unavailable"));
+  // The list's words: "38 spreadsheets are only online".
+  const some = (n, one, many) => n + (n === 1 ? " spreadsheet " + one : " spreadsheets " + many);
+  if (c.online) text.push(some(c.online, "is only online", "are only online"));
+  if (c.protected) text.push(some(c.protected, "is password-protected", "are password-protected"));
+  if (c.unavailable) text.push(some(c.unavailable, "couldn’t be read", "couldn’t be read"));
   if (c.gaps) text.push("Some checks couldn’t finish");
   if (!c.covered && !c.pending && !limited) text.push("Waiting for .xlsx or .xlsm files");
   return {text: text.join(" · "), label: c.needs ? "Needs a look" : limited ? "Some files couldn’t be checked" : "Watching", limited};

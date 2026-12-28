@@ -180,6 +180,9 @@ pub struct Found {
     complete: bool,
     blocking: usize,
     text: String,
+    /// The first cell with a possible mistake, for "Show in Excel".
+    #[serde(default)]
+    location: Option<String>,
     #[serde(default)]
     seq: u64,
 }
@@ -198,6 +201,11 @@ pub struct Mistake {
     name: String,
     parent: String,
     text: String,
+    /// "Show in Excel" names the spreadsheet by its ID and the starting
+    /// copy that was checked; Rust alone knows the path.
+    id: String,
+    hash: String,
+    location: Option<String>,
 }
 /// The next background check: the lint of a copy, or with `older` the
 /// comparison of a pair.
@@ -1521,6 +1529,9 @@ impl Folder {
                                 name: file_name(&b.relative),
                                 parent: parent_name(&b.relative),
                                 text: found.text.clone(),
+                                id: id.clone(),
+                                hash: b.seen.clone(),
+                                location: found.location.clone(),
                             },
                         ));
                     }
@@ -1570,6 +1581,7 @@ impl Folder {
         found.seq = first.seq;
         found.copy = hash.into();
         found.text = found.text.chars().take(200).collect();
+        found.location = found.location.filter(|l| crate::show::valid_location(l));
         first.found.insert(id.into(), found);
         self.save()
     }

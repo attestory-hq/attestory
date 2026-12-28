@@ -23,8 +23,10 @@ export function tile() {
 export function cellLabel(item, className = "name") {
   const node = el("b", className, item.name ?? item.location);
   if (item.name) {
-    node.title = item.locations?.join(", ") ?? item.location;
-    node.append(el("span", "sr", " (" + node.title + ")"));
+    const where = item.locations?.join(", ") ?? item.location;
+    // The full name on hover: a long label is cut on screen.
+    node.title = (item.full ?? item.name) + " (" + where + ")";
+    node.append(el("span", "sr", " (" + where + ")"));
   }
   return node;
 }

@@ -365,7 +365,7 @@ async function renderActive() {
   const status = await invoke("active_status");
   const list = status.workbooks;
   order = stableRows(list, order);
-  $("pause").textContent = status.paused ? "Resume checking" : "Pause checking";
+  $("pause").textContent = status.paused ? "Resume" : "Pause";
   activeLabel = status.paused ? "Paused" : status.excel_message ? "Waiting" :
     list.some(w => w.unavailable) ? "Some files couldn’t be checked" : phases.size ? "Checking…" : "Watching";
   updateMonitoring();
@@ -413,7 +413,7 @@ async function displayPlatform() {
   // How old this version is. The app never asks the network: "Check for
   // updates" only opens the website.
   const days = built ? Math.floor((Date.now() - built) / 86400000) : 0;
-  $("version-age").textContent = days > 90 ? "This version is " + Math.floor(days / 30) + " months old." : "";
+  $("version-age").textContent = days > 90 ? " · This version is " + Math.floor(days / 30) + " months old." : "";
   if (welcomed === false) setup.start(platform);
   canNavigate = platform === "macos" || platform === "windows";
   folders.setPlatform(platform);
@@ -425,6 +425,7 @@ function closeSettings() {
   $("preferences").hidden = true;
   $("workspace").hidden = false;
   $("settings").setAttribute("aria-expanded", "false");
+  $("settings").textContent = "Settings";
   $("settings").focus();
 }
 
@@ -434,10 +435,13 @@ async function openSettings() {
   $("alerts").checked = !settings.alerts_muted;
   $("private").checked = settings.private_alerts;
   $("private").disabled = settings.alerts_muted;
-  $("pause").textContent = settings.paused ? "Resume checking" : "Pause checking";
+  $("pause").textContent = settings.paused ? "Resume" : "Pause";
   $("preferences").hidden = false;
   $("workspace").hidden = true;
   $("settings").setAttribute("aria-expanded", "true");
+  $("settings").textContent = "← Back";
+  $("about-data").hidden = true;
+  $("about-data-link").setAttribute("aria-expanded", "false");
   $("preferences").querySelector("h1").focus();
   if (["macos", "windows"].includes(settings.platform)) {
     $("login").checked = await invoke("launch_at_login", {enabled: null});
@@ -446,7 +450,10 @@ async function openSettings() {
 }
 
 $("settings").onclick = () => $("preferences").hidden ? openSettings().catch(showError) : closeSettings();
-$("done").onclick = closeSettings;
+$("about-data-link").onclick = () => {
+  $("about-data").hidden = !$("about-data").hidden;
+  $("about-data-link").setAttribute("aria-expanded", String(!$("about-data").hidden));
+};
 $("quit").onclick = () => invoke("tray_action", {action: "quit", path: null}).catch(showError);
 $("pause").onclick = async () => {
   $("pause").disabled = true;

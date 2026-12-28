@@ -3,8 +3,8 @@
 // (review.js); findings, severities and codes don't change. Each possible
 // mistake can be marked intentional on its own, as before.
 import {consolidate} from "./review.js";
-import {arrange} from "./changes.js";
-import {changePhrase, count, mistakeSentence, value} from "./words.js";
+import {arrange, changeCount, relative} from "./changes.js";
+import {changePhrase, count, fullValue, mistakeSentence, typedKind, value} from "./words.js";
 
 // A review item keeps the old and new content as plain values.
 const isFormula = v => typeof v === "string" && v.startsWith("=");
@@ -24,7 +24,7 @@ export const itemSentence = f => mistakeSentence(asFinding(f));
 
 export function openModel(review, ignored = new Set()) {
   const names = review?.names ?? {};
-  const named = location => ({location, name: null, label: null, heading: null, ...names[location]});
+  const named = location => ({location, name: null, full: null, label: null, heading: null, ...names[location]});
   const items = consolidate((review?.items ?? []).map((f, index) => ({...f, index, ignored: ignored.has(f.signature)})));
   const mistakes = [];
   const taken = new Set();
@@ -45,11 +45,16 @@ export function openModel(review, ignored = new Set()) {
     if (!f.changed && !f.signature) continue;
     seen.add(f.location);
     let phrase = f.ignored ? "marked intentional" : f.signature ? changePhrase(asFinding(f)) : null;
+    const formulas = isFormula(f.from) || isFormula(f.to);
+    const kind = phrase ? "review" : formulas ? "formula" : typedKind(state(f.from), state(f.to));
     if (!phrase && isFormula(f.to) && isFormula(f.from) && f.to !== f.from) phrase = "formula changed";
     if (!phrase && isFormula(f.to) && !isFormula(f.from)) phrase = "new formula";
-    if (!phrase && isFormula(f.from) && !isFormula(f.to)) phrase = "formula replaced";
-    rows.push({...named(f.location), before: phrase ? null : value(state(f.from)),
-      after: phrase ? null : value(state(f.to)), phrase});
+    if (!phrase && isFormula(f.from) && !isFormula(f.to)) phrase = f.to == null ? "formula deleted" : "formula replaced";
+    rows.push({...named(f.location), kind, phrase, before: phrase ? null : value(state(f.from)),
+      after: phrase ? null : value(state(f.to)),
+      hover: phrase ? null : fullValue(state(f.from)) + " → " + fullValue(state(f.to)),
+      formula: formulas ? JSON.stringify([relative(isFormula(f.from) ? f.from : null, f.location),
+        relative(isFormula(f.to) ? f.to : null, f.location)]) : null});
   }
   return {complete: !review?.incomplete, compared: !!review?.compared, mistakes, changes: arrange(rows)};
 }
@@ -59,7 +64,7 @@ export function openModel(review, ignored = new Set()) {
 export function openSentence(model) {
   const [first, ...rest] = model.mistakes;
   if (first) return first.sentence + (rest.length ? ", and " + rest.length + " more" : "");
-  const edits = model.changes.reduce((n, c) => n + (c.locations?.length ?? 1), 0);
+  const edits = changeCount(model.changes);
   const changed = !model.compared && !edits ? "Checked. Save to see what changed"
     : edits ? count(edits, "change", "changes") : "No changes";
   return model.complete ? changed : changed + ". Some checks couldn’t finish";
