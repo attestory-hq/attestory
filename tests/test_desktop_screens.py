@@ -276,3 +276,55 @@ def test_long_names_keep_their_room_in_a_browser():
     out = subprocess.run(["node", "scripts/test-screens.mjs"], cwd=DESKTOP, check=False, capture_output=True,
                          text=True, encoding="utf-8", env={**os.environ, "BROWSER_EXE": _browser()}, timeout=300)
     assert out.returncode == 0, out.stdout + out.stderr
+
+
+@needs_node
+def test_many_possible_mistakes_of_one_kind_on_one_sheet_are_one_row():
+    _node(STUB + """
+const invoke = async (cmd, args) => {
+  if (cmd === "folder_bytes") return new Uint8Array(1);
+  actions.push({cmd, ...args});
+  if (cmd === "show_cell") return "";
+  return {name:"Board",coverage:{covered:1},choices:[],rows:[
+    {name:"Gas.xlsx",job:{id:"gas",base:"old",hash:"a"},comparable:true,needs:true}
+  ]};
+};
+const ui = createFolder(invoke,async()=>{},()=>ui.close(),()=>{});
+await ui.start();
+const deleted = "A formula was deleted";
+const m = (location, sentence = deleted, name = null) => ({location, name, sentence, oldFormula: "=1+1"});
+const many = {complete:true, changes:[], mistakes:[
+  m("DEFS!F4"), m("DEFS!F5"), m("Mojave!D4", "A formula may still point to the old cells"), m("DEFS!F6"),
+  m("DEFS!B2", "A formula was replaced by a number", "Fee"), m("DEFS!F7"), m("Mojave!D5", "A formula may still point to the old cells")]};
+const show = async screen => {
+  get("folder-rows").children[0].onclick();
+  await tick();
+  workers.at(-1).onmessage({data:{summary:{complete:true, review:true, blocking:true},html:"report",screen}});
+  await tick();
+};
+await show(many);
+const rows = () => get("folder-items").children.filter(r => r.className.includes("mistake")).map(text);
+// Seven possible mistakes, three rows. Each kind keeps the place of its
+// first cell; a cell alone keeps its own row.
+assert.deepEqual(rows(), [
+  "DEFS: 4 cells A formula was deleted in each Show in Excel Show all 4",
+  "Mojave: 2 cells A formula may still point to the old cells in each Show in Excel Show all 2",
+  "Fee (DEFS!B2) A formula was replaced by a number Show in Excel Copy old formula"]);
+assert.equal(get("folder-progress").textContent, "7 possible mistakes.");
+// Show in Excel selects the first of them.
+find("folder-items", "Show in Excel").onclick();
+await tick();
+assert.deepEqual([actions.at(-1).cmd, actions.at(-1).sheet, actions.at(-1).cell], ["show_cell", "DEFS", "F4"]);
+// Unfolded, each cell has its own row and buttons again.
+find("folder-items", "Show all 4").onclick();
+assert.deepEqual(rows().slice(0, 5), [
+  "DEFS: 4 cells A formula was deleted in each Show in Excel Hide",
+  "DEFS!F4 A formula was deleted Show in Excel Copy old formula",
+  "DEFS!F5 A formula was deleted Show in Excel Copy old formula",
+  "DEFS!F6 A formula was deleted Show in Excel Copy old formula",
+  "DEFS!F7 A formula was deleted Show in Excel Copy old formula"]);
+assert(find("folder-items", "It’s intentional"));
+// Five or fewer: one row each, as before.
+await show({...many, mistakes: many.mistakes.slice(0, 5)});
+assert.equal(rows().length, 5);
+""")

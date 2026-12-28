@@ -87,7 +87,10 @@ Opening a spreadsheet shows each possible mistake by the cell's row label and
 column heading, such as "Net income", or by its address when there is no
 clear label; the address is also on hover and read by screen readers. Each
 has **Show in Excel**, **Copy old formula** when a formula was lost, and
-**It's intentional**. Other changes are folded into "13 other changes".
+**It's intentional**. With more than five, the cells of one sheet with the
+same mistake share a row, such as "DEFS: 43 cells": **Show in Excel** selects
+the first, and **Show all 43** lists each with its own buttons.
+Other changes are folded into "13 other changes".
 They come in this order: changes worth a look, changed numeric inputs, new
 or changed formulas, then text and labels in one row, "12 text changes";
 each group keeps the sheets' order. Neighbouring inputs with the same label

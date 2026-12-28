@@ -115,3 +115,28 @@ export function arrange(rows, sheets = []) {
 export function changeCount(rows) {
   return rows.reduce((n, row) => n + (row.rows ? changeCount(row.rows) : row.locations?.length ?? 1), 0);
 }
+
+// A file with many possible mistakes: the cells of one sheet with the same
+// mistake are one row, "DEFS: 43 cells", in the place of the first of
+// them. Five or fewer stay one row each. Display only: every cell is still
+// a possible mistake, and unfolding the row shows each one.
+export const GROUP_AFTER = 5;
+export function groupMistakes(mistakes) {
+  if (mistakes.length <= GROUP_AFTER) return mistakes;
+  const sheet = m => where(m.location)?.sheet ?? "";
+  const kinds = new Map();
+  for (const m of mistakes) {
+    const key = JSON.stringify([sheet(m), m.sentence]);
+    kinds.set(key, [...kinds.get(key) ?? [], m]);
+  }
+  const out = [];
+  for (const [key, members] of kinds) {
+    if (members.length === 1) { out.push(members[0]); continue; }
+    const [first] = members;
+    out.push({key, location: first.location, members, name: sheet(first) + ": " + members.length + " cells",
+      sentence: /^This cell /.test(first.sentence) ? first.sentence.replace(/^This cell /, "Each ") : first.sentence + " in each"});
+  }
+  // Each row in the place of its first cell.
+  const place = new Map(mistakes.map((m, i) => [m, i]));
+  return out.sort((a, b) => place.get(a.members?.[0] ?? a) - place.get(b.members?.[0] ?? b));
+}

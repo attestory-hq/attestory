@@ -3,7 +3,7 @@ import {compareFolder, lintFolder} from "./folder-report.js";
 import {coverage, onlineOnly, progress, savedCopies} from "./coverage.js";
 import {capped, cellLabel, el, linkRow, textButton, tile} from "./screens.js";
 import {count as plural, fileTitle} from "./words.js";
-import {changeCount} from "./changes.js";
+import {changeCount, groupMistakes} from "./changes.js";
 // Only Rust knows paths. Keep the job that produced a displayed receipt,
 // even when a subsequent scan has already discovered another save.
 const $ = id => document.getElementById(id);
@@ -221,8 +221,8 @@ export function createFolder(invoke, listen, back, notify) {
     // Changes counted by cell: "Volume growth, 4 years" is 4 changes, and
     // "12 text changes" 12. Unfolded, the screen shows each of them.
     const edits = changeCount(changes);
-    for (const m of mistakes) {
-      const row = el("div", "row mistake");
+    const mistakeRow = (m, className = "row mistake") => {
+      const row = el("div", className);
       const copy = el("div", "copy");
       copy.append(cellLabel(m), el("small", "", m.sentence));
       const actions = el("div", "actions");
@@ -235,7 +235,32 @@ export function createFolder(invoke, listen, back, notify) {
       else if (mistakes.length === 1 && !pair) actions.append(intentional(edits));
       copy.append(actions);
       row.append(tile(), copy);
+      return row;
+    };
+    // Many possible mistakes: one row per sheet and kind, "DEFS: 43
+    // cells". Show in Excel selects the first; "Show all 43" unfolds them.
+    const unfolded = file.unfolded ??= new Set();
+    for (const m of groupMistakes(mistakes)) {
+      if (!m.members) { items.push(mistakeRow(m)); continue; }
+      const row = el("div", "row mistake");
+      const copy = el("div", "copy");
+      const name = el("b", "name", m.name);
+      const cells = m.members.map(x => x.location);
+      name.title = cells.length > 10 ? cells.slice(0, 10).join(", ") + "…" : cells.join(", ");
+      copy.append(name, el("small", "", m.sentence));
+      const actions = el("div", "actions");
+      if (canShow) actions.append(textButton("Show in " + appName, () => showCell(m), "go"));
+      const shown = unfolded.has(m.key);
+      const toggle = textButton(shown ? "Hide" : "Show all " + m.members.length, () => {
+        if (shown) unfolded.delete(m.key); else unfolded.add(m.key);
+        drawFile();
+      });
+      toggle.setAttribute("aria-expanded", String(shown));
+      actions.append(toggle);
+      copy.append(actions);
+      row.append(tile(), copy);
       items.push(row);
+      if (shown) items.push(...m.members.map(x => mistakeRow(x, "row mistake member")));
     }
     if (mistakes.length > 1 && !pair && !open) {
       const once = el("div", "row actions");
@@ -286,7 +311,8 @@ export function createFolder(invoke, listen, back, notify) {
     }
     file = {source: "open", id, screen: model, onIntentional,
       othersOpen: same ? file.othersOpen : false, allChanges: same ? file.allChanges : false,
-      textOpen: same ? file.textOpen : false, allText: same ? file.allText : false};
+      textOpen: same ? file.textOpen : false, allText: same ? file.allText : false,
+      unfolded: same ? file.unfolded : new Set()};
     $("open-report").innerHTML = details;
     $("folder-full").hidden = false;
     drawFile();

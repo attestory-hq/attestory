@@ -17,6 +17,8 @@ progress { display: block; width: 100%; height: var(--space-2); margin: var(--sp
 /* The list and a spreadsheet's screen. */
 .row.mistake { align-items: flex-start; }
 .row.mistake .tile { margin-top: var(--space-2); }
+/* The cells of an unfolded "DEFS: 43 cells", under it. */
+.row.mistake.member { padding-left: var(--space-5); }
 button.row .tile { align-self: center; }
 .row.note { display: block; }
 .row.note p { margin: 0 0 var(--space-2); color: var(--quiet); }
