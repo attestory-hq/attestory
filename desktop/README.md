@@ -152,23 +152,51 @@ again restarts that wait. Opening a report or going back keeps your saved copy.
 If the spreadsheet changes during review, the old report disappears.
 Choose **Review latest version** to check the new save.
 
-**Mark as reviewed** uses the reviewed version for future comparisons,
+**Mark as seen** uses the version you looked at for future comparisons,
 with one click, also when the report lists changes worth reviewing.
 For possible mistakes, leave the review pending unless you intend all the
 changes: **Mark as intentional…** asks for confirmation and accepts the
 whole version. Neither action edits your spreadsheet.
-**Mark all as reviewed** skips possible mistakes, incomplete checks and files
-waiting for comparison. A formula check cannot verify the business assumptions
+**Mark all as seen** (or **Mark 2 as seen**) accepts files you haven't opened
+and skips possible mistakes, incomplete checks and files waiting for
+comparison. A formula check cannot verify the business assumptions
 behind changed inputs.
-If a new name looks familiar, confirm the earlier version or choose one
-yourself. Choose **No** to treat it as a new file.
+
+A new file whose name matches an earlier one in the same folder, once copy
+numbers ("(1)", "copy"), version marks (v3, final) and dates (2026-12-28,
+12.28.26, 12-28-2026, 28 Dec 2026, Dec 2026, Dec) are left out, asks
+**Compare with Budget v3.xlsx?** with **Compare** and **No**. A year standing
+alone stays part of the name: "Budget 2026" and "Budget 2027" are different
+files. At least half of the sheet names must be shared, and with several
+matches the most recently changed one is suggested. **Choose another earlier
+file** lists the most likely ones first. Nothing is compared without your
+choice. **No** treats it as a new file.
+
+Changes are named by their row label and column heading in the newer
+version, such as "Revenue growth, 2027: 0.065 → 0.07 (Assumptions!C25)". With
+no clear label, only the address is shown. Values are shown as saved.
+
+A file that disappears while one new file with the same contents appears was
+renamed or moved: it keeps its saved copy quietly. A deleted file is listed
+as **Deleted or moved**, which isn't a failed check. **Remove from list**
+deletes its saved copy; if it comes back, it is a new file.
 
 Open Excel workbooks go first. Only a new blocking finding in a complete
 comparison can trigger a folder alert. A problem is remembered by its rule
 and the cell it is about in your saved copy, so inserting a line above it
 doesn't alert again. A batch gets one alert. Pause, mute
-and private alerts apply. Files that are online only, unreadable or above
-the full check limits below are listed without a partial verdict. If the
+and private alerts apply; private alerts also hide the row and column names.
+Files that are unreadable or above the full check limits below are listed
+without a partial verdict.
+
+Files that are only online (OneDrive Files On-Demand) are never downloaded.
+They are counted on one line, with how to include them: right-click the
+folder in File Explorer or Finder and choose **Always keep on this device**.
+Once a file is on this computer, its first copy is a starting point, with no
+alert. Password-protected workbooks are recognized by their file signature
+and an `EncryptedPackage` stream, without being opened, and are counted on
+one line: "Password-protected, can’t be checked". Attestory never asks for a
+password. Neither kind is a failed check. If the
 folder disappears, keep the copies and check again when it returns.
 
 The limit is 500 workbooks and 2 GiB of copies. Files beyond it are listed.
@@ -178,7 +206,8 @@ The app stores the full workbook copies, including any private data, in
 `~/Library/Application Support/io.github.attestory-hq.attestory/watched` on macOS). The local
 index includes the folder path, relative names, sheet names, fingerprints,
 times and finding keys. It stores no reports. Missing files retain their
-last seen copy. Use **Settings → Change folder** to pick a replacement. Cancel either
+last seen copy until you remove them from the list. Network drives aren't
+supported yet: see [docs/NETWORK_DRIVES.md](../docs/NETWORK_DRIVES.md). Use **Settings → Change folder** to pick a replacement. Cancel either
 dialog to keep the current folder. Attestory prepares the new copies before
 removing the old ones, so the switch temporarily needs space for both sets.
 If the new folder cannot be opened or none of its spreadsheets are readable,
@@ -199,7 +228,7 @@ directory, including the list, without changing the source files.
 3. Save while a report is open. Verify the old report cannot mark that save
    as reviewed. Restore the original and check that the row clears. Test bulk
    marking with one blocking change and one incomplete file.
-4. Try versioned names, Yes, No and two possible earlier files. Move and
+4. Try versioned names, Compare, No and "Choose another earlier file". Move and
    delete files. Disconnect the folder, reconnect, sleep and restart after
    edits on a second computer. Confirm no flood of alerts or missing rows.
 5. Sync 200 changes among 500 files. Time a simultaneous Excel save,

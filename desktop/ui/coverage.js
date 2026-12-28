@@ -21,6 +21,17 @@ export function coverage(c, paused = false) {
   return {text: text.join(" · "), label: c.needs ? "Needs a look" : limited ? "Some files couldn’t be checked" : "Watching", limited};
 }
 
+// Files only online are never downloaded. Say once how to include them,
+// with the words of Microsoft's OneDrive menu (support.microsoft.com,
+// "Save disk space with OneDrive Files On-Demand" for Windows and for Mac).
+export function onlineOnly(c) {
+  if (!c?.online) return "";
+  const one = c.online === 1;
+  return c.online + " of " + c.total + " spreadsheets " + (one ? "is" : "are") +
+    " only online, so Attestory can’t check " + (one ? "it" : "them") + ". To include " + (one ? "it" : "them") +
+    ", right-click the folder in " + (c.mac ? "Finder" : "File Explorer") + " and choose ‘Always keep on this device’.";
+}
+
 export function progress(bar, c, paused) {
   bar.hidden = !c?.scanning || paused;
   if (!c?.progress?.[1]) bar.removeAttribute("value");

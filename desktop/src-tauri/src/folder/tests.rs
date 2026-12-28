@@ -115,6 +115,7 @@ fn blocking() -> Summary {
         alerts: vec![Alert {
             key: "typed@Plan!B3".into(),
             open_key: None,
+            place: None,
             location: "Plan!B3".into(),
             title: "Formula replaced".into(),
         }],
@@ -224,7 +225,13 @@ fn no_and_ambiguous_pairing_are_explicit() {
     book(&root.join("Budget v5.xlsx"), 2);
     f.scan(20, true).unwrap();
     let row = f.rows().remove(0);
-    assert!(row.new_file && row.suggested.is_none());
+    // Two earlier versions: the most recently changed one is suggested.
+    let v4 = f
+        .books
+        .iter()
+        .find(|(_, b)| b.relative == Path::new("Budget v4 FINAL.xlsx"))
+        .map(|(id, b)| b.choice(id));
+    assert!(row.new_file && row.suggested == v4);
     assert!(f.next(2 * QUIET).is_none());
     assert!(f.pair(&row.job, Some("../../elsewhere")).is_err());
     f.pair(&row.job, None).unwrap();
@@ -359,8 +366,12 @@ fn coverage_separates_saved_copies_from_live_workbooks_and_recovers() {
     let view = f.view(false);
     assert_eq!(view.count, 2);
     let c = view.coverage.unwrap();
-    assert_eq!((c.covered, c.unavailable, c.pending), (1, 1, 1));
-    assert!(c.limited());
+    // A deleted file is counted on its own, not as a failed check.
+    assert_eq!(
+        (c.covered, c.missing, c.unavailable, c.pending),
+        (1, 1, 0, 1)
+    );
+    assert!(!c.limited());
     f.interrupted = true;
     assert_eq!(f.coverage().covered, 0);
     book(&path, 1);
@@ -560,6 +571,7 @@ fn problem(key: &str, location: &str, open_key: &str) -> Summary {
         alerts: vec![Alert {
             key: key.into(),
             open_key: Some(open_key.into()),
+            place: None,
             location: location.into(),
             title: "Formula replaced".into(),
         }],
@@ -600,6 +612,7 @@ fn an_alert_for_an_open_workbook_is_not_repeated_after_a_restart() {
     second.alerts.push(Alert {
         key: r#"["formula_removed","Plan!C9",0,0,"=C8*2"]"#.into(),
         open_key: Some(r#"["formula_removed","Plan!C10"]"#.into()),
+        place: None,
         location: "Plan!C10".into(),
         title: "Formula removed".into(),
     });
@@ -636,4 +649,302 @@ fn an_index_and_a_summary_from_the_earlier_version_still_load() {
     assert_eq!(loaded.books.len(), 1);
     assert!(loaded.books.values().all(|b| b.known.len() == 1));
     f.stop().unwrap();
+}
+
+// ---------------------------------------------------------------- testers
+
+fn workbook(path: &Path, sheets: &[&str], n: usize, age_days: u64) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    let mut w = zip::ZipWriter::new(fs::File::create(path).unwrap());
+    w.start_file("xl/workbook.xml", zip::write::FileOptions::default())
+        .unwrap();
+    let list: String = sheets
+        .iter()
+        .enumerate()
+        .map(|(i, s)| format!(r#"<sheet name="{s}" sheetId="{}"/>"#, i + 1))
+        .collect();
+    write!(w, "<workbook><sheets>{list}</sheets><!--{n}--></workbook>").unwrap();
+    w.finish().unwrap();
+    let when = SystemTime::now() - std::time::Duration::from_secs(age_days * 86_400 + 60);
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(when)
+        .unwrap();
+}
+
+fn named<'a>(rows: &'a [Row], name: &str) -> &'a Row {
+    rows.iter().find(|r| r.name == name).unwrap()
+}
+
+fn choice_of(f: &Folder, relative: &str) -> String {
+    let (id, b) = f
+        .books
+        .iter()
+        .find(|(_, b)| b.relative == Path::new(relative))
+        .unwrap();
+    b.choice(id)
+}
+
+#[test]
+fn names_of_the_same_spreadsheet_share_a_stem() {
+    let same = [
+        ("Budget v3.xlsx", "Budget v4.xlsx"),
+        ("Budget.xlsx", "Budget (1).xlsx"),
+        ("Budget.xlsx", "Budget - Copy.xlsx"),
+        ("Budget.xlsx", "Budget copy 2.xlsx"),
+        ("Budget.xlsx", "Budget - Copy (2).xlsx"),
+        ("Close Nov 2026.xlsx", "Close Dec 2026.xlsx"),
+        ("Cash forecast 12.21.26.xlsx", "Cash forecast 12.28.26.xlsx"),
+        ("Cash 2026-12-21.xlsx", "Cash 2026-12-28.xlsx"),
+        ("Cash 12-21-2026.xlsx", "Cash 12-28-2026.xlsx"),
+        ("Cash 21 Dec 2026.xlsx", "Cash 28 Dec 2026.xlsx"),
+        ("Cash 21.12.2026.xlsx", "Cash 12.28.2026.xlsx"),
+        ("Close Nov.xlsx", "Close Dec.xlsx"),
+        ("Close November 2026.xlsx", "Close Dec. 2026.xlsx"),
+        ("2026-11-30 Close.xlsx", "2026-12-31 Close.xlsx"),
+        ("Budget 2026 v2.xlsx", "Budget 2026 FINAL.xlsx"),
+        ("Budget 2026 Nov.xlsx", "Budget 2026 Dec.xlsx"),
+    ];
+    for (a, b) in same {
+        let (a, b) = (stem(Path::new(a)), stem(Path::new(b)));
+        assert!(!a.is_empty());
+        assert_eq!(a, b);
+    }
+    let different = [
+        ("Budget 2026.xlsx", "Budget 2027.xlsx"),
+        ("Budget 2026.xlsx", "Budget.xlsx"),
+        ("Budget.xlsx", "Forecast.xlsx"),
+        ("Plan 12.xlsx", "Plan 13.xlsx"),
+    ];
+    for (a, b) in different {
+        assert_ne!(stem(Path::new(a)), stem(Path::new(b)), "{a} {b}");
+    }
+    assert_eq!(stem(Path::new("Budget 2026.xlsx")), "budget 2026");
+}
+
+#[test]
+fn each_next_version_is_suggested() {
+    let pairs = [
+        ("Budget.xlsx", "Budget (1).xlsx"),
+        ("Budget.xlsx", "Budget - Copy.xlsx"),
+        ("Close Nov 2026.xlsx", "Close Dec 2026.xlsx"),
+        ("Cash forecast 12.21.26.xlsx", "Cash forecast 12.28.26.xlsx"),
+    ];
+    for (n, (earlier, next)) in pairs.into_iter().enumerate() {
+        let (root, mut f) = setup(&format!("pair{n}"));
+        workbook(&root.join(earlier), &["Plan"], 0, 7);
+        f.scan(clock(), true).unwrap();
+        workbook(&root.join(next), &["Plan"], 1, 0);
+        f.scan(clock(), true).unwrap();
+        let rows = f.rows();
+        let row = named(&rows, next);
+        assert_eq!(row.suggested, Some(choice_of(&f, earlier)), "{next}");
+        f.stop().unwrap();
+    }
+}
+
+#[test]
+fn the_most_recent_of_several_earlier_versions_is_suggested() {
+    let (root, mut f) = setup("latest");
+    workbook(&root.join("Budget v2.xlsx"), &["Plan", "Inputs"], 0, 9);
+    workbook(
+        &root.join("Budget v3.xlsx"),
+        &["Plan", "Inputs", "Old"],
+        1,
+        2,
+    );
+    workbook(&root.join("Forecast.xlsx"), &["Plan"], 2, 1);
+    workbook(&root.join("Budget 2027.xlsx"), &["Plan", "Inputs"], 3, 0);
+    f.scan(clock(), true).unwrap();
+    // A sheet added and one removed: still at least half shared.
+    workbook(
+        &root.join("Budget v4.xlsx"),
+        &["Plan", "Inputs", "Notes"],
+        4,
+        0,
+    );
+    f.scan(clock(), true).unwrap();
+    let rows = f.rows();
+    let row = named(&rows, "Budget v4.xlsx");
+    let (v2, v3) = (
+        choice_of(&f, "Budget v2.xlsx"),
+        choice_of(&f, "Budget v3.xlsx"),
+    );
+    assert_eq!(row.suggested.as_ref(), Some(&v3));
+    assert_eq!(row.likely[..2], [v3, v2]);
+    assert!(!row.likely.contains(&choice_of(&f, "Budget 2027.xlsx")));
+    f.stop().unwrap();
+}
+
+#[test]
+fn too_few_shared_sheets_means_no_suggestion_but_still_a_likely_choice() {
+    let (root, mut f) = setup("sheets");
+    workbook(&root.join("Budget v3.xlsx"), &["Plan", "Inputs"], 0, 2);
+    f.scan(clock(), true).unwrap();
+    workbook(&root.join("Budget v4.xlsx"), &["Plan", "A", "B", "C"], 1, 0);
+    f.scan(clock(), true).unwrap();
+    let rows = f.rows();
+    let row = named(&rows, "Budget v4.xlsx");
+    assert!(row.suggested.is_none());
+    assert_eq!(row.likely, [choice_of(&f, "Budget v3.xlsx")]);
+    f.stop().unwrap();
+}
+
+#[test]
+fn a_missing_file_can_be_removed_and_is_not_a_failed_check() {
+    let (root, mut f) = setup("removed");
+    let path = root.join("Plan.xlsx");
+    book(&path, 0);
+    book(&root.join("Other.xlsx"), 5);
+    f.scan(1, true).unwrap();
+    fs::remove_file(&path).unwrap();
+    f.scan(2, true).unwrap();
+    let rows = f.rows();
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].missing && rows[0].message == MISSING);
+    let c = f.coverage();
+    assert!(!c.limited());
+    assert_eq!((c.missing, c.unavailable, c.covered), (1, 0, 1));
+    let dir = f.dir.clone();
+    let copies = || fs::read_dir(&dir).unwrap().count();
+    assert_eq!(copies(), 3);
+    f.remove(&rows[0].job).unwrap();
+    assert!(f.rows().is_empty());
+    assert_eq!(f.books.len(), 1);
+    assert_eq!(copies(), 2);
+    // A present file can't be removed this way.
+    let other = f.books.iter().map(|(id, b)| b.job(id)).next().unwrap();
+    assert!(f.remove(&other).is_err());
+    // Back again: a new file.
+    book(&path, 0);
+    f.scan(3, true).unwrap();
+    assert!(f.rows()[0].new_file);
+    f.stop().unwrap();
+}
+
+#[test]
+fn a_renamed_or_moved_file_keeps_its_saved_copy_quietly() {
+    let (root, mut f) = setup("renamed");
+    book(&root.join("Plan.xlsx"), 0);
+    book(&root.join("Twin A.xlsx"), 7);
+    book(&root.join("Twin B.xlsx"), 7);
+    f.scan(1, true).unwrap();
+    let seen = f
+        .books
+        .values()
+        .find(|b| b.relative == Path::new("Plan.xlsx"))
+        .unwrap()
+        .seen
+        .clone();
+    fs::rename(root.join("Plan.xlsx"), root.join("Plan final.xlsx")).unwrap();
+    f.scan(2, true).unwrap();
+    assert!(f.rows().is_empty());
+    fs::create_dir(root.join("Archive")).unwrap();
+    fs::rename(
+        root.join("Plan final.xlsx"),
+        root.join("Archive/Plan final.xlsx"),
+    )
+    .unwrap();
+    f.scan(3, true).unwrap();
+    assert!(f.rows().is_empty());
+    let (id, b) = f.books.iter().find(|(_, b)| b.seen == seen).unwrap();
+    assert_eq!(b.relative, Path::new("Archive/Plan final.xlsx"));
+    assert!(f.copy(id, &seen).exists());
+    assert_eq!(f.books.len(), 3);
+    assert_eq!(fs::read_dir(&f.dir).unwrap().count(), 4);
+    // Two files with the same contents: which one moved can't be told.
+    fs::rename(root.join("Twin A.xlsx"), root.join("Twin C.xlsx")).unwrap();
+    fs::rename(root.join("Twin B.xlsx"), root.join("Twin D.xlsx")).unwrap();
+    f.scan(4, true).unwrap();
+    let rows = f.rows();
+    assert_eq!(rows.iter().filter(|r| r.missing).count(), 2);
+    assert_eq!(rows.iter().filter(|r| r.new_file).count(), 2);
+    // Survives a restart.
+    let reopened = Folder::load(f.dir.clone()).unwrap();
+    assert_eq!(reopened.books.len(), 5);
+    f.stop().unwrap();
+}
+
+#[test]
+fn online_only_files_are_grouped_and_become_a_quiet_starting_point() {
+    let (root, mut f) = setup("online");
+    book(&root.join("Plan.xlsx"), 0);
+    f.scan(1, true).unwrap();
+    // A new file arrives online only.
+    book(&root.join("Client.xlsx"), 1);
+    f.scan(2, true).unwrap();
+    for b in f.books.values_mut().filter(|b| b.seen.is_empty()) {
+        b.issue = ONLINE.into();
+        b.current.clear();
+    }
+    assert!(f.rows().is_empty());
+    let c = f.coverage();
+    assert_eq!((c.online, c.total, c.unavailable), (1, 2, 0));
+    assert!(!c.limited());
+    // Downloaded: its first copy is the starting point, with no question.
+    f.scan(3, true).unwrap();
+    assert!(f.rows().is_empty());
+    assert!(f.books.values().all(|b| !b.seen.is_empty()));
+    assert!(f.next(QUIET * 3).is_none());
+    assert!(f.alerts(QUIET * 3, false, |_| false).is_empty());
+    f.stop().unwrap();
+}
+
+#[test]
+fn password_protected_workbooks_are_recognized_without_reading_them() {
+    let (root, mut f) = setup("locked");
+    // An encrypted workbook is an OLE compound file holding an
+    // EncryptedPackage stream, not a ZIP.
+    let mut locked = vec![0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+    locked.resize(1024, 0);
+    locked.extend("EncryptedPackage".encode_utf16().flat_map(u16::to_le_bytes));
+    locked.resize(4096, 0);
+    fs::write(root.join("Locked.xlsx"), &locked).unwrap();
+    // The same signature without that stream is just unreadable.
+    let mut other = locked.clone();
+    other.truncate(1024);
+    other.resize(4096, 0);
+    fs::write(root.join("Odd.xlsx"), &other).unwrap();
+    book(&root.join("Plan.xlsx"), 0);
+    f.scan(1, true).unwrap();
+    let issue = |name: &str| {
+        f.books
+            .values()
+            .find(|b| b.relative == Path::new(name))
+            .unwrap()
+            .issue
+            .clone()
+    };
+    assert_eq!(issue("Locked.xlsx"), PROTECTED);
+    assert_eq!(issue("Odd.xlsx"), UNREADABLE);
+    let rows = f.rows();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].name, "Odd.xlsx");
+    let c = f.coverage();
+    assert_eq!((c.protected, c.unavailable, c.total), (1, 1, 3));
+    f.stop().unwrap();
+}
+
+#[test]
+fn notifications_name_the_cell_unless_details_are_hidden() {
+    let alert = Alert {
+        key: "k".into(),
+        open_key: None,
+        place: Some("Line 12, Total (Revenue!F13)".into()),
+        location: "Revenue!F13".into(),
+        title: "Formula replaced by a typed value".into(),
+    };
+    let batch = [("Forecast.xlsx".to_string(), alert)];
+    assert_eq!(
+        notification(&batch, false).unwrap().1,
+        "Formula replaced by a typed value at Line 12, Total (Revenue!F13)."
+    );
+    assert_eq!(
+        notification(&batch, true).unwrap().1,
+        "A spreadsheet needs a look."
+    );
 }

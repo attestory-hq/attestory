@@ -155,7 +155,8 @@ export function summaryLine(report, facts) {
 
 /** The report in the window, for workbooks the user picked. */
 export function reportHtml(report, facts) {
-  return receiptBody(report, {formulas: facts.formulas, reviewHeading: facts.reviewHeading});
+  const {formulas, reviewHeading, levels, afterBlocking, omitOther} = facts;
+  return receiptBody(report, {formulas, reviewHeading, levels, afterBlocking, omitOther});
 }
 
 /** The report page for a save checked automatically. It loads nothing. */

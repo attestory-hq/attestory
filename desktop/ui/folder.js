@@ -1,6 +1,6 @@
 import {relayInflate} from "./inflate.js";
 import {compareFolder} from "./folder-report.js";
-import {coverage, progress, savedCopies} from "./coverage.js";
+import {coverage, onlineOnly, progress, savedCopies} from "./coverage.js";
 // Only Rust knows paths. Keep the job that produced a displayed receipt,
 // even when a subsequent scan has already discovered another save.
 const $ = id => document.getElementById(id);
@@ -79,7 +79,7 @@ export function createFolder(invoke, listen, back, notify) {
         reviewedSummary = result.summary;
         // Only a possible mistake asks for confirmation, so it keeps its
         // weight. Changes worth reviewing are one click, like Rust allows.
-        $("folder-seen").textContent = reviewedSummary.blocking ? "Mark as intentional…" : "Mark as reviewed";
+        $("folder-seen").textContent = reviewedSummary.blocking ? "Mark as intentional…" : "Mark as seen";
         $("folder-seen").hidden = $("folder-seen").disabled = !reviewedSummary.complete;
       } else {
         await action("finish", {job, summary: result.summary});
@@ -118,31 +118,50 @@ export function createFolder(invoke, listen, back, notify) {
       const node = element("button", label, style);
       node.onclick = click;
       li.append(node);
+      return node;
     };
     copy.append(element("strong", row.name));
     const when = row.changed ? new Date(row.changed).toLocaleString(undefined, {dateStyle:"medium",timeStyle:"short"}) : "";
     copy.append(element("small", [row.parent, when].filter(Boolean).join(" · "), "muted"));
     const pair = earlier => refresh("pair", {job: row.job, earlier});
+    // Another earlier file, the most likely ones first. Never compared
+    // without the person's choice.
+    const another = label => {
+      const node = button(label, () => {
+        const select = document.createElement("select");
+        select.setAttribute("aria-label", "Earlier version of " + row.name);
+        select.add(new Option("Choose earlier file…", ""));
+        const likely = (row.likely ?? []).filter(id => choices.has(id));
+        for (const id of likely) select.add(new Option(choices.get(id), id));
+        for (const [id, label] of choices) if (!likely.includes(id)) select.add(new Option(label, id));
+        select.onchange = () => { if (select.value) pair(select.value); };
+        node.replaceWith(select);
+        select.focus();
+      });
+    };
     if (row.suggested) {
-      copy.append(element("div", "Is this a new version of " + choices.get(row.suggested) + "?"));
-      button("Yes", () => pair(row.suggested), "primary");
+      copy.append(element("div", "Compare with " + choices.get(row.suggested) + "?"));
+      button("Compare", () => pair(row.suggested), "primary");
       button("No", () => pair(null));
+      if (choices.size > 1) another("Choose another earlier file");
     } else {
       copy.append(element("div", row.message, row.needs ? "needs" : ""));
       if (row.comparable) button("Review", () => open(row), row.needs ? "primary" : "");
+      if (row.missing) button("Remove from list", () => refresh("remove", {job: row.job}));
       if (row.new_file) {
-        if (choices.size) button("Choose earlier version", () => {
-          const select = document.createElement("select");
-          select.setAttribute("aria-label", "Earlier version of " + row.name);
-          select.add(new Option("Choose earlier version…", ""));
-          for (const [id, label] of choices) select.add(new Option(label, id));
-          select.onchange = () => { if (select.value) pair(select.value); };
-          li.children[1].replaceWith(select);
-          select.focus();
-        });
+        if (choices.size) another("Choose earlier file");
         button("Treat as new", () => pair(null));
       }
     }
+    return li;
+  }
+  // One line for all files only online, and one for password-protected ones.
+  function groupNode(count, message) {
+    const li = document.createElement("li");
+    const copy = element("div", "", "folder-copy");
+    copy.append(element("strong", count + (count === 1 ? " spreadsheet" : " spreadsheets")));
+    copy.append(element("div", message, "muted"));
+    li.append(copy);
     return li;
   }
   let current, paused = false;
@@ -186,15 +205,22 @@ export function createFolder(invoke, listen, back, notify) {
     $("folder-storage").textContent = name ? name + " · " + savedCopies(count, bytes) : "";
     const batch = rows.filter(r => r.bulk).map(r => r.job);
     $("folder-all").hidden = !batch.length;
-    $("folder-all").textContent = batch.length === rows.length ? "Mark all as reviewed" : "Mark " + batch.length + " as reviewed";
+    // Nobody opened these: they are seen, not reviewed.
+    $("folder-all").textContent = batch.length === rows.length ? "Mark all as seen" : "Mark " + batch.length + " as seen";
     $("folder-all").onclick = () => refresh("all", {batch});
     paused = notice === "Checking paused";
     health(view.coverage, view.coverage?.scanning ? "" : notice);
-    const data = JSON.stringify([rows, choices]);
+    const c = view.coverage;
+    $("folder-online").textContent = c?.scanning ? "" : onlineOnly(c);
+    $("folder-online").hidden = !$("folder-online").textContent;
+    const data = JSON.stringify([rows, choices, c?.online, c?.protected]);
     if (previous !== data) {
       previous = data;
       const labels = new Map(choices);
-      $("folder-rows").replaceChildren(...rows.map(r => rowNode(r, labels)));
+      const groups = [];
+      if (c?.online) groups.push(groupNode(c.online, "Only online, not checked"));
+      if (c?.protected) groups.push(groupNode(c.protected, "Password-protected, can’t be checked"));
+      $("folder-rows").replaceChildren(...rows.map(r => rowNode(r, labels)), ...groups);
     }
     if (view.next && !task) compare(view.next, false);
   }

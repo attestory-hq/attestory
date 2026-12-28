@@ -8765,10 +8765,10 @@ function receiptCompare(f) {
     + `<div class="vs">vs</div><div class="after"><span>After</span>${receiptSide(f.after)}</div></div>`;
 }
 
-function receiptCard(f) {
+function receiptCard(f, levels = null) {
   const moved = f.moved_from ? ` (was ${splitSheet(f.moved_from)[1]})` : "";
   const where = (f.code ? `${f.code} • ` : "") + (f.count ? `${f.count} cells from ${f.location}` : f.location + moved);
-  return `<article class="card ${receiptEsc(f.severity)}"${f.code ? ` data-code="${receiptEsc(f.code)}"` : ""}><h4>${receiptLevel(f.severity)}${receiptEsc(f.title)} <span class="where">• ${receiptEsc(where)}</span></h4>`
+  return `<article class="card ${receiptEsc(f.severity)}"${f.code ? ` data-code="${receiptEsc(f.code)}"` : ""}><h4>${receiptLevel(f.severity, levels)}${receiptEsc(f.title)} <span class="where">• ${receiptEsc(where)}</span></h4>`
     + (f.count ? "" : receiptCompare(f)) + `<p>${receiptEsc(f.explanation)}</p>`
     + (f.next_step ? `<p class="next">What to do: ${receiptEsc(f.next_step)}</p>` : "") + "</article>";
 }
@@ -8890,8 +8890,8 @@ function receiptChangeList(list) {
 }
 
 // Port of receipt._level: the finding's level in words, not only colour.
-function receiptLevel(severity) {
-  return `<span class="level ${receiptEsc(severity)}">${receiptEsc(SEVERITY_NAMES[severity] || severity)}</span>`;
+function receiptLevel(severity, levels = null) {
+  return `<span class="level ${receiptEsc(severity)}">${receiptEsc(levels?.[severity] || SEVERITY_NAMES[severity] || severity)}</span>`;
 }
 
 // Port of receipt._coverage: what a lint report covered, in one line.
@@ -8915,7 +8915,13 @@ export function receiptBody(report, meta = {}) {
   const info = f.filter((x) => x.severity === INFO);
   const blocking = receiptRelinked(f.filter((x) => x.severity === BLOCKING));
   const review = receiptRelinked(receiptCollapse(f.filter((x) => x.severity === REVIEW), report.groups));
-  const other = receiptCollapse(info.filter((x) => !result(x)), report.groups);
+  // JavaScript only, for the desktop folder report: meta.levels names the
+  // levels, meta.afterBlocking (HTML, escaped by the caller) follows the
+  // blocking findings, and meta.omitOther leaves cells it lists elsewhere out
+  // of "Other changes". Without them the receipt is the Python port's.
+  const omitted = new Set(meta.omitOther || []);
+  const card = (x) => receiptCard(x, meta.levels || null);
+  const other = receiptCollapse(info.filter((x) => !result(x) && !omitted.has(x.location)), report.groups);
   const results = info.filter(result);
   const checks = report.checks.map((c) => `<li><span class="mark ${receiptEsc(c.status)}">${RECEIPT_MARK[c.status] || "–"}</span>`
     + `<span class="grow">${receiptEsc(c.label)} <span class="st ${receiptEsc(c.status)}">${receiptEsc(RECEIPT_LABEL[c.status] || c.status)}</span>`
@@ -8927,8 +8933,9 @@ export function receiptBody(report, meta = {}) {
       : `<p class="lead"><span class="pill ${receiptEsc(report.outcome)}">${receiptEsc(receiptPill(report))}</span> ${noFormulas(report) ? "" : receiptEsc(report.headline)}</p>`)
     + (report.edit_summary ? `<p class="where">${receiptEsc(report.edit_summary)}</p>` : "")
     + receiptStats(report, meta)
-    + receiptMore(blocking, receiptCard)
-    + receiptMore(review, receiptCard)
+    + receiptMore(blocking, card)
+    + (meta.afterBlocking || "")
+    + receiptMore(review, card)
     + receiptChangeList(report.change_list)
     + (other.length ? receiptPanel(`${report.baseline_sha256 ? "Other changes" : "Advisories"} (${other.length})`, `<ul class="rows">${receiptMore(other, receiptLine)}</ul>`) : "")
     + (results.length ? receiptPanel(`Values changed as a result (${results.length})`, `<ul class="rows">${receiptMore(results, receiptLine)}</ul>`) : "")

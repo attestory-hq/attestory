@@ -1,4 +1,4 @@
-import {coverage, progress} from "./coverage.js";
+import {coverage, onlineOnly, progress} from "./coverage.js";
 
 const $ = id => document.getElementById(id);
 
@@ -23,6 +23,8 @@ export function createSetup(invoke, folders, showDetails) {
     $("setup-baseline").hidden = !c || !!busy || !c.covered;
     $("setup-name").textContent = c?.name ?? "";
     $("setup-coverage").textContent = c ? health.text : "You can change these settings at any time.";
+    $("setup-online").textContent = busy ? "" : onlineOnly(c);
+    $("setup-online").hidden = !$("setup-online").textContent;
     $("setup-retry").hidden = !health.limited || paused || c?.index_unavailable;
     $("setup-review").hidden = !health.limited && !c?.pending;
     progress($("setup-progress"), c, paused);

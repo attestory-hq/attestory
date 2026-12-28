@@ -6,6 +6,19 @@ import {esc} from "./review-view.js";
 import {reportHtml} from "./report.js";
 import {sameWorkbook} from "./session.js";
 import {alertKey as openKey} from "./review.js";
+import {cellName, shown} from "./names.js";
+
+// "Revenue growth, 2027: 0.065 → 0.07 (Assumptions!C25)", or the address
+// alone when the cell has no clear label.
+export function inputLine(f, cells) {
+  const {name} = cellName(cells, f.location);
+  const change = shown(f.before) + " → " + shown(f.after);
+  return name ? name + ": " + change + " (" + f.location + ")" : f.location + ": " + change;
+}
+
+// The folder report's own words for the levels in its heading. The browser
+// checker and the CLI keep "error" and "warning".
+const LEVELS = {blocking: "Possible mistake", review: "Worth reviewing"};
 
 // One alert per problem: the rule and the original cell it is about, with
 // that cell's formula, so a line inserted above it later is no new problem.
@@ -20,7 +33,8 @@ export function alertKey(f, origin = null, before = null) {
   return JSON.stringify([rule, cell, left, above, formula]);
 }
 
-export function folderSummary(report, inputs = [], origin = null, before = null) {
+export function folderSummary(report, inputs = [], origin = null, before = null, after = null) {
+  const place = f => cellName(after?.cells, f.location).place;
   const complete = report.outcome !== "INCOMPLETE" && !report.checks.some(c => c.status === "incomplete");
   const errors = report.findings.filter(f => f.severity === "blocking");
   const top = errors[0] ?? report.findings.find(f => f.severity === "review");
@@ -35,7 +49,8 @@ export function folderSummary(report, inputs = [], origin = null, before = null)
       seen.add(key);
       // The open-workbook check's key for the same problem in this save, which
       // it may already have saved as alerted (folder.rs open_alert).
-      alerts.push({key, open_key: openKey({code: f.code || f.kind, location: f.location}), location: f.location, title: f.title});
+      alerts.push({key, open_key: openKey({code: f.code || f.kind, location: f.location}), location: f.location,
+        place: place(f), title: f.title});
     }
   }
   const count = report.direct_edits.length;
@@ -43,14 +58,12 @@ export function folderSummary(report, inputs = [], origin = null, before = null)
     : count ? count + (count === 1 ? " cell changed." : " cells changed.") : "Workbook changed.";
   if (complete && inputs.length) {
     const first = inputs[0];
-    text = inputs.length === 1
-      ? first.location + " changed from " + first.before.value + " to " + first.after.value + "."
-      : inputs.length + " inputs changed.";
+    text = inputs.length === 1 ? inputLine(first, after?.cells) : inputs.length + " inputs changed.";
   }
   if (top && complete && (errors.length || !inputs.length)) {
     text = top.kind === "formula_replaced" && top.after?.value_type === "number" && top.detail !== "moved"
-      ? "A formula in " + top.location + " was replaced by a typed number."
-      : top.title + (top.location ? " · " + top.location : "");
+      ? "A formula in " + place(top) + " was replaced by a typed number."
+      : top.title + (top.location ? " · " + place(top) : "");
   }
   const review = report.findings.some(f => f.severity === "review");
   return {complete, text, blocking: errors.length > 0 || report.outcome === "FAIL", review, alerts};
@@ -76,12 +89,15 @@ export async function compareFolder(original, edited, show = false, fallback) {
   const save = {lint: () => null};
   const report = audit(before, after, null, {}, save);
   const inputs = changedInputs(report, after);
-  const summary = {...folderSummary(report, inputs, save.origin, before), unchanged: sameWorkbook(before, after)};
+  const summary = {...folderSummary(report, inputs, save.origin, before, after), unchanged: sameWorkbook(before, after)};
+  // Heading, possible mistakes, changed inputs, then changes worth
+  // reviewing. Changed inputs aren't listed again under "Other changes".
   const changes = !show || !inputs.length ? "" :
-    '<details' + (inputs.length <= 8 && !summary.blocking ? ' open' : '') +
+    '<details class="inputs"' + (inputs.length <= 8 && !summary.blocking ? ' open' : '') +
     '><summary>Changed inputs (' + inputs.length + ')</summary>' +
-    inputs.map(f => '<p><strong>' + esc(f.location) + '</strong> · ' + esc(f.before.value) +
-      ' → ' + esc(f.after.value) + '</p>').join("") + '</details>';
-  const html = show ? changes + reportHtml(report, {reviewHeading: reviewHeading(report, summary), formulas: Object.values(after.cells).filter(c => c.formula).length}) : "";
+    inputs.map(f => '<p>' + esc(inputLine(f, after.cells)) + '</p>').join("") + '</details>';
+  const html = show ? reportHtml(report, {reviewHeading: reviewHeading(report, summary), levels: LEVELS,
+    afterBlocking: changes, omitOther: inputs.map(f => f.location),
+    formulas: Object.values(after.cells).filter(c => c.formula).length}) : "";
   return {report, summary, html};
 }

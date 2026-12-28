@@ -249,7 +249,7 @@ const show = async summary => {
 };
 const warnings = {complete:true, review:true, blocking:false};
 await show(warnings);
-assert.equal(get("folder-seen").textContent,"Mark as reviewed");
+assert.equal(get("folder-seen").textContent,"Mark as seen");
 await get("folder-seen").onclick();
 assert(get("folder-confirm").hidden);
 assert.equal(actions.at(-1).action,"seen");
@@ -263,6 +263,78 @@ assert(!get("folder-confirm").hidden);
 assert.equal(actions.length,before);
 await get("folder-accept").onclick();
 assert.equal(actions.at(-1).action,"intentional");
+"""
+    subprocess.run(["node", "--input-type=module", "-e", script],
+                   cwd=Path(__file__).resolve().parents[1] / "desktop", check=True)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node")
+def test_the_list_for_testers():
+    script = """
+import assert from 'node:assert/strict';
+import {createFolder} from './ui/folder.js';
+import {createSetup} from './ui/setup.js';
+import {coverage, onlineOnly} from './ui/coverage.js';
+const nodes = new Map(), actions = [];
+function node(tag) {
+  return {tag, attachShadow(){return {replaceChildren(){}}}, removeAttribute(){}, setAttribute(){}, classList:{toggle(){}}, focus(){},
+    append(...xs){(this.children ??= []).push(...xs)}, replaceChildren(...xs){this.children=xs},
+    add(o){(this.options ??= []).push(o)}, replaceWith(x){this.replaced = x}};
+}
+function get(id) {
+  if (!nodes.has(id)) nodes.set(id,node());
+  return nodes.get(id);
+}
+const text = n => [n.textContent ?? "", ...(n.children ?? []).map(text)].join(" ").replace(/ +/g, " ").trim();
+const buttons = li => li.children.filter(c => c.tag === "button");
+globalThis.document = {getElementById:get, createElement:node};
+globalThis.window = {scrollTo(){}};
+globalThis.Option = class { constructor(label, value){ this.label = label; this.value = value; } };
+const folder = {name:"Clients", covered:4, online:38, protected:2, total:46, missing:1, unavailable:0, pending:1, mac:false};
+const job = id => ({id, hash:"h-" + id, base:"b-" + id});
+const view = {name:"Clients", coverage:folder, count:5, bytes:1, choices:[["v2.x","Budget v2.xlsx"],["f.x","Forecast.xlsx"],["v3.x","Budget v3.xlsx"]],
+  rows:[
+    {name:"Budget v4.xlsx", parent:"", job:job("b4"), new_file:true, suggested:"v3.x", likely:["v3.x","v2.x"]},
+    {name:"Old.xlsx", parent:"", job:job("old"), missing:true, message:"Deleted or moved"},
+    {name:"A.xlsx", parent:"", job:job("a"), comparable:true, bulk:true, message:"2 inputs changed."},
+    {name:"B.xlsx", parent:"", job:job("b"), comparable:true, bulk:true, message:"Workbook changed."},
+  ]};
+const invoke = async (cmd, args) => { actions.push(args); return view; };
+const ui = createFolder(invoke, async()=>{}, ()=>{}, ()=>{});
+await ui.start();
+const rows = get("folder-rows").children;
+// 1. The next version: ask, with the earlier file named.
+const [next, old, a, b, online, locked] = rows;
+assert.match(text(next), /Compare with Budget v3\\.xlsx\\?/);
+assert.deepEqual(buttons(next).map(x => x.textContent), ["Compare", "No", "Choose another earlier file"]);
+await buttons(next)[0].onclick();
+assert.deepEqual([actions.at(-1).action, actions.at(-1).earlier], ["pair", "v3.x"]);
+const choose = buttons(next)[2];
+choose.onclick();
+assert.deepEqual(choose.replaced.options.map(o => o.value), ["", "v3.x", "v2.x", "f.x"]);
+// 2. A deleted or moved file can leave the list.
+assert.deepEqual(buttons(old).map(x => x.textContent), ["Remove from list"]);
+await buttons(old)[0].onclick();
+assert.deepEqual([actions.at(-1).action, actions.at(-1).job.id], ["remove", "old"]);
+assert(!coverage(folder).limited);
+assert(get("folder-retry").hidden);
+// 4. Several files: seen, not reviewed.
+assert.equal(get("folder-all").textContent, "Mark 2 as seen");
+// 6. One line each for files only online and password-protected files.
+assert.equal(text(online), "38 spreadsheets Only online, not checked");
+assert.equal(text(locked), "2 spreadsheets Password-protected, can’t be checked");
+assert.equal(buttons(online).length + buttons(locked).length, 0);
+const message = "38 of 46 spreadsheets are only online, so Attestory can’t check them. To include them, right-click the folder in File Explorer and choose ‘Always keep on this device’.";
+assert.equal(get("folder-online").textContent, message);
+assert(!get("folder-online").hidden);
+assert.equal(onlineOnly({...folder, online:1, mac:true}),
+  "1 of 46 spreadsheets is only online, so Attestory can’t check it. To include it, right-click the folder in Finder and choose ‘Always keep on this device’.");
+assert.equal(onlineOnly({...folder, online:0}), "");
+// At setup too.
+const setup = createSetup(async()=>{}, {choose(){}, retry(){}}, ()=>{});
+setup.start("windows");
+setup.update(folder, false);
+assert.equal(get("setup-online").textContent, message);
 """
     subprocess.run(["node", "--input-type=module", "-e", script],
                    cwd=Path(__file__).resolve().parents[1] / "desktop", check=True)

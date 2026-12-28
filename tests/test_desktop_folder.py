@@ -385,8 +385,8 @@ process.stdout.write(JSON.stringify(out));
     result = subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(files)],
                             cwd=DESKTOP, check=True, capture_output=True, text=True)
     assert json.loads(result.stdout) == {
-        "moved": "Formula moved and changed · Plan!F4",
-        "typed": "A formula in Plan!F4 was replaced by a typed number.",
+        "moved": "Formula moved and changed · Fee (Plan!F4)",
+        "typed": "A formula in Fee (Plan!F4) was replaced by a typed number.",
     }
 
 
@@ -425,3 +425,103 @@ for (const name of ["alerted", "moved"]) {
 """
     subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(files)],
                    cwd=DESKTOP, check=True)
+
+
+def _assumptions(growth: float = 0.065, label: str = "Revenue growth", extra: dict | None = None) -> dict:
+    sheet = {"A1": "Assumption", "B1": 2026, "C1": 2027}
+    names = ["Price increase", "Volume growth", label, "Tax rate"]
+    for row, name in enumerate(names, start=23):
+        sheet[f"A{row}"] = name
+        sheet[f"B{row}"] = 0.05
+        sheet[f"C{row}"] = growth if row == 25 else 0.04
+    for row in range(2, 23):
+        sheet[f"A{row}"], sheet[f"B{row}"], sheet[f"C{row}"] = f"Item {row}", 1, 1
+    sheet["F40"] = 5  # a number with no label
+    sheet["E2"] = "=SUM(C2:C26)+F40"
+    sheet.update(extra or {})
+    return {"Assumptions": sheet}
+
+
+def _folder_texts(tmp_path, pairs: dict) -> dict:
+    from test_core_layout import _book
+
+    files = {}
+    for name, (before, after) in pairs.items():
+        for suffix, cells in (("before", before), ("after", after)):
+            path = tmp_path / f"{name}.{suffix}.xlsx"
+            path.write_bytes(_book(cells))
+            files[f"{name}.{suffix}"] = str(path)
+    subprocess.run(["node", "scripts/sync-core.mjs"], cwd=DESKTOP, check=True)
+    script = """
+import {readFileSync} from 'node:fs';
+import {compareFolder} from './ui/folder-report.js';
+const files = JSON.parse(process.argv[1]);
+const read = name => new Uint8Array(readFileSync(files[name]));
+const names = [...new Set(Object.keys(files).map(k => k.split(".")[0]))];
+const out = {};
+for (const name of names) {
+  const {summary, html} = await compareFolder(read(name + ".before"), read(name + ".after"), true);
+  out[name] = {text: summary.text, alerts: summary.alerts, html};
+}
+process.stdout.write(JSON.stringify(out));
+"""
+    result = subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(files)],
+                            cwd=DESKTOP, check=True, capture_output=True, text=True)
+    return json.loads(result.stdout)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs Node 22")
+def test_changes_are_named_by_their_row_and_column(tmp_path):
+    long_label = "Revenue growth for the consolidated group excluding acquisitions"
+    out = _folder_texts(tmp_path, {
+        "named": (_assumptions(), _assumptions(0.07)),
+        "renamed": (_assumptions(), _assumptions(0.07, "Sales growth")),
+        "unnamed": (_assumptions(), _assumptions(extra={"F40": 6})),
+        "hostile": (_assumptions(), _assumptions(0.07, "<svg onload=alert(1)>")),
+        "long": (_assumptions(), _assumptions(0.07, long_label)),
+        "typed": (_revenue(), _revenue(inserted=1, typed=(12,))),
+    })
+    # The newer version's labels; the saved values, as today.
+    assert out["named"]["text"] == "Revenue growth, 2027: 0.065 → 0.07 (Assumptions!C25)"
+    assert out["renamed"]["text"] == "Sales growth, 2027: 0.065 → 0.07 (Assumptions!C25)"
+    assert "Revenue growth, 2027" in out["named"]["html"]
+    # No clear label: the address only, never a guess.
+    assert out["unnamed"]["text"] == "Assumptions!F40: 5 → 6"
+    # Labels come from workbooks: escaped and shortened.
+    assert "<svg" not in out["hostile"]["html"] and "&lt;svg onload" in out["hostile"]["html"]
+    assert out["long"]["text"] == "Revenue growth for the consolidated gro…, 2027: 0.065 → 0.07 (Assumptions!C25)"
+    # A possible mistake: the list and the notification.
+    assert out["typed"]["text"] == "A formula in Line 12, Total (Revenue!F13) was replaced by a typed number."
+    assert out["typed"]["alerts"][0]["place"] == "Line 12, Total (Revenue!F13)"
+    assert out["typed"]["alerts"][0]["location"] == "Revenue!F13"
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs Node 22")
+def test_the_folder_report_reads_in_order_with_its_own_words(tmp_path):
+    before = _revenue()
+    after = _revenue(typed=(12,))
+    after["Revenue"]["B3"] = 40  # a changed input
+    after["Revenue"]["F20"] = "=-B20*C20"  # a sign flipped: worth reviewing
+    review_after = _revenue()
+    review_after["Revenue"]["B3"] = 40
+    review_after["Revenue"]["F20"] = "=-B20*C20"
+    out = _folder_texts(tmp_path, {"all": (before, after), "review": (before, review_after)})
+    html = out["all"]["html"]
+    order = [html.index(text) for text in (
+        "1 possible mistake", "Possible mistake", "Changed inputs", "Worth reviewing")]
+    assert order == sorted(order), order
+    assert ">error<" not in html.lower() and ">warning<" not in html.lower()
+    # The changed input is listed once, not again under "Other changes".
+    assert html.count("Revenue!B3") == 1
+    assert "Possible mistake" not in out["review"]["html"]
+    assert "Worth reviewing" in out["review"]["html"]
+    # The browser checker and the CLI keep their words.
+    script = """
+import {receiptBody} from './ui/vendor/attestory-core.mjs';
+const f = (severity) => ({kind:"formula_changed", severity, location:"A!B1", title:"t", explanation:"e"});
+const report = {outcome:"FAIL", headline:"h", findings:[f("blocking"), f("review")], checks:[], not_inspected:[]};
+process.stdout.write(receiptBody(report));
+"""
+    plain = subprocess.run(["node", "--input-type=module", "-e", script], cwd=DESKTOP,
+                           check=True, capture_output=True, text=True).stdout
+    assert ">error<" in plain and ">warning<" in plain

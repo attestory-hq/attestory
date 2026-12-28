@@ -18,9 +18,9 @@ const QUIET: u64 = 600_000;
 const MAX_FILES: usize = 500;
 const MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const LARGE: &str = "Changed. Too large for a full comparison here";
-#[cfg(any(windows, target_os = "macos"))]
 const ONLINE: &str = "Online only, not checked";
 const MISSING: &str = "Deleted or moved";
+const PROTECTED: &str = "Password-protected, can’t be checked";
 const UNREADABLE: &str = "Couldn’t read this spreadsheet";
 const LIMIT: &str = "Not watched. Folder storage limit reached";
 const STALE: &str = "This file changed again. Review its latest version.";
@@ -98,6 +98,10 @@ pub struct Alert {
     /// saves. Absent from summaries of the earlier version.
     #[serde(default)]
     open_key: Option<String>,
+    /// The cell's row label and column heading with its address, for the
+    /// notification. Hidden with the other details in private alerts.
+    #[serde(default)]
+    place: Option<String>,
     title: String,
     location: String,
 }
@@ -132,6 +136,9 @@ pub struct Row {
     comparable: bool,
     new_file: bool,
     suggested: Option<String>,
+    /// Earlier files most likely to be this one's earlier version, best first.
+    likely: Vec<String>,
+    missing: bool,
     bulk: bool,
 }
 #[derive(Serialize)]
@@ -287,10 +294,31 @@ fn read(root: &Path, path: &Path) -> Result<Vec<u8>> {
     file.take(stream::FULL_FILE + 1)
         .read_to_end(&mut buf)
         .map_err(|_| UNREADABLE)?;
-    if buf.len() as u64 != meta.len() || !watch::is_complete_zip(&buf) {
+    if buf.len() as u64 != meta.len() {
         return Err(UNREADABLE.into());
     }
+    if !watch::is_complete_zip(&buf) {
+        return Err(if encrypted(&buf) {
+            PROTECTED
+        } else {
+            UNREADABLE
+        }
+        .into());
+    }
     Ok(buf)
+}
+
+// Excel saves a password-protected workbook as an OLE compound file holding
+// an EncryptedPackage stream instead of a ZIP. Recognize the file signature
+// and the stream's name (UTF-16) in the bytes already read. Nothing is
+// decrypted or parsed, and no password is ever asked for.
+fn encrypted(bytes: &[u8]) -> bool {
+    const SIGNATURE: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+    let name: Vec<u8> = "EncryptedPackage"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    bytes.starts_with(&SIGNATURE) && bytes.windows(name.len()).any(|w| w == name.as_slice())
 }
 
 fn sheets(bytes: &[u8]) -> Result<Vec<String>> {
@@ -344,43 +372,130 @@ fn sheets(bytes: &[u8]) -> Result<Vec<String>> {
     Ok(list)
 }
 
-// Keep meaningful numbers such as fiscal years. Only explicit version
-// suffixes and full dates are discarded, and even unique matches need consent.
+const MONTHS: &[&str] = &[
+    "jan",
+    "january",
+    "feb",
+    "february",
+    "mar",
+    "march",
+    "apr",
+    "april",
+    "may",
+    "jun",
+    "june",
+    "jul",
+    "july",
+    "aug",
+    "august",
+    "sep",
+    "sept",
+    "september",
+    "oct",
+    "october",
+    "nov",
+    "november",
+    "dec",
+    "december",
+];
+
+// A name without what changes from one version to the next: copy numbers in
+// parentheses, "copy", version suffixes and dates in common forms (2026-12-28,
+// 12.28.26, 12-28-2026, 28 Dec 2026, Dec 2026, Dec). A date is only removed,
+// never read, so day and month order doesn't matter. A year standing alone
+// stays: "Budget 2026" and "Budget 2027" are different files. A shared stem
+// only suggests a pair: the person still confirms it.
 fn stem(path: &Path) -> String {
     let name = path
         .file_stem()
         .unwrap_or_default()
         .to_string_lossy()
         .to_lowercase();
-    let mut words: Vec<_> = name
+    let mut words: Vec<&str> = name
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
         .collect();
     let digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
+    let number = |s: &str, most: usize, top: u32| {
+        digits(s) && s.len() <= most && s.parse::<u32>().is_ok_and(|n| (1..=top).contains(&n))
+    };
+    let year = |s: &str| s.len() == 4 && (s.starts_with("19") || s.starts_with("20")) && digits(s);
+    let month = |s: &str| !s.is_empty() && MONTHS.contains(&s);
+    let day = |s: &str| number(s, 2, 31);
+    let mut kept = vec![];
+    let mut i = 0;
+    while i < words.len() {
+        let at = |k: usize| words.get(i + k).copied().unwrap_or("");
+        let skip = if year(at(0)) && number(at(1), 2, 12) && day(at(2)) {
+            3 // 2026-12-28
+        } else if day(at(0))
+            && day(at(1))
+            && (year(at(2)) || number(at(2), 2, 99) && at(2).len() == 2)
+        {
+            3 // 12.28.26, 12-28-2026, 28.12.2026
+        } else if at(0).len() == 8
+            && digits(at(0))
+            && (at(0).starts_with("20") || at(0).starts_with("19"))
+        {
+            1 // 20261228
+        } else if day(at(0)) && month(at(1)) {
+            2 + usize::from(year(at(2))) // 28 Dec 2026, 28 Dec
+        } else if month(at(0)) {
+            // Dec, Dec 2026, Dec 28 2026, Dec 28
+            let mut n = 1;
+            if day(at(n)) && !year(at(n)) {
+                n += 1;
+            }
+            if year(at(n)) {
+                n += 1;
+            }
+            n
+        } else if year(at(0)) && month(at(1)) {
+            // 2026 Dec: the year belongs to the date
+            2
+        } else {
+            0
+        };
+        if skip == 0 {
+            kept.push(words[i]);
+            i += 1;
+        } else {
+            i += skip;
+        }
+    }
+    words = kept;
+    if words.len() > 2 && words[0] == "copy" && words[1] == "of" {
+        words.drain(..2);
+    }
     while let Some(&last) = words.last() {
         let n = words.len();
         if matches!(last, "final" | "revised" | "copy" | "draft")
             || ["v", "rev", "version"]
                 .iter()
                 .any(|p| last.strip_prefix(p).is_some_and(digits))
-            || (last.len() == 8 && digits(last) && last.starts_with("20"))
         {
             words.pop();
-        } else if n >= 2 && digits(last) && matches!(words[n - 2], "v" | "version" | "rev") {
-            words.truncate(n - 2);
-        } else if n >= 3
-            && words[n - 3].len() == 4
-            && words[n - 3].starts_with("20")
-            && words[n - 2].len() <= 2
-            && last.len() <= 2
-            && words[n - 3..].iter().all(|w| digits(w))
+        } else if n >= 2 && digits(last) && matches!(words[n - 2], "v" | "version" | "rev" | "copy")
         {
-            words.truncate(n - 3);
+            words.truncate(n - 2);
+        } else if n >= 2 && digits(last) && last.len() <= 3 && copy_number(&name, last) {
+            words.pop(); // Budget (1)
         } else {
             break;
         }
     }
     words.join(" ")
+}
+
+// At least half of the sheet names in the larger workbook are in both.
+fn shared_sheets(a: &[String], b: &[String]) -> bool {
+    let shared = a.iter().filter(|name| b.contains(name)).count();
+    shared > 0 && shared * 2 >= a.len().max(b.len())
+}
+
+// Whether the name ends with this number in parentheses: "Budget (1)".
+fn copy_number(name: &str, number: &str) -> bool {
+    name.trim_end().ends_with(&format!("({number})"))
 }
 
 impl Folder {
@@ -594,6 +709,12 @@ impl Folder {
                 ..Default::default()
             });
             let old_issue = b.issue.clone();
+            // A file that was only online or password-protected had no copy
+            // yet: its first readable version is a starting point, as on the
+            // first scan, with no question and no alert.
+            if (old_issue == ONLINE || old_issue == PROTECTED) && b.seen.is_empty() {
+                b.new_file = false;
+            }
             let outcome = (|| -> Result<()> {
                 available?;
                 let len = stamp.ok_or(UNREADABLE)?.0;
@@ -658,6 +779,9 @@ impl Folder {
                 b.result = None;
             }
         }
+        if self.carry_renamed() {
+            dirty = true;
+        }
         if total > 0 {
             progress(total, total);
         }
@@ -668,9 +792,83 @@ impl Folder {
         Ok(dirty)
     }
 
+    // A file that disappeared while exactly one new file has its contents was
+    // renamed or moved: the new file takes over its saved copy and state,
+    // quietly. Only the private copy is renamed, never a workbook.
+    fn carry_renamed(&mut self) -> bool {
+        let mut gone: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut fresh: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (id, b) in &self.books {
+            if b.issue == MISSING && !b.seen.is_empty() && !b.current.is_empty() {
+                gone.entry(b.current.clone()).or_default().push(id.clone());
+            } else if b.issue.is_empty() && b.seen.is_empty() && b.new_file && !b.current.is_empty()
+            {
+                fresh.entry(b.current.clone()).or_default().push(id.clone());
+            }
+        }
+        let mut carried = false;
+        for (hash, old) in gone {
+            let (Some([new]), [old]) = (fresh.get(&hash).map(Vec::as_slice), old.as_slice()) else {
+                continue;
+            };
+            let previous = &self.books[old];
+            if fs::rename(
+                self.copy(old, &previous.seen),
+                self.copy(new, &previous.seen),
+            )
+            .is_err()
+            {
+                continue;
+            }
+            let previous = self.books.remove(old).unwrap();
+            let b = self.books.get_mut(new).unwrap();
+            b.seen = previous.seen;
+            b.seen_sheets = previous.seen_sheets;
+            b.size = previous.size;
+            b.known = previous.known;
+            b.new_file = false;
+            b.result = None;
+            b.pending = None;
+            carried = true;
+        }
+        carried
+    }
+
+    // "Remove from list" for a deleted or moved file: its saved copy and its
+    // entry go. If it comes back, it is a new file.
+    fn remove(&mut self, job: &Job) -> Result<()> {
+        let b = self
+            .books
+            .get(&job.id)
+            .filter(|b| b.issue == MISSING && b.job(&job.id) == *job)
+            .ok_or(STALE)?
+            .clone();
+        self.books.remove(&job.id);
+        if let Err(e) = self.save() {
+            self.books.insert(job.id.clone(), b);
+            return Err(e);
+        }
+        if !b.seen.is_empty() {
+            let _ = fs::remove_file(self.copy(&job.id, &b.seen));
+        }
+        Ok(())
+    }
+
     fn rows(&self) -> Vec<Row> {
         let mut rows = vec![];
+        // Earlier versions a new file can be compared with, by name.
+        let earlier: Vec<_> = self
+            .books
+            .iter()
+            .filter(|(_, b)| !b.seen.is_empty())
+            .map(|(id, b)| (id, b, stem(&b.relative)))
+            .collect();
         for (id, b) in &self.books {
+            // Files only online or password-protected are one line each in
+            // the window, from the coverage counts.
+            if b.issue == ONLINE || b.issue == PROTECTED {
+                continue;
+            }
             if b.issue.is_empty()
                 && (!b.ready() || b.result.as_ref().is_some_and(|s| s.complete && s.unchanged))
             {
@@ -678,19 +876,36 @@ impl Folder {
             }
             let new_file = !self.offline && b.ready() && b.seen.is_empty();
             let comparable = !self.offline && b.ready() && !new_file;
-            let suggested = if new_file {
+            let (suggested, likely) = if new_file {
                 let base = stem(&b.relative);
-                let mut matches = self.books.iter().filter(|(_, other)| {
-                    !base.is_empty()
-                        && !other.seen.is_empty()
-                        && b.relative.parent() == other.relative.parent()
-                        && other.seen_sheets == b.sheets
-                        && stem(&other.relative) == base
+                // Same name once dates, copy and version marks are left out,
+                // most shared sheets first, then the most recently changed.
+                let mut matches: Vec<_> = earlier
+                    .iter()
+                    .filter(|(_, other, name)| {
+                        !base.is_empty() && *name == base && other.seen_sheets.len() > 0
+                    })
+                    .map(|(id, other, _)| {
+                        (shared_sheets(&b.sheets, &other.seen_sheets), *id, *other)
+                    })
+                    .collect();
+                matches.sort_by_key(|(fits, id, other)| {
+                    (std::cmp::Reverse((*fits, other.changed)), *id)
                 });
-                let first = matches.next().map(|(id, b)| b.choice(id));
-                first.filter(|_| matches.next().is_none())
+                let suggested = matches
+                    .iter()
+                    .find(|(fits, _, other)| {
+                        *fits && b.relative.parent() == other.relative.parent()
+                    })
+                    .map(|(_, id, other)| other.choice(id));
+                let likely = matches
+                    .iter()
+                    .take(5)
+                    .map(|(_, id, other)| other.choice(id))
+                    .collect();
+                (suggested, likely)
             } else {
-                None
+                (None, vec![])
             };
             let message = if !b.issue.is_empty() {
                 b.issue.clone()
@@ -721,6 +936,8 @@ impl Folder {
                 new_file,
                 comparable,
                 suggested,
+                likely,
+                missing: b.issue == MISSING,
                 bulk: comparable && b.result.as_ref().is_some_and(reviewable),
             });
         }
@@ -893,6 +1110,13 @@ pub(crate) struct Coverage {
     pending: usize,
     pub(crate) needs: usize,
     changed: usize,
+    /// Neither is a failed check: deleted or moved files, files only online
+    /// and password-protected files are counted on their own.
+    missing: usize,
+    online: usize,
+    protected: usize,
+    total: usize,
+    mac: bool,
     pub(crate) scanning: bool,
     offline: bool,
     gaps: bool,
@@ -924,13 +1148,22 @@ impl Folder {
             offline: self.interrupted,
             gaps: self.checked != 0 && !self.notice.is_empty(),
             checked: self.checked,
+            mac: cfg!(target_os = "macos"),
             ..Default::default()
         };
         if c.scanning || c.offline {
             return c;
         }
+        c.total = self.books.len();
         for b in self.books.values() {
-            if !b.issue.is_empty() {
+            if b.issue == MISSING {
+                c.missing += 1;
+                c.total -= 1;
+            } else if b.issue == ONLINE {
+                c.online += 1;
+            } else if b.issue == PROTECTED {
+                c.protected += 1;
+            } else if !b.issue.is_empty() {
                 c.unavailable += 1;
             } else if b.seen.is_empty() {
                 c.pending += 1;
@@ -1025,9 +1258,10 @@ fn notification(batch: &[(String, Alert)], private: bool) -> Option<(String, Str
     if private {
         return Some(("Attestory".into(), "A spreadsheet needs a look.".into()));
     }
+    let place = first.place.as_deref().unwrap_or(&first.location);
     Some((
         format!("{name} needs a look"),
-        format!("{} at {}.", first.title, first.location),
+        format!("{} at {place}.", first.title),
     ))
 }
 
@@ -1415,6 +1649,7 @@ pub async fn folder_action(
                 service.rescan.store(true, Ordering::Release);
             }
             "all" => f.mark_all(&batch.unwrap_or_default())?,
+            "remove" => f.remove(&job.ok_or(STALE)?)?,
             _ => {
                 let job = job.ok_or(STALE)?;
                 let path = f.root.join(&f.valid(&job)?.relative);

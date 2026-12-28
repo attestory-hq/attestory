@@ -64,6 +64,7 @@
       <div id="setup-result" hidden>
         <strong id="setup-name"></strong>
         <p id="setup-coverage" role="status"></p>
+        <p id="setup-online" class="notice" hidden></p>
         <p id="setup-baseline" hidden>These copies are your starting point. Attestory will check future changes. This first scan doesn’t check for existing mistakes.</p>
         <progress id="setup-progress" aria-label="Preparing folder" hidden></progress>
         <button id="setup-retry" hidden>Try again</button>
@@ -83,8 +84,9 @@
       <p id="guidance" class="muted" hidden>Save to check your changes. Checking stops when you close the spreadsheet, unless it’s in a watched folder.</p>
       <ul id="active" class="rows"></ul>
       <section id="folder-list" hidden>
-        <div class="lineup"><h2 id="folder-heading" tabindex="-1">Changed since you last looked</h2><button id="folder-all">Mark all as reviewed</button></div>
+        <div class="lineup"><h2 id="folder-heading" tabindex="-1">Changed since you last looked</h2><button id="folder-all">Mark all as seen</button></div>
         <p id="folder-notice" class="muted" role="status"></p>
+        <p id="folder-online" class="notice" hidden></p>
         <progress id="list-progress" aria-label="Preparing folder" hidden></progress>
         <button id="folder-retry" hidden>Try again</button>
         <button id="folder-manage" hidden>Folder settings</button>
@@ -93,7 +95,7 @@
     </section>
     <section id="folder-details" hidden>
       <button class="text-button" id="folder-back">← All spreadsheets</button>
-      <div class="lineup"><h2 id="folder-name" tabindex="-1"></h2><button id="folder-seen" class="primary" hidden>Mark as reviewed</button></div>
+      <div class="lineup"><h2 id="folder-name" tabindex="-1"></h2><button id="folder-seen" class="primary" hidden>Mark as seen</button></div>
       <div id="folder-confirm" hidden>
         <p>Accept all changes in this version as intentional? Attestory will use it for future comparisons. These findings will leave your list.</p>
         <button id="folder-keep">Keep for review</button>

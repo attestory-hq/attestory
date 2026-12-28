@@ -92,3 +92,4 @@ summary { color:var(--muted); cursor:pointer; font-size:14px; }
 progress { display: block; width: 100%; margin: 12px 0; accent-color: var(--ink); height: 8px }
 progress[hidden] { display: none }
 #folder-heading:focus, #setup-title:focus { outline: none }
+.notice { padding:12px 14px; background:white; border:1px solid #dedfd6; border-radius:7px; line-height:1.45; }
