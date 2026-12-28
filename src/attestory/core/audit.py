@@ -643,78 +643,6 @@ def _edit_summary(direct: int, knock_on: int, reordered: int = 0) -> str:
     return f"{edited}; {knock_on} {result} changed as a result."
 
 
-def _extended_period(layout: _Layout, candidate: WorkbookSnapshot, location: str) -> str | None:
-    """Recognise a one-off final column calculation carried into a longer series."""
-    sheet, pos = _position(location)
-    if not pos or pos[0] < 3 or location in layout.moved:
-        return None
-    col, row = pos
-
-    def address(x, y):
-        return f"{sheet}!{get_column_letter(x)}{y}"
-
-    def gap(cell):
-        return not cell.is_formula and (
-            cell.value_type == "empty" or (cell.value_type == "number" and cell.value == 0)
-        )
-
-    old, new = layout.cells, candidate.cells
-    if not gap(new.get(location, _NO_CELL)):
-        return None
-    for x in (col - 2, col - 1):
-        if not all(gap(grid.get(address(x, row), _NO_CELL)) for grid in (old, new)):
-            return None
-    # The first later calculation must be new, with the same copy-relative references.
-    end = col + 1
-    while end <= min(16384, col + 64):
-        dest = address(end, row)
-        if dest in old:
-            return None
-        cell = new.get(dest, _NO_CELL)
-        if not gap(cell):
-            break
-        end += 1
-    else:
-        return None
-    if not cell.is_formula:
-        return None
-    pattern = _form(cell_state(old[location]), location)
-    # The calculation must follow its own period. A repeated constant or
-    # fixed reference elsewhere is insufficient evidence of a move.
-    if not pattern or "C[0]" not in pattern or pattern != _form(cell_state(cell), dest):
-        return None
-    # Demand an unchanged run of numbered periods followed by newly added columns.
-    for y in range(row - 1, max(0, row - 33), -1):
-        header = old.get(address(col, y), _NO_CELL)
-        if header.is_formula or header.value_type != "number" or not float(header.value).is_integer():
-            continue
-        # A run of ordinary amounts (100, 101, ...) is not a period header.
-        # Accept calendar years or a period count starting at zero or one.
-        if not 1900 <= header.value <= 2200:
-            start = col - int(header.value) + 1
-            if start < 1 or start > col - 1:
-                continue
-            if start > 1 and old.get(address(start - 1, y), _NO_CELL).value == 0:
-                start -= 1
-        else:
-            start = col - 2
-        for x in range(min(start, col - 2), end + 1):
-            key = address(x, y)
-            period = new.get(key, _NO_CELL)
-            if period.is_formula or period.value_type != "number" or period.value != header.value + (x - col):
-                break
-            if x <= col:
-                previous = old.get(key, _NO_CELL)
-                if previous.is_formula or not _same_value(previous, period):
-                    break
-            elif key in old:
-                break
-        else:
-            if end == 16384 or address(end + 1, y) not in new:
-                return dest
-    return None
-
-
 def _compare(layout: _Layout, candidate: WorkbookSnapshot) -> list[Finding]:
     findings = list(layout.findings)
     locations = _locations(layout, candidate)
@@ -731,12 +659,6 @@ def _compare(layout: _Layout, candidate: WorkbookSnapshot) -> list[Finding]:
                 findings.append(make_finding("formula_deleted", location, INFO, **where))
                 continue
             if not new.is_formula:
-                destination = _extended_period(layout, candidate, location)
-                if destination:
-                    findings.append(
-                        make_finding("formula_relocated", location, REVIEW, references=[destination], **where)
-                    )
-                    continue
                 kind = "formula_removed" if new.value_type == "empty" else "formula_replaced"
                 moved = _moved_to(layout, location, candidate, sheet_formulas)
                 if moved is None:
@@ -1914,6 +1836,8 @@ def _moved_to(
     - The same formula, as copied, further along the same row in a column
       added since the original, with the old cell and the cells between now
       0 or empty like the one before it: a sale moved to a new last year.
+      The formula must read a cell through a reference whose column isn't
+      fixed, or have moved with one from its old column that does.
 
     Only a cell that doesn't hold that formula in the original counts, and
     only one: with several, the move can't be told."""
@@ -1924,23 +1848,76 @@ def _moved_to(
     col, row = position
     form = relative_form(old.normalized_formula, col, row, absolute=True)
 
-    def copies(by: str, key, keep=lambda at: True) -> list[str]:
-        return [
-            at for at in _sheet_formulas(candidate, sheet, by, cache).get((form, key), ())
-            if at != location and keep(at)
-            and not _same_contents(layout.cells.get(at), candidate.cells[at])
-        ]
-
     label = _row_label(layout.cells, location)
     now = _row_label(candidate.cells, location)
     if label is not None and (now is None or now.casefold() != label.casefold()):
-        found = copies("label", label.casefold())
+        found = [
+            at for at in _sheet_formulas(candidate, sheet, "label", cache).get((form, label.casefold()), ())
+            if at != location and not _same_contents(layout.cells.get(at), candidate.cells[at])
+        ]
         if len(found) == 1:
             return found[0], label
     if col == 1 or not _zero_or_empty(new) or not _zero_or_empty(
         candidate.cells.get(f"{sheet}!{get_column_letter(col - 1)}{row}")
     ):
         return None
+    found = _along_row(layout, location, candidate, cache)
+    if found is None:
+        return None
+    # A formula reads its own period through a reference whose column isn't
+    # fixed; =10 or =$F$3*10 in a new column alone proves nothing. One with
+    # only fixed references (a loan payoff) moves with a formula from its old
+    # column that does read its period, when that one went to the same column.
+    if _free_column(form) or _moved_with(layout, location, found, candidate, cache):
+        return found, None
+    return None
+
+
+def _free_column(form: str) -> bool:
+    """Whether a formula, in its form as copied, reads a cell through a
+    reference whose column isn't fixed (C[0], C[-1])."""
+    return "C[" in re.sub(r'"[^"]*"', "", form)
+
+
+def _moved_with(
+    layout: _Layout, location: str, found: str, candidate: WorkbookSnapshot, cache: dict
+) -> bool:
+    """Whether another formula from the old column of ``location``, one that
+    reads its period, moved along its row to the column of ``found``."""
+    sheet, (col, _) = _position(location)
+    column = split_cell_id(found.rpartition("!")[2])[0]
+    if ("old column", sheet, col) not in cache:
+        cache["old column", sheet, col] = [
+            at for at, cell in layout.cells.items()
+            if cell.normalized_formula and at.rpartition("!")[0] == sheet
+            and (p := split_cell_id(at.rpartition("!")[2])) is not None and p[0] == col
+        ]
+    for other in cache["old column", sheet, col]:
+        if other == location:
+            continue
+        position = split_cell_id(other.rpartition("!")[2])
+        cell = layout.cells[other]
+        if not _free_column(relative_form(cell.normalized_formula, *position, absolute=True)):
+            continue
+        if not _zero_or_empty(candidate.cells.get(other)) or not _zero_or_empty(
+            candidate.cells.get(f"{sheet}!{get_column_letter(col - 1)}{position[1]}")
+        ):
+            continue
+        moved = _along_row(layout, other, candidate, cache)
+        if moved is not None and split_cell_id(moved.rpartition("!")[2])[0] == column:
+            return True
+    return False
+
+
+def _along_row(layout: _Layout, location: str, candidate: WorkbookSnapshot, cache: dict) -> str | None:
+    """The one cell further along the row of ``location``, in a column added
+    since the original, with the cells between 0 or empty, that holds its
+    old formula as copied; None when there is none or several."""
+    if ("along", location) in cache:
+        return cache["along", location]
+    old = layout.cells[location]
+    sheet, (col, row) = _position(location)
+    form = relative_form(old.normalized_formula, col, row, absolute=True)
     alignment = layout.alignments.get(sheet.upper())
     if ("last column", sheet) not in cache:
         cache["last column", sheet] = max(
@@ -1958,8 +1935,13 @@ def _moved_to(
             for between in range(col + 1, c)
         )
 
-    found = copies("row", row, further)
-    return (found[0], None) if len(found) == 1 else None
+    found = [
+        at for at in _sheet_formulas(candidate, sheet, "row", cache).get((form, row), ())
+        if at != location and further(at)
+        and not _same_contents(layout.cells.get(at), candidate.cells[at])
+    ]
+    cache["along", location] = found[0] if len(found) == 1 else None
+    return cache["along", location]
 
 
 def _swapped_terms_finding(

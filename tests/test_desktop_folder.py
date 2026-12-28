@@ -152,9 +152,10 @@ def test_extended_period_and_changed_inputs(tmp_path):
         cases[mode] = str(path)
     original = Path(cases["original"]).read_bytes()
     reports = {k: audit_files(original, Path(v).read_bytes()).to_dict() for k, v in cases.items()}
-    for mode in ("blank", "zero"):
+    for mode, kind in (("blank", "formula_removed"), ("zero", "formula_replaced")):
         assert reports[mode]["outcome"] == "PASS"
-        assert any(f["kind"] == "formula_relocated" for f in reports[mode]["findings"])
+        assert any(f["kind"] == kind and f["severity"] == "review" and f.get("detail") == "moved"
+                   for f in reports[mode]["findings"])
     for mode in ("missing", "wrong", "gap", "overwrite", "constant", "fixed"):
         assert reports[mode]["outcome"] == "FAIL"
     if not shutil.which("node"):
@@ -284,3 +285,105 @@ def test_an_unrelated_copy_is_not_evidence_of_relocation(formula):
 
     report = audit_files(version(5), version(7))
     assert any(f.kind == "formula_removed" and f.severity == "blocking" for f in report.findings)
+
+
+def _revenue(inserted: int = 0, typed: tuple = (), new_line: str | None = None) -> dict:
+    """Twenty lines of units times price. ``inserted`` lines go in above line
+    5, as Excel inserts them, formulas included. ``typed`` names original
+    lines whose total is overwritten with a number; ``new_line`` gives the
+    last inserted line's total a formula of its own, so a second inserted
+    line goes in above it."""
+    sheet = {"A1": "Line", "B1": "Units", "C1": "Price", "F1": "Total"}
+    row = 1
+    for line in range(2, 22):
+        if line == 5:
+            for extra in range(inserted):
+                row += 1
+                formula = new_line if new_line and extra == inserted - 1 else f"=B{row}*C{row}"
+                sheet.update({f"A{row}": f"Added {extra + 1}", f"B{row}": 3, f"C{row}": 7,
+                              f"F{row}": formula.format(row=row)})
+        row += 1
+        sheet.update({f"A{row}": f"Line {line}", f"B{row}": line, f"C{row}": 10,
+                      f"F{row}": 500 if line in typed else f"=B{row}*C{row}"})
+    sheet[f"F{row + 2}"] = f"=SUM(F2:F{row})"
+    return {"Revenue": sheet}
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs Node 22")
+def test_a_problem_that_moves_alerts_once(tmp_path):
+    """An alert is remembered by its rule and the original cell it is about:
+    inserting a line above an alerted problem must not alert again, and a
+    second, different problem must."""
+    from test_core_layout import _book
+
+    saves = {
+        "original": _revenue(),
+        "alerted": _revenue(typed=(12,)),
+        "moved": _revenue(inserted=1, typed=(12,)),
+        "moved_twice": _revenue(inserted=2, typed=(12,)),
+        "second": _revenue(inserted=1, typed=(12, 15)),
+        # A broken formula on a new line, then one more line above it.
+        "new_line": _revenue(inserted=1, new_line="=B{row}*C{row}/0"),
+        "new_line_moved": _revenue(inserted=2, new_line="=B{row}*C{row}/0"),
+    }
+    cached = {"new_line": {"Revenue": {"F5": "#DIV/0!"}},
+              "new_line_moved": {"Revenue": {"F6": "#DIV/0!"}}}
+    files = {}
+    for name, cells in saves.items():
+        path = tmp_path / f"{name}.xlsx"
+        path.write_bytes(_book(cells, cached.get(name)))
+        files[name] = str(path)
+    subprocess.run(["node", "scripts/sync-core.mjs"], cwd=DESKTOP, check=True)
+    script = """
+import {readFileSync} from 'node:fs';
+import {compareFolder} from './ui/folder-report.js';
+const files = JSON.parse(process.argv[1]);
+const read = name => new Uint8Array(readFileSync(files[name]));
+const out = {};
+for (const name of Object.keys(files)) {
+  const {summary} = await compareFolder(read("original"), read(name));
+  out[name] = summary.alerts.map(a => [a.key, a.location]);
+}
+process.stdout.write(JSON.stringify(out));
+"""
+    result = subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(files)],
+                            cwd=DESKTOP, check=True, capture_output=True, text=True)
+    alerts = json.loads(result.stdout)
+    keys = {name: {key for key, _ in found} for name, found in alerts.items()}
+    assert [at for _, at in alerts["alerted"]] == ["Revenue!F12"]
+    assert [at for _, at in alerts["moved"]] == ["Revenue!F13"]
+    assert keys["moved"] == keys["moved_twice"] == keys["alerted"]
+    assert len(keys["second"]) == 2 and keys["alerted"] < keys["second"]
+    # The error also reaches the total, which is an original cell.
+    assert [at for _, at in alerts["new_line"]] == ["Revenue!F5", "Revenue!F24"]
+    assert [at for _, at in alerts["new_line_moved"]] == ["Revenue!F6", "Revenue!F25"]
+    assert keys["new_line_moved"] == keys["new_line"]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs Node 22")
+def test_the_list_says_a_moved_formula_moved(tmp_path):
+    from test_core_layout import _book
+    from test_moved_columns import fixed_alone, fixed_with_sibling
+
+    files = {}
+    for name, (before, after) in {"moved": fixed_with_sibling(), "typed": fixed_alone()}.items():
+        for suffix, cells in (("before", before), ("after", after)):
+            path = tmp_path / f"{name}.{suffix}.xlsx"
+            path.write_bytes(_book(cells))
+            files[f"{name}.{suffix}"] = str(path)
+    subprocess.run(["node", "scripts/sync-core.mjs"], cwd=DESKTOP, check=True)
+    script = """
+import {readFileSync} from 'node:fs';
+import {compareFolder} from './ui/folder-report.js';
+const files = JSON.parse(process.argv[1]);
+const read = name => new Uint8Array(readFileSync(files[name]));
+const out = {};
+for (const name of ["moved", "typed"]) out[name] = (await compareFolder(read(name + ".before"), read(name + ".after"))).summary.text;
+process.stdout.write(JSON.stringify(out));
+"""
+    result = subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(files)],
+                            cwd=DESKTOP, check=True, capture_output=True, text=True)
+    assert json.loads(result.stdout) == {
+        "moved": "Formula moved and changed · Plan!F4",
+        "typed": "A formula in Plan!F4 was replaced by a typed number.",
+    }

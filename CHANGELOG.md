@@ -14,12 +14,12 @@
 
 - STR001 is quieter on short lists of links and different measures, but still shows a dropped input, a link one row or column off and a large typed adjustment. Compare still checks new and changed formulas.
 
-- Desktop folder reviews explain the initial scan, replace stale reports when a newer save arrives, and require explicit confirmation before accepting flagged changes.
+- Desktop folder reviews explain the initial scan, replace stale reports when a newer save arrives, and ask for confirmation only before accepting possible mistakes. A version with only changes worth reviewing is accepted with one click, and **Mark all as reviewed** includes it. A folder alert isn't repeated when a line is inserted above the problem; a second problem still alerts.
 
 - First-run setup offers launch at login on Windows and macOS. Both platforms show folder setup, scan progress, live coverage in the tray and recovery options for interrupted checks.
 
 - Desktop reviews highlight changed numeric inputs. Moving an existing error with an inserted row no longer triggers a new alert.
-- Comparisons show a final-period formula carried into an extended series for review when the period headers and formula pattern agree. Unresolved references alone no longer make unrelated edits fail the input checks.
+- `compare` fails a formula that seems to have moved along its row into a new column again when it reads no cell through a reference whose column isn't fixed (`=10`, `=$F$3*10` alone there), unless a formula from the same old column that does moved to the same column with it (a loan payoff beside the sale). Unresolved references alone no longer make unrelated edits fail the input checks.
 
 - Attestory on Windows and macOS can watch one local folder and show what changed since you last looked. Stop watching to delete the local copies.
 

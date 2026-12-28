@@ -77,8 +77,9 @@ export function createFolder(invoke, listen, back, notify) {
         receipt.innerHTML = '<link rel="stylesheet" href="vendor/receipt.css">' + result.html;
         $("folder-progress").textContent = result.summary.complete ? "" : "Incomplete comparison.";
         reviewedSummary = result.summary;
-        const flagged = reviewedSummary.blocking || reviewedSummary.review;
-        $("folder-seen").textContent = flagged ? "Mark as intentional…" : "Mark as reviewed";
+        // Only a possible mistake asks for confirmation, so it keeps its
+        // weight. Changes worth reviewing are one click, like Rust allows.
+        $("folder-seen").textContent = reviewedSummary.blocking ? "Mark as intentional…" : "Mark as reviewed";
         $("folder-seen").hidden = $("folder-seen").disabled = !reviewedSummary.complete;
       } else {
         await action("finish", {job, summary: result.summary});
@@ -247,7 +248,7 @@ export function createFolder(invoke, listen, back, notify) {
     $("folder-back").onclick = back;
     $("folder-seen").onclick = () => {
       if (!reviewedSummary?.complete) return;
-      if (!reviewedSummary.blocking && !reviewedSummary.review) {
+      if (!reviewedSummary.blocking) {
         return refresh("seen", {job: review, summary: reviewedSummary});
       }
       $("folder-confirm").hidden = false;

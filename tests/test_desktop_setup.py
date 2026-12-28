@@ -170,7 +170,7 @@ const tick = () => new Promise(resolve=>setImmediate(resolve));
 await ui.start();
 get("folder-rows").children[0].children[1].onclick();
 await tick();
-const flagged = {complete:true, review:true, blocking:false};
+const flagged = {complete:true, review:true, blocking:true};
 workers[0].onmessage({data:{summary:flagged,html:"old report"}});
 await tick();
 assert(receipt.innerHTML.includes("old report"));
@@ -202,6 +202,67 @@ await get("folder-accept").onclick();
 assert.equal(actions.at(-1).action,"intentional");
 assert.equal(actions.at(-1).job.hash,"c");
 assert.equal(actions.at(-1).summary,flagged);
+"""
+    subprocess.run(["node", "--input-type=module", "-e", script],
+                   cwd=Path(__file__).resolve().parents[1] / "desktop", check=True)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node")
+def test_only_possible_mistakes_ask_for_confirmation():
+    """Changes worth reviewing are accepted with one click. A confirmation on
+    every ordinary update would be clicked through without reading, and then
+    mean nothing for a possible mistake."""
+    script = """
+import assert from 'node:assert/strict';
+import {createFolder} from './ui/folder.js';
+const nodes = new Map(), workers = [], actions = [];
+const receipt = {replaceChildren(){this.innerHTML = ""}};
+function node() {
+  return {attachShadow(){return receipt}, removeAttribute(){}, classList:{toggle(){}}, focus(){},
+    append(x){(this.children ??= []).push(x)}, replaceChildren(...xs){this.children=xs}};
+}
+function get(id) {
+  if (!nodes.has(id)) nodes.set(id,node());
+  return nodes.get(id);
+}
+globalThis.document = {getElementById:get, createElement:node};
+globalThis.window = {scrollTo(){}};
+globalThis.Worker = class {
+  constructor(){workers.push(this)}
+  terminate(){this.stopped = true}
+};
+const invoke = async (cmd, args) => {
+  if (cmd === "folder_bytes") return new Uint8Array(1);
+  actions.push(args);
+  return {name:"Board",coverage:{covered:1},choices:[],rows:[
+    {name:"Plan.xlsx",job:{id:"plan",base:"old",hash:"a"},comparable:true}
+  ]};
+};
+const ui = createFolder(invoke,async()=>{},()=>ui.close(),()=>{});
+const tick = () => new Promise(resolve=>setImmediate(resolve));
+await ui.start();
+const show = async summary => {
+  get("folder-rows").children[0].children[1].onclick();
+  await tick();
+  workers.at(-1).onmessage({data:{summary,html:"report"}});
+  await tick();
+};
+const warnings = {complete:true, review:true, blocking:false};
+await show(warnings);
+assert.equal(get("folder-seen").textContent,"Mark as reviewed");
+await get("folder-seen").onclick();
+assert(get("folder-confirm").hidden);
+assert.equal(actions.at(-1).action,"seen");
+assert.equal(actions.at(-1).summary,warnings);
+const mistake = {complete:true, review:true, blocking:true};
+await show(mistake);
+assert.equal(get("folder-seen").textContent,"Mark as intentional…");
+const before = actions.length;
+get("folder-seen").onclick();
+assert(!get("folder-confirm").hidden);
+assert.equal(actions.length,before);
+await get("folder-accept").onclick();
+assert.equal(actions.at(-1).action,"intentional");
 """
     subprocess.run(["node", "--input-type=module", "-e", script],
                    cwd=Path(__file__).resolve().parents[1] / "desktop", check=True)

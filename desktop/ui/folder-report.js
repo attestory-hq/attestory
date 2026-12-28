@@ -6,7 +6,20 @@ import {esc} from "./review-view.js";
 import {reportHtml} from "./report.js";
 import {sameWorkbook} from "./session.js";
 
-export function folderSummary(report, inputs = []) {
+// One alert per problem: the rule and the original cell it is about, with
+// that cell's formula, so a line inserted above it later is no new problem.
+// A cell on a line added since the original is placed by the next original
+// line below it. Without the comparison's alignment, the address.
+export function alertKey(f, origin = null, before = null) {
+  const rule = f.code || f.kind;
+  const at = origin?.(f.location);
+  if (!at) return JSON.stringify([rule, f.location]);
+  const [cell, left, above] = at;
+  const formula = left || above ? null : before?.cells[cell]?.formula ?? null;
+  return JSON.stringify([rule, cell, left, above, formula]);
+}
+
+export function folderSummary(report, inputs = [], origin = null, before = null) {
   const complete = report.outcome !== "INCOMPLETE" && !report.checks.some(c => c.status === "incomplete");
   const errors = report.findings.filter(f => f.severity === "blocking");
   const top = errors[0] ?? report.findings.find(f => f.severity === "review");
@@ -16,7 +29,7 @@ export function folderSummary(report, inputs = []) {
     for (const f of errors) {
       if (!f.location || f.kind.startsWith("existing_") || f.notify === false) continue;
       if (f.kind === "new_error" && f.after?.value === "#N/A") continue;
-      const key = JSON.stringify([f.code || f.kind, f.location]);
+      const key = alertKey(f, origin, before);
       if (seen.has(key)) continue;
       seen.add(key);
       alerts.push({key, location: f.location, title: f.title});
@@ -32,7 +45,7 @@ export function folderSummary(report, inputs = []) {
       : inputs.length + " inputs changed.";
   }
   if (top && complete && (errors.length || !inputs.length)) {
-    text = top.kind === "formula_replaced" && top.after?.value_type === "number"
+    text = top.kind === "formula_replaced" && top.after?.value_type === "number" && top.detail !== "moved"
       ? "A formula in " + top.location + " was replaced by a typed number."
       : top.title + (top.location ? " · " + top.location : "");
   }
@@ -56,9 +69,11 @@ export async function compareFolder(original, edited, show = false, fallback) {
   const inflate = workbookInflater(fallback);
   const before = await readWorkbook(original, {inflate});
   const after = await readWorkbook(edited, {inflate});
-  const report = audit(before, after);
+  // No lint here: see the import above.
+  const save = {lint: () => null};
+  const report = audit(before, after, null, {}, save);
   const inputs = changedInputs(report, after);
-  const summary = {...folderSummary(report, inputs), unchanged: sameWorkbook(before, after)};
+  const summary = {...folderSummary(report, inputs, save.origin, before), unchanged: sameWorkbook(before, after)};
   const changes = !show || !inputs.length ? "" :
     '<details' + (inputs.length <= 8 && !summary.blocking ? ' open' : '') +
     '><summary>Changed inputs (' + inputs.length + ')</summary>' +

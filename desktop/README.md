@@ -152,18 +152,21 @@ again restarts that wait. Opening a report or going back keeps your saved copy.
 If the spreadsheet changes during review, the old report disappears.
 Choose **Review latest version** to check the new save.
 
-**Mark as reviewed** uses the reviewed version for future comparisons.
-For possible mistakes or warnings, leave the review pending unless you
-intend all the changes. **Mark as intentional…** requires confirmation
-and accepts the whole version. Neither action edits your spreadsheet.
-Bulk review skips possible mistakes, warnings, incomplete checks and files
+**Mark as reviewed** uses the reviewed version for future comparisons,
+with one click, also when the report lists changes worth reviewing.
+For possible mistakes, leave the review pending unless you intend all the
+changes: **Mark as intentional…** asks for confirmation and accepts the
+whole version. Neither action edits your spreadsheet.
+**Mark all as reviewed** skips possible mistakes, incomplete checks and files
 waiting for comparison. A formula check cannot verify the business assumptions
 behind changed inputs.
 If a new name looks familiar, confirm the earlier version or choose one
 yourself. Choose **No** to treat it as a new file.
 
 Open Excel workbooks go first. Only a new blocking finding in a complete
-comparison can trigger a folder alert. A batch gets one alert. Pause, mute
+comparison can trigger a folder alert. A problem is remembered by its rule
+and the cell it is about in your saved copy, so inserting a line above it
+doesn't alert again. A batch gets one alert. Pause, mute
 and private alerts apply. Files that are online only, unreadable or above
 the full check limits below are listed without a partial verdict. If the
 folder disappears, keep the copies and check again when it returns.

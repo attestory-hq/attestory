@@ -104,8 +104,10 @@ pub struct Summary {
     text: String,
     complete: bool,
     blocking: bool,
-    review: bool,
     alerts: Vec<Alert>,
+}
+fn reviewable(r: &Summary) -> bool {
+    r.complete && !r.blocking
 }
 #[derive(Serialize)]
 pub struct Row {
@@ -707,10 +709,7 @@ impl Folder {
                 new_file,
                 comparable,
                 suggested,
-                bulk: comparable
-                    && b.result
-                        .as_ref()
-                        .is_some_and(|r| r.complete && !r.blocking && !r.review),
+                bulk: comparable && b.result.as_ref().is_some_and(reviewable),
             });
         }
         rows.sort_by_key(|r| (!r.needs, std::cmp::Reverse(r.changed)));
@@ -766,15 +765,32 @@ impl Folder {
             .transpose()?;
         self.replace(job, source)
     }
+    // Only possible mistakes need "Mark as intentional…" and its
+    // confirmation. Changes worth reviewing are one click, so the
+    // confirmation keeps its meaning. Either check, the window's or the
+    // background one, can name a possible mistake.
     fn acknowledge(&mut self, job: &Job, summary: &Summary, intentional: bool) -> Result<()> {
         let book = self.valid(job)?;
-        let flagged = |s: &Summary| s.blocking || s.review;
+        let mistake = |s: &Summary| s.blocking;
         if !summary.complete
-            || (!intentional && (flagged(summary) || book.result.as_ref().is_some_and(flagged)))
+            || (!intentional && (mistake(summary) || book.result.as_ref().is_some_and(mistake)))
         {
             return Err("Review these changes before accepting this version.".into());
         }
         self.mark(job)
+    }
+    // "Mark all as reviewed": complete checks with no possible mistake.
+    // Incomplete checks and files waiting for comparison have no result yet.
+    fn mark_all(&mut self, batch: &[Job]) -> Result<()> {
+        for item in batch {
+            if self
+                .valid(item)
+                .is_ok_and(|b| b.result.as_ref().is_some_and(reviewable))
+            {
+                self.mark(item)?;
+            }
+        }
+        Ok(())
     }
     fn mark(&mut self, job: &Job) -> Result<()> {
         self.replace(job, None)
@@ -1369,17 +1385,7 @@ pub async fn folder_action(
                 f.retry();
                 service.rescan.store(true, Ordering::Release);
             }
-            "all" => {
-                for item in batch.unwrap_or_default() {
-                    if f.valid(&item).is_ok_and(|b| {
-                        b.result
-                            .as_ref()
-                            .is_some_and(|r| r.complete && !r.blocking && !r.review)
-                    }) {
-                        f.mark(&item)?;
-                    }
-                }
-            }
+            "all" => f.mark_all(&batch.unwrap_or_default())?,
             _ => {
                 let job = job.ok_or(STALE)?;
                 let path = f.root.join(&f.valid(&job)?.relative);
@@ -1404,7 +1410,6 @@ pub async fn folder_action(
                             complete: false,
                             unchanged: false,
                             blocking: false,
-                            review: false,
                             alerts: vec![],
                         });
                     }

@@ -110,7 +110,6 @@ fn blocking() -> Summary {
     Summary {
         text: "A formula changed".into(),
         blocking: true,
-        review: false,
         complete: true,
         unchanged: false,
         alerts: vec![Alert {
@@ -451,7 +450,7 @@ fn switching_from_an_older_installation_to_an_empty_folder() {
 }
 
 #[test]
-fn findings_require_intent_and_cannot_be_bulk_reviewed() {
+fn possible_mistakes_require_intent_and_cannot_be_bulk_reviewed() {
     let (root, mut f) = setup("intent");
     let path = root.join("Forecast.xlsx");
     book(&path, 0);
@@ -460,18 +459,93 @@ fn findings_require_intent_and_cannot_be_bulk_reviewed() {
     f.scan(2, true).unwrap();
     let job = f.rows()[0].job.clone();
     let mut result = blocking();
-    for warning in [false, true] {
-        result.blocking = !warning;
-        result.review = warning;
-        assert!(f.acknowledge(&job, &result, false).is_err());
-        f.finish(&job, result.clone(), QUIET + 3, true).unwrap();
-        assert!(!f.rows()[0].bulk);
-        assert_eq!(f.rows()[0].job, job);
-    }
+    assert!(f.acknowledge(&job, &result, false).is_err());
+    f.finish(&job, result.clone(), QUIET + 3, true).unwrap();
+    assert!(!f.rows()[0].bulk);
+    f.mark_all(&[job.clone()]).unwrap();
+    assert_eq!(f.rows()[0].job, job);
+    // The window can't make a possible mistake one click by leaving it out.
+    assert!(f.acknowledge(&job, &worth_reviewing(), false).is_err());
     result.complete = false;
     assert!(f.acknowledge(&job, &result, true).is_err());
     result.complete = true;
     f.acknowledge(&job, &result, true).unwrap();
     assert!(f.rows().is_empty());
+    fs::remove_dir_all(root.parent().unwrap()).unwrap();
+}
+
+fn worth_reviewing() -> Summary {
+    Summary {
+        text: "Formula changed · Plan!B3".into(),
+        blocking: false,
+        complete: true,
+        unchanged: false,
+        alerts: vec![],
+    }
+}
+
+#[test]
+fn changes_worth_reviewing_take_one_click_and_join_bulk_review() {
+    let (root, mut f) = setup("reviewed");
+    for name in [
+        "A.xlsx",
+        "B.xlsx",
+        "Partial.xlsx",
+        "Waiting.xlsx",
+        "Mistake.xlsx",
+    ] {
+        book(&root.join(name), 0);
+    }
+    f.scan(1, true).unwrap();
+    for name in [
+        "A.xlsx",
+        "B.xlsx",
+        "Partial.xlsx",
+        "Waiting.xlsx",
+        "Mistake.xlsx",
+    ] {
+        book(&root.join(name), 1);
+    }
+    f.scan(2, true).unwrap();
+    let job = |name: &str| f.rows().into_iter().find(|r| r.name == name).unwrap().job;
+    let (a, b, partial, waiting, mistake) = (
+        job("A.xlsx"),
+        job("B.xlsx"),
+        job("Partial.xlsx"),
+        job("Waiting.xlsx"),
+        job("Mistake.xlsx"),
+    );
+    // One click, no confirmation, with or without the background result.
+    f.acknowledge(&a, &worth_reviewing(), false).unwrap();
+    let mut incomplete = worth_reviewing();
+    incomplete.complete = false;
+    for (item, summary) in [
+        (&b, worth_reviewing()),
+        (&partial, incomplete),
+        (&mistake, blocking()),
+    ] {
+        f.finish(item, summary, QUIET + 3, true).unwrap();
+    }
+    let bulk: Vec<_> = f
+        .rows()
+        .into_iter()
+        .filter(|r| r.bulk)
+        .map(|r| r.name)
+        .collect();
+    assert_eq!(bulk, ["B.xlsx"]);
+    f.mark_all(&[b.clone(), partial.clone(), waiting.clone(), mistake.clone()])
+        .unwrap();
+    let left: BTreeSet<_> = f.rows().into_iter().map(|r| r.name).collect();
+    assert_eq!(
+        left,
+        BTreeSet::from([
+            "Partial.xlsx".into(),
+            "Waiting.xlsx".into(),
+            "Mistake.xlsx".into()
+        ])
+    );
+    let mut window = worth_reviewing();
+    window.complete = false;
+    assert!(f.acknowledge(&partial, &window, false).is_err());
     fs::remove_dir_all(root.parent().unwrap()).unwrap();
 }

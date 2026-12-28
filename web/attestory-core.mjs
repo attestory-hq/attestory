@@ -1581,10 +1581,6 @@ function describe(kind, location, data) {
         `${upperFirst(where)} changed from ${get(before, "formula")} to ${get(after, "formula")}: ${listed} is now ${nowDone} where it was ${was}. The rest of the formula is unchanged. Correcting a wrong sign looks the same as breaking a right one, so this needs a look.`,
         `Check that ${listed} should be ${nowDone}.`];
     }
-    case "formula_relocated":
-      return ["Final period changed",
-        "The formula previously in " + location + " now follows the same pattern in " + data.references[0] + ".",
-        "Check that the calculation belongs in the new final period."];
     case "formula_replaced":
       if (data.detail === "moved") return movedFormulaMessage(kind, where, before, after, data);
       if (after.value_type === "text" && pyStr(after.value).startsWith("=")) {
@@ -2148,6 +2144,22 @@ class AxisMap {
   get isIdentity() {
     return !this.deleted.length && !this.inserted.length
       && [...this.mapping].every(([old, now]) => old === now);
+  }
+
+  // JavaScript only, for desktop alerts: where a line of the edited sheet
+  // was in the original, as [line, 0]. A line inserted since then is the
+  // next original line after it and how many lines above that it sits, so
+  // a line inserted above it later doesn't change the answer.
+  originOf(index) {
+    if (!this.mapping.size) return [index, 0];
+    this.inverse ??= new Map([...this.mapping].map(([old, now]) => [now, old]));
+    if (this.inverse.has(index)) return [this.inverse.get(index), 0];
+    const shifted = index - this.mapping.get(this.lastOld) + this.lastOld;
+    if (shifted > this.lastOld && this.mapIndex(shifted) === index) return [shifted, 0];
+    for (let next = index + 1; next <= index + this.newCount; next++) {
+      if (this.inverse.has(next)) return [this.inverse.get(next), next - index];
+    }
+    return [index, 0];
   }
 
   mapIndex(index) {
@@ -4154,15 +4166,58 @@ function movedTo(layout, location, candidate, cache) {
   if (!old || position === null || !old.normalized_formula) return null;
   const [col, row] = position;
   const form = relativeForm(old.normalized_formula, col, row, true);
-  const copies = (by, key, keep = () => true) => (sheetFormulas(candidate, sheet, by, cache).get(`${form}\u0000${key}`) || [])
-    .filter((at) => at !== location && keep(at) && !sameCellContents(layout.cells[at], candidate.cells[at]));
   const label = rowLabel(layout.cells, location);
   const here = rowLabel(candidate.cells, location);
   if (label !== null && !sameLabel(here, label)) {
-    const found = copies("label", fold(label));
+    const found = (sheetFormulas(candidate, sheet, "label", cache).get(`${form}\u0000${fold(label)}`) || [])
+      .filter((at) => at !== location && !sameCellContents(layout.cells[at], candidate.cells[at]));
     if (found.length === 1) return [found[0], label];
   }
   if (col === 1 || !zeroOrEmpty(now) || !zeroOrEmpty(candidate.cells[`${sheet}!${columnLetter(col - 1)}${row}`])) return null;
+  const found = alongRow(layout, location, candidate, cache);
+  if (found === null) return null;
+  // A formula reads its own period through a reference whose column isn't
+  // fixed; =10 or =$F$3*10 in a new column alone proves nothing. One with
+  // only fixed references (a loan payoff) moves with a formula from its old
+  // column that does read its period, when that one went to the same column.
+  return freeColumn(form) || movedWith(layout, location, found, candidate, cache) ? [found, null] : null;
+}
+
+// Port of _free_column: a reference whose column isn't fixed (C[0], C[-1]).
+function freeColumn(form) {
+  return form.replace(/"[^"]*"/g, "").includes("C[");
+}
+
+// Port of _moved_with.
+function movedWith(layout, location, found, candidate, cache) {
+  const [sheet, [col]] = positionOf(location);
+  const column = splitCellId(found.slice(found.lastIndexOf("!") + 1))[0];
+  const key = `old column\u0000${sheet}\u0000${col}`;
+  if (!cache.has(key)) {
+    cache.set(key, Object.keys(layout.cells).filter((at) => {
+      if (!layout.cells[at].normalized_formula || at.slice(0, at.lastIndexOf("!")) !== sheet) return false;
+      const p = splitCellId(at.slice(at.lastIndexOf("!") + 1));
+      return p !== null && p[0] === col;
+    }));
+  }
+  for (const other of cache.get(key)) {
+    if (other === location) continue;
+    const position = splitCellId(other.slice(other.lastIndexOf("!") + 1));
+    if (!freeColumn(relativeForm(layout.cells[other].normalized_formula, ...position, true))) continue;
+    if (!zeroOrEmpty(candidate.cells[other])
+      || !zeroOrEmpty(candidate.cells[`${sheet}!${columnLetter(col - 1)}${position[1]}`])) continue;
+    const moved = alongRow(layout, other, candidate, cache);
+    if (moved !== null && splitCellId(moved.slice(moved.lastIndexOf("!") + 1))[0] === column) return true;
+  }
+  return false;
+}
+
+// Port of _along_row.
+function alongRow(layout, location, candidate, cache) {
+  const memo = `along\u0000${location}`;
+  if (cache.has(memo)) return cache.get(memo);
+  const [sheet, [col, row]] = positionOf(location);
+  const form = relativeForm(layout.cells[location].normalized_formula, col, row, true);
   const alignment = layout.alignments.get(sheet.toUpperCase());
   const key = `last column\u0000${sheet}`;
   if (!cache.has(key)) {
@@ -4176,7 +4231,8 @@ function movedTo(layout, location, candidate, cache) {
   }
   const last = cache.get(key);
   const added = new Set(alignment ? alignment.cols.inserted : []);
-  const found = copies("row", row, (at) => {
+  const found = (sheetFormulas(candidate, sheet, "row", cache).get(`${form}\u0000${row}`) || []).filter((at) => {
+    if (at === location || sameCellContents(layout.cells[at], candidate.cells[at])) return false;
     const c = splitCellId(at.slice(at.lastIndexOf("!") + 1))[0];
     if (c <= col || !(c > last || added.has(c))) return false;
     for (let between = col + 1; between < c; between++) {
@@ -4184,7 +4240,8 @@ function movedTo(layout, location, candidate, cache) {
     }
     return true;
   });
-  return found.length === 1 ? [found[0], null] : null;
+  cache.set(memo, found.length === 1 ? found[0] : null);
+  return cache.get(memo);
 }
 
 function swappedTermsFinding(layout, candidate, location, expected, actual, where) {
@@ -4585,52 +4642,6 @@ function editSummary(direct, knockOn, reordered = 0) {
   return `${edited}; ${knockOn} ${knockOn === 1 ? "value" : "values"} changed as a result.`;
 }
 
-// Mirror audit._extended_period. A similar formula alone does not establish a move.
-function extendedPeriod(layout, candidate, location) {
-  const [sheet, pos] = positionOf(location);
-  if (!pos || pos[0] < 3 || layout.moved.has(location)) return null;
-  const [col, row] = pos;
-  const address = (x, y) => sheet + "!" + columnLetter(x) + y;
-  const gap = (cell = NO_CELL) => !isFormula(cell) &&
-    (cell.value_type === "empty" || (cell.value_type === "number" && cell.value === 0));
-  const old = layout.cells, now = candidate.cells;
-  if (!gap(now[location])) return null;
-  for (const x of [col - 2, col - 1]) {
-    if (![old, now].every(grid => gap(grid[address(x, row)]))) return null;
-  }
-  let end = col + 1;
-  for (; end <= Math.min(16384, col + 64); end++) {
-    if (old[address(end, row)]) return null;
-    if (!gap(now[address(end, row)])) break;
-  }
-  if (end > Math.min(16384, col + 64)) return null;
-  const dest = address(end, row);
-  if (!now[dest] || !isFormula(now[dest])) return null;
-  const pattern = formOf(old[location], location);
-  if (!pattern || !pattern.includes("C[0]") || pattern !== formOf(now[dest], dest)) return null;
-  for (let y = row - 1; y >= Math.max(1, row - 32); y--) {
-    const header = old[address(col, y)] ?? NO_CELL;
-    if (isFormula(header) || header.value_type !== "number" || !Number.isInteger(header.value)) continue;
-    let start = col - 2;
-    if (header.value < 1900 || header.value > 2200) {
-      start = col - header.value + 1;
-      if (start < 1 || start > col - 1) continue;
-      if (start > 1 && old[address(start - 1, y)]?.value === 0) start--;
-    }
-    let x = Math.min(start, col - 2);
-    for (; x <= end; x++) {
-      const key = address(x, y), period = now[key] ?? NO_CELL;
-      if (isFormula(period) || period.value_type !== "number" || period.value !== header.value + (x - col)) break;
-      if (x <= col) {
-        const previous = old[key] ?? NO_CELL;
-        if (isFormula(previous) || previous.value_type !== period.value_type || previous.value !== period.value) break;
-      } else if (old[key]) break;
-    }
-    if (x > end && (end === 16384 || !now[address(end + 1, y)])) return dest;
-  }
-  return null;
-}
-
 function compare(layout, candidate) {
   const findings = [...layout.findings];
   const keys = locationsOf(layout, candidate);
@@ -4646,11 +4657,6 @@ function compare(layout, candidate) {
         continue;
       }
       if (!isFormula(now)) {
-        const destination = extendedPeriod(layout, candidate, location);
-        if (destination) {
-          findings.push(finding("formula_relocated", location, REVIEW, {...where, references: [destination]}));
-          continue;
-        }
         const kind = now.value_type === "empty" ? "formula_removed" : "formula_replaced";
         const moved = movedTo(layout, location, candidate, sheetFormulaCache);
         if (moved === null) findings.push(finding(kind, location, BLOCKING, where));
@@ -6365,8 +6371,10 @@ function headline(outcome, checks, findings) {
 }
 
 /** Port of attestory.core.audit: returns the same dict as AuditReport.to_dict(). */
-export function audit(baseline, candidate, rules = null, options = {}) {
-  try { return auditSnapshots(baseline, candidate, rules, options); } finally { forgetTokens(); }
+// ``save``, when given, is the hook analyzeSave passes (lint, early), and
+// it receives save.origin (see auditSnapshots). It never changes the report.
+export function audit(baseline, candidate, rules = null, options = {}, save = null) {
+  try { return auditSnapshots(baseline, candidate, rules, options, save); } finally { forgetTokens(); }
 }
 
 // Run both passes under one bounded token cache. Only reuse lint findings
@@ -6427,6 +6435,22 @@ function auditSnapshots(baseline, candidate, rules = null, {artifact = null, cha
         const alignment = alignments.get(sheet.toUpperCase());
         const mapped = alignment ? mapCell(alignment, ...pos) : pos;
         return mapped ? sheet + "!" + columnLetter(mapped[0]) + mapped[1] : null;
+      };
+    }
+    // Where an edited cell was in the original, for desktop alerts that must
+    // not repeat when a line is inserted above a problem: [the original cell,
+    // or the one an inserted column and line sit before, columns before,
+    // lines above]. Transient like save.alignment.
+    if (save) {
+      const {alignments, renames} = layout;
+      const back = new Map([...renames].map(([was, now]) => [now, was]));
+      save.origin = (location) => {
+        const [name, pos] = positionOf(location);
+        if (!pos) return null;
+        const alignment = alignments.get(name.toUpperCase());
+        const [col, left] = alignment ? alignment.cols.originOf(pos[0]) : [pos[0], 0];
+        const [row, above] = alignment ? alignment.rows.originOf(pos[1]) : [pos[1], 0];
+        return [(back.get(name) ?? name) + "!" + columnLetter(col) + row, left, above];
       };
     }
     // Rows a sort reordered: one finding for the block, not each moved cell.
