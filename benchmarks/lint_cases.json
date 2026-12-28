@@ -40,5 +40,8 @@
   {"id": "blocks-half", "rule": "ERR002", "formula": "=SUM(B2:B7)/2", "subtotal": "=SUM(B2:B3)", "second_subtotal": "=SUM(B5:B6)", "value": 1050},
   {"id": "blocks-factor", "rule": "ERR002", "formula": "=0.5*SUM($B$2:$B$7)", "subtotal": "=SUM(B2:B3)", "second_subtotal": "=SUM(B5:B6)", "value": 1050},
   {"id": "blocks-full", "rule": "ERR002", "formula": "=SUM(B2:B7)", "subtotal": "=SUM(B2:B3)", "second_subtotal": "=SUM(B5:B6)", "value": 2100},
-  {"id": "blocks-partial", "rule": "ERR002", "formula": "=SUM(B3:B7)/2", "subtotal": "=SUM(B2:B3)", "second_subtotal": "=SUM(B5:B6)", "value": 1000}
+  {"id": "blocks-partial", "rule": "ERR002", "formula": "=SUM(B3:B7)/2", "subtotal": "=SUM(B2:B3)", "second_subtotal": "=SUM(B5:B6)", "value": 1000},
+  {"id": "scaled-cancel", "rule": "ERR002", "formula": "=C2*(SUM(B2:B6)-B6)", "subtotal": "=SUM(B2:B5)", "value": 1050},
+  {"id": "scaled-right", "rule": "ERR002", "formula": "=(SUM(B2:B6)-B6)*C2", "subtotal": "=SUM(B2:B5)", "value": 1050},
+  {"id": "scaled-wrong-line", "rule": "ERR002", "formula": "=(SUM(B2:B6)-B5)*C2", "subtotal": "=SUM(B2:B5)", "value": 1700}
 ]

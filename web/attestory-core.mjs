@@ -1250,6 +1250,17 @@ function firstFew(items) {
 
 const sentence = (text) => (/[.!?]$/.test(text) ? text : `${text}.`);
 
+// A formula replaced or deleted that is elsewhere now (messages' moved branch).
+function movedFormulaMessage(kind, where, before, after, data) {
+  const target = (data.references || [""])[0];
+  const now = kind === "formula_removed" ? "is now empty" : `now holds ${show(after.value, after.value_type)}`;
+  const there = data.header ? `beside the same label "${pyStr(data.header)}"`
+    : "further along the same row, in a column added since the original";
+  return ["Formula moved and changed",
+    `${upperFirst(where)} had the formula ${pyStr(before.formula)} and ${now}. ${upperFirst(place(target))}, ${there}, has ${pyStr(data.moved_formula)}: the same formula, adjusted to its new place. It looks moved, not deleted, but moving a formula looks the same as deleting it and writing a similar one elsewhere, so this needs a look.`,
+    `Check that ${splitSheet(target)[1]} is where this formula belongs now.`];
+}
+
 function place(location) {
   const [sheet, ref] = splitSheet(location);
   return sheet === null ? location : `cell ${ref} on the ${sheet} sheet`;
@@ -1353,8 +1364,13 @@ function describe(kind, location, data) {
         `The ${pyStr(data.moved_from)} sheet was renamed to ${location}. Its cells were compared with the renamed sheet.`,
         "No action needed if the new name is intended."];
     case "references_not_updated":
+      if (data.detail === "uncertain") {
+        return ["Formula may not have been updated after cells moved",
+          `${upperFirst(where)} still has the formula ${get(after, "formula")}. Cells around it moved, and if the cells it reads moved with them, Excel would have changed it to ${pyStr(data.expected)}. The cells it reads still have the row labels they had, but they hold something else now, so it may still point to the old position.`,
+          `Check that ${get(after, "formula")} reads the lines you expect; if not, change it to ${pyStr(data.expected)}.`];
+      }
       return ["Formula not updated after cells moved",
-        `${upperFirst(where)} still has the formula ${get(after, "formula")}, but the cells it referred to have moved. Excel would have changed it to ${pyStr(data.expected)}. As written, it now calculates from different cells, so its result is wrong. This happens when a file is edited by a script that moves cells without adjusting formulas.`,
+        `${upperFirst(where)} still has the formula ${get(after, "formula")}, but the cells it referred to have moved. Excel would have changed it to ${pyStr(data.expected)}. As written, it now calculates from different cells than before. This happens when a file is edited by a script that moves cells without adjusting formulas.`,
         `Change the formula to ${pyStr(data.expected)}, or make the edit again in Excel, which adjusts formulas when cells move.`];
     case "lookup_columns_reordered":
       return ["Lookup reads columns that moved",
@@ -1366,6 +1382,11 @@ function describe(kind, location, data) {
         "Restore the full range, or confirm the cells left out should be excluded."];
     case "subtotal_counted_twice":
     case "existing_subtotal_counted_twice": {
+      if (kind === "subtotal_counted_twice" && data.detail === "single_input") {
+        return ["A sum repeats a single input",
+          "The total includes both a cell and a SUM of that cell. The repeated amount may be intentional.",
+          "Check whether the repeated amount belongs in the total."];
+      }
       const locations = data.subtotal_locations || [];
       const many = locations.length !== 1;
       const listed = firstFew(locations.map((item) => splitSheet(item)[1]));
@@ -1565,6 +1586,7 @@ function describe(kind, location, data) {
         "The formula previously in " + location + " now follows the same pattern in " + data.references[0] + ".",
         "Check that the calculation belongs in the new final period."];
     case "formula_replaced":
+      if (data.detail === "moved") return movedFormulaMessage(kind, where, before, after, data);
       if (after.value_type === "text" && pyStr(after.value).startsWith("=")) {
         return ["Formula turned into text",
           `${upperFirst(where)} had the formula ${get(before, "formula")}. It now holds ${show(after.value, "text")}, which reads like a formula but is plain text: Excel shows it instead of calculating it, and formulas that use this cell get text instead of a number.`,
@@ -1578,6 +1600,7 @@ function describe(kind, location, data) {
         `${upperFirst(where)} had the formula ${get(before, "formula")} and was removed when its row or column was deleted. Formulas that used it would now show #REF!, and are reported if so.`,
         "Check the rows or columns were meant to be deleted."];
     case "formula_removed":
+      if (data.detail === "moved") return movedFormulaMessage(kind, where, before, after, data);
       return ["Formula deleted", `${upperFirst(where)} had the formula ${get(before, "formula")}. It is now empty.`,
         "Put the formula back, or confirm the deletion was intended."];
     // attestory.core.lint's findings.
@@ -1756,6 +1779,11 @@ function describe(kind, location, data) {
         "Recalculate and save a copy in Excel or LibreOffice Calc to store the results."];
     }
     case "error_shown": {
+      if (data.detail === "non_excel_error") {
+        return ["Unrecognized error text",
+          "Another program appears to have saved this workbook with error text that Excel does not use.",
+          "Open the workbook in Excel and recalculate it before checking again."];
+      }
       const error = get(after, "value");
       const cells = (data.locations || [location]).map((item) => splitSheet(item)[1]);
       const n = cells.length;
@@ -3742,7 +3770,8 @@ function layoutOf(baseline, candidate) {
         adjusted.set(location, adjustedFormula(cell, location.slice(0, location.lastIndexOf("!")), renames, alignments));
       }
     });
-    return {cells: {...baseline.cells}, moved: new Map(), findings, original, adjusted, names, renames, alignments};
+    return {cells: {...baseline.cells}, moved: new Map(), findings, original, adjusted, names, renames, alignments,
+      oldCells: baseline.cells};
   }
   const [remapped, moved] = remapOldRows(oldRows, alignments);
   const cells = {};
@@ -3770,7 +3799,7 @@ function layoutOf(baseline, candidate) {
     findings.push(finding(item.between ? "total_misses_inserted" : "range_not_extended", item.location,
       item.between ? BLOCKING : REVIEW, {range: item.range, inserted: item.inserted, after: {formula: item.formula}}));
   }
-  return {cells, moved, findings, original, adjusted, names, renames, alignments};
+  return {cells, moved, findings, original, adjusted, names, renames, alignments, oldCells: baseline.cells};
 }
 
 function nameTarget(info, key = "") {
@@ -3879,8 +3908,8 @@ function nameChanges(layout, candidate) {
   return findings;
 }
 
-const alters = (f) => FORMULA_INPUT_KINDS.has(f.kind)
-  || (["name_redirected", "name_removed", "inconsistent_with_neighbours"].includes(f.kind) && f.severity === BLOCKING);
+const alters = (f) => f.severity === BLOCKING && (FORMULA_INPUT_KINDS.has(f.kind)
+  || ["name_redirected", "name_removed", "inconsistent_with_neighbours"].includes(f.kind));
 
 const FORMULA_INPUT_KINDS = new Set(["references_not_updated", "lookup_columns_reordered", "constant_added", "limit_added", "reference_replaced", "range_narrowed", "reads_empty_cells", "lookup_key_changed"]);
 
@@ -3930,7 +3959,13 @@ function reorderedLookup(layout, location, formula) {
 
 function formulaChange(layout, location, expected, actual, where, candidate) {
   if (actual === layout.original.get(location)) {
-    return finding("references_not_updated", location, BLOCKING, {...where, expected: layout.adjusted.get(location)});
+    // Unless the cells it reads are still the lines it read, or it is a new
+    // line's formula next to the one that moved.
+    const labelled = sameLabelledCells(layout, location, candidate);
+    if (labelled === "same" || newLineFormula(layout, location, candidate)) return null;
+    const uncertain = labelled === "labels" ? {detail: "uncertain"} : {};
+    return finding("references_not_updated", location, labelled === "labels" ? REVIEW : BLOCKING,
+      {...where, expected: layout.adjusted.get(location), ...uncertain});
   }
   const hidden = hiddenErrors(expected, actual);
   if (hidden.length) {
@@ -3987,7 +4022,10 @@ function operandCells(operand, ownSheet, sheets) {
 
 const filled = (cell) => cell !== undefined && cell !== null && cell.value_type !== "empty";
 
-function rowLabel(cells, location) {
+// Labels compared to tell lines apart (never shown) may be longer.
+const COMPARED_LABEL_LENGTH = 200;
+
+function rowLabel(cells, location, limit = LABEL_LENGTH) {
   const [sheet, position] = positionOf(location);
   if (position === null) return null;
   const [col, row] = position;
@@ -3995,9 +4033,158 @@ function rowLabel(cells, location) {
     const cell = cells[`${sheet}!${columnLetter(left)}${row}`];
     if (!filled(cell)) continue;
     const text = cell.value_type === "text" ? pyStr(cell.value).trim() : "";
-    return text && [...text].length <= LABEL_LENGTH ? text : null;
+    return text && [...text].length <= limit ? text : null;
   }
   return null;
+}
+
+// Ports of attestory.core.audit._same_contents, _same_labelled_cells,
+// _new_line_formula, _sheet_formulas, _zero_or_empty and _moved_to.
+function normOperands(normFormula) {
+  const [tokens] = formulaTokens(normFormula || "");
+  return (tokens || []).filter((t) => t.type === T.OPERAND && t.subtype === T.RANGE).map((t) => t.value);
+}
+
+function sameCellContents(old, now) {
+  if (!old || !now || isFormula(old) !== isFormula(now)) return false;
+  if (isFormula(old)) return old.normalized_formula === now.normalized_formula;
+  return sameValue(old, now);
+}
+
+const sameLabel = (a, b) => a !== null && b !== null && fold(a) === fold(b);
+
+function sameLabelledCells(layout, location, candidate) {
+  const sheet = location.slice(0, location.lastIndexOf("!"));
+  const sheets = new Map(candidate.sheets.map((name) => [name.toUpperCase(), name]));
+  let verdict = "same";
+  let changed = false;
+  for (const operand of normOperands(layout.original.get(location) || "")) {
+    const moved = translateMoved(operand, sheet, layout.alignments);
+    if (moved === operand) continue;
+    changed = true;
+    const split = splitOperand(operand);
+    const alignment = split === null ? undefined : layout.alignments.get((split[0] || sheet).toUpperCase());
+    if (!alignment || !alignment.cols.isIdentity) return null;
+    const cells = operandCells(operand, sheet, sheets);
+    if (!cells || !cells.length) return null;
+    for (const cell of cells) {
+      const now = rowLabel(candidate.cells, cell, COMPARED_LABEL_LENGTH);
+      if (!sameLabel(rowLabel(layout.oldCells, cell, COMPARED_LABEL_LENGTH), now)) return null;
+      // Labels tell nothing when Excel's cell has the same one (all Active).
+      const bang = cell.lastIndexOf("!");
+      const target = mapCell(alignment, ...splitCellId(cell.slice(bang + 1)));
+      if (target !== null) {
+        const there = rowLabel(candidate.cells, `${cell.slice(0, bang)}!${columnLetter(target[0])}${target[1]}`, COMPARED_LABEL_LENGTH);
+        if (sameLabel(there, now)) return null;
+      }
+      if (!sameCellContents(layout.oldCells[cell], candidate.cells[cell])) verdict = "labels";
+    }
+  }
+  return changed ? verdict : null;
+}
+
+function newLineFormula(layout, location, candidate) {
+  const [sheet, position] = positionOf(location);
+  const alignment = layout.alignments.get(sheet.toUpperCase());
+  const old = layout.cells[location];
+  const now = candidate.cells[location];
+  if (!alignment || position === null || !old || !now) return false;
+  const [col, row] = position;
+  const letter = columnLetter(col);
+  const beside = [];
+  for (const r of [row - 1, row + 1]) {
+    const cell = candidate.cells[`${sheet}!${letter}${r}`];
+    if (cell && isFormula(cell)) beside.push([r, cell]);
+  }
+  if (!beside.some(([r, cell]) => cell.normalized_formula === old.normalized_formula && newLine(alignment.rows, r))) return false;
+  const form = relativeForm(now.normalized_formula || "", col, row);
+  if (beside.some(([r, cell]) => relativeForm(cell.normalized_formula || "", col, r) !== form)) return false;
+  // A formula with a label of its own must read cells with that label.
+  const label = rowLabel(candidate.cells, location, COMPARED_LABEL_LENGTH);
+  if (label !== null) {
+    const sheets = new Map(candidate.sheets.map((name) => [name.toUpperCase(), name]));
+    for (const operand of normOperands(now.normalized_formula || "")) {
+      for (const cell of operandCells(operand, sheet, sheets) || [null]) {
+        if (!sameLabel(cell === null ? null : rowLabel(candidate.cells, cell, COMPARED_LABEL_LENGTH), label)) return false;
+      }
+    }
+  }
+  return true;
+}
+
+// Whether no line of the original went to this one: inserted, or added after the last.
+function newLine(axis, index) {
+  if (axis.inserted.includes(index)) return true;
+  if (!axis.mapping.size) return index > axis.oldCount;
+  const lastNew = axis.mapping.get(axis.lastOld);
+  return index > lastNew && index - lastNew + axis.lastOld > axis.oldCount;
+}
+
+function sheetFormulas(candidate, sheet, by, cache) {
+  const key = `${by}\u0000${sheet}`;
+  if (!cache.has(key)) {
+    const found = new Map();
+    for (const [location, cell] of Object.entries(candidate.cells)) {
+      if (!isFormula(cell) || location.slice(0, location.lastIndexOf("!")) !== sheet) continue;
+      const position = splitCellId(location.slice(location.lastIndexOf("!") + 1));
+      if (position === null) continue;
+      const form = relativeForm(cell.normalized_formula || "", position[0], position[1], true);
+      let at;
+      if (by === "row") at = `${form}\u0000${position[1]}`;
+      else {
+        const label = rowLabel(candidate.cells, location);
+        if (label === null) continue;
+        at = `${form}\u0000${fold(label)}`;
+      }
+      if (!found.has(at)) found.set(at, []);
+      found.get(at).push(location);
+    }
+    cache.set(key, found);
+  }
+  return cache.get(key);
+}
+
+const zeroOrEmpty = (cell) => !cell || (!isFormula(cell)
+  && (cell.value_type === "empty" || (cell.value_type === "number" && cell.value === 0)));
+
+function movedTo(layout, location, candidate, cache) {
+  const old = layout.cells[location];
+  const now = candidate.cells[location];
+  const [sheet, position] = positionOf(location);
+  if (!old || position === null || !old.normalized_formula) return null;
+  const [col, row] = position;
+  const form = relativeForm(old.normalized_formula, col, row, true);
+  const copies = (by, key, keep = () => true) => (sheetFormulas(candidate, sheet, by, cache).get(`${form}\u0000${key}`) || [])
+    .filter((at) => at !== location && keep(at) && !sameCellContents(layout.cells[at], candidate.cells[at]));
+  const label = rowLabel(layout.cells, location);
+  const here = rowLabel(candidate.cells, location);
+  if (label !== null && !sameLabel(here, label)) {
+    const found = copies("label", fold(label));
+    if (found.length === 1) return [found[0], label];
+  }
+  if (col === 1 || !zeroOrEmpty(now) || !zeroOrEmpty(candidate.cells[`${sheet}!${columnLetter(col - 1)}${row}`])) return null;
+  const alignment = layout.alignments.get(sheet.toUpperCase());
+  const key = `last column\u0000${sheet}`;
+  if (!cache.has(key)) {
+    let last = 0;
+    for (const at of Object.keys(layout.oldCells)) {
+      if (at.slice(0, at.lastIndexOf("!")) !== sheet) continue;
+      const p = splitCellId(at.slice(at.lastIndexOf("!") + 1));
+      if (p !== null && p[0] > last) last = p[0];
+    }
+    cache.set(key, last);
+  }
+  const last = cache.get(key);
+  const added = new Set(alignment ? alignment.cols.inserted : []);
+  const found = copies("row", row, (at) => {
+    const c = splitCellId(at.slice(at.lastIndexOf("!") + 1))[0];
+    if (c <= col || !(c > last || added.has(c))) return false;
+    for (let between = col + 1; between < c; between++) {
+      if (!zeroOrEmpty(candidate.cells[`${sheet}!${columnLetter(between)}${row}`])) return false;
+    }
+    return true;
+  });
+  return found.length === 1 ? [found[0], null] : null;
 }
 
 function swappedTermsFinding(layout, candidate, location, expected, actual, where) {
@@ -4447,6 +4634,7 @@ function extendedPeriod(layout, candidate, location) {
 function compare(layout, candidate) {
   const findings = [...layout.findings];
   const keys = locationsOf(layout, candidate);
+  const sheetFormulaCache = new Map();
   for (const location of keys) {
     const old = layout.cells[location] ?? NO_CELL;
     const now = candidate.cells[location] ?? NO_CELL;
@@ -4463,13 +4651,21 @@ function compare(layout, candidate) {
           findings.push(finding("formula_relocated", location, REVIEW, {...where, references: [destination]}));
           continue;
         }
-        findings.push(finding(now.value_type === "empty" ? "formula_removed" : "formula_replaced", location, BLOCKING, where));
+        const kind = now.value_type === "empty" ? "formula_removed" : "formula_replaced";
+        const moved = movedTo(layout, location, candidate, sheetFormulaCache);
+        if (moved === null) findings.push(finding(kind, location, BLOCKING, where));
+        else {
+          // The formula is elsewhere now, adjusted to its place: a move to look at.
+          findings.push(finding(kind, location, REVIEW, {...where, detail: "moved", references: [moved[0]],
+            header: moved[1], moved_formula: candidate.cells[moved[0]].formula}));
+        }
         continue;
       }
       const expected = old.normalized_formula || old.formula;
       const actual = now.normalized_formula || now.formula;
       if (expected !== actual) {
-        findings.push(formulaChange(layout, location, expected, actual, where, candidate));
+        const change = formulaChange(layout, location, expected, actual, where, candidate);
+        if (change !== null) findings.push(change);
         continue;
       }
       const reordered = reorderedLookup(layout, location, actual);
@@ -5080,8 +5276,22 @@ function ungroupSum(tokens) {
   return tokens;
 }
 
+function singleCellTerm(tokens) {
+  if (tokens?.length !== 1 || tokens[0].subtype !== T.RANGE) return false;
+  const part = splitOperand(tokens[0].value);
+  return !!(part && splitCellId(part[1].replaceAll("$", "")));
+}
+
+function singleSum(tokens) {
+  if (!tokens?.length) return false;
+  if (tokens[0].value === "+") tokens = tokens.slice(1);
+  return tokens.length === 3 && functionName(tokens[0]) === "SUM(" &&
+    tokens[2].subtype === T.CLOSE && singleCellTerm(tokens.slice(1, 2));
+}
+
 function subtotalOf(formula, ownSheet, tokens = addsUp(formula) ? sumTokens(formula) : null) {
   tokens = ungroupSum(tokens);
+  if (tokens?.[0]?.value === "+" && singleSum(tokens)) tokens = tokens.slice(1);
   if (!tokens || !tokens.length || tokens[0].type !== T.FUNC || tokens[tokens.length - 1].type !== T.FUNC) return null;
   let rounded = false;
   const inner = unrounded(tokens);
@@ -5254,12 +5464,13 @@ function subtotalTimes(tokens, ownSheet, point, subKind) {
     const factors = splitRuns(run, SCALING);
     if (factors === null) return null;
     if (factors.length > 1) {
-      // Nothing scaled by typed numbers stays nothing; B5*0.5 isn't proved.
+      // Only scale a proven cancellation. A cell divisor could be zero.
       for (const [before, factor] of factors) {
         const divides = before !== null && before.value === "/";
         if (mentions(factor)) {
           if (divides || times(factor) !== 0) return null;
         } else {
+          if (!divides && singleCellTerm(ungroupSum(factor))) continue;
           const value = typedNumber(factor);
           if (value === null || (divides && value === 0)) return null;
         }
@@ -5333,10 +5544,11 @@ function overlapText(text, [c1, r1, c2, r2]) {
 }
 
 // Port of attestory.core.subtotals.double_count_data.
-function doubleCountData(pairs) {
+function doubleCountData(pairs, formulas) {
   const first = new Map();
   for (const [, subtotal, overlap, rounded] of pairs) if (!first.has(subtotal)) first.set(subtotal, [overlap, rounded]);
   const data = {subtotal_locations: [...first.keys()], references: [...first.values()].map(([overlap]) => overlap)};
+  if ([...first.keys()].every(loc => singleSum(sumTokens(formulas[loc])))) data.detail = "single_input";
   if ([...first.values()].some(([, rounded]) => rounded)) data.detail = "rounded";
   return data;
 }
@@ -5577,8 +5789,10 @@ function doubleCountsOf(layout, candidate) {
     ];
     for (const [kind, severity, items] of groups) {
       if (!items.length) continue;
-      out.push(finding(kind, location, severity,
-        {after: state(candidate.cells[location]), range: items[0][0], ...doubleCountData(items)}));
+      const data = doubleCountData(items, formulas);
+      const level = severity === BLOCKING && data.detail === "single_input" ? REVIEW : severity;
+      out.push(finding(kind, location, level,
+        {after: state(candidate.cells[location]), range: items[0][0], ...data}));
     }
   }
   // Port of the cell_counted_twice part of audit._double_counts: sums the edit
@@ -6219,7 +6433,7 @@ function auditSnapshots(baseline, candidate, rules = null, {artifact = null, cha
     sortedBlocks = reorderedRows(layout.cells, candidate.cells);
     const comparison = compare(layout, candidate).filter((f) => !onList(state, f.location) && !inBlocks(f.location, sortedBlocks));
     for (const [sheet, first, last] of sortedBlocks) comparison.push(finding("rows_reordered", `${sheet}!${first}:${last}`, INFO));
-    const broken = comparison.filter((f) => f.kind === "formula_replaced" || f.kind === "formula_removed");
+    const broken = comparison.filter((f) => (f.kind === "formula_replaced" || f.kind === "formula_removed") && f.severity === BLOCKING);
     const critical = broken[0] ?? comparison.find(f => f.kind === "range_narrowed" && f.severity === BLOCKING);
     if (critical) save?.early?.(critical.kind);
     checks.push({id: "formulas_kept", label: "No formulas replaced or deleted", status: broken.length ? "failed" : "passed",
@@ -6277,7 +6491,7 @@ function auditSnapshots(baseline, candidate, rules = null, {artifact = null, cha
       ? `${count(brokenReferences, "formula refers", "formulas refer")} to a sheet that doesn't exist.` : ""});
   const doubled = doubleCountsOf(layout, candidate);
   pushAll(findings, doubled);
-  const countedTwice = doubled.filter((f) => f.kind === "subtotal_counted_twice").length;
+  const countedTwice = doubled.filter((f) => f.kind === "subtotal_counted_twice" && f.severity === BLOCKING).length;
   const cellsTwice = doubled.filter((f) => f.kind === "cell_counted_twice").length;
   const twiceParts = [];
   if (countedTwice) twiceParts.push(`${count(countedTwice, "total adds", "totals add")} up a subtotal and the cells it already adds up.`);
@@ -6929,9 +7143,12 @@ function subtotalsCountedTwice(snapshot) {
   const formulas = {};
   for (const [location, , cell] of formulaCells(snapshot)) formulas[location] = inlineLet(cell.formula);
   const counted = doubleCounted(formulas, snapshot.cells);
-  const findings = [...counted].map(([location, pairs]) => finding("subtotal_counted_twice", location, BLOCKING, {
-    after: state(snapshot.cells[location]), range: pairs[0][0], ...doubleCountData(pairs),
-  }));
+  const findings = [...counted].map(([location, pairs]) => {
+    const data = doubleCountData(pairs, formulas);
+    return finding("subtotal_counted_twice", location, data.detail === "single_input" ? REVIEW : BLOCKING, {
+      after: state(snapshot.cells[location]), range: pairs[0][0], ...data,
+    });
+  });
   // Sums that only add, and add some cells twice: a warning, since one
   // such cell may be meant to count double.
   const sheets = new Map(snapshot.sheets.map((name) => [name.toUpperCase(), name]));
@@ -6988,17 +7205,27 @@ function spills(snapshot) {
 
 // ERR006 (port of attestory.core.lint._errors): one finding per sheet and
 // error, pointing at the first cell that doesn't only carry an error.
+const EXCEL_ERRORS = new Set([
+  "#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A", "#GETTING_DATA", "#SPILL!",
+  "#CALC!", "#FIELD!", "#BLOCKED!", "#UNKNOWN!", "#CONNECT!", "#BUSY!", "#PYTHON!", "#TIMEOUT!",
+  "#EXTERNAL!", "#DATA!", "#WATERMARK!",
+]);
+
 function errorCells(snapshot) {
-  const byError = new Map();
+  const byError = new Map(), unknown = [];
   for (const [location, cell] of Object.entries(snapshot.cells)) {
     if (cell.value_type !== "error" || cell.value === "#SPILL!") continue;
     const sheet = location.slice(0, location.lastIndexOf("!"));
+    if (!EXCEL_ERRORS.has(String(cell.value).toUpperCase())) {
+      unknown.push(location);
+      continue;
+    }
     const key = JSON.stringify([sheet, String(cell.value)]);
     if (!byError.has(key)) byError.set(key, [sheet, String(cell.value), []]);
     byError.get(key)[2].push(location);
   }
   const causes = errorCauses(snapshot, [...byError.values()].flatMap(([, , locations]) => locations));
-  return [...byError.values()].map(([sheet, error, locations]) => {
+  const findings = [...byError.values()].map(([sheet, error, locations]) => {
     const counts = {};
     for (const location of locations) {
       const cause = causes.get(location);
@@ -7010,6 +7237,10 @@ function errorCells(snapshot) {
     if (Object.keys(sorted).length) data.causes = sorted;
     return finding("error_shown", start, error === "#N/A" ? REVIEW : BLOCKING, data);
   });
+  if (unknown.length) findings.push(finding("error_shown", unknown[0], REVIEW, {
+    locations: unknown, detail: "non_excel_error",
+  }));
+  return findings;
 }
 
 // For each error cell: "pasted", "lost_reference", "carried" or null (the
@@ -7845,6 +8076,67 @@ function lineBreaksToo(snapshot, sheet, cells, cache, position, [dc, dr], neighb
   return mine.length === theirsSorted.length && mine.every((n, i) => n[0] === theirsSorted[i][0] && n[1] === theirsSorted[i][1]);
 }
 
+function closeEdit(expected, actual) {
+  if (Math.max(expected.length, actual.length) > 64) return true;
+  const scores = new Array(actual.length + 1).fill(0);
+  for (const left of expected) {
+    let previous = 0;
+    for (let i = 1; i <= actual.length; i++) {
+      const right = actual[i - 1], old = scores[i];
+      const match = left.type === right.type && left.subtype === right.subtype && left.value === right.value;
+      scores[i] = match ? previous + 1 : Math.max(old, scores[i - 1]);
+      previous = old;
+    }
+  }
+  return 10 * scores[actual.length] >= 3 * (expected.length + actual.length);
+}
+
+function loneSlip(left, right) {
+  const ref = t => t.value.replaceAll("$", "").toUpperCase();
+  const mine = new Set(right.filter(t => t.subtype === T.RANGE).map(ref));
+  const theirs = new Set(left.filter(t => t.subtype === T.RANGE).map(ref));
+  if (mine.size && mine.size < theirs.size && [...mine].every(r => theirs.has(r))) return true;
+  if (right.some(t => t.subtype === T.NUMBER && Number(t.value) >= 1000 && left.every(u => u.value !== t.value))) return true;
+  if (left.length === 1 && right.length === 1 && left[0].subtype === T.RANGE && right[0].subtype === T.RANGE) {
+    const split = t => { const r = ref(t), i = r.lastIndexOf("!"); return [r.slice(0, Math.max(i, 0)), splitCellId(r.slice(i + 1))]; };
+    const [sheet, a] = split(left[0]), [otherSheet, b] = split(right[0]);
+    return sheet === otherSheet && a !== null && b !== null && Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) === 1;
+  }
+  return false;
+}
+
+function shortPattern(expected, actual, cells, cache, [x, y], neighbours, pattern) {
+  const left = plainTokens(expected), right = plainTokens(actual);
+  if (!left?.length || !right?.length) return true;
+  if (!right.some(t => t.subtype === T.RANGE)) {
+    return !["0", "NA()", "TRUE()", "FALSE()", "TRUE", "FALSE"].includes(plainSpelling(actual.slice(1).toUpperCase()));
+  }
+  if (loneSlip(left, right)) return true;
+  function link(t) {
+    if (t.subtype !== T.RANGE) return false;
+    const parsed = parseReference(t.value.slice(t.value.lastIndexOf("!") + 1));
+    return parsed?.length === 1 && parsed[0][0] === "cell";
+  }
+  const longRun = neighbours.some(([col, row]) => {
+    const dx = col - x, dy = row - y;
+    if (Math.abs(dx) + Math.abs(dy) !== 1) return false;
+    const third = [x + 3 * dx, y + 3 * dy];
+    return neighbours.some(([c, r]) => c === x + 2 * dx && r === y + 2 * dy) &&
+      cells.has(at(...third)) && formAt(cells, third, cache) === pattern;
+  });
+  if (left.length !== 1 || !link(left[0])) {
+    if (longRun && (right.length > 1 || left.some(t => t.value === right[0].value))) return true;
+    if (closeEdit(left, right)) return true;
+    const [a, b] = neighbours.map(([c, r]) => [2 * c - x, 2 * r - y]);
+    return a[0] + b[0] === 2 * x && a[1] + b[1] === 2 * y && cells.has(at(...a)) && cells.has(at(...b)) &&
+      formAt(cells, a, cache) === formAt(cells, b, cache);
+  }
+  if (left[0].value.includes("$") && right.some(t => t.value === "*")) return true;
+  if (!link(right[0]) || !(right.length === 1 ||
+      (right.length === 3 && ["+", "-"].includes(right[1].value) && right[2].subtype === T.NUMBER))) return false;
+  return longRun;
+}
+
 function brokenPatterns(snapshot) {
   const grid = formulaGrid(snapshot.cells);
   const forms = new Map();
@@ -7889,6 +8181,7 @@ function brokenPatterns(snapshot) {
     if (expected.toUpperCase().includes("#REF!") || samePatternInputs(normalizeFormula(expected), cell.normalized_formula, sheet, snapshot.cells)) continue;
     // Typed values written as formulas (=24000/4 beside =0/4): no pattern to copy.
     if (readsNothing(cell.normalized_formula) && readsNothing(normalizeFormula(expected))) continue;
+    if (neighbours.length === 2 && !shortPattern(expected, cell.formula, cells, cache, position, neighbours, pattern)) continue;
     const [dropped, numbers] = replacedReferences(normalizeFormula(expected), cell.normalized_formula);
     const key = JSON.stringify([sheet, dropped.length > 0, own,
       relativeForm(normalizeFormula(expected), ...position, true), dropped, numbers]);
@@ -8417,7 +8710,13 @@ function receiptIssues(report) {
   return report.outcome === "FAIL" ? Math.max(1, n) : n;
 }
 
+function noFormulas(report) {
+  return report.outcome === "PASS" && report.coverage?.formulas === 0 &&
+    !report.findings.length && !report.coverage.rules_stopped?.length;
+}
+
 function receiptPill(report) {
+  if (noFormulas(report)) return "No formulas to check";
   const n = receiptIssues(report);
   // A pass with things to review isn't a pass with issues.
   if (report.outcome === "PASS") return n ? `PASS • ${n} to review` : "PASS";
@@ -8601,7 +8900,7 @@ export function receiptBody(report, meta = {}) {
   const details = (meta.details || []).map(([label, value]) => `<dt>${receiptEsc(label)}</dt><dd>${receiptEsc(value)}</dd>`).join("");
   return '<div class="receipt">'
     + (meta.reviewHeading ? `<p class="lead">${receiptEsc(meta.reviewHeading)}</p>`
-      : `<p class="lead"><span class="pill ${receiptEsc(report.outcome)}">${receiptEsc(receiptPill(report))}</span> ${receiptEsc(report.headline)}</p>`)
+      : `<p class="lead"><span class="pill ${receiptEsc(report.outcome)}">${receiptEsc(receiptPill(report))}</span> ${noFormulas(report) ? "" : receiptEsc(report.headline)}</p>`)
     + (report.edit_summary ? `<p class="where">${receiptEsc(report.edit_summary)}</p>` : "")
     + receiptStats(report, meta)
     + receiptMore(blocking, receiptCard)
@@ -8652,7 +8951,7 @@ export function receiptPage(report, meta = {}) {
   return '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
     + `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">`
     + '<meta name="viewport" content="width=device-width, initial-scale=1">'
-    + `<title>${receiptEsc(report.outcome)}: ${receiptEsc(meta.name)} (Attestory report)</title><style>${RECEIPT_PAGE_CSS}${RECEIPT_CSS}</style></head><body>`
+    + `<title>${noFormulas(report) ? "No formulas to check" : receiptEsc(report.outcome)}: ${receiptEsc(meta.name)} (Attestory report)</title><style>${RECEIPT_PAGE_CSS}${RECEIPT_CSS}</style></head><body>`
     + `<header class="top"><div class="mast"><span class="brand"><svg class="wordmark" role="img" viewBox="0 0 204 36" fill="#121410"><title>Attestory</title><g id="mark" transform="translate(0 8)"><path d="M0 0h10v5H0zM12 0h10v5H12zM0 7h10v5H0zM12 7h10v5H12zM0 14h10v5H0zM12 14h10v5H12zM24 14h10v5H24z"/><rect x="25" y="4" width="10" height="5" fill="#ff4100" transform="rotate(-16 30 6.5)"/></g><path transform="translate(6 0) skewX(-14)" d="M61.4 19.1L58.5 19.1Q56.8 19.1 55.9 19.7Q55.0 20.3 55.0 21.5L55.0 21.5Q55.0 22.5 55.7 23.1Q56.4 23.7 57.7 23.7L57.7 23.7Q59.3 23.7 60.4 22.6Q61.4 21.5 61.4 19.8L61.4 19.8L61.4 19.1ZM67.1 17.0L67.1 17.0L67.1 27L61.4 27L61.4 24.4Q60.3 26 58.9 26.7Q57.5 27.5 55.5 27.5L55.5 27.5Q52.8 27.5 51.1 25.9Q49.4 24.3 49.4 21.8L49.4 21.8Q49.4 18.7 51.5 17.2Q53.6 15.8 58.1 15.8L58.1 15.8L61.4 15.8L61.4 15.4Q61.4 14.0 60.4 13.4Q59.3 12.8 57.1 12.8L57.1 12.8Q55.3 12.8 53.8 13.2Q52.2 13.5 50.9 14.2L50.9 14.2L50.9 10.0Q52.7 9.5 54.5 9.3Q56.3 9.1 58.1 9.1L58.1 9.1Q62.9 9.1 65.0 10.9Q67.1 12.8 67.1 17.0ZM70.8 4.5L76.4 4.5L76.4 9.5L82.2 9.5L82.2 13.5L76.4 13.5L76.4 20.9Q76.4 22.1 76.9 22.6Q77.4 23 78.8 23L78.8 23L81.7 23L81.7 27L76.9 27Q73.6 27 72.2 25.6Q70.8 24.2 70.8 20.9L70.8 20.9L70.8 13.5L68.0 13.5L68.0 9.5L70.8 9.5L70.8 4.5ZM84.1 4.5L89.7 4.5L89.7 9.5L95.5 9.5L95.5 13.5L89.7 13.5L89.7 20.9Q89.7 22.1 90.2 22.6Q90.7 23 92.1 23L92.1 23L95.0 23L95.0 27L90.2 27Q86.9 27 85.5 25.6Q84.1 24.2 84.1 20.9L84.1 20.9L84.1 13.5L81.3 13.5L81.3 9.5L84.1 9.5L84.1 4.5ZM114.3 18.2L114.3 18.2L114.3 19.8L101.3 19.8Q101.5 21.8 102.7 22.8Q103.9 23.7 106.1 23.7L106.1 23.7Q107.9 23.7 109.7 23.2Q111.6 22.7 113.5 21.6L113.5 21.6L113.5 25.9Q111.5 26.7 109.5 27.1Q107.6 27.5 105.6 27.5L105.6 27.5Q100.8 27.5 98.2 25.0Q95.6 22.6 95.6 18.3L95.6 18.3Q95.6 14.0 98.1 11.5Q100.7 9.1 105.3 9.1L105.3 9.1Q109.4 9.1 111.9 11.6Q114.3 14.0 114.3 18.2ZM101.3 16.3L108.6 16.3Q108.6 14.8 107.7 13.8Q106.7 12.8 105.2 12.8L105.2 12.8Q103.6 12.8 102.6 13.7Q101.6 14.6 101.3 16.3L101.3 16.3ZM130.3 10.0L130.3 10.0L130.3 14.3Q128.5 13.5 126.8 13.2Q125.1 12.8 123.6 12.8L123.6 12.8Q122.0 12.8 121.3 13.2Q120.5 13.6 120.5 14.4L120.5 14.4Q120.5 15.1 121.1 15.5Q121.7 15.8 123.2 16.0L123.2 16.0L124.2 16.1Q128.5 16.7 129.9 17.9Q131.4 19.2 131.4 21.8L131.4 21.8Q131.4 24.6 129.4 26.0Q127.3 27.5 123.2 27.5L123.2 27.5Q121.5 27.5 119.6 27.2Q117.8 26.9 115.8 26.4L115.8 26.4L115.8 22.1Q117.5 22.9 119.2 23.3Q121 23.7 122.8 23.7L122.8 23.7Q124.5 23.7 125.3 23.3Q126.1 22.8 126.1 21.9L126.1 21.9Q126.1 21.2 125.5 20.8Q125.0 20.5 123.3 20.3L123.3 20.3L122.3 20.1Q118.5 19.7 117.0 18.4Q115.5 17.1 115.5 14.5L115.5 14.5Q115.5 11.8 117.5 10.4Q119.4 9.1 123.3 9.1L123.3 9.1Q124.8 9.1 126.5 9.3Q128.3 9.5 130.3 10.0ZM134.1 4.5L139.7 4.5L139.7 9.5L145.5 9.5L145.5 13.5L139.7 13.5L139.7 20.9Q139.7 22.1 140.2 22.6Q140.7 23 142.1 23L142.1 23L145.0 23L145.0 27L140.2 27Q136.9 27 135.5 25.6Q134.1 24.2 134.1 20.9L134.1 20.9L134.1 13.5L131.4 13.5L131.4 9.5L134.1 9.5L134.1 4.5ZM155.3 13.1L155.3 13.1Q153.4 13.1 152.4 14.4Q151.4 15.8 151.4 18.3L151.4 18.3Q151.4 20.8 152.4 22.1Q153.4 23.5 155.3 23.5L155.3 23.5Q157.1 23.5 158.0 22.1Q159.0 20.8 159.0 18.3L159.0 18.3Q159.0 15.8 158.0 14.4Q157.1 13.1 155.3 13.1ZM155.3 9.1L155.3 9.1Q159.8 9.1 162.3 11.5Q164.8 14.0 164.8 18.3L164.8 18.3Q164.8 22.6 162.3 25.0Q159.8 27.5 155.3 27.5L155.3 27.5Q150.7 27.5 148.2 25.0Q145.6 22.6 145.6 18.3L145.6 18.3Q145.6 14.0 148.2 11.5Q150.7 9.1 155.3 9.1ZM179.9 9.2L179.9 14.3Q179.2 13.9 178.4 13.8Q177.7 13.6 177.0 13.6L177.0 13.6Q174.8 13.6 173.7 15.0Q172.5 16.4 172.5 18.9L172.5 18.9L172.5 27L166.9 27L166.9 9.5L172.5 9.5L172.5 12.4Q173.6 10.7 175.0 9.9Q176.4 9.1 178.3 9.1L178.3 9.1Q178.6 9.1 178.9 9.1Q179.3 9.1 179.9 9.2L179.9 9.2ZM186.2 27.7L178.4 9.5L184.0 9.5L188.7 21.4L192.7 9.5L198.3 9.5L190.9 28.7Q189.8 31.6 188.3 32.7Q186.9 33.9 184.4 33.9L184.4 33.9L181.2 33.9L181.2 30.2L183.0 30.2Q184.4 30.2 185.0 29.8Q185.7 29.3 186.0 28.2L186.0 28.2L186.2 27.7Z"/></svg></span><h1>Workbook check report</h1></div><div>`
     + `<span class="receipt"><span class="pill ${receiptEsc(report.outcome)}">${receiptEsc(receiptPill(report))}</span></span>`
     + `<span class="file">${receiptEsc(meta.name)}</span>`

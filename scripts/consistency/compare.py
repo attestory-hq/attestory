@@ -3,7 +3,15 @@
 import json
 from collections import Counter
 
+from attestory.core.receipt import no_formulas
+
 CHANNELS = ("cli", "web", "desktop")
+
+
+def shown_verdict(report):
+    """The verdict the web page displays: a values-only pass is labelled
+    No formulas to check instead of PASS."""
+    return "NO FORMULAS TO CHECK" if no_formulas(report) else report["outcome"]
 
 
 def indexed(items):
@@ -48,7 +56,7 @@ def analyze(row):
         ):
             issues.append("CLI exit code disagrees with verdict")
         if k == "web" and (
-            source["visible"] != r["outcome"] or source["digests"] != hashes
+            source["visible"] != shown_verdict(r) or source["digests"] != hashes
         ):
             issues.append("Web displayed a different verdict or workbook hash")
         if r["outcome"] == "INCOMPLETE" or any(

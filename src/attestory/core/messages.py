@@ -228,6 +228,21 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
             ),
             "No action needed if the new name is intended.",
         )
+    if kind == "references_not_updated" and data.get("detail") == "uncertain":
+        return (
+            "Formula may not have been updated after cells moved",
+            (
+                f"{_upper_first(where)} still has the formula {after.get('formula')}. "
+                "Cells around it moved, and if the cells it reads moved with them, "
+                f"Excel would have changed it to {data.get('expected')}. The cells it "
+                "reads still have the row labels they had, but they hold something "
+                "else now, so it may still point to the old position."
+            ),
+            (
+                f"Check that {after.get('formula')} reads the lines you expect; if not, "
+                f"change it to {data.get('expected')}."
+            ),
+        )
     if kind == "references_not_updated":
         return (
             "Formula not updated after cells moved",
@@ -235,7 +250,7 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
                 f"{_upper_first(where)} still has the formula {after.get('formula')}, "
                 "but the cells it referred to have moved. Excel would have changed it "
                 f"to {data.get('expected')}. As written, it now calculates from "
-                "different cells, so its result is wrong. This happens when a file is "
+                "different cells than before. This happens when a file is "
                 "edited by a script that moves cells without adjusting formulas."
             ),
             (
@@ -268,6 +283,12 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
                 "total that quietly drops cells is a common way to change a result."
             ),
             "Restore the full range, or confirm the cells left out should be excluded.",
+        )
+    if kind == "subtotal_counted_twice" and data.get("detail") == "single_input":
+        return (
+            "A sum repeats a single input",
+            "The total includes both a cell and a SUM of that cell. The repeated amount may be intentional.",
+            "Check whether the repeated amount belongs in the total.",
         )
     if kind in {"subtotal_counted_twice", "existing_subtotal_counted_twice"}:
         locations = data.get("subtotal_locations") or []
@@ -649,6 +670,27 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
             ),
             f"Check that {listed} should be {now}.",
         )
+    if kind in {"formula_replaced", "formula_removed"} and data.get("detail") == "moved":
+        target = (data.get("references") or [""])[0]
+        now = (
+            "is now empty" if kind == "formula_removed"
+            else f"now holds {show(after.get('value'), after.get('value_type'))}"
+        )
+        if data.get("header"):
+            there = f'beside the same label "{data["header"]}"'
+        else:
+            there = "further along the same row, in a column added since the original"
+        return (
+            "Formula moved and changed",
+            (
+                f"{_upper_first(where)} had the formula {before.get('formula')} and {now}. "
+                f"{_upper_first(place(target))}, {there}, has {data.get('moved_formula')}: "
+                "the same formula, adjusted to its new place. It looks moved, not deleted, "
+                "but moving a formula looks the same as deleting it and writing a similar "
+                "one elsewhere, so this needs a look."
+            ),
+            f"Check that {split_sheet(target)[1]} is where this formula belongs now.",
+        )
     if (
         kind == "formula_replaced"
         and after.get("value_type") == "text"
@@ -875,6 +917,12 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
                 "apps and code that read the file see them as empty."
             ),
             "Recalculate and save a copy in Excel or LibreOffice Calc to store the results.",
+        )
+    if kind == "error_shown" and data.get("detail") == "non_excel_error":
+        return (
+            "Unrecognized error text",
+            "Another program appears to have saved this workbook with error text that Excel does not use.",
+            "Open the workbook in Excel and recalculate it before checking again.",
         )
     if kind == "error_shown":
         error = after.get("value")
