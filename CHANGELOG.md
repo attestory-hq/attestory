@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- ERR002 treats single-cell SUM copies as review items and recognizes subtotal cancellation before multiplication by a separate cell.
+
+- The CLI, desktop and web checker say “No formulas to check” for clean values-only workbooks.
+
+- ERR006 groups unrecognized error text from other spreadsheet programs into one warning per workbook.
+
+- STR001 is quieter on short lists of links and different measures, but still shows a dropped input, a link one row or column off and a large typed adjustment. Compare still checks new and changed formulas.
+
 - A halved SUM over separate detail blocks and their subtotals no longer fails ERR002. Nested totals still count as overlaps.
 
 - Lint and compare recognize equivalent additions written with SUM or + when the saved inputs are numeric or blank.

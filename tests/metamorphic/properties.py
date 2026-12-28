@@ -235,7 +235,7 @@ class SubtotalIdentities(Property):
     def case(self, seed):
         rng = _rng(self.name, seed)
         # Keep each rewrite paired with a clean control, even in a one-seed run.
-        places = rng.sample(Layout().free(), 8)
+        places = rng.sample(Layout().free(), 10)
         layout = Layout([Placed(*spot, "total_once" if i % 2 else "total_twice") for i, spot in enumerate(places)])
         return Case(layout, {"seed": seed, "slots": places})
 
@@ -259,6 +259,14 @@ class SubtotalIdentities(Property):
                 base = original[subtotal][1:]
                 changed[subtotal] = f"={base}+0" if seed % 2 else f"=0+{base}"
             else:
+                if scenario == 4:
+                    scale = f"{get_column_letter(col + 1)}{row}"
+                    changed[scale] = 2
+                    remove = f"{column}{row + 1}" if item.snippet == "total_twice" else subtotal
+                    inner = f"(SUM({column}{row}:{subtotal})-{remove})"
+                    original[total] = f"={inner}*2"
+                    changed[total] = f"={scale}*{inner}" if seed % 2 else f"={inner}*{scale}"
+                    continue
                 if scenario == 3:
                     # Two blocks occupy five rows. The first subtotal covers
                     # two details, the second covers one.

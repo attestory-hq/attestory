@@ -269,6 +269,12 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
             ),
             "Restore the full range, or confirm the cells left out should be excluded.",
         )
+    if kind == "subtotal_counted_twice" and data.get("detail") == "single_input":
+        return (
+            "A sum repeats a single input",
+            "The total includes both a cell and a SUM of that cell. The repeated amount may be intentional.",
+            "Check whether the repeated amount belongs in the total.",
+        )
     if kind in {"subtotal_counted_twice", "existing_subtotal_counted_twice"}:
         locations = data.get("subtotal_locations") or []
         many = len(locations) != 1
@@ -869,6 +875,12 @@ def describe(kind: str, location: str, data: dict) -> tuple[str, str, str]:
                 "apps and code that read the file see them as empty."
             ),
             "Recalculate and save a copy in Excel or LibreOffice Calc to store the results.",
+        )
+    if kind == "error_shown" and data.get("detail") == "non_excel_error":
+        return (
+            "Unrecognized error text",
+            "Another program appears to have saved this workbook with error text that Excel does not use.",
+            "Open the workbook in Excel and recalculate it before checking again.",
         )
     if kind == "error_shown":
         error = after.get("value")

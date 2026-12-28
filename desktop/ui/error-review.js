@@ -2,7 +2,7 @@
 import {traceErrors} from "./vendor/attestory-core.mjs";
 
 export function errorReview(snapshot, lint) {
-  const errors = lint.findings.filter(f => f.kind === "error_shown");
+  const errors = lint.findings.filter(f => f.kind === "error_shown" && f.detail !== "non_excel_error");
   // Grouping changes how errors are shown, not how serious they are: the
   // verdict stays lint's, as in the CLI and the browser.
   const severities = new Map(errors.flatMap(f => (f.locations ?? [f.location]).map(at => [at, f.severity])));
@@ -34,7 +34,7 @@ export function errorReview(snapshot, lint) {
     if (!groups.has(key)) groups.set(key, {location, error, broken, chain, locations: [location]});
     if (address !== groups.get(key).location) groups.get(key).locations.push(address);
   }
-  const findings = lint.findings.filter(f => f.kind !== "error_shown");
+  const findings = lint.findings.filter(f => f.kind !== "error_shown" || f.detail === "non_excel_error");
   for (const {location, error, broken, chain, locations} of groups.values()) {
     const n = locations.length;
     const title = broken ? "Broken reference" : "Saved error · " + error;

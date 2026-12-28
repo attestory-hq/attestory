@@ -56,7 +56,7 @@ every formula.
 | `invariant_wrap_call` | formula | after `F(...)` → `(F(...))` for one call | a call exists |
 | `invariant_wrap_range_argument` | formula | after `F(A1:A4,...)` → `F((A1:A4),...)`: a reference in parentheses is the same reference | a range is a whole argument |
 | `invariant_pattern_spelling` | lint | Rewriting numeric additions as SUM, anchoring a reference or qualifying its sheet preserves STR001 findings | broken and correct patterns |
-| `invariant_subtotal_spelling` | lint | Both spellings match the expected ERR002 locations for split sums, zero additions and equivalent half weights across one or two blocks (#255–256) | every seed includes errors and controls |
+| `invariant_subtotal_spelling` | lint | Both spellings match the expected ERR002 locations for split sums, zero additions and equivalent half weights across one or two blocks and cell multipliers after subtraction (#255–256) | every seed includes errors and controls |
 | `invariant_swap_terms` | formula | after `=F(...)+G(...)` → `=G(...)+F(...)` (or `*`) | the formula is exactly two calls added or multiplied |
 | `invariant_add_sheet` | workbook | after adding a sheet nothing refers to, anywhere in the order | always |
 | `invariant_rename_sheet` | workbook | after renaming a sheet and updating its references, as Excel does | no text in a formula names the sheet (INDIRECT text isn't updated) |

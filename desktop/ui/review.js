@@ -185,6 +185,7 @@ export function describeReview(review, ignored) {
   const still = review.compared && !fresh.length && !broken && errors.length
     ? " · " + count(errors.length, "error") + " still open" : "";
   const headline = review.incomplete ? "Some checks could not finish"
+    : review.formulas === 0 && !open.length && !resolved ? "No formulas to check"
     : review.compared && fresh.length ? count(fresh.length, "new issue")
     : broken ? "Broken reference detected"
     : !review.compared ? "Opening check"

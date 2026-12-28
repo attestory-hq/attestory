@@ -29,6 +29,10 @@ A rule fires where it shouldn't? [Report a false alarm](https://github.com/attes
 Want a rule that isn't here? See [Rule ideas](RULE_IDEAS.md), and
 [Writing a lint rule](WRITING_A_RULE.md) to add one.
 
+If the workbook contains only values and has no findings or stopped rules,
+the readable result says “No formulas to check”. JSON still reports `PASS`
+with zero formulas in coverage, and the exit code remains zero.
+
 ## Errors, warnings and advisories
 
 Every finding has a level, shown in words in the terminal, the HTML report,
@@ -225,6 +229,11 @@ the same sheet is one too. Examples include `=B2+B3+B4`, `=SUM(B2:B3)+B4`,
 `=B2-B3`, or cells with a gap between them (`=B2+B4`), isn't taken for a
 subtotal.
 
+If the only overlaps come from single-cell copies like `=SUM(B5)`,
+`=SUM($B5)` or `=+SUM(B5)`, the finding is a warning. Repeating one
+amount may be intentional. An explicit range such as `SUM(B5:B5)`
+still counts as a subtotal, as does a multi-cell range.
+
     =SUM(B2:B5)            flagged: B5 is =SUM(B2:B4)
     =SUM(B2:B5)            flagged: B5 is =B2+B3+B4
     =SUM(B3:B5)            flagged: B3:B4 counted twice
@@ -258,7 +267,7 @@ proves the total adds it up exactly as often as it takes it out, so its value
 can't depend on the subtotal. Only these steps are followed: `+` and `-`,
 parentheses, a leading `-`, `SUM` and `SUBTOTAL(9, ...)`, and wrappers
 around parts that already cancel: `ROUND`, `ROUNDUP` or `ROUNDDOWN`,
-multiplying or dividing by a typed number, an `IF` whose condition doesn't
+multiplying by a separate cell, multiplying or dividing by a typed number, an `IF` whose condition doesn't
 use the subtotal and whose other branch doesn't add it up, and `MAX` or `MIN`
 (they return one of their arguments) when no argument adds it up.
 
@@ -274,6 +283,7 @@ use the subtotal and whose other branch doesn't add it up, and `MAX` or `MIN`
     =SUM(B2:B5)-ABS(B5)          flagged: equal only if B5 isn't negative
     =SUM(B2:B5)-IF(A1,B5,0)      flagged: B5 is taken out only sometimes
     =(SUM(B2:B5)-B5)/C1          flagged: divided by a cell, not a typed number
+    =(SUM(B2:B5)-B5)*C2          not flagged: B5 cancels before multiplication
     =SUM(B2:B5)-B5*0.5           flagged: half of B5 is still counted twice
 
 A sum that only adds (cells, ranges and `SUM` joined by `+`, with a leading
@@ -372,6 +382,10 @@ at the first cell that doesn't only pass an error on, where fixing starts:
 error range only for its size or position (`ROWS`, `COLUMN`) doesn't count as
 using it.
 
+Some spreadsheet programs store diagnostic text in error cells. ERR006
+groups unrecognized error text across sheets into one warning. Open the
+workbook in Excel and recalculate before relying on those results.
+
 ### ERR007: circular references
 
 Formulas whose result depends on itself, directly (`=SUM(B2:B10)` in B10) or
@@ -420,6 +434,7 @@ shows a normal-looking result: a total that silently skips a line, a lookup
 on a deleted table that returns 0 on every row, a flag that can never be 1.
 Nothing in the cell shows the reference is gone.
 
+    =IFERROR(Q85/#REF!-1,"N/A")                flagged: a missing denominator hidden by text
     =IF(ISNUMBER(#REF!),"Y","N")               flagged: always "N"
     =IFERROR(VLOOKUP(A2,#REF!,3,FALSE),0)      flagged: a deleted lookup table
     =IF(F2,#REF!,"")                           flagged: an error waiting for F2
@@ -486,6 +501,20 @@ formulas (amount, change, amount, change) isn't a pattern broken at every
 other cell either: a cell two or four away with the same formula shows it. Cells on one sheet that
 break their pattern the same way (the same formula where the neighbours have
 the same other one) are reported together, as one finding listing them all.
+
+When just two neighbours agree, lint looks for a close edit (at least
+60% shared tokens in order after translation), a new number of 1,000 or
+more, a broken alternating pattern, or a typed replacement other than
+zero, NA or a boolean. It also keeps a formula that reads only some of
+the expected inputs (`=B4` where `=A4*B4` was expected, `=200*Rate` for
+`=A4*B4*Rate`) and a single link one row or column away from the
+expected one (`=Budget!E10` for `=Budget!E9`). For other simple links it checks for three consecutive
+matching links before reporting a changed link or a numeric adjustment.
+At the end of three or more matching calculations, lint also keeps
+unexpected calculations and formulas reduced to one of their inputs.
+Multiplication replacing an anchored link is also reported. Long expressions
+(over 64 tokens) keep the existing check. Compare uses the saved edit as
+evidence and does not apply this filter.
 
 ### STR002: numbers stored as text (off by default, experimental)
 

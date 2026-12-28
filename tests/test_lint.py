@@ -3057,3 +3057,156 @@ def test_unsafe_halved_blocks():
     _check_blocks("=SUM(B2:B7)/3", True)
     _check_blocks("=SUM(B2:B7)/2", True, B7="=SUM(B3:B6)")
     _check_blocks("=SUM(B2:B11)/2", True, B8="=1", B9=8, B10=3, B11="=SUM(B9:B10)")
+
+
+def _short_run(values):
+    def build(book, sheet):
+        book.create_sheet("Budget")
+        for address, formula in values.items():
+            sheet[address] = formula
+    return build
+
+
+def _pattern_hits(values):
+    return {f.location for f in lint(_snapshot(_short_run(values)), select=["STR001"]).findings}
+
+
+def test_str001_keep_planted_edits():
+    cases = [
+        ("D5", {"B5": "=A5*Budget!$B$2", "C5": "=B5*Budget!$B$2", "D5": "=C5*300"}),
+        ("E5", {**{c+"5": f"=Budget!{c}19" for c in "BCDEFG"}, "E5": "=Budget!E20"}),
+        ("I50", {"I49": "=A1", "I50": "=H50-H49-6404660", "I51": "=H51-H50", "I52": "=H52-H51"}),
+        ("I227", {**{f"I{r}": f"=H{r}-H{r-1}" for r in range(220, 231)}, "I227": "=(H227-H226-14911810)*-1"}),
+        ("O7", {**{f"O{r}": f"=SUM(C{r}:N{r})" for r in range(3, 11)}, "O7": "=SUM(C7:M7)"}),
+    ]
+    for formula in ("=Budget!N20", "=Budget!N19+1500"):
+        cases.append(("N5", {**{c+"5": f"=Budget!{c}19" for c in "BCDEFGHIJKLM"}, "N5": formula}))
+    for target, values in cases:
+        assert "Model!" + target in _pattern_hits(values), target
+
+
+def test_str001_keeps_lone_slips_beside_two_neighbours():
+    product = {"C2": "=A2*B2", "C3": "=A3*B3"}
+    totals = {"D2": "=A2+B2+C2", "D3": "=A3+B3+C3"}
+    links = {"C2": "=Budget!E7", "C3": "=Budget!E8"}
+    cases = [
+        ("C4", {**product, "C4": "=B4"}),  # multiplier dropped
+        ("D4", {**totals, "D4": "=+A4"}),  # terms dropped
+        ("C4", {"C2": "=A2*B2*Rate", "C3": "=A3*B3*Rate", "C4": "=200*Rate"}),  # inputs typed over
+        ("C4", {**links, "C4": "=Budget!E9-48250"}),  # large typed adjustment
+        ("C4", {**links, "C4": "=Budget!E10"}),  # one row off
+        ("C4", {**links, "C4": "=Budget!D9"}),  # one column off
+        ("C4", {"C2": "=B5", "C3": "=B6", "C4": "=A7"}),  # one column off, same sheet
+    ]
+    for target, values in cases:
+        assert "Model!" + target in _pattern_hits(values), values[target]
+
+
+def test_str001_short_run_still_quiet_for_distant_links_and_small_plugs():
+    links = {"C2": "=Budget!E7", "C3": "=Budget!E8"}
+    for formula in ("=Budget!E12", "=Budget!E9+50", "=Other!E9"):
+        assert not _pattern_hits({**links, "C4": formula}), formula
+
+
+def test_str001_dropped_operand_and_pasted_sum_at_long_edge():
+    run = {f"C{r}": f"=A{r}*B{r}" for r in range(2, 9)}
+    for edit in ("=A9", "=SUM(D9:G9)"):
+        assert _pattern_hits({**run, "C9": edit}) == {"Model!C9"}
+
+
+def test_str001_short_run_controls():
+    # The existing same-cell exception applies even when the anchors differ.
+    assert not _pattern_hits({"C17": "=B17/$B$19", "C18": "=B18/$B$19", "C19": "=B19/B19"})
+    assert not _pattern_hits({"B6": "=Budget!O19", "B7": "=Budget!O30", "B8": "=Budget!O31", "B9": "=Budget!B10"})
+    assert not _pattern_hits({"B26": "=A26", "B27": "=-(B10)", "B28": "=IRR(B26:G26)", "B29": "=IRR(B27:G27)"})
+    for formula in ("=C6", "=N6", "=0", "=NA()", "=TRUE()", "=FALSE()"):
+        assert not _pattern_hits({"M6": "=M2*M3", "N6": "=N2*N3", "O6": formula})
+    assert _pattern_hits({"M6": "=M2*M3", "N6": "=N2*N3", "O6": "=12500"}) == {"Model!O6"}
+
+
+def test_compare_keeps_short_link_evidence():
+    from edit_check import check_edit, findings
+
+    links = {"B7": "=Budget!O30", "B8": "=Budget!O31"}
+    before = _bytes(_short_run(links))
+    after = _bytes(_short_run({**links, "B9": "=Budget!B10"}))
+    assert findings(check_edit(before, after), "inconsistent_with_neighbours")
+
+
+def test_err006_unknown_text_is_one_file_warning():
+    def build(book, sheet):
+        other = book.create_sheet("Other")
+        for s, text in [(sheet, "HYPERLINK is not implemented. linkLocation=example"), (other, "Unsupported link")]:
+            s["A1"] = text
+            s["A1"].data_type = "e"
+        sheet["B1"] = "#REF!"
+        other["B1"] = "#CALC!"
+        other["B1"].data_type = "e"
+
+    report = lint(_snapshot(build), select=["ERR006"])
+    warnings = [f for f in report.findings if f.severity == "review"]
+    assert len(warnings) == 1 and warnings[0].locations == ["Model!A1", "Other!A1"]
+    assert "Excel" in warnings[0].next_step and "recalculate" in warnings[0].next_step
+    assert {f.location for f in report.findings if f.severity == "blocking"} == {"Model!B1", "Other!B1"}
+
+
+def test_no_formulas_readable_only(tmp_path):
+    path = _save_book(tmp_path / "Values.xlsx", lambda book, s: s.append([1, 2, 3]))
+    html = tmp_path / "values.html"
+    result = runner.invoke(app, ["lint", str(path), "--html-report", str(html)])
+    assert result.exit_code == 0
+    assert "No formulas to check" in result.output and "PASS" not in result.output
+    assert "No formulas to check" in html.read_text(encoding="utf-8")
+    data = runner.invoke(app, ["lint", str(path), "--json"])
+    assert json.loads(data.output)["results"][0]["outcome"] == "PASS"
+
+
+def test_err008_hidden_ratio_is_experimental():
+    def build(book, s):
+        s["Q85"] = 12
+        s["R85"] = '=IFERROR(Q85/#REF!-1,"N/A")'
+        book.results = {"Model!R85": "N/A"}
+
+    snapshot = _snapshot(build)
+    assert not lint(snapshot).findings
+    assert [(f.code, f.location) for f in lint(snapshot, select=["ERR008"]).findings] == [
+        ("ERR008", "Model!R85"),
+    ]
+
+
+def _err002_schedule(total, subtotal="=SUM(B2:B5)"):
+    def build(book, s):
+        _column(s, "B", [5, 6, 7, 8, subtotal, 2, total])
+        s["C1"], s["C2"] = 10, 2
+
+    return [f.severity for f in lint(_snapshot(build), select=["ERR002"]).findings if f.location == "Model!B8"]
+
+
+def test_err002_single_input_copy():
+    assert not _err002_schedule("=SUM(B2:B6)", "=B5")
+    for formula in ("=SUM(B5)", "=SUM($B5)", "=+SUM(B5)"):
+        assert _err002_schedule("=SUM(B2:B6)", formula) == ["review"], formula
+
+
+def test_err002_scaled_cancellation():
+    for formula in ("=SUM(B2:B7)-B6", "=MAX((SUM(B2:B7)-B6),C1)", "=(SUM(B2:B7)-B6)*C2",
+                    "=MAX((SUM(B2:B7)-B6),C1)*C2", "=C2*(SUM(B2:B7)-B6)"):
+        assert not _err002_schedule(formula), formula
+
+
+def test_err002_unsafe_scaling():
+    for formula in ("=SUM(B2:B7)", "=SUM(B2:B7)-B5", "=MAX(SUM(B2:B7),C1)-B6",
+                    "=(SUM(B2:B7)-B5)*C2", "=SUM(B2:B7)*C2-B6", "=(SUM(B2:B7)-B6)/C2",
+                    "=(SUM(B2:B7)-B6)*B6"):
+        assert _err002_schedule(formula) == ["blocking"], formula
+
+
+def test_err002_payment_column_and_horizontal_blocks():
+    def build(book, s):
+        _column(s, "B", [10] * 12 + ["=SUM(B2:B13)", "=SUM(B2:B14)"])
+        s["M6"], s["R6"], s["T6"] = "=SUM(H6:L6)", "=SUM(N6:Q6)", "=SUM(M6:S6)"
+
+    hits = lint(_snapshot(build), select=["ERR002"]).findings
+    assert {f.location: f.subtotal_locations for f in hits if f.severity == "blocking"} == {
+        "Model!B15": ["Model!B14"], "Model!T6": ["Model!R6"],
+    }

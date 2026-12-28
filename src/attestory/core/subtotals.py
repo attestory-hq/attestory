@@ -133,12 +133,30 @@ def _ungroup(tokens):
     return tokens
 
 
+def _single_cell(tokens):
+    if not tokens or len(tokens) != 1 or tokens[0].subtype != "RANGE":
+        return False
+    part = split_operand(tokens[0].value)
+    return bool(part and split_cell_id(part[1].replace("$", "")))
+
+
+def _single_sum(tokens):
+    if not tokens:
+        return False
+    if tokens[0].value == "+":
+        tokens = tokens[1:]
+    return (len(tokens) == 3 and _function(tokens[0]) == "SUM("
+            and tokens[-1].subtype == "CLOSE" and _single_cell(tokens[1:2]))
+
+
 def subtotal_of(formula: str, own_sheet: str, tokens=None) -> tuple[str, str, _Box, bool] | None:
     """("sum" or "subtotal", sheet, box, rounded) when the formula is a simple
     subtotal, rounded when it's in ROUND, ROUNDUP or ROUNDDOWN."""
     if tokens is None:
         tokens = _sum_tokens(formula) if _sums(formula) else None
     tokens = _ungroup(tokens)
+    if tokens and tokens[0].value == "+" and _single_sum(tokens):
+        tokens = tokens[1:]
     if not tokens or tokens[0].type != "FUNC" or tokens[-1].type != "FUNC":
         return None
     rounded = False
@@ -378,12 +396,14 @@ def _times(tokens, own_sheet: str, point, sub_kind: str) -> int | None:
         if factors is None:
             return None
         if len(factors) > 1:
-            # Nothing scaled by typed numbers stays nothing; B5*0.5 isn't proved.
+            # Only scale a proven cancellation. A cell divisor could be zero.
             for before, factor in factors:
                 if mentions(factor):
                     if before is not None and before.value == "/" or times(factor) != 0:
                         return None
                 else:
+                    if (before is None or before.value == "*") and _single_cell(_ungroup(factor)):
+                        continue
                     value = _number(factor)
                     if value is None or before is not None and before.value == "/" and value == 0:
                         return None
@@ -732,7 +752,7 @@ def double_counted(formulas: dict[str, str], cells=None) -> dict[str, list[tuple
     return result
 
 
-def double_count_data(pairs) -> dict:
+def double_count_data(pairs, formulas) -> dict:
     """A finding's data for a total's pairs from double_counted: the
     subtotals (subtotal_locations), the cells counted twice through each, in the same
     order (references), and detail "rounded" when a subtotal is rounded."""
@@ -743,6 +763,8 @@ def double_count_data(pairs) -> dict:
         "subtotal_locations": list(first),
         "references": [overlap for overlap, _ in first.values()],
     }
+    if all(_single_sum(_sum_tokens(formulas[loc])) for loc in first):
+        data["detail"] = "single_input"
     if any(rounded for _, rounded in first.values()):
         data["detail"] = "rounded"
     return data
