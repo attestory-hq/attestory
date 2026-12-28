@@ -1645,6 +1645,8 @@ def _formula_change(
 
 _MAX_SWAP_CELLS = 10_000  # larger ranges aren't looked into
 _LABEL_LENGTH = 40
+# Labels compared to tell lines apart (never shown) may be longer.
+_COMPARED_LABEL_LENGTH = 200
 
 
 def _operand_cells(operand: str, own_sheet: str, sheets: dict[str, str]) -> list[str] | None:
@@ -1671,9 +1673,10 @@ def _filled(cell: Cell | None) -> bool:
     return cell is not None and cell.value_type != "empty"
 
 
-def _row_label(cells: dict[str, Cell], location: str) -> str | None:
+def _row_label(cells: dict[str, Cell], location: str, limit: int = _LABEL_LENGTH) -> str | None:
     """The text a cell is labelled with: the first filled cell to its left,
-    when that is short text (``Tax rate`` for the rate in B3)."""
+    when that is short text (``Tax rate`` for the rate in B3), of at most
+    ``limit`` characters."""
     sheet, position = _position(location)
     if position is None:
         return None
@@ -1683,7 +1686,7 @@ def _row_label(cells: dict[str, Cell], location: str) -> str | None:
         if not _filled(cell):
             continue
         text = str(cell.value).strip() if cell.value_type == "text" else ""
-        return text if text and len(text) <= _LABEL_LENGTH else None
+        return text if text and len(text) <= limit else None
     return None
 
 
@@ -1704,7 +1707,13 @@ def _same_labelled_cells(layout: _Layout, location: str, candidate: WorkbookSnap
     the move was worked out wrongly, as when two tables side by side got a
     line at different rows), "labels" when only the labels match, None when
     that can't be told or a label differs. Only rows count: columns that
-    moved, names, and references to other workbooks give None."""
+    moved, names, and references to other workbooks give None.
+
+    Labels only tell lines apart when the cell read and the cell Excel would
+    have moved the reference to have different labels now: among loans all
+    labelled Active, or Totals every few rows, they say nothing, whatever the
+    cells hold, so that gives None too (unless Excel would have written
+    #REF!, which leaves no second cell)."""
     sheet = location.rpartition("!")[0]
     sheets = {name.upper(): name for name in candidate.sheets}
     verdict, changed = "same", False
@@ -1721,9 +1730,16 @@ def _same_labelled_cells(layout: _Layout, location: str, candidate: WorkbookSnap
         if not cells:
             return None
         for cell in cells:
-            then, now = _row_label(layout.old_cells, cell), _row_label(candidate.cells, cell)
+            then = _row_label(layout.old_cells, cell, _COMPARED_LABEL_LENGTH)
+            now = _row_label(candidate.cells, cell, _COMPARED_LABEL_LENGTH)
             if then is None or now is None or then.casefold() != now.casefold():
                 return None
+            target = alignment.map_cell(*split_cell_id(cell.rpartition("!")[2]))
+            if target is not None:
+                there = _row_label(candidate.cells, f"{cell.rpartition('!')[0]}!{get_column_letter(target[0])}{target[1]}",
+                                   _COMPARED_LABEL_LENGTH)
+                if there is not None and there.casefold() == now.casefold():
+                    return None
             if not _same_contents(layout.old_cells.get(cell), candidate.cells.get(cell)):
                 verdict = "labels"
     return verdict if changed else None
@@ -1758,12 +1774,12 @@ def _new_line_formula(layout: _Layout, location: str, candidate: WorkbookSnapsho
         return False
     # A formula with a label of its own must read cells with that label:
     # Amortization reading the row that now holds Integration is stale.
-    label = _row_label(candidate.cells, location)
+    label = _row_label(candidate.cells, location, _COMPARED_LABEL_LENGTH)
     if label is not None:
         sheets = {name.upper(): name for name in candidate.sheets}
         for operand in range_operands(new.normalized_formula or ""):
             for cell in _operand_cells(operand, sheet, sheets) or [None]:
-                read = None if cell is None else _row_label(candidate.cells, cell)
+                read = None if cell is None else _row_label(candidate.cells, cell, _COMPARED_LABEL_LENGTH)
                 if read is None or read.casefold() != label.casefold():
                     return False
     return True
