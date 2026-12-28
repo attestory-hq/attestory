@@ -152,11 +152,12 @@ def test_extended_period_and_changed_inputs(tmp_path):
         cases[mode] = str(path)
     original = Path(cases["original"]).read_bytes()
     reports = {k: audit_files(original, Path(v).read_bytes()).to_dict() for k, v in cases.items()}
-    for mode, kind in (("blank", "formula_removed"), ("zero", "formula_replaced")):
+    # A typo in a new period header ("gap") doesn't stop the formula being a move.
+    for mode, kind in (("blank", "formula_removed"), ("zero", "formula_replaced"), ("gap", "formula_removed")):
         assert reports[mode]["outcome"] == "PASS"
         assert any(f["kind"] == kind and f["severity"] == "review" and f.get("detail") == "moved"
                    for f in reports[mode]["findings"])
-    for mode in ("missing", "wrong", "gap", "overwrite", "constant", "fixed"):
+    for mode in ("missing", "wrong", "overwrite", "constant", "fixed"):
         assert reports[mode]["outcome"] == "FAIL"
     if not shutil.which("node"):
         pytest.skip("needs Node 22")
