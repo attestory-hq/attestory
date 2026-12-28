@@ -110,7 +110,7 @@ for (const name of ["forecast", "assumptions"]) {
 if (missing.length) throw Error(JSON.stringify(missing));
 """
     out = subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(files)],
-                         check=False, cwd=DESKTOP, capture_output=True, text=True)
+                         check=False, cwd=DESKTOP, capture_output=True, text=True, encoding="utf-8")
     assert out.returncode == 0, out.stderr
     counts = dict(line.split(" ", 1) for line in out.stdout.splitlines())
     assert all(int(n.split()[0]) > 0 and int(n.split()[1]) > 0 for n in counts.values()), counts

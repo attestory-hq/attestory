@@ -95,7 +95,7 @@ assert.equal(calls, 2 * first);
 process.stdout.write(JSON.stringify(results));
 """
     out = subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(cases)],
-                         cwd=DESKTOP, check=False, capture_output=True, text=True)
+                         cwd=DESKTOP, check=False, capture_output=True, text=True, encoding="utf-8")
     assert out.returncode == 0, out.stderr
     for key, js in json.loads(out.stdout).items():
         py = audit_files(Path(cases["original"]).read_bytes(), Path(cases[key]).read_bytes()).to_dict()
@@ -104,12 +104,12 @@ process.stdout.write(JSON.stringify(results));
 
 
 def test_one_folder_and_no_arbitrary_path_commands():
-    ui = (DESKTOP / "ui/index.html").read_text()
+    ui = (DESKTOP / "ui/index.html").read_text(encoding="utf-8")
     for action in ("watch-folder", "change-folder", "stop-folder"):
         assert f'id="{action}"' in ui
     assert 'type="file"' not in ui
     assert "Nothing is uploaded" in ui
-    commands = (DESKTOP / "src-tauri/src/folder.rs").read_text()
+    commands = (DESKTOP / "src-tauri/src/folder.rs").read_text(encoding="utf-8")
     for command in commands.split("#[tauri::command]")[1:]:
         assert "path:" not in command.split("{", 1)[0].lower()
 
@@ -191,7 +191,7 @@ for (const name of Object.keys(files)) {
 process.stdout.write(JSON.stringify(results));
 """
     out = subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(cases)],
-                         cwd=DESKTOP, check=False, capture_output=True, text=True)
+                         cwd=DESKTOP, check=False, capture_output=True, text=True, encoding="utf-8")
     assert out.returncode == 0, out.stderr
     for name, js in json.loads(out.stdout).items():
         for field in ("outcome", "headline", "findings"):
@@ -234,7 +234,7 @@ for (const name of Object.keys(files)) {
 process.stdout.write(JSON.stringify(results));
 """
     result = subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(files)],
-                            cwd=DESKTOP.parent, check=True, capture_output=True, text=True)
+                            cwd=DESKTOP.parent, check=True, capture_output=True, text=True, encoding="utf-8")
     assert json.loads(result.stdout) == expected
 
 
@@ -348,7 +348,7 @@ for (const name of Object.keys(files)) {
 process.stdout.write(JSON.stringify(out));
 """
     result = subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(files)],
-                            cwd=DESKTOP, check=True, capture_output=True, text=True)
+                            cwd=DESKTOP, check=True, capture_output=True, text=True, encoding="utf-8")
     alerts = json.loads(result.stdout)
     keys = {name: {key for key, _ in found} for name, found in alerts.items()}
     assert [at for _, at in alerts["alerted"]] == ["Revenue!F12"]
@@ -386,7 +386,7 @@ for (const name of ["moved", "typed"]) {
 process.stdout.write(JSON.stringify(out));
 """
     result = subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(files)],
-                            cwd=DESKTOP, check=True, capture_output=True, text=True)
+                            cwd=DESKTOP, check=True, capture_output=True, text=True, encoding="utf-8")
     # The list says what happened in one sentence; the file's screen names the cell.
     assert json.loads(result.stdout) == {
         "moved": ["Formula moved and changed · Fee (Plan!F4)", []],
@@ -470,7 +470,7 @@ for (const name of names) {
 process.stdout.write(JSON.stringify(out));
 """
     result = subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(files)],
-                            cwd=DESKTOP, check=True, capture_output=True, text=True)
+                            cwd=DESKTOP, check=True, capture_output=True, text=True, encoding="utf-8")
     return json.loads(result.stdout)
 
 
@@ -528,7 +528,7 @@ const report = {outcome:"FAIL", headline:"h", findings:[f("blocking"), f("review
 process.stdout.write(receiptBody(report));
 """
     plain = subprocess.run(["node", "--input-type=module", "-e", script], cwd=DESKTOP,
-                           check=True, capture_output=True, text=True).stdout
+                           check=True, capture_output=True, text=True, encoding="utf-8").stdout
     assert ">error<" in plain and ">warning<" in plain
 
 
@@ -566,7 +566,7 @@ out.later = summary;
 process.stdout.write(JSON.stringify(out));
 """
     result = subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(files)],
-                            cwd=DESKTOP, check=True, capture_output=True, text=True)
+                            cwd=DESKTOP, check=True, capture_output=True, text=True, encoding="utf-8")
     out = json.loads(result.stdout)
     assert out["refs"] == {"complete": True, "blocking": 1, "text": "14 cells show #REF!"}
     assert out["warnings"] == {"complete": True, "blocking": 0, "text": ""}
