@@ -1,0 +1,66 @@
+// The file screen of a spreadsheet open in Excel: the same screen as a
+// watched folder's file. Built from the review the window already keeps
+// (review.js); findings, severities and codes don't change. Each possible
+// mistake can be marked intentional on its own, as before.
+import {consolidate} from "./review.js";
+import {arrange} from "./changes.js";
+import {changePhrase, count, mistakeSentence, value} from "./words.js";
+
+// A review item keeps the old and new content as plain values.
+const isFormula = v => typeof v === "string" && v.startsWith("=");
+function state(v) {
+  if (v == null) return {value_type: "empty", value: null};
+  if (typeof v === "number") return {value_type: "number", value: v};
+  if (typeof v === "boolean") return {value_type: "bool", value: v};
+  if (/^\d{4}-\d\d-\d\dT/.test(String(v))) return {value_type: "date", value: v};
+  return {value_type: "text", value: v};
+}
+// What words.js reads from a finding: its kind, title and new content.
+const asFinding = f => ({kind: f.kind, title: f.title, after: state(f.to),
+  locations: f.affected ? [f.location, ...f.affected] : undefined});
+
+// A review item's sentence, for alerts and the tray.
+export const itemSentence = f => mistakeSentence(asFinding(f));
+
+export function openModel(review, ignored = new Set()) {
+  const names = review?.names ?? {};
+  const named = location => ({location, name: null, label: null, heading: null, ...names[location]});
+  const items = consolidate((review?.items ?? []).map((f, index) => ({...f, index, ignored: ignored.has(f.signature)})));
+  const mistakes = [];
+  const taken = new Set();
+  for (const f of items) {
+    if (!f.signature || f.ignored || f.severity !== "blocking" || f.section === "resolved") continue;
+    // Two findings about the same cell and the same edit are one row.
+    const edit = JSON.stringify([f.location, f.from, f.to]);
+    if (taken.has(edit)) continue;
+    taken.add(edit);
+    mistakes.push({...named(f.location), sentence: mistakeSentence(asFinding(f)), signature: f.signature,
+      oldFormula: isFormula(f.from) && !isFormula(f.to) ? f.from : null});
+  }
+  const mistaken = new Set(mistakes.map(m => m.location));
+  const rows = [];
+  const seen = new Set();
+  for (const f of items) {
+    if (f.section === "resolved" || mistaken.has(f.location) || seen.has(f.location)) continue;
+    if (!f.changed && !f.signature) continue;
+    seen.add(f.location);
+    let phrase = f.ignored ? "marked intentional" : f.signature ? changePhrase(asFinding(f)) : null;
+    if (!phrase && isFormula(f.to) && isFormula(f.from) && f.to !== f.from) phrase = "formula changed";
+    if (!phrase && isFormula(f.to) && !isFormula(f.from)) phrase = "new formula";
+    if (!phrase && isFormula(f.from) && !isFormula(f.to)) phrase = "formula replaced";
+    rows.push({...named(f.location), before: phrase ? null : value(state(f.from)),
+      after: phrase ? null : value(state(f.to)), phrase});
+  }
+  return {complete: !review?.incomplete, compared: !!review?.compared, mistakes, changes: arrange(rows)};
+}
+
+// The one sentence under the spreadsheet's name, in the window's list and
+// in the tray: the first possible mistake, else how much changed.
+export function openSentence(model) {
+  const [first, ...rest] = model.mistakes;
+  if (first) return first.sentence + (rest.length ? ", and " + rest.length + " more" : "");
+  const edits = model.changes.reduce((n, c) => n + (c.locations?.length ?? 1), 0);
+  const changed = !model.compared && !edits ? "Checked. Save to see what changed"
+    : edits ? count(edits, "change", "changes") : "No changes";
+  return model.complete ? changed : changed + ". Some checks couldn’t finish";
+}

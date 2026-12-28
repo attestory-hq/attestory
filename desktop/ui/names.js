@@ -51,7 +51,7 @@ export function shown(state) {
 
 export function cellName(cells, location) {
   const at = split(location);
-  if (!at || !cells) return {name: null, place: location ?? ""};
+  if (!at || !cells) return {name: null, place: location ?? "", label: null, heading: null};
   const [sheet, col, row] = at;
   const cell = (c, r) => cells[sheet + "!" + letters(c) + r];
   // The row label: the first text to the left, from the start of its run.
@@ -59,12 +59,12 @@ export function cellName(cells, location) {
   while (c > 0 && !words(cell(c, row))) c--;
   while (c > 1 && words(cell(c - 1, row))) c--;
   const label = c > 0 ? words(cell(c, row)) : null;
-  if (!label) return {name: null, place: location};
+  if (!label) return {name: null, place: location, label: null, heading: null};
   // The heading: the top of the filled block above the cell.
   let r = row - 1;
   while (r > 0 && !filled(cell(col, r))) r--;
   while (r > 1 && filled(cell(col, r - 1))) r--;
   const top = r > 0 ? heading(cell(col, r)) : null;
   const name = top && top !== label ? label + ", " + top : label;
-  return {name, place: name + " (" + location + ")"};
+  return {name, place: name + " (" + location + ")", label, heading: top !== label ? top : null};
 }

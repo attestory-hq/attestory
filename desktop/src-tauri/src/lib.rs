@@ -13,6 +13,7 @@ pub mod active;
 mod checker;
 mod folder;
 mod links;
+mod show;
 #[cfg(target_os = "macos")]
 mod desktop_actions;
 #[cfg(windows)]
@@ -276,6 +277,8 @@ pub struct SettingsView {
     /// windows, macos or linux.
     platform: &'static str,
     version: &'static str,
+    /// When this version was built, in milliseconds since 1970.
+    built: u64,
 }
 
 fn settings_view(settings: &Settings) -> SettingsView {
@@ -286,6 +289,7 @@ fn settings_view(settings: &Settings) -> SettingsView {
         private_alerts: settings.private_alerts,
         platform: std::env::consts::OS,
         version: env!("CARGO_PKG_VERSION"),
+        built: env!("ATTESTORY_BUILT_MS").parse().unwrap_or(0),
     }
 }
 
@@ -372,8 +376,7 @@ pub fn run() {
             checker::review_status,
             #[cfg(any(windows, target_os = "macos"))]
             desktop_actions::launch_at_login,
-            #[cfg(any(windows, target_os = "macos"))]
-            checker::go_to_cell,
+            show::show_cell,
             checker::open_report,
             checker::tray_summary,
             checker::fit_popover,

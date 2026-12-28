@@ -15,7 +15,8 @@ const read = name => readFileSync(new URL(name, ui), "utf8");
 const page = read("popover.html").replace("<head>", `<head><base href="${ui.href}">`)
   .replace('src="popover.js"', "");
 const script = read("popover.js").replace('import {coalesced} from "./redraw.js";', read("redraw.js"))
-  .replace('import {timestamp, startClock, savePhase, canCheck, stableRows, resultLabel} from "./freshness.js";', read("freshness.js"));
+  .replace('import {savePhase, canCheck, stableRows} from "./freshness.js";', read("freshness.js"))
+  .replace('import {coverage} from "./coverage.js";', read("coverage.js"));
 const mock = `
 let count = 1;
 window.__TAURI__ = {
@@ -26,14 +27,17 @@ window.__TAURI__ = {
     if (name === "fit_popover") return;
     if (name !== "tray_summary") throw Error(name);
     return {light: "fail", label: "Needs review", workbooks: Array.from({length: count}, () => ({
-      name: "Quarterly forecast for the whole financial year with a very long filename.xlsx",
-      label: "Active in Excel", last: {issues: 123, outcome: "FAIL", report: true, checked_ms: Date.now(), summary: "2 errors · 121 warnings"}
+      name: "Quarterly forecast for the whole financial year with a very long filename.xlsx", path: "C:/Forecast.xlsx",
+      label: "Active in Excel", last: {issues: 123, outcome: "FAIL", report: true, checked_ms: Date.now(),
+        headline: "A formula was replaced by a number, and 1 more"}
     }))};
   }}
 };
 `;
 const moduleUrl = code => "data:text/javascript;base64," + Buffer.from(code).toString("base64");
-const review = moduleUrl(read("review.js"));
+// A data: module can't import by a relative path: hand review.js the core the same way.
+const core = moduleUrl(read("vendor/attestory-core.mjs"));
+const review = moduleUrl(read("review.js").replace("./vendor/attestory-core.mjs", core));
 const view = moduleUrl(read("review-view.js").replace("./review.js", review));
 const test = `
 document.body.style.width = "380px";
@@ -44,18 +48,20 @@ for (count of [1, 6]) {
   const height = card.offsetHeight;
   const scrolls = $("lists").scrollHeight > $("lists").clientHeight;
   if (!$("settings") || scrolls !== (count === 6) || height > 480 ||
-      (count === 1 && height >= 320) || document.querySelectorAll(".link").length !== count)
+      (count === 1 && height >= 320) || document.querySelectorAll("[data-action=report]").length !== count ||
+      document.querySelectorAll(".tile[aria-label]").length !== count || $("tray-title").textContent !== count + (count === 1 ? " spreadsheet" : " spreadsheets") + " to check")
     throw Error("Incorrect height, scrolling or controls");
-  for (const item of document.querySelectorAll("button, .name, .detail")) {
+  for (const item of document.querySelectorAll("button, .row b, .row small")) {
     const rect = item.getBoundingClientRect();
     if (rect.left < 0 || rect.right > 380 || !rect.width) throw Error("Horizontal overflow");
   }
   if ($("open").getBoundingClientRect().bottom > height) throw Error("Footer clipped");
 }
-const sample = {name: "Book.xlsx", path: "/Book.xlsx", last: {outcome: "PASS", checked_ms: Date.now() - 10000}};
-if (!row(sample, true).includes("Checked") || age(1000, 11000) !== "10s ago") throw Error("Freshness");
+const sample = {name: "Book.xlsx", path: "/Book.xlsx", last: {outcome: "PASS", headline: "3 changes", checked_ms: Date.now() - 10000}};
+if (!row(sample, true).includes("3 changes") || !row(sample, true).includes(">Book<")) throw Error("Sentence");
+if (!row({...sample, name: "<b>x</b>.xlsx"}, true).includes("&lt;b&gt;x&lt;/b&gt;")) throw Error("Escaping");
 const pending = row({...sample, settling: true}, true);
-if (!pending.includes("Save detected") || pending.includes("Checked") || !pending.includes("Check now")) throw Error("Settling");
+if (!pending.includes("Save detected") || pending.includes("3 changes") || !pending.includes("Check now")) throw Error("Settling");
 if (row({...sample, checking: true}, true).includes("Check now") || row(sample, false).includes("Check now")) throw Error("Check availability");
 const {renderReview, revealFinding} = await import("${view}");
 const report = document.createElement("div");

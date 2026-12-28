@@ -1,32 +1,75 @@
-/* Match the browser checker in web/index.template.html. */
+/* Every colour, text size, space and corner of the desktop app is here.
+   Other stylesheets use these names only: a test checks it.
+
+   One background. Two text colours, both WCAG AA on it: --text 17.1:1,
+   --quiet 5.7:1. Three text sizes. The only other colours: the orange tile,
+   which marks a possible mistake and nothing else (3.2:1 against the page,
+   always with a text alternative), lime for "Show in Excel" (text on it
+   15.9:1), and black for the one safe next step (white on it 18.5:1). */
 :root {
-  --bg: #f6f6ef;
-  --paper: #fff;
-  --ink: #121410;
-  --muted: #54574e;
-  --line: #cecec6;
-  --tray: #eef0e7;
-  --fail: #ae310d;
-  --lime: #e5fa39;
-  --pass: #1d7138;
-  --warn: #805200;
-  --warnbg: #fff1c7;
+  --page: #f6f6ef;
+  --text: #121410;
+  --quiet: #5f6258;
+  --rule: #dfe0d7;
+  --on-dark: #ffffff;
+  --mistake: #ff4100;
+  --go: #e5fa39;
+  --go-hover: #d6ec23;
+  --dark-hover: #363a30;
+  --size-title: 27px;
+  --size-body: 16px;
+  --size-small: 14px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 14px;
+  --space-4: 18px;
+  --space-5: 28px;
+  --space-6: 44px;
+  --corner: 8px;
+  --corner-tile: 2px;
+  --tile: 9px;
+  --width: 560px;
+  --font: "Segoe UI", -apple-system, BlinkMacSystemFont, Arial, sans-serif;
+  --mono: ui-monospace, Consolas, monospace;
 }
-body { font-family: Arial, Helvetica, sans-serif; background: var(--bg); color: var(--ink); }
-button { cursor: pointer; color: inherit; font: inherit; font-weight: bold; border-radius: 8px; border: 1px solid var(--ink); }
-button.primary { background: var(--ink); color: var(--paper); }
-button.primary:hover:enabled { background: #363a30; }
-button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-input { accent-color: var(--ink); }
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { margin: 0; font: 15px/1.48 "Segoe UI", -apple-system, BlinkMacSystemFont, Arial, sans-serif; }
-button { border: 0; background: transparent; font-size: 14px; padding: 9px 13px; font-weight: 550; }
-button:hover:enabled { background: var(--tray); }
+body { margin: 0; background: var(--page); color: var(--text); font: var(--size-body)/1.5 var(--font); }
+button { cursor: pointer; color: var(--text); font: inherit; font-size: var(--size-small); font-weight: 600;
+  background: none; border: 0; border-radius: var(--corner); padding: 11px var(--space-4); }
 button:disabled { opacity: .55; cursor: default; }
-.muted, small, .where, .meta { color: var(--muted); font-size: 13px; }
-.context { opacity: 0; }
-li:hover .context, li:focus-within .context { opacity: 1; }
-@media (hover: none), (pointer: coarse) { .context { opacity: 1; } }
-@media (prefers-reduced-motion: no-preference) { .context { transition: opacity 120ms; } }
+button:focus-visible, summary:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focus-visible {
+  outline: 2px solid var(--text); outline-offset: 2px; }
+input { accent-color: var(--text); }
+select { font: inherit; font-size: var(--size-small); color: var(--text); background: var(--page);
+  border: 1px solid var(--quiet); border-radius: var(--corner); padding: var(--space-2); max-width: 100%; }
+
+/* The buttons. Lime only for "Show in Excel"; black only for the one safe
+   next step; every other action is plain text. */
+button.go { background: var(--go); }
+button.go:hover:enabled { background: var(--go-hover); }
+button.dark { background: var(--text); color: var(--on-dark); }
+button.dark:hover:enabled { background: var(--dark-hover); }
+button.plain { padding: 11px 0; border-radius: 0; }
+button.plain:hover:enabled, button.link:hover:enabled { text-decoration: underline; text-underline-offset: 3px; }
+button.link { padding: 0; border-radius: 0; font-weight: 400; color: var(--quiet); text-decoration: underline; text-underline-offset: 3px; }
+
+/* Rows on the background, thin lines between them. */
+.rows:empty { display: none; }
+.row { display: flex; align-items: center; gap: var(--space-3); width: 100%; margin: 0; padding: var(--space-4) 0;
+  border: 0; border-top: 1px solid var(--rule); border-radius: 0; background: none; text-align: left;
+  font: inherit; color: inherit; overflow-wrap: anywhere; }
+.row:first-child { border-top: 0; }
+button.row:hover:enabled b { text-decoration: underline; text-underline-offset: 3px; }
+.row .copy { flex: 1; min-width: 0; }
+.row b { display: block; font-weight: 600; }
+.row small { display: block; color: var(--quiet); font-size: var(--size-small); }
+.row.quiet, .row.quiet b { color: var(--quiet); font-weight: 400; }
+.chevron { color: var(--quiet); }
+.tile { flex: none; width: var(--tile); height: var(--tile); border-radius: var(--corner-tile);
+  background: var(--mistake); transform: rotate(-14deg); }
+.lead { color: var(--quiet); margin: var(--space-1) 0 0; }
+.lead:empty { display: none; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--space-5); row-gap: var(--space-2); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

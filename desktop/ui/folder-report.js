@@ -7,6 +7,8 @@ import {LINT_TIME_LIMIT, reportHtml} from "./report.js";
 import {sameWorkbook} from "./session.js";
 import {alertKey as openKey} from "./review.js";
 import {cellName, shown} from "./names.js";
+import {changePhrase, mistakeSentence, value} from "./words.js";
+import {arrange, where} from "./changes.js";
 
 // "Revenue growth, 2027: 0.065 → 0.07 (Assumptions!C25)", or the address
 // alone when the cell has no clear label.
@@ -50,21 +52,18 @@ export function folderSummary(report, inputs = [], origin = null, before = null,
       // The open-workbook check's key for the same problem in this save, which
       // it may already have saved as alerted (folder.rs open_alert).
       alerts.push({key, open_key: openKey({code: f.code || f.kind, location: f.location}), location: f.location,
-        place: place(f), title: f.title});
+        place: place(f), title: mistakeSentence(f)});
     }
   }
   const count = report.direct_edits.length;
-  let text = !complete ? "Changed. The comparison is incomplete."
-    : count ? count + (count === 1 ? " cell changed." : " cells changed.") : "Workbook changed.";
+  let text = !complete ? "Changed. Some checks couldn’t finish."
+    : count ? count + (count === 1 ? " cell changed." : " cells changed.") : "Spreadsheet changed.";
   if (complete && inputs.length) {
     const first = inputs[0];
     text = inputs.length === 1 ? inputLine(first, after?.cells) : inputs.length + " inputs changed.";
   }
-  if (top && complete && (errors.length || !inputs.length)) {
-    text = top.kind === "formula_replaced" && top.after?.value_type === "number" && top.detail !== "moved"
-      ? "A formula in " + place(top) + " was replaced by a typed number."
-      : top.title + (top.location ? " · " + place(top) : "");
-  }
+  if (top && complete && errors.length) text = mistakeSentence(top);
+  else if (top && complete && !inputs.length) text = top.title + (top.location ? " · " + place(top) : "");
   const review = report.findings.some(f => f.severity === "review");
   return {complete, text, blocking: errors.length > 0 || report.outcome === "FAIL", review, alerts};
 }
@@ -99,7 +98,53 @@ export async function compareFolder(original, edited, show = false, fallback) {
   const html = show ? reportHtml(report, {reviewHeading: reviewHeading(report, summary), levels: LEVELS,
     afterBlocking: changes, omitOther: inputs.map(f => f.location),
     formulas: Object.values(after.cells).filter(c => c.formula).length}) : "";
-  return {report, summary, html};
+  return {report, summary, html, screen: show ? fileModel(report, before, after, save.origin, summary.complete) : null};
+}
+
+const content = state => state?.formula ?? state?.value ?? null;
+
+// What the file screen shows: each possible mistake, then every other change
+// in one line, old → new or a few words. Two findings about the same cell and
+// the same edit are one row; a different problem is never hidden. Strings
+// are display text, set with textContent.
+export function fileModel(report, before, after, origin, complete) {
+  const cells = after?.cells;
+  const sheets = after?.sheets ?? [];
+  const named = location => {
+    const {name, label, heading} = cellName(cells, location);
+    return {location, name, label, heading};
+  };
+  const mistakes = [];
+  const edits = new Set();
+  for (const f of report.findings) {
+    if (f.severity !== "blocking" || !f.location) continue;
+    const edit = JSON.stringify([f.location, content(f.before), content(f.after)]);
+    if (edits.has(edit)) continue;
+    edits.add(edit);
+    mistakes.push({...named(f.location), sentence: mistakeSentence(f),
+      oldFormula: f.before?.formula && !f.after?.formula ? f.before.formula : null});
+  }
+  const taken = new Set(mistakes.map(m => m.location));
+  const phrases = new Map();
+  const states = new Map();
+  for (const f of report.findings) {
+    if (!f.location || taken.has(f.location)) continue;
+    if (f.before || f.after) states.set(f.location, [f.before, f.after]);
+    if (f.severity === "review" && !phrases.has(f.location)) {
+      const phrase = changePhrase(f);
+      if (phrase) phrases.set(f.location, phrase);
+    }
+  }
+  const locations = new Set([...report.direct_edits, ...phrases.keys()].filter(l => !taken.has(l) && where(l)));
+  const rows = [...locations].map(location => {
+    const [old, now] = states.get(location) ?? [before?.cells[origin?.(location)?.[0] ?? location], cells?.[location]];
+    let phrase = phrases.get(location) ?? null;
+    if (!phrase && now?.formula && old?.formula && now.formula !== old.formula) phrase = "formula changed";
+    if (!phrase && now?.formula && !old?.formula) phrase = "new formula";
+    if (!phrase && old?.formula && !now?.formula && now?.value_type !== "empty") phrase = "formula replaced";
+    return {...named(location), before: phrase ? null : value(old), after: phrase ? null : value(now), phrase};
+  });
+  return {complete, mistakes, changes: arrange(rows, sheets)};
 }
 
 // The first scan's check of one starting copy: the same rules as
@@ -108,11 +153,11 @@ export async function compareFolder(original, edited, show = false, fallback) {
 export function firstFound(report, book) {
   const complete = report.outcome !== "INCOMPLETE" && !report.checks.some(c => c.status === "incomplete");
   const blocking = report.findings.filter(f => f.severity === "blocking");
-  return {complete, blocking: blocking.length, text: blocking.length ? mistakeSentence(blocking, book) : ""};
+  return {complete, blocking: blocking.length, text: blocking.length ? firstSentence(blocking, book) : ""};
 }
 
 // "14 cells show #REF!", or the first possible mistake and how many more.
-function mistakeSentence(blocking, book) {
+function firstSentence(blocking, book) {
   if (blocking.every(f => f.kind === "error_shown")) {
     const cells = blocking.reduce((n, f) => n + (f.locations?.length ?? 1), 0);
     const errors = new Set(blocking.map(f => String(f.after?.value ?? "")));
@@ -120,7 +165,7 @@ function mistakeSentence(blocking, book) {
     return cells + (cells === 1 ? " cell shows " : " cells show ") + what;
   }
   const top = blocking[0];
-  const first = top.title + (top.location ? " at " + cellName(book?.cells, top.location).place : "");
+  const first = mistakeSentence(top) + (top.location ? " · " + cellName(book?.cells, top.location).place : "");
   return blocking.length === 1 ? first : first + ", and " + (blocking.length - 1) + " more";
 }
 

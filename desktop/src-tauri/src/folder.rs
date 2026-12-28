@@ -24,6 +24,7 @@ const PROTECTED: &str = "Password-protected, can’t be checked";
 const UNREADABLE: &str = "Couldn’t read this spreadsheet";
 const LIMIT: &str = "Not watched. Folder storage limit reached";
 const STALE: &str = "This file changed again. Review its latest version.";
+const GONE: &str = "This spreadsheet is no longer in the watched folder.";
 const STORAGE: &str = "Couldn’t save the local copy";
 type Result<T> = std::result::Result<T, String>;
 fn clock() -> u64 {
@@ -1071,6 +1072,16 @@ impl Folder {
             .filter(|b| b.ready() && b.job(&job.id) == *job && !self.offline)
             .ok_or_else(|| STALE.into())
     }
+    /// The file to show in Excel, and whether it changed since the version
+    /// compared (`hash`). Only a spreadsheet of this folder, by its ID.
+    fn source(&self, id: &str, hash: Option<&str>) -> Result<(PathBuf, bool)> {
+        let book = self.books.get(id).ok_or(GONE)?;
+        let path = self.root.join(&book.relative);
+        if !watch::is_inside(&self.root, &path) || !watch::is_workbook(&path) || !path.is_file() {
+            return Err(GONE.into());
+        }
+        Ok((path, hash.is_some_and(|h| h != book.current)))
+    }
     fn pair(&mut self, job: &Job, earlier: Option<&str>) -> Result<()> {
         if !self.valid(job)?.seen.is_empty() {
             return Err(STALE.into());
@@ -1353,18 +1364,14 @@ fn preferences(app: &AppHandle) -> Result<crate::Settings> {
 
 fn notification(batch: &[(String, Alert)], private: bool) -> Option<(String, String)> {
     let (name, first) = batch.first()?;
-    if batch.len() > 1 {
-        return Some((
-            "Attestory".into(),
-            format!("{} spreadsheets need a look.", batch.len()),
-        ));
-    }
-    if private {
-        return Some(("Attestory".into(), "A spreadsheet needs a look.".into()));
+    // The window's words: its heading for several, else the file's title
+    // and the sentence its row shows.
+    if batch.len() > 1 || private {
+        return Some(("Attestory".into(), crate::active::to_check(batch.len()) + "."));
     }
     let place = first.place.as_deref().unwrap_or(&first.location);
     Some((
-        format!("{name} needs a look"),
+        crate::active::title_of(name),
         format!("{} at {place}.", first.title),
     ))
 }
@@ -1792,6 +1799,13 @@ pub(crate) fn start(app: &AppHandle) {
             }
         }
     });
+}
+
+/// For "Show in Excel": a spreadsheet of the watched folder, by its ID.
+pub fn show_source(app: &AppHandle, id: &str, hash: Option<&str>) -> Result<(PathBuf, bool)> {
+    let svc = app.try_state::<Service>().ok_or(GONE)?;
+    let guard = svc.folder.lock().unwrap();
+    guard.as_ref().ok_or(GONE)?.source(id, hash)
 }
 
 fn main_only(window: &WebviewWindow) -> Result<()> {

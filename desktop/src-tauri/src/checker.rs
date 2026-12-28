@@ -61,7 +61,7 @@ pub struct Checker {
     notices: Mutex<BTreeMap<PathBuf, (Instant, String)>>,
     snapshots: Mutex<BTreeMap<PathBuf, Arc<Snapshot>>>,
     pub(crate) active: Mutex<Active>,
-    excel: std::sync::Arc<Mutex<crate::watch::excel::Snapshot>>,
+    pub(crate) excel: std::sync::Arc<Mutex<crate::watch::excel::Snapshot>>,
     tx: Mutex<Option<Sender<Msg>>>,
     /// Something shown changed: the tray and the windows are redrawn by the
     /// checker's loop, at most every [`REDRAW_EVERY`].
@@ -400,6 +400,8 @@ pub enum Light {
 /// One workbook in use, for the window and the popover.
 #[derive(Clone, Serialize)]
 pub struct BookStatus {
+    /// The ID the window uses for "Show in Excel": never the path.
+    id: String,
     excel: bool,
     unavailable: Option<String>,
     path: String,
@@ -422,6 +424,7 @@ fn statuses(active: &Active) -> Vec<BookStatus> {
         .books
         .iter()
         .map(|(path, book)| BookStatus {
+            id: crate::show::file_id(path),
             excel: matches!(book.baseline, crate::watch::sources::Baseline::CopyNow { .. }),
             unavailable: None,
             path: path.to_string_lossy().into_owned(),
@@ -452,6 +455,7 @@ fn display(checker: &Checker) -> (Vec<BookStatus>, Option<&'static str>) {
             let path = book.file.as_ref().map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_else(|_| book.location.clone());
             let mut row = sessions.iter().find(|s| s.path == path).cloned().unwrap_or_else(|| BookStatus {
+                id: book.file.as_ref().map(|p| crate::show::file_id(p)).unwrap_or_default(),
                 name: book.name.clone(), path, label: String::new(), since_ms: now_ms(),
                 excel: true, unavailable: None, checking: false, settling: false, last: None,
                 pinned: false, last_pinned: None, pin_since_ms: None,
@@ -555,21 +559,15 @@ pub fn outcome_label(check: &Check) -> String {
     }
 }
 
-/// The notification for a save that brought new problems, naming the file
-/// and the first cell: `None` when nothing is new.
+/// The notification for a save that brought new problems: the file's title,
+/// then the window's sentence and the first cell. `None` when nothing is new.
 pub fn notification(name: &str, new: &[Problem]) -> Option<(String, String)> {
     let first = new.iter().find(|p| p.severity == "blocking").or_else(|| new.first())?;
-    let title = if first.severity == "blocking" {
-        format!("{name}: a new problem")
-    } else {
-        format!("{name}: a change worth a look")
-    };
     let more = match new.len() - 1 {
         0 => String::new(),
-        1 => " And 1 more in the report.".to_string(),
-        n => format!(" And {n} more in the report."),
+        n => format!(" And {n} more."),
     };
-    Some((title, format!("{} at {}.{more}", first.title, first.location)))
+    Some((crate::active::title_of(name), format!("{} at {}.{more}", first.title, first.location)))
 }
 
 /// Something the tray or the windows show changed. They're redrawn by the
@@ -629,7 +627,7 @@ fn redraw(app: &AppHandle) {
     };
     let folder = crate::folder::tray_coverage(app);
     let (state, tooltip) = match folder.filter(|_| settings.watching() && state != Light::Fail) {
-        Some(c) if c.needs > 0 => (Light::Fail, "Attestory — Folder needs a look".into()),
+        Some(c) if c.needs > 0 => (Light::Fail, format!("Attestory — {}", crate::active::to_check(c.needs as usize))),
         Some(c) if c.scanning => (Light::Busy, "Attestory — Checking folder".into()),
         Some(c) if c.limited() => (Light::Idle, "Attestory — Some files couldn’t be checked".into()),
         Some(_) if books.is_empty() && message.is_none() => (Light::Idle, "Attestory — Watching folder".into()),
@@ -839,7 +837,7 @@ pub fn finish_check(
         if let Some((title, body)) = notification(&name_of(&finished.path), &alerts) {
             crate::folder::open_alert(&app, &finished.path, &alerts);
             let (title, body) = if settings.private_alerts {
-                ("Attestory".to_string(), "A spreadsheet needs a look.".to_string())
+                ("Attestory".to_string(), crate::active::to_check(1) + ".")
             } else { (title, body) };
             let token = id as i32;
             {
@@ -871,35 +869,6 @@ pub fn review_status(app: AppHandle, path: String, checked_label: String, outcom
     drop(active);
     refresh(&app);
     Ok(())
-}
-
-#[cfg(any(windows, target_os = "macos"))]
-#[tauri::command]
-pub async fn go_to_cell(app: AppHandle, path: String, sheet: String, cell: String) -> Result<(), String> {
-    let open = {
-        let checker = app.state::<Checker>();
-        let snapshot = checker.excel.lock().unwrap();
-        !snapshot.disconnected && snapshot.books.iter().any(|book|
-            book.file.as_ref().is_ok_and(|file| file == Path::new(&path)))
-    };
-    if !open || sheet.is_empty() || sheet.chars().count() > 31 || !crate::stream::valid_cell(&cell) {
-        return Err("This cell is unavailable. Check that the workbook is still open in Excel.".into());
-    }
-    tauri::async_runtime::spawn_blocking(move || {
-        #[cfg(windows)]
-        { crate::excel::go_to_cell(Path::new(&path), &sheet, &cell) }
-        #[cfg(target_os = "macos")]
-        {
-            let output = std::process::Command::new("/usr/bin/osascript")
-                .args(["-l", "JavaScript", "-e", include_str!("excel_macos.js"), &path, &sheet, &cell])
-                .output().map_err(|e| e.to_string())?;
-            if output.status.success() && output.stdout == b"selected\n" {
-                Ok(())
-            } else {
-                Err("Excel could not select that cell. Check the sheet name, visibility and Automation access.".to_string())
-            }
-        }
-    }).await.map_err(|e| e.to_string())?
 }
 
 fn notices(app: &AppHandle) -> Vec<String> {
@@ -1130,6 +1099,7 @@ mod tests {
 
     fn book(name: &str, checking: bool, last: Option<(&str, u32, u64)>) -> BookStatus {
         BookStatus {
+            id: String::new(),
             excel: false,
             unavailable: None,
             path: format!("/w/{name}"),
@@ -1196,14 +1166,14 @@ mod tests {
         let review = p("formula_changed|S!C9", "Formula changed", "S!C9", "review");
         assert_eq!(
             notification("M.xlsx", std::slice::from_ref(&review)),
-            Some(("M.xlsx: a change worth a look".into(), "Formula changed at S!C9.".into()))
+            Some(("M".into(), "Formula changed at S!C9.".into()))
         );
-        let blocking = p("formula_replaced|Revenue!B4", "Formula replaced by a typed value", "Revenue!B4", "blocking");
+        let blocking = p("formula_replaced|Revenue!B4", "A formula was replaced by a number", "Revenue!B4", "blocking");
         assert_eq!(
             notification("Q4 Forecast.xlsx", &[review, blocking]),
             Some((
-                "Q4 Forecast.xlsx: a new problem".into(),
-                "Formula replaced by a typed value at Revenue!B4. And 1 more in the report.".into()
+                "Q4 Forecast".into(),
+                "A formula was replaced by a number at Revenue!B4. And 1 more.".into()
             ))
         );
     }

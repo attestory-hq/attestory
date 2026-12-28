@@ -200,6 +200,21 @@ pub fn name_of(path: &Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string_lossy().into_owned())
 }
 
+/// A spreadsheet's title, as the window shows it: its name without .xlsx or .xlsm.
+pub fn title_of(name: &str) -> String {
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with(".xlsx") || lower.ends_with(".xlsm") {
+        name[..name.len() - 5].to_string()
+    } else {
+        name.to_string()
+    }
+}
+
+/// "1 spreadsheet to check", as the window's heading says it.
+pub fn to_check(n: usize) -> String {
+    format!("{n} {} to check", if n == 1 { "spreadsheet" } else { "spreadsheets" })
+}
+
 /// The problems not found by the check before.
 pub fn new_problems(known: &BTreeSet<String>, found: &[Problem]) -> Vec<Problem> {
     found.iter().filter(|p| !known.contains(&p.key)).cloned().collect()

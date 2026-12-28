@@ -205,7 +205,12 @@ fn local_file(location: &str) -> std::result::Result<PathBuf, &'static str> {
 
 // Resolve the full path again on the click. Never open a workbook, attach
 // by basename, or pass a string expression to Excel's Goto method.
-fn select_in(app: &Object, target: &std::path::Path, sheet: &str, cell: &str) -> Result<bool> {
+fn select_in(
+    app: &Object,
+    target: &std::path::Path,
+    sheet: &str,
+    cell: &str,
+) -> Result<Option<crate::show::Selection>> {
     let books = app.object("Workbooks")?;
     let count = i32::try_from(&books.property("Count", None)?)?;
     for i in 1..=count {
@@ -222,7 +227,11 @@ fn select_in(app: &Object, target: &std::path::Path, sheet: &str, cell: &str) ->
             Some(sheet.into()),
         )?)?);
         if ws.string("Name")? != sheet {
-            return Ok(false);
+            return Ok(None);
+        }
+        // xlSheetVisible is -1. A hidden sheet stays hidden: say so instead.
+        if ws.property("Visible", None).and_then(|v| i32::try_from(&v)).is_ok_and(|v| v != -1) {
+            return Ok(Some(crate::show::Selection::Hidden));
         }
         let range = ws.invoke("Range", DISPATCH_PROPERTYGET, Some(cell.into()))?;
         let reference = IDispatch::try_from(&range)?;
@@ -235,33 +244,29 @@ fn select_in(app: &Object, target: &std::path::Path, sheet: &str, cell: &str) ->
                 }
             }
         }
-        return Ok(true);
+        return Ok(Some(crate::show::Selection::Selected));
     }
-    Ok(false)
+    Ok(None)
 }
 
 pub fn go_to_cell(
     target: &std::path::Path,
     sheet: &str,
     cell: &str,
-) -> std::result::Result<(), String> {
+) -> std::result::Result<crate::show::Selection, String> {
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }
         .ok()
         .map_err(|e| e.to_string())?;
-    let selected = processes().is_ok_and(|groups| {
-        groups.into_iter().any(|(_, children)| {
+    let selection = processes().ok().and_then(|groups| {
+        groups.into_iter().find_map(|(_, children)| {
             children
                 .into_iter()
                 .find_map(|hwnd| application(hwnd).ok())
-                .is_some_and(|app| select_in(&app, target, sheet, cell).unwrap_or(false))
+                .and_then(|app| select_in(&app, target, sheet, cell).ok().flatten())
         })
     });
     unsafe { CoUninitialize() };
-    if selected {
-        Ok(())
-    } else {
-        Err("Excel could not select the cell. Finish editing and check that the workbook and sheet are visible.".into())
-    }
+    Ok(selection.unwrap_or(crate::show::Selection::Missing))
 }
 
 // Use the sync provider's explicit URL-to-mount mapping. Never search by

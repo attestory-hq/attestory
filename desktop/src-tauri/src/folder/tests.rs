@@ -148,13 +148,13 @@ fn batch_alerts_once_even_after_reopening() {
         if n == 1 {
             assert_eq!(
                 notification(&batch, false).unwrap().1,
-                "2 spreadsheets need a look."
+                "2 spreadsheets to check."
             );
             let single = notification(&batch[..1], false).unwrap();
-            assert!(single.0.contains(".xlsx") && single.1.contains("Plan!B3"));
+            assert!(!single.0.contains(".xlsx") && single.1.contains("Plan!B3"), "{single:?}");
             assert_eq!(
                 notification(&batch[..1], true).unwrap().1,
-                "A spreadsheet needs a look."
+                "1 spreadsheet to check."
             );
         } else {
             assert!(batch.is_empty());
@@ -936,16 +936,16 @@ fn notifications_name_the_cell_unless_details_are_hidden() {
         open_key: None,
         place: Some("Line 12, Total (Revenue!F13)".into()),
         location: "Revenue!F13".into(),
-        title: "Formula replaced by a typed value".into(),
+        title: "A formula was replaced by a number".into(),
     };
     let batch = [("Forecast.xlsx".to_string(), alert)];
     assert_eq!(
-        notification(&batch, false).unwrap().1,
-        "Formula replaced by a typed value at Line 12, Total (Revenue!F13)."
+        notification(&batch, false).unwrap(),
+        ("Forecast".to_string(), "A formula was replaced by a number at Line 12, Total (Revenue!F13).".to_string())
     );
     assert_eq!(
-        notification(&batch, true).unwrap().1,
-        "A spreadsheet needs a look."
+        notification(&batch, true).unwrap(),
+        ("Attestory".to_string(), "1 spreadsheet to check.".to_string())
     );
 }
 
@@ -1260,4 +1260,25 @@ fn the_first_look_at_500_files() {
     eprintln!("first scan of 500 files: {scanned:?}; summary: {looked:?}");
     assert!(looked < Duration::from_secs(1));
     f.stop().unwrap();
+}
+
+#[test]
+fn the_window_can_only_show_a_spreadsheet_of_the_folder() {
+    let (root, mut f) = setup("show");
+    book(&root.join("Plan.xlsx"), 0);
+    let path = f.root.join("Plan.xlsx");
+    f.scan(1, true).unwrap();
+    let (id, current) = f.books.iter().map(|(id, b)| (id.clone(), b.current.clone())).next().unwrap();
+    assert_eq!(f.source(&id, Some(&current)).unwrap(), (path.clone(), false));
+    assert_eq!(f.source(&id, Some("an older version")).unwrap(), (path.clone(), true));
+    let outside = root.parent().unwrap().join("Other.xlsx");
+    book(&outside, 0);
+    for made_up in [path.to_string_lossy().to_string(), outside.to_string_lossy().to_string(),
+                    "../Other.xlsx".to_string(), String::new()] {
+        assert!(f.source(&made_up, None).is_err(), "{made_up}");
+    }
+    // A book whose stored place leaves the folder is refused too.
+    f.books.get_mut(&id).unwrap().relative = PathBuf::from("../Other.xlsx");
+    assert!(f.source(&id, None).is_err());
+    fs::remove_file(outside).unwrap();
 }
