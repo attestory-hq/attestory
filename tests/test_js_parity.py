@@ -20,6 +20,7 @@ import test_direct_edits as direct_edits
 import test_errors_and_lookups as masking
 import test_formula_rewrites as rewrites
 import test_lint as lint_cases
+import test_moved_formulas as moved
 import test_resaved_workbooks as resaved
 import test_row_column_alignment as alignment
 import test_subtotals as subtotals
@@ -806,6 +807,7 @@ def _cases(tmp_path: Path) -> list[dict]:
     cases.extend(_rewrite_cases())
     cases.extend(_resaved_cases())
     cases.extend(_inserted_line_cases())
+    cases.extend(_moved_formula_cases())
     cases.extend(_column_reorder_cases())
     cases.extend(_layout_cases())
     cases.extend(_input_cases())
@@ -949,6 +951,35 @@ def _inserted_line_cases() -> list[tuple]:
         ("inserted_moved_and_expanded_formulas",
          book(plan_before, {"Plan": {"D14": 12000, "E14": 13800}}),
          book(plan_after, {"Plan": {"D15": 12500, "E15": 14375}}), None),
+    ]
+
+
+def _moved_formula_cases() -> list[tuple]:
+    """Correct edits that move formulas, and the mistakes that look like them."""
+    book = layouts._book
+
+    def pair(name, before_after, cached_after=None):
+        before, after = before_after
+        return (name, book(before), book(after, cached_after), None)
+
+    changed_line = moved.side_table()
+    changed_line[1]["Deal"]["B6"] = "=H6*2"
+    forecast_zero = moved.extended_forecast(new_sale=False)
+    forecast_left = moved.extended_forecast(old_sale=1500)
+    deleted_label = moved.rebuilt_block()
+    deleted_label[1]["Plan"]["A12"] = "vs target"
+    return [
+        pair("moved_assumption_labels", moved.assumption_labels()),
+        pair("moved_side_table", moved.side_table()),
+        pair("moved_rebuilt_block", moved.rebuilt_block()),
+        pair("moved_extended_forecast", moved.extended_forecast()),
+        pair("moved_forecast_not_moved", forecast_zero),
+        pair("moved_forecast_number_left", forecast_left),
+        pair("moved_label_kept", deleted_label),
+        pair("moved_stale_label", moved.stale_label()),
+        pair("moved_side_table_one_left", (moved.side_table()[0], moved.integration_above("=B6"))),
+        pair("moved_side_table_both", (moved.side_table()[0], moved.integration_above("=B7"))),
+        pair("moved_side_table_changed_line", changed_line),
     ]
 
 
