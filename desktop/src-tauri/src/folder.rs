@@ -153,6 +153,80 @@ pub struct View {
     next: Option<Job>,
     count: usize,
     bytes: u64,
+    first: Option<FirstLook>,
+}
+
+/// What the first scan found, kept until "Done": pairs that aren't the same
+/// file, the lint result of each starting copy and the background comparison
+/// of each pair. Only Attestory's own copies are read for it.
+#[derive(Serialize, Deserialize, Clone, Default)]
+struct First {
+    #[serde(default)]
+    not_same: BTreeSet<String>,
+    #[serde(default)]
+    found: BTreeMap<String, Found>,
+    #[serde(default)]
+    compared: BTreeMap<String, String>,
+    #[serde(default)]
+    seq: u64,
+}
+/// The lint of one starting copy: how many possible mistakes, and one short
+/// sentence about them. Warnings aren't counted.
+#[derive(Serialize, Deserialize, Clone, Default, Debug)]
+pub struct Found {
+    #[serde(default)]
+    copy: String,
+    complete: bool,
+    blocking: usize,
+    text: String,
+    #[serde(default)]
+    seq: u64,
+}
+#[derive(Serialize)]
+pub struct Earlier {
+    key: String,
+    newer: String,
+    older: String,
+    name: String,
+    older_name: String,
+    parent: String,
+    text: Option<String>,
+}
+#[derive(Serialize)]
+pub struct Mistake {
+    name: String,
+    parent: String,
+    text: String,
+}
+/// The next background check: the lint of a copy, or with `older` the
+/// comparison of a pair.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct FirstJob {
+    token: String,
+    older: Option<String>,
+}
+#[derive(Serialize)]
+pub struct FirstLook {
+    earlier: Vec<Earlier>,
+    mistakes: Vec<Mistake>,
+    unchecked: usize,
+    waiting: usize,
+    next: Option<FirstJob>,
+}
+
+fn file_name(relative: &Path) -> String {
+    relative
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}
+fn parent_name(relative: &Path) -> String {
+    relative
+        .parent()
+        .unwrap_or(Path::new(""))
+        .display()
+        .to_string()
 }
 
 #[derive(Serialize, Deserialize)]
@@ -164,6 +238,10 @@ struct Folder {
     scoped_ids: bool,
     books: BTreeMap<String, Book>,
     initialized: bool,
+    /// Absent from indexes of the earlier version: those folders had their
+    /// first scan already, so they get no summary.
+    #[serde(default)]
+    first: Option<First>,
     #[serde(skip)]
     notice: String,
     #[serde(skip)]
@@ -544,6 +622,7 @@ impl Folder {
             scoped_ids: true,
             books: BTreeMap::new(),
             initialized: false,
+            first: Some(First::default()),
             offline: false,
             notice: "Preparing the first copies…".into(),
             last_alert: 0,
@@ -972,6 +1051,20 @@ impl Folder {
         }
         Ok(buf)
     }
+    // A starting copy by its token, "id.hash", as Attestory saved it. The
+    // workbook itself is never read for it, so nothing is downloaded.
+    fn saved(&self, token: &str) -> Result<Vec<u8>> {
+        let (id, hash) = token.split_once('.').ok_or(STALE)?;
+        let b = self.books.get(id).ok_or(STALE)?;
+        if b.seen.is_empty() || b.seen != hash {
+            return Err(STALE.into());
+        }
+        let bytes = fs::read(self.copy(id, hash)).map_err(|_| "Earlier copy unavailable")?;
+        if digest(&bytes) != hash {
+            return Err(STALE.into());
+        }
+        Ok(bytes)
+    }
     fn valid(&self, job: &Job) -> Result<&Book> {
         self.books
             .get(&job.id)
@@ -1226,6 +1319,17 @@ fn excel_busy(app: &AppHandle) -> bool {
         .busy()
         .is_some()
 }
+// Workbooks open in Excel, whose first-scan check goes first.
+fn open_books(app: &AppHandle) -> BTreeSet<String> {
+    app.state::<crate::checker::Checker>()
+        .active
+        .lock()
+        .unwrap()
+        .books
+        .keys()
+        .map(|p| key(p))
+        .collect()
+}
 fn covered(app: &AppHandle, path: &Path) -> bool {
     let k = key(path);
     let s = app.state::<Service>();
@@ -1324,7 +1428,185 @@ impl Folder {
             }
         }
     }
+    // The newest file of each family, by the name matching of "Compare
+    // with…?", with the one before it. Both need a starting copy and must
+    // be readable now.
+    fn earlier_pairs(&self) -> Vec<(String, String)> {
+        let mut families: BTreeMap<(PathBuf, String), Vec<(&String, &Book)>> = BTreeMap::new();
+        for (id, b) in &self.books {
+            if b.issue.is_empty() && !b.seen.is_empty() && !b.seen_sheets.is_empty() {
+                let base = stem(&b.relative);
+                if !base.is_empty() {
+                    let parent = b.relative.parent().unwrap_or(Path::new("")).to_owned();
+                    families.entry((parent, base)).or_default().push((id, b));
+                }
+            }
+        }
+        let mut pairs = vec![];
+        for mut family in families.into_values() {
+            if family.len() < 2 {
+                continue;
+            }
+            family
+                .sort_by(|(_, a), (_, b)| (b.changed, &b.relative).cmp(&(a.changed, &a.relative)));
+            let (newer, older) = (family[0], family[1]);
+            if shared_sheets(&newer.1.seen_sheets, &older.1.seen_sheets) {
+                pairs.push((newer.0.clone(), older.0.clone(), newer.1.changed));
+            }
+        }
+        pairs.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+        pairs.into_iter().map(|(n, o, _)| (n, o)).collect()
+    }
+    // The summary after the first scan, until "Done". Nothing here changes a
+    // starting copy, and nothing here alerts.
+    fn first_look(&self, open: impl Fn(&Path) -> bool) -> Option<FirstLook> {
+        let first = self.first.as_ref()?;
+        if self.checked == 0 || self.offline || self.interrupted {
+            return None;
+        }
+        let mut earlier = vec![];
+        let mut compare = None;
+        for (newer, older) in self.earlier_pairs() {
+            let key = format!("{newer} {older}");
+            if first.not_same.contains(&key) {
+                continue;
+            }
+            let (n, o) = (&self.books[&newer], &self.books[&older]);
+            let (nt, ot) = (n.choice(&newer), o.choice(&older));
+            let text = first.compared.get(&format!("{nt} {ot}")).cloned();
+            if text.is_none() && compare.is_none() {
+                compare = Some(FirstJob {
+                    token: nt.clone(),
+                    older: Some(ot.clone()),
+                });
+            }
+            earlier.push(Earlier {
+                key,
+                newer: nt,
+                older: ot,
+                name: file_name(&n.relative),
+                older_name: file_name(&o.relative),
+                parent: parent_name(&n.relative),
+                text: text.filter(|t| !t.is_empty()),
+            });
+        }
+        let mut mistakes = vec![];
+        let mut unchecked = 0;
+        let mut waiting = vec![];
+        for (id, b) in &self.books {
+            if b.issue == MISSING {
+                continue;
+            }
+            if b.seen.is_empty() {
+                // Only online, password-protected or unreadable at the
+                // first scan: never read for this.
+                if !b.issue.is_empty() {
+                    unchecked += 1;
+                }
+                continue;
+            }
+            match first.found.get(id).filter(|f| f.copy == b.seen) {
+                Some(found) => {
+                    if found.blocking > 0 {
+                        mistakes.push((
+                            found.seq,
+                            Mistake {
+                                name: file_name(&b.relative),
+                                parent: parent_name(&b.relative),
+                                text: found.text.clone(),
+                            },
+                        ));
+                    }
+                    if !found.complete {
+                        unchecked += 1;
+                    }
+                }
+                None if b.issue.is_empty() => waiting.push((
+                    !open(&self.root.join(&b.relative)),
+                    b.relative.clone(),
+                    b.choice(id),
+                )),
+                None => unchecked += 1,
+            }
+        }
+        // Results stay in the order they arrived, so rows never jump.
+        mistakes.sort_by_key(|(seq, _)| *seq);
+        waiting.sort();
+        let lint = |t: &(bool, PathBuf, String)| FirstJob {
+            token: t.2.clone(),
+            older: None,
+        };
+        // Files open in Excel first, then the comparisons, then the rest.
+        let next = waiting
+            .first()
+            .filter(|t| !t.0)
+            .map(lint)
+            .or(compare)
+            .or_else(|| waiting.first().map(lint));
+        Some(FirstLook {
+            earlier,
+            mistakes: mistakes.into_iter().map(|(_, m)| m).collect(),
+            unchecked,
+            waiting: waiting.len(),
+            next,
+        })
+    }
+    fn first_mut(&mut self) -> Result<&mut First> {
+        self.first.as_mut().ok_or_else(|| STALE.into())
+    }
+    // Only records the result: no alert, no finding key, no copy changes.
+    fn first_found(&mut self, token: &str, mut found: Found) -> Result<()> {
+        self.saved_token(token)?;
+        let (id, hash) = token.split_once('.').unwrap();
+        let first = self.first_mut()?;
+        first.seq += 1;
+        found.seq = first.seq;
+        found.copy = hash.into();
+        found.text = found.text.chars().take(200).collect();
+        first.found.insert(id.into(), found);
+        self.save()
+    }
+    fn first_compared(&mut self, newer: &str, older: &str, text: &str) -> Result<()> {
+        self.saved_token(newer)?;
+        self.saved_token(older)?;
+        let text = text.chars().take(200).collect();
+        self.first_mut()?
+            .compared
+            .insert(format!("{newer} {older}"), text);
+        self.save()
+    }
+    fn not_same(&mut self, key: &str) -> Result<()> {
+        let known = self
+            .earlier_pairs()
+            .iter()
+            .any(|(n, o)| format!("{n} {o}") == key);
+        if !known {
+            return Err(STALE.into());
+        }
+        self.first_mut()?.not_same.insert(key.into());
+        self.save()
+    }
+    fn first_done(&mut self) -> Result<()> {
+        let first = self.first.take();
+        if let Err(e) = self.save() {
+            self.first = first;
+            return Err(e);
+        }
+        Ok(())
+    }
+    // A token names a book's current starting copy.
+    fn saved_token(&self, token: &str) -> Result<()> {
+        let (id, hash) = token.split_once('.').ok_or(STALE)?;
+        self.books
+            .get(id)
+            .filter(|b| !b.seen.is_empty() && b.seen == hash)
+            .map(|_| ())
+            .ok_or_else(|| STALE.into())
+    }
     fn view(&self, paused: bool) -> View {
+        self.view_with(paused, |_| false)
+    }
+    fn view_with(&self, paused: bool, open: impl Fn(&Path) -> bool) -> View {
         View {
             switched: false,
             coverage: Some(self.coverage()),
@@ -1345,6 +1627,12 @@ impl Folder {
             next: if paused { None } else { self.next(clock()) },
             count: self.books.values().filter(|b| b.size > 0).count(),
             bytes: self.total(),
+            first: self.first_look(open).map(|mut look| {
+                if paused {
+                    look.next = None;
+                }
+                look
+            }),
         }
     }
 }
@@ -1581,6 +1869,10 @@ pub async fn folder_action(
     earlier: Option<String>,
     summary: Option<Summary>,
     batch: Option<Vec<Job>>,
+    token: Option<String>,
+    found: Option<Found>,
+    text: Option<String>,
+    key: Option<String>,
 ) -> Result<View> {
     main_only(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -1639,6 +1931,7 @@ pub async fn folder_action(
                 next: None,
                 count: 0,
                 bytes: 0,
+                first: None,
             });
         };
         let prefs = preferences(&app)?;
@@ -1650,6 +1943,14 @@ pub async fn folder_action(
             }
             "all" => f.mark_all(&batch.unwrap_or_default())?,
             "remove" => f.remove(&job.ok_or(STALE)?)?,
+            "first-found" => f.first_found(&token.ok_or(STALE)?, found.ok_or(STALE)?)?,
+            "first-compared" => f.first_compared(
+                &token.ok_or(STALE)?,
+                &earlier.ok_or(STALE)?,
+                &text.unwrap_or_default(),
+            )?,
+            "not-same" => f.not_same(&key.ok_or(STALE)?)?,
+            "first-done" => f.first_done()?,
             _ => {
                 let job = job.ok_or(STALE)?;
                 let path = f.root.join(&f.valid(&job)?.relative);
@@ -1681,14 +1982,20 @@ pub async fn folder_action(
                 }
             }
         }
-        let mut view = f.view(prefs.paused_all);
+        let open = open_books(&app);
+        let mut view = f.view_with(prefs.paused_all, |p| open.contains(&crate::folder::key(p)));
         view.switched = switched;
         if action != "status" {
             *service.coverage.lock().unwrap() = view.coverage.clone();
             crate::checker::refresh(&app);
         }
+        // Checks of workbooks open in Excel come first, also before the
+        // first scan's checks.
         if excel_busy(&app) {
             view.next = None;
+            if let Some(look) = view.first.as_mut() {
+                look.next = None;
+            }
         }
         Ok(view)
     })
@@ -1711,6 +2018,26 @@ pub async fn folder_bytes(
         f.valid(&job)?;
         let bytes = f.bytes(&job.id, prior)?;
         Ok(tauri::ipc::Response::new(bytes))
+    })
+    .await
+    .map_err(|_| "Folder read interrupted".to_string())?
+}
+
+// A starting copy for the first scan's summary, by its token. Only
+// Attestory's own copies are served: never a workbook, never a path.
+#[tauri::command]
+pub async fn folder_copy(
+    window: WebviewWindow,
+    app: AppHandle,
+    token: String,
+) -> Result<tauri::ipc::Response> {
+    main_only(&window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let svc = app.try_state::<Service>().ok_or(STALE)?;
+        let guard = svc.folder.lock().unwrap();
+        let f = guard.as_ref().ok_or(STALE)?;
+        f.first.as_ref().ok_or(STALE)?;
+        Ok(tauri::ipc::Response::new(f.saved(&token)?))
     })
     .await
     .map_err(|_| "Folder read interrupted".to_string())?

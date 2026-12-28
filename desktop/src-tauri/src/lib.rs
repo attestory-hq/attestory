@@ -363,6 +363,7 @@ pub fn run() {
             set_preferences,
             folder::folder_action,
             folder::folder_bytes,
+            folder::folder_copy,
             checker::pending_checks,
             checker::check_bytes,
             checker::inflate_entry,

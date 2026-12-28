@@ -338,3 +338,117 @@ assert.equal(get("setup-online").textContent, message);
 """
     subprocess.run(["node", "--input-type=module", "-e", script],
                    cwd=Path(__file__).resolve().parents[1] / "desktop", check=True)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node")
+def test_the_first_look_summary():
+    """After the first scan: at most two lines, earlier versions then possible
+    mistakes, each shown only with something to say. Looking changes nothing:
+    no "Mark as seen" in the summary or in a pair's report."""
+    script = """
+import assert from 'node:assert/strict';
+import {createFolder} from './ui/folder.js';
+const nodes = new Map(), actions = [], copies = [], workers = [];
+const receipt = {replaceChildren(){this.innerHTML = ""}};
+function node(tag) {
+  return {tag, attachShadow(){return receipt}, removeAttribute(){}, setAttribute(){}, classList:{toggle(){}}, focus(){},
+    append(...xs){(this.children ??= []).push(...xs)}, replaceChildren(...xs){this.children=xs},
+    add(o){(this.options ??= []).push(o)}, replaceWith(x){this.replaced = x}};
+}
+function get(id) {
+  if (!nodes.has(id)) nodes.set(id,node());
+  return nodes.get(id);
+}
+const all = n => [n, ...(n.children ?? []).flatMap(all)];
+const text = n => all(n).map(x => x.textContent ?? "").join(" ").replace(/ +/g, " ").trim();
+const button = (n, label) => all(n).find(x => x.tag === "button" && x.textContent === label);
+globalThis.document = {getElementById:get, createElement:node};
+globalThis.window = {scrollTo(){}};
+globalThis.Worker = class {
+  constructor(){workers.push(this)}
+  postMessage(data){this.sent = data}
+  terminate(){this.stopped = true}
+};
+const tick = () => new Promise(resolve=>setImmediate(resolve));
+const pair = n => ({key:"k" + n, newer:"n" + n + ".h", older:"o" + n + ".h", parent:"",
+  name:"Budget " + n + " v4.xlsx", older_name:"Budget " + n + " v3.xlsx", text: n === 1 ? "2 inputs changed." : null});
+const mistakes = [{name:"Forecast.xlsx", parent:"", text:"14 cells show #REF!"},
+                  {name:"Cash.xlsx", parent:"Q4", text:"1 cell shows #DIV/0!"}];
+let first = {earlier:[1,2,3,4,5,6,7,8].map(pair), mistakes, unchecked:2, waiting:0, next:null};
+const invoke = async (cmd, args) => {
+  if (cmd === "folder_copy") { copies.push(args.token); return new Uint8Array(1); }
+  actions.push(args);
+  return {name:"Clients", coverage:{covered:9}, choices:[], rows:[], first};
+};
+const ui = createFolder(invoke, async()=>{}, ()=>ui.close(), ()=>{});
+await ui.start();
+const look = get("first-look"), lines = get("first-lines");
+assert(!look.hidden);
+// Both lines, earlier versions first. The list opens on request.
+const [earlier, mistaken] = lines.children;
+assert.match(text(earlier), /^8 spreadsheets have an earlier version\\. See what changed$/);
+assert.equal(text(mistaken), "2 spreadsheets have a possible mistake " +
+  "Forecast.xlsx 14 cells show #REF! Cash.xlsx Q4 1 cell shows #DIV/0!");
+button(earlier, "See what changed").onclick();
+let open = lines.children[0];
+assert.equal(all(open).filter(x => x.textContent === "Not the same file").length, 5);
+assert.match(text(open), /Budget 1 v4\\.xlsx, compared with Budget 1 v3\\.xlsx 2 inputs changed\\./);
+button(open, "3 more").onclick();
+open = lines.children[0];
+assert.equal(all(open).filter(x => x.textContent === "Not the same file").length, 8);
+assert.equal(get("first-status").textContent, "2 spreadsheets couldn’t be checked.");
+// Never a word about warnings, and nothing to mark as seen.
+const words = text(look);
+assert.doesNotMatch(words, /warning|worth reviewing|Mark /i);
+// "Not the same file" removes the pair.
+await button(open, "Not the same file").onclick();
+assert.deepEqual([actions.at(-1).action, actions.at(-1).key], ["not-same", "k1"]);
+// A click opens the normal report, without "Mark as seen".
+button(lines.children[0], "Budget 2 v4.xlsx, compared with Budget 2 v3.xlsx").onclick();
+await tick(); await tick();
+assert.deepEqual(copies, ["o2.h", "n2.h"]);
+workers.at(-1).onmessage({data:{summary:{complete:true, blocking:true, text:"x"}, html:"report"}});
+await tick();
+assert.match(receipt.innerHTML, /report/);
+assert(get("folder-seen").hidden);
+assert.equal(get("folder-name").textContent, "Budget 2 v4.xlsx, compared with Budget 2 v3.xlsx");
+assert(!actions.some(a => ["seen", "intentional", "finish", "pair"].includes(a.action)));
+ui.close();
+// One line: possible mistakes only.
+first = {earlier:[], mistakes:mistakes.slice(0, 1), unchecked:0, waiting:3, next:null};
+await ui.refresh();
+assert.equal(get("first-lines").children.length, 1);
+assert.match(text(get("first-lines")), /^1 spreadsheet has a possible mistake Forecast\\.xlsx/);
+assert.equal(get("first-status").textContent, "Still checking 3 spreadsheets.");
+// None: the screen stays as it was.
+first = {earlier:[], mistakes:[], unchecked:1, waiting:0, next:null};
+await ui.refresh();
+assert(get("first-look").hidden);
+// The next check runs in the background on Attestory's own copy, and its
+// result is only recorded.
+first = {earlier:[], mistakes:[], unchecked:0, waiting:1, next:{token:"p.h", older:null}};
+copies.length = 0;
+await ui.refresh();
+await tick(); await tick();
+assert.deepEqual(copies, ["p.h"]);
+// A check of a workbook open in Excel interrupts it; it runs again later.
+ui.interrupt();
+await ui.refresh();
+await tick(); await tick();
+assert.deepEqual(copies, ["p.h", "p.h"]);
+const worker = workers.at(-1);
+first = {earlier:[], mistakes:[], unchecked:0, waiting:0, next:null};
+worker.onmessage({data:{ready:true}});
+assert.equal(worker.sent.lint, true);
+worker.onmessage({data:{found:{complete:true, blocking:1, text:"1 cell shows #REF!"}}});
+await tick(); await tick();
+const posted = actions.find(a => a.action === "first-found");
+assert.deepEqual([posted.token, posted.found.blocking], ["p.h", 1]);
+// Done.
+first = {earlier:[pair(1)], mistakes:[], unchecked:0, waiting:0, next:null};
+await ui.refresh();
+await get("first-done").onclick();
+assert.equal(actions.at(-1).action, "first-done");
+"""
+    subprocess.run(["node", "--input-type=module", "-e", script],
+                   cwd=Path(__file__).resolve().parents[1] / "desktop", check=True)

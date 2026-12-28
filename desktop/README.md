@@ -144,7 +144,24 @@ In Settings, choose one local folder of finished .xlsx and .xlsm files.
 Subfolders count too. For synced folders, download the workbooks first.
 On macOS, allow access to the folder if prompted.
 Attestory keeps one copy of each workbook on this computer, so it can show
-you what changed. Nothing is uploaded. The first scan saves a starting copy for future comparisons. It does not check for existing mistakes.
+you what changed. Nothing is uploaded. The first scan saves a starting copy for future comparisons.
+
+After the first scan, a short summary appears once, only when there is
+something to say: "6 spreadsheets have an earlier version. See what changed"
+and "2 spreadsheets have a possible mistake". Earlier versions use the name
+matching below; in each family the newest file is compared with the one
+before it, newest first, five at a time. A click opens the normal report,
+with nothing to accept; **Not the same file** removes the pair for good.
+Possible mistakes come from the same rules as `attestory lint`, run on each
+starting copy in the background, one at a time, files open in Excel first.
+Only possible mistakes are counted, in one sentence such as "14 cells show
+#REF!". Files only online, password-protected or unreadable, and checks that
+couldn't finish, are counted as not checked. The summary never claims that
+the other files are correct. It reads Attestory's own copies only, never
+downloads a file, changes no starting copy and never alerts: problems found
+there existed before, so only a later save that adds a new one can alert.
+**Done** hides it for this folder, also after a restart; another folder
+starts over. Pausing pauses it, and checks of open Excel workbooks go first.
 
 **Changed since you last looked** lists changes, including moved or missing
 files. Review a change immediately or wait for ten quiet minutes. Saving
@@ -212,7 +229,7 @@ dialog to keep the current folder. Attestory prepares the new copies before
 removing the old ones, so the switch temporarily needs space for both sets.
 If the new folder cannot be opened or none of its spreadsheets are readable,
 the old list stays in place. An empty folder is allowed. The first check
-of a new folder is quiet.
+of a new folder sends no alerts and shows its own summary once.
 
 **Settings → Stop watching** deletes the entire watched
 directory, including the list, without changing the source files.
@@ -222,6 +239,8 @@ directory, including the list, without changing the source files.
 1. Start with no folder. Choose a synced folder with nested local files,
    duplicate names, a conflict copy and an online-only file. Verify no
    initial alert, no placeholder download and no changes to the originals.
+   Check the summary: earlier versions, possible mistakes with a #REF!
+   file, the online file counted as not checked, **Done** and a restart.
 2. Replace a formula with a number. Save five times, then close Excel.
    Check for one alert at most, the correct file and cell, and the original
    formula in Review. Repeat with a changed assumption and expect silence.

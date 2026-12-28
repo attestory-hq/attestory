@@ -525,3 +525,46 @@ process.stdout.write(receiptBody(report));
     plain = subprocess.run(["node", "--input-type=module", "-e", script], cwd=DESKTOP,
                            check=True, capture_output=True, text=True).stdout
     assert ">error<" in plain and ">warning<" in plain
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs Node 22")
+def test_the_first_look_counts_possible_mistakes_only(tmp_path):
+    """The first scan's lint of each starting copy: only possible mistakes
+    count, in one short sentence. Warnings are never mentioned. A problem
+    found there existed before: a later unrelated save doesn't alert."""
+    from test_core_layout import _book
+
+    lines = {f"A{r}": f"Line {r}" for r in range(2, 16)}
+    refs = {"Plan": {"A1": "Item", "B1": "Total", **lines, **{f"B{r}": f"=C{r}*2" for r in range(2, 16)}}}
+    cached_refs = {"Plan": {f"B{r}": "#REF!" for r in range(2, 16)}}
+    saved = {"Plan": {**refs["Plan"], "D1": "Note", "D2": 5}}
+    warnings = {"Plan": {"A1": "Item", "A2": "Rate", "B2": "=VLOOKUP(A2,C2:D3,2,FALSE)"}}
+    mixed = {"Plan": {"A1": "Item", "A2": "x", "B2": "=C2/0", "B3": "=C3*2"}}
+    files = {}
+    for name, cells, cached in (("refs", refs, cached_refs), ("saved", saved, cached_refs),
+                                ("warnings", warnings, {"Plan": {"B2": "#N/A"}}),
+                                ("mixed", mixed, {"Plan": {"B2": "#DIV/0!", "B3": "#REF!"}})):
+        path = tmp_path / f"{name}.xlsx"
+        path.write_bytes(_book(cells, cached))
+        files[name] = str(path)
+    subprocess.run(["node", "scripts/sync-core.mjs"], cwd=DESKTOP, check=True)
+    script = """
+import {readFileSync} from 'node:fs';
+import {compareFolder, lintFolder} from './ui/folder-report.js';
+const files = JSON.parse(process.argv[1]);
+const read = name => new Uint8Array(readFileSync(files[name]));
+const out = {};
+for (const name of ["refs", "warnings", "mixed"]) out[name] = await lintFolder(read(name));
+out.broken = await lintFolder(new Uint8Array([80, 75, 3, 4, 1, 2]));
+const {summary} = await compareFolder(read("refs"), read("saved"));
+out.later = summary;
+process.stdout.write(JSON.stringify(out));
+"""
+    result = subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(files)],
+                            cwd=DESKTOP, check=True, capture_output=True, text=True)
+    out = json.loads(result.stdout)
+    assert out["refs"] == {"complete": True, "blocking": 1, "text": "14 cells show #REF!"}
+    assert out["warnings"] == {"complete": True, "blocking": 0, "text": ""}
+    assert out["mixed"]["text"] == "2 cells show Excel errors"
+    assert out["broken"] == {"complete": False, "blocking": 0, "text": ""}
+    assert out["later"]["alerts"] == [] and not out["later"]["blocking"]

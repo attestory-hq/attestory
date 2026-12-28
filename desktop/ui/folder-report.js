@@ -1,9 +1,9 @@
 import {workbookInflater} from "./inflate.js";
 // Folder review is an audit of two specific files. Never merge in opening
 // lint, which would mistake an old problem on a moved row for a new one.
-import {audit, changedInputs, readWorkbook} from "./vendor/attestory-core.mjs";
+import {audit, changedInputs, lint, readWorkbook} from "./vendor/attestory-core.mjs";
 import {esc} from "./review-view.js";
-import {reportHtml} from "./report.js";
+import {LINT_TIME_LIMIT, reportHtml} from "./report.js";
 import {sameWorkbook} from "./session.js";
 import {alertKey as openKey} from "./review.js";
 import {cellName, shown} from "./names.js";
@@ -100,4 +100,35 @@ export async function compareFolder(original, edited, show = false, fallback) {
     afterBlocking: changes, omitOther: inputs.map(f => f.location),
     formulas: Object.values(after.cells).filter(c => c.formula).length}) : "";
   return {report, summary, html};
+}
+
+// The first scan's check of one starting copy: the same rules as
+// `attestory lint`. Only possible mistakes count; warnings are never
+// mentioned. A check that didn't finish is no "no mistakes".
+export function firstFound(report, book) {
+  const complete = report.outcome !== "INCOMPLETE" && !report.checks.some(c => c.status === "incomplete");
+  const blocking = report.findings.filter(f => f.severity === "blocking");
+  return {complete, blocking: blocking.length, text: blocking.length ? mistakeSentence(blocking, book) : ""};
+}
+
+// "14 cells show #REF!", or the first possible mistake and how many more.
+function mistakeSentence(blocking, book) {
+  if (blocking.every(f => f.kind === "error_shown")) {
+    const cells = blocking.reduce((n, f) => n + (f.locations?.length ?? 1), 0);
+    const errors = new Set(blocking.map(f => String(f.after?.value ?? "")));
+    const what = errors.size === 1 ? [...errors][0] : "Excel errors";
+    return cells + (cells === 1 ? " cell shows " : " cells show ") + what;
+  }
+  const top = blocking[0];
+  const first = top.title + (top.location ? " at " + cellName(book?.cells, top.location).place : "");
+  return blocking.length === 1 ? first : first + ", and " + (blocking.length - 1) + " more";
+}
+
+export async function lintFolder(bytes, fallback) {
+  try {
+    const book = await readWorkbook(bytes, {inflate: workbookInflater(fallback)});
+    return firstFound(lint(book, null, null, LINT_TIME_LIMIT), book);
+  } catch {
+    return {complete: false, blocking: 0, text: ""};
+  }
 }

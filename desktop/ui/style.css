@@ -93,3 +93,10 @@ progress { display: block; width: 100%; margin: 12px 0; accent-color: var(--ink)
 progress[hidden] { display: none }
 #folder-heading:focus, #setup-title:focus { outline: none }
 .notice { padding:12px 14px; background:white; border:1px solid #dedfd6; border-radius:7px; line-height:1.45; }
+
+.first-look {margin:14px 0; padding:14px 16px; background:white; border:1px solid #dedfd6; border-radius:7px;}
+.first-look .first-line + .first-line {margin-top:10px; padding-top:10px; border-top:1px solid #ecede6;}
+.first-look .first-line > p {margin:0; display:flex; gap:10px; align-items:baseline; flex-wrap:wrap;}
+.first-look .rows {margin:6px 0 0; padding:0;}
+.first-look button.pair {font-weight:600; text-align:left; padding:0; color:var(--ink);}
+.first-look #first-status:empty {display:none;}

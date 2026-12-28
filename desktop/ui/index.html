@@ -26,7 +26,7 @@
       <section id="folder-settings" hidden>
         <h3>Watch a folder</h3>
         <p>Choose a folder with your finished spreadsheets. Subfolders are included. Attestory keeps one copy of each spreadsheet on this computer to show you what changed. Nothing is uploaded.</p>
-        <p class="muted">Up to 500 spreadsheets and about 2.15 GB of saved copies. The first scan saves a starting copy of each spreadsheet. It doesn’t check for existing mistakes.</p>
+        <p class="muted">Up to 500 spreadsheets and about 2.15 GB of saved copies. The first scan saves a starting copy of each spreadsheet. Then Attestory lists, once, the spreadsheets with an earlier version and those with a possible mistake. It never alerts for problems that were already there.</p>
         <button id="watch-folder">Choose folder…</button>
         <div id="folder-selected" hidden>
           <p id="folder-storage"></p>
@@ -65,7 +65,7 @@
         <strong id="setup-name"></strong>
         <p id="setup-coverage" role="status"></p>
         <p id="setup-online" class="notice" hidden></p>
-        <p id="setup-baseline" hidden>These copies are your starting point. Attestory will check future changes. This first scan doesn’t check for existing mistakes.</p>
+        <p id="setup-baseline" hidden>These copies are your starting point. Attestory will check future changes. It’s also looking for earlier versions and possible mistakes in these copies. You’ll find what it finds in the list, without alerts.</p>
         <progress id="setup-progress" aria-label="Preparing folder" hidden></progress>
         <button id="setup-retry" hidden>Try again</button>
 
@@ -90,6 +90,11 @@
         <progress id="list-progress" aria-label="Preparing folder" hidden></progress>
         <button id="folder-retry" hidden>Try again</button>
         <button id="folder-manage" hidden>Folder settings</button>
+        <section id="first-look" class="first-look" aria-label="What the first scan found" hidden>
+          <div id="first-lines"></div>
+          <p id="first-status" class="muted" role="status"></p>
+          <button id="first-done">Done</button>
+        </section>
         <ul class="rows" id="folder-rows"></ul>
       </section>
     </section>
