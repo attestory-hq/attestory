@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `compare` fails a formula left pointing to a moved row again when the row labels repeat (loans all labelled `Active`, a `Total` every few rows, a unit such as `USD` beside the amounts), even when the cells hold the same values: the label can't tell the old line from the new one. A formula reading a row whose label is long (up to 200 characters) that didn't move no longer fails.
+
 - `compare` no longer fails four kinds of correct edits that move formulas. A new line inserted with its own assumption label, and a formula whose cells still have the row labels and contents they had (two tables side by side that got a line at different rows), pass. A formula that moved, to the same label elsewhere on the sheet or along its row into a new column, is a `formula_removed` or `formula_replaced` finding for review (`detail: "moved"`), not a failure. A formula whose cells kept their labels but not their contents is a `references_not_updated` finding for review (`detail: "uncertain"`) that says it may still point to the old position. Scripted insertions, deleted formulas and stale references elsewhere still fail.
 
 - ERR002 treats single-cell SUM copies as review items and recognizes subtotal cancellation before multiplication by a separate cell.

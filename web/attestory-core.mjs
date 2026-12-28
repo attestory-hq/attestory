@@ -4018,7 +4018,10 @@ function operandCells(operand, ownSheet, sheets) {
 
 const filled = (cell) => cell !== undefined && cell !== null && cell.value_type !== "empty";
 
-function rowLabel(cells, location) {
+// Labels compared to tell lines apart (never shown) may be longer.
+const COMPARED_LABEL_LENGTH = 200;
+
+function rowLabel(cells, location, limit = LABEL_LENGTH) {
   const [sheet, position] = positionOf(location);
   if (position === null) return null;
   const [col, row] = position;
@@ -4026,7 +4029,7 @@ function rowLabel(cells, location) {
     const cell = cells[`${sheet}!${columnLetter(left)}${row}`];
     if (!filled(cell)) continue;
     const text = cell.value_type === "text" ? pyStr(cell.value).trim() : "";
-    return text && [...text].length <= LABEL_LENGTH ? text : null;
+    return text && [...text].length <= limit ? text : null;
   }
   return null;
 }
@@ -4061,7 +4064,15 @@ function sameLabelledCells(layout, location, candidate) {
     const cells = operandCells(operand, sheet, sheets);
     if (!cells || !cells.length) return null;
     for (const cell of cells) {
-      if (!sameLabel(rowLabel(layout.oldCells, cell), rowLabel(candidate.cells, cell))) return null;
+      const now = rowLabel(candidate.cells, cell, COMPARED_LABEL_LENGTH);
+      if (!sameLabel(rowLabel(layout.oldCells, cell, COMPARED_LABEL_LENGTH), now)) return null;
+      // Labels tell nothing when Excel's cell has the same one (all Active).
+      const bang = cell.lastIndexOf("!");
+      const target = mapCell(alignment, ...splitCellId(cell.slice(bang + 1)));
+      if (target !== null) {
+        const there = rowLabel(candidate.cells, `${cell.slice(0, bang)}!${columnLetter(target[0])}${target[1]}`, COMPARED_LABEL_LENGTH);
+        if (sameLabel(there, now)) return null;
+      }
       if (!sameCellContents(layout.oldCells[cell], candidate.cells[cell])) verdict = "labels";
     }
   }
@@ -4085,12 +4096,12 @@ function newLineFormula(layout, location, candidate) {
   const form = relativeForm(now.normalized_formula || "", col, row);
   if (beside.some(([r, cell]) => relativeForm(cell.normalized_formula || "", col, r) !== form)) return false;
   // A formula with a label of its own must read cells with that label.
-  const label = rowLabel(candidate.cells, location);
+  const label = rowLabel(candidate.cells, location, COMPARED_LABEL_LENGTH);
   if (label !== null) {
     const sheets = new Map(candidate.sheets.map((name) => [name.toUpperCase(), name]));
     for (const operand of normOperands(now.normalized_formula || "")) {
       for (const cell of operandCells(operand, sheet, sheets) || [null]) {
-        if (!sameLabel(cell === null ? null : rowLabel(candidate.cells, cell), label)) return false;
+        if (!sameLabel(cell === null ? null : rowLabel(candidate.cells, cell, COMPARED_LABEL_LENGTH), label)) return false;
       }
     }
   }

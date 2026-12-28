@@ -21,6 +21,7 @@ import test_errors_and_lookups as masking
 import test_formula_rewrites as rewrites
 import test_lint as lint_cases
 import test_moved_formulas as moved
+import test_repeated_labels as repeated
 import test_resaved_workbooks as resaved
 import test_row_column_alignment as alignment
 import test_subtotals as subtotals
@@ -808,6 +809,7 @@ def _cases(tmp_path: Path) -> list[dict]:
     cases.extend(_resaved_cases())
     cases.extend(_inserted_line_cases())
     cases.extend(_moved_formula_cases())
+    cases.extend(_repeated_label_cases())
     cases.extend(_column_reorder_cases())
     cases.extend(_layout_cases())
     cases.extend(_input_cases())
@@ -980,6 +982,38 @@ def _moved_formula_cases() -> list[tuple]:
         pair("moved_side_table_one_left", (moved.side_table()[0], moved.integration_above("=B6"))),
         pair("moved_side_table_both", (moved.side_table()[0], moved.integration_above("=B7"))),
         pair("moved_side_table_changed_line", changed_line),
+    ]
+
+
+def _repeated_label_cases() -> list[tuple]:
+    """Stale references among repeated row labels, and long row labels."""
+    book = layouts._book
+
+    def pair(name, before_after):
+        before, after = before_after
+        return (name, book(before), book(after), None)
+
+    unit_rows = [("Payroll", 900), ("Software", 40), ("Rent", 300), ("Travel", 70)]
+
+    def unit(rows):
+        cells = {"A1": "Account", "C1": "Amount", "E2": "Rent", "F2": "=C4"}
+        for r, (name, amount) in enumerate(rows, start=2):
+            cells[f"A{r}"], cells[f"B{r}"], cells[f"C{r}"] = name, "USD", amount
+        return {"Costs": cells}
+
+    long_before, _ = repeated.long_label_side_table()
+    _, long_moved = repeated.long_label_side_table()
+    for i, name in enumerate(["Acquirer", "Target", "Interest", "Integration", repeated.LONG]):
+        long_moved["Deal"][f"A{3 + i}"] = name
+        long_moved["Deal"][f"B{3 + i}"] = f"=H{3 + i}*1"
+        long_moved["Deal"][f"H{3 + i}"] = 100 * (i + 1)
+    return [
+        pair("repeated_loans", repeated.loans()),
+        pair("repeated_equal_loans", repeated.loans(balances=(400,) * 5, new_balance=400)),
+        pair("repeated_totals", repeated.repeated_totals()),
+        pair("repeated_unit", (unit(unit_rows), unit([unit_rows[0], ("Insurance", 55), *unit_rows[1:]]))),
+        pair("long_label_in_place", repeated.long_label_side_table()),
+        pair("long_label_moved", (long_before, long_moved)),
     ]
 
 
