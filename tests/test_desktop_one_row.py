@@ -97,3 +97,19 @@ get("folder-rows").children.find(r => text(r) === "2 spreadsheets couldn’t be 
 lines = get("folder-rows").children.map(text);
 assert(lines.some(t => t.startsWith("F0 Couldn’t read")) && lines.some(t => t.startsWith("F1 Couldn’t read")), JSON.stringify(lines));
 """)
+
+
+@needs_node
+def test_a_spreadsheet_the_first_look_lists_and_open_in_excel_counts_once():
+    """"Show in Excel" opens the file, and Excel's own check flags it too:
+    still one count."""
+    _node(SCREEN + r"""
+const first = {earlier:[], mistakes:[{name:"Plan.xlsx", parent:"", text:"A sum adds some cells twice", id:"p", hash:"h"},
+  {name:"Budget.xlsx", parent:"", text:"3 cells show #REF!", id:"b", hash:"h"}], unchecked:0, waiting:0};
+const open = (firstNeeds, title = "Plan") => [[{id:"o", title, hover:"/x/" + title + ".xlsx", path:"/x/" + title + ".xlsx",
+  sentence:"A sum adds some cells twice", mistake:true, incomplete:false, firstNeeds, onClick(){}}], []];
+let s = await screenOf({covered:2, total:2}, [], first, open(true));
+assert.equal(s.heading, "2 spreadsheets to check");
+s = await screenOf({covered:2, total:2}, [], first, open(false, "Other"));
+assert.equal(s.heading, "3 spreadsheets to check");
+""")

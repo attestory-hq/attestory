@@ -477,6 +477,8 @@ pub struct BookStatus {
     pin_since_ms: Option<u64>,
     /// The watched folder flags this file too: one row and one count for it.
     folder_needs: bool,
+    /// The folder's first look lists this file too: one count for it.
+    first_needs: bool,
 }
 
 fn statuses(active: &Active) -> Vec<BookStatus> {
@@ -498,6 +500,7 @@ fn statuses(active: &Active) -> Vec<BookStatus> {
             last_pinned: book.last_pinned.clone(),
             pin_since_ms: active.pin_baseline(path).map(|(_, ms)| ms),
             folder_needs: false,
+            first_needs: false,
         })
         .collect();
     // The latest activity first.
@@ -520,7 +523,7 @@ fn display(app: &AppHandle) -> (Vec<BookStatus>, Option<&'static str>) {
                 id: book.file.as_ref().map(|p| crate::show::file_id(p)).unwrap_or_default(),
                 name: book.name.clone(), path, label: String::new(), since_ms: now_ms(),
                 excel: true, unavailable: None, checking: false, settling: false, last: None,
-                pinned: false, last_pinned: None, pin_since_ms: None, folder_needs: false,
+                pinned: false, last_pinned: None, pin_since_ms: None, folder_needs: false, first_needs: false,
             });
             row.excel = true;
             row.name.clone_from(&book.name);
@@ -538,6 +541,7 @@ fn display(app: &AppHandle) -> (Vec<BookStatus>, Option<&'static str>) {
         let coverage = crate::folder::tray_coverage(app);
         for row in &mut rows {
             row.folder_needs = crate::folder::flags(coverage.as_ref(), &row.path);
+            row.first_needs = crate::folder::first_flags(coverage.as_ref(), &row.path);
         }
         // The rows stay as they were: Excel keeps the last list it gave.
         let long = snapshot.disconnected && checker.silence.lock().unwrap().long(Instant::now());
@@ -1163,6 +1167,7 @@ mod tests {
             last_pinned: None,
             pin_since_ms: None,
             folder_needs: false,
+            first_needs: false,
             last: last.map(|(outcome, issues, ms)| Check {
                 outcome: outcome.into(),
                 issues,

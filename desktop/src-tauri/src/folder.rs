@@ -1355,6 +1355,9 @@ pub(crate) struct Coverage {
     /// once, by its own check, when it has one.
     #[serde(skip)]
     pub(crate) flagged: BTreeSet<String>,
+    /// The files the first look lists with a possible mistake, by key.
+    #[serde(skip)]
+    pub(crate) first_flagged: BTreeSet<String>,
     changed: usize,
     /// Neither is a failed check: deleted or moved files, files only online
     /// and password-protected files are counted on their own.
@@ -1455,6 +1458,13 @@ impl Folder {
                 }
             }
         }
+        if let Some(first) = &self.first {
+            for (id, b) in &self.books {
+                if b.issue != MISSING && first.found.get(id).is_some_and(|f| f.copy == b.seen && f.blocking > 0) {
+                    c.first_flagged.insert(key(&self.root.join(&b.relative)));
+                }
+            }
+        }
         c.first = self.first_progress();
         c.stopped = self.first_stopped();
         c
@@ -1527,6 +1537,10 @@ pub(crate) fn tray_coverage(app: &AppHandle) -> Option<Coverage> {
 /// Whether the folder flags this file as a possible mistake.
 pub(crate) fn flags(coverage: Option<&Coverage>, path: &str) -> bool {
     coverage.is_some_and(|c| c.flagged.contains(&key(Path::new(path))))
+}
+/// Whether the first look lists this file with a possible mistake.
+pub(crate) fn first_flags(coverage: Option<&Coverage>, path: &str) -> bool {
+    coverage.is_some_and(|c| c.first_flagged.contains(&key(Path::new(path))))
 }
 
 struct Service {

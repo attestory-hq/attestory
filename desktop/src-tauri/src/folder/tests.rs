@@ -1641,3 +1641,21 @@ fn closing_in_excel_ends_the_quiet_wait() {
     assert_eq!(due(&f, "Plan.xlsx"), 1000 + 2 * QUIET);
     f.stop().unwrap();
 }
+
+#[test]
+fn the_first_looks_files_are_known_for_counting_once() {
+    let (root, mut f) = setup("first-flagged");
+    workbook(&root.join("Plan.xlsx"), &["Plan"], 1, 1);
+    workbook(&root.join("Budget.xlsx"), &["Plan"], 9, 1);
+    f.scan(clock(), true).unwrap();
+    f.first_found(&choice_of(&f, "Plan.xlsx"), found(1, true, "A sum adds some cells twice")).unwrap();
+    f.first_found(&choice_of(&f, "Budget.xlsx"), found(0, true, "")).unwrap();
+    let c = f.coverage();
+    let plan = f.root.join("Plan.xlsx").to_string_lossy().into_owned();
+    let budget = f.root.join("Budget.xlsx").to_string_lossy().into_owned();
+    assert!(first_flags(Some(&c), &plan) && !first_flags(Some(&c), &budget));
+    // After "Done" the first look counts nothing.
+    f.first_done().unwrap();
+    assert!(!first_flags(Some(&f.coverage()), &plan));
+    f.stop().unwrap();
+}
