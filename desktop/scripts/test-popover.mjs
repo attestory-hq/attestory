@@ -40,9 +40,11 @@ window.__TAURI__ = {
 };
 `;
 const moduleUrl = code => "data:text/javascript;base64," + Buffer.from(code).toString("base64");
-// A data: module can't import by a relative path: hand review.js the core the same way.
+// A data: module can't import by a relative path: hand review.js the core
+// and the words the same way.
 const core = moduleUrl(read("vendor/attestory-core.mjs"));
-const review = moduleUrl(read("review.js").replace("./vendor/attestory-core.mjs", core));
+const words = moduleUrl(read("words.js"));
+const review = moduleUrl(read("review.js").replace("./vendor/attestory-core.mjs", core).replace("./words.js", words));
 const view = moduleUrl(read("review-view.js").replace("./review.js", review));
 const test = `
 document.body.style.width = "380px";
