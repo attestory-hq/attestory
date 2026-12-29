@@ -183,7 +183,11 @@ report it, then selects the cell. The window sends only an ID, the sheet and
 the cell: Attestory looks up the path itself and only shows a watched or
 open spreadsheet. In Protected View, while Excel is busy or when selection
 fails, it says "Opened in Excel. Go to LBO!F57." If the sheet is hidden it
-says so. If the file changed since the comparison it says that first.
+says so and how to unhide it (right-click a sheet tab, Unhide); a sheet set
+to "very hidden" isn't listed by Excel's Unhide, and the message says that.
+A possible mistake on a hidden sheet says "on a hidden sheet" before you
+click, in the first look and on the file's screen. If the file changed since
+the comparison it says that first.
 Attestory never unhides, edits, saves or enables anything. **Copy old
 formula** copies text only. Finish editing in Excel before clicking.
 

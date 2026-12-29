@@ -293,7 +293,7 @@ pub fn start(app: &AppHandle, mut show_after_poll: bool) {
                 if pending && activity.is_none() {
                     activity = Some(NSProcessInfo::processInfo().beginActivityWithOptions_reason(
                         NSActivityOptions::UserInitiatedAllowingIdleSystemSleep,
-                        &NSString::from_str("Checking a saved workbook"),
+                        &NSString::from_str("Checking a saved spreadsheet"),
                     ));
                 } else if !pending {
                     if let Some(token) = activity.take() {
@@ -817,7 +817,7 @@ pub fn inflate_entry(request: tauri::ipc::Request<'_>) -> Result<Response, Strin
         .read_to_end(&mut out)
         .map_err(|e| e.to_string())?;
     if out.len() > MAX_WORKBOOK_BYTES as usize {
-        return Err("Workbook entry is too large".into());
+        return Err("A part of this spreadsheet is too large".into());
     }
     Ok(Response::new(out))
 }

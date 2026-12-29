@@ -1725,9 +1725,12 @@ impl Folder {
     // starting copy, and nothing here alerts.
     fn first_look(&self, open: impl Fn(&Path) -> bool) -> Option<FirstLook> {
         let first = self.first.as_ref()?;
-        if self.checked == 0 || self.offline || self.interrupted {
+        if self.checked == 0 {
             return None;
         }
+        // Out of reach after a scan, the results found so far stay: the
+        // files didn't change. Nothing more is checked until it is back.
+        let away = self.offline || self.interrupted;
         let mut earlier = vec![];
         let mut compare = None;
         for (newer, older) in self.earlier_pairs() {
@@ -1818,8 +1821,8 @@ impl Folder {
             earlier,
             mistakes: mistakes.into_iter().map(|(_, m)| m).collect(),
             unchecked,
-            waiting: waiting.len(),
-            next,
+            waiting: if away { 0 } else { waiting.len() },
+            next: next.filter(|_| !away),
         })
     }
     fn first_mut(&mut self) -> Result<&mut First> {

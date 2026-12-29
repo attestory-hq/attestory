@@ -1,0 +1,145 @@
+"""Clear words in the desktop app.
+
+- A possible mistake on a hidden sheet says so, because "Show in Excel"
+  can't select a cell there; the message then says how to unhide the sheet,
+  or that Excel's Unhide doesn't list a "very hidden" one.
+- Error cells of several kinds name the most common: "2343 cells show #REF!
+  and other errors", not "Excel errors".
+- One word for the file: spreadsheet. A sheet is a tab, never a "worksheet".
+
+Display only: findings, severities, codes, JSON and alert rules don't
+change, and the shared core is unchanged."""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+DESKTOP = Path(__file__).resolve().parents[1] / "desktop"
+needs_node = pytest.mark.skipif(not shutil.which("node"), reason="needs Node 22")
+
+
+def _node(script: str, *args: str) -> str:
+    subprocess.run(["node", "scripts/sync-core.mjs"], cwd=DESKTOP, check=True, capture_output=True)
+    out = subprocess.run(["node", "--input-type=module", "-e", script, *args], cwd=DESKTOP,
+                         check=False, capture_output=True, text=True, encoding="utf-8")
+    assert out.returncode == 0, out.stderr
+    return out.stdout
+
+
+@needs_node
+def test_hidden_sheets_are_read_from_the_spreadsheet(tmp_path):
+    from openpyxl import Workbook
+
+    book = Workbook()
+    book.active.title = "Plan"
+    book.create_sheet("Summary YTD").sheet_state = "hidden"
+    book.create_sheet("Bob's & Co").sheet_state = "veryHidden"
+    book.create_sheet("Notes")
+    path = tmp_path / "Book.xlsx"
+    book.save(path)
+    _node("""
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {hiddenIn, hiddenSheets, onHiddenSheet} from './ui/sheets.js';
+const hidden = await hiddenSheets(new Uint8Array(readFileSync(process.argv[1])));
+assert.deepEqual([...hidden].sort(), ["Bob's & Co", "Summary YTD"]);
+assert(onHiddenSheet("Summary YTD!Z30", hidden) && onHiddenSheet("'Bob''s & Co'!A1", hidden));
+assert(!onHiddenSheet("Plan!B2", hidden) && !onHiddenSheet("Notes!A1", hidden) && !onHiddenSheet(null, hidden));
+// The same through the fallback decoder of older macOS WebKit.
+const {inflateRawSync} = await import('node:zlib');
+let calls = 0;
+const again = await hiddenSheets(readFileSync(process.argv[1]), async b => (calls++, new Uint8Array(inflateRawSync(b))));
+assert.deepEqual([...again].sort(), ["Bob's & Co", "Summary YTD"]);
+assert.equal(calls, 1);
+// Anything else: none hidden, never an error.
+assert.equal((await hiddenSheets(new Uint8Array([1, 2, 3]))).size, 0);
+assert.deepEqual([...hiddenIn('<sheets><x:sheet name="A" state="hidden"/><sheet name="B"/></sheets>')], ["A"]);
+""", str(path))
+
+
+@needs_node
+def test_a_mistake_on_a_hidden_sheet_says_so():
+    _node("""
+import assert from 'node:assert/strict';
+import {firstFound, fileModel} from './ui/folder-report.js';
+import {openModel} from './ui/open-model.js';
+const hidden = new Set(["Summary YTD"]);
+const twice = {kind:"subtotal_counted_twice", severity:"blocking", location:"Summary YTD!Z30"};
+const r = firstFound({outcome:"FAIL", checks:[], findings:[twice]}, null, hidden);
+assert.equal(r.text, "A total counts a subtotal twice · Summary YTD!Z30 on a hidden sheet");
+assert.equal(firstFound({outcome:"FAIL", checks:[], findings:[{...twice, location:"Plan!Z30"}]}, null, hidden).text,
+  "A total counts a subtotal twice · Plan!Z30");
+const typed = {kind:"formula_replaced", severity:"blocking", location:"Summary YTD!H12",
+  before:{formula:"=SUM(H2:H11)", value:9}, after:{value_type:"number", value:9}};
+const screen = fileModel({findings:[typed], direct_edits:["Summary YTD!H12"]}, {cells:{}}, {cells:{}, sheets:[]}, null, true, null, hidden);
+assert.equal(screen.mistakes[0].hiddenSheet, true);
+const review = {compared:true, hiddenSheets:["Summary YTD"], items:[{kind:"range_narrowed", location:"Summary YTD!B10",
+  severity:"blocking", section:"new", signature:"s", from:"=SUM(B2:B9)", to:"=SUM(B2:B8)", changed:true}]};
+assert.equal(openModel(review).mistakes[0].hiddenSheet, true);
+""")
+    folder = (DESKTOP / "ui" / "folder.js").read_text(encoding="utf-8")
+    assert '(m.hiddenSheet ? " · on a hidden sheet" : "")' in folder
+
+
+@needs_node
+def test_excel_says_very_hidden_apart_from_hidden():
+    """The JXA script tells a very hidden sheet from a hidden one."""
+    script = (DESKTOP / "src-tauri" / "src" / "excel_macos.js").read_text(encoding="utf-8")
+    out = _node("""
+const ObjC = {import() {}};
+const $ = {NSWorkspace:{sharedWorkspace:{frontmostApplication:{processIdentifier:7}}},
+  NSRunningApplication:{runningApplicationsWithBundleIdentifier(){
+    return {count:1,objectAtIndex(){return {processIdentifier:7}}};
+  }}};
+const states = {Old: "sheet very hidden", Inputs: "sheet hidden", Plan: "sheet visible"};
+function Application() {
+  return {
+    workbooks: () => [{name: () => "Plan.xlsx", fullName: () => "/a/Plan.xlsx",
+      worksheets:{byName(name){return {name:()=>name, visible:()=>states[name], ranges:{byName:cell=>cell}}}}}],
+    goto(){}, activate(){}
+  };
+}
+""" + script + """
+console.log(JSON.stringify(["Old", "Inputs", "Plan"].map(sheet => run(["/a/Plan.xlsx", sheet, "B2"]))));
+""")
+    assert json.loads(out) == ["very hidden", "hidden", "selected"]
+    show = (DESKTOP / "src-tauri" / "src" / "show.rs").read_text(encoding="utf-8")
+    assert 'b"very hidden\\n" => Selection::VeryHidden' in show
+    windows = (DESKTOP / "src-tauri" / "src" / "excel_windows.rs").read_text(encoding="utf-8")
+    assert "Ok(2) => return Ok(Some(crate::show::Selection::VeryHidden))" in windows
+
+
+@needs_node
+def test_several_kinds_of_error_cell_name_the_most_common():
+    _node("""
+import assert from 'node:assert/strict';
+import {firstFound} from './ui/folder-report.js';
+const shows = (value, n) => ({kind:"error_shown", severity:"blocking", location:"Plan!A1",
+  locations:Array.from({length:n}, (_, i) => "Plan!A" + (i + 1)), after:{value}});
+const text = findings => firstFound({outcome:"FAIL", checks:[], findings}, null).text;
+assert.equal(text([shows("#DIV/0!", 3), shows("#REF!", 40), shows("#N/A", 2)]), "45 cells show #REF! and other errors");
+assert.equal(text([shows("#REF!", 14)]), "14 cells show #REF!");
+assert.equal(text([shows("#DIV/0!", 1), shows("#REF!", 3)]), "4 cells show #REF! or #DIV/0!");
+""")
+
+
+def test_one_word_for_the_file():
+    """What the window and its messages say: spreadsheet, sheet, cell."""
+    said = []
+    for path in [*(DESKTOP / "ui").glob("*.js"), *(DESKTOP / "ui").glob("*.html")]:
+        text = path.read_text(encoding="utf-8")
+        said += re.findall(r'"[^"\n]*"|`[^`\n]*`', text)
+    rust = DESKTOP / "src-tauri" / "src"
+    for name in ("lib.rs", "stream.rs", "checker.rs", "show.rs"):
+        said += re.findall(r'"[^"\n]*"', (rust / name).read_text(encoding="utf-8"))
+    for old in ("Opening worksheets", "Choose an Excel workbook", "This workbook is too large",
+                "Too many workbook parts", "Workbook entry is too large", "Workbook worker",
+                "saved workbook", "Current workbook only", "while this workbook is open",
+                "or the workbook closes", "Excel errors"):
+        assert not [s for s in said if old in s], old

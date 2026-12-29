@@ -3,6 +3,7 @@
 // (review.js); findings, severities and codes don't change. Each possible
 // mistake can be marked intentional on its own, as before.
 import {consolidate} from "./review.js";
+import {onHiddenSheet} from "./sheets.js";
 import {arrange, changeCount, relative} from "./changes.js";
 import {changePhrase, count, changeValues, hiddenFirst, mistakeSentence, typedKind} from "./words.js";
 
@@ -25,6 +26,7 @@ export const itemSentence = f => mistakeSentence(asFinding(f));
 export function openModel(review, ignored = new Set()) {
   const names = review?.names ?? {};
   const named = location => ({location, name: null, full: null, label: null, heading: null, ...names[location]});
+  const hidden = new Set(review?.hiddenSheets ?? []);
   const items = consolidate((review?.items ?? []).map((f, index) => ({...f, index, ignored: ignored.has(f.signature)})));
   const mistakes = [];
   const taken = new Set();
@@ -36,6 +38,7 @@ export function openModel(review, ignored = new Set()) {
     if (taken.has(edit)) continue;
     taken.add(edit);
     mistakes.push({...named(f.location), kind: f.kind, sentence: mistakeSentence(asFinding(f)), signature: f.signature,
+      hiddenSheet: onHiddenSheet(f.location, hidden),
       oldFormula: !f.layoutChanged && isFormula(f.from) && !isFormula(f.to) ? f.from : null});
   }
   const mistaken = new Set(mistakes.map(m => m.location));

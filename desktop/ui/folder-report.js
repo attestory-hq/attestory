@@ -9,6 +9,7 @@ import {alertKey as openKey, changedLayout} from "./review.js";
 import {cellName, shown} from "./names.js";
 import {changePhrase, changeValues, hiddenFirst, mistakeSentence, typedKind, visible} from "./words.js";
 import {arrange, relative, where} from "./changes.js";
+import {hiddenSheets, onHiddenSheet} from "./sheets.js";
 
 // "Revenue growth, 2027: 0.065 → 0.07 (Assumptions!C25)", or the address
 // alone when the cell has no clear label.
@@ -84,6 +85,7 @@ export async function compareFolder(original, edited, show = false, fallback) {
   const inflate = workbookInflater(fallback);
   const before = await readWorkbook(original, {inflate});
   const after = await readWorkbook(edited, {inflate});
+  const hidden = show ? await hiddenSheets(edited, inflate) : new Set();
   // No lint here: see the import above.
   const save = {lint: () => null};
   const report = audit(before, after, null, {}, save);
@@ -98,7 +100,7 @@ export async function compareFolder(original, edited, show = false, fallback) {
   const html = show ? reportHtml(report, {reviewHeading: reviewHeading(report, summary), levels: LEVELS,
     afterBlocking: changes, omitOther: inputs.map(f => f.location),
     formulas: Object.values(after.cells).filter(c => c.formula).length}) : "";
-  return {report, summary, html, screen: show ? fileModel(report, before, after, save.origin, summary.complete, save.alignment) : null};
+  return {report, summary, html, screen: show ? fileModel(report, before, after, save.origin, summary.complete, save.alignment, hidden) : null};
 }
 
 const content = state => state?.formula ?? state?.value ?? null;
@@ -107,7 +109,7 @@ const content = state => state?.formula ?? state?.value ?? null;
 // in one line, old → new or a few words. Two findings about the same cell and
 // the same edit are one row; a different problem is never hidden. Strings
 // are display text, set with textContent.
-export function fileModel(report, before, after, origin, complete, alignment) {
+export function fileModel(report, before, after, origin, complete, alignment, hidden = new Set()) {
   const layoutChanged = changedLayout(before, after, alignment);
   const cells = after?.cells;
   const sheets = after?.sheets ?? [];
@@ -122,7 +124,7 @@ export function fileModel(report, before, after, origin, complete, alignment) {
     const edit = JSON.stringify([f.location, content(f.before), content(f.after)]);
     if (edits.has(edit)) continue;
     edits.add(edit);
-    mistakes.push({...named(f.location), kind: f.kind, sentence: mistakeSentence(f),
+    mistakes.push({...named(f.location), kind: f.kind, sentence: mistakeSentence(f), hiddenSheet: onHiddenSheet(f.location, hidden),
       oldFormula: !layoutChanged && f.before?.formula && !f.after?.formula ? f.before.formula : null});
   }
   const taken = new Set(mistakes.map(m => m.location));
@@ -154,31 +156,39 @@ export function fileModel(report, before, after, origin, complete, alignment) {
 // The first scan's check of one starting copy: the same rules as
 // `attestory lint`. Only possible mistakes count; warnings are never
 // mentioned. A check that didn't finish is no "no mistakes".
-export function firstFound(report, book) {
+export function firstFound(report, book, sheets = new Set()) {
   const complete = report.outcome !== "INCOMPLETE" && !report.checks.some(c => c.status === "incomplete");
   const blocking = hiddenFirst(report.findings.filter(f => f.severity === "blocking"));
   // The first cell with a possible mistake, for "Show in Excel": a hidden one first.
   const location = blocking.flatMap(f => f.locations ?? (f.location ? [f.location] : []))[0] ?? null;
-  return {complete, blocking: blocking.length, text: blocking.length ? firstSentence(blocking, book) : "", location,
+  return {complete, blocking: blocking.length, text: blocking.length ? firstSentence(blocking, book, sheets) : "", location,
     visible: blocking.length > 0 && blocking.every(visible)};
 }
 
-// "14 cells show #REF!"
+// "14 cells show #REF!", "2 cells show #DIV/0! or #REF!", or with more
+// kinds the most common first: "2343 cells show #REF! and other errors".
 function shownSentence(shown) {
-  const cells = shown.reduce((n, f) => n + (f.locations?.length ?? 1), 0);
-  const errors = new Set(shown.map(f => String(f.after?.value ?? "")));
-  const what = errors.size === 1 ? [...errors][0] : "Excel errors";
+  const counts = new Map();
+  for (const f of shown) {
+    const error = String(f.after?.value ?? "");
+    counts.set(error, (counts.get(error) ?? 0) + (f.locations?.length ?? 1));
+  }
+  const cells = [...counts.values()].reduce((a, b) => a + b, 0);
+  const kinds = [...counts].sort((a, b) => b[1] - a[1]).map(([error]) => error);
+  const what = kinds.some(k => !k) ? "errors" : kinds.length <= 2 ? kinds.join(" or ") : kinds[0] + " and other errors";
   return cells + (cells === 1 ? " cell shows " : " cells show ") + what;
 }
 
 // The first hidden possible mistake, how many more, and the error cells
 // together: "A sum adds some cells twice · Plan!K569, and 14 cells show #REF!".
-function firstSentence(blocking, book) {
+// `sheets`: the hidden sheets, as Show in Excel can't select a cell there.
+function firstSentence(blocking, book, sheets) {
   const hidden = blocking.filter(f => !visible(f));
   const shown = blocking.filter(visible);
   if (!hidden.length) return shownSentence(shown);
   const top = hidden[0];
-  const first = mistakeSentence(top) + (top.location ? " · " + cellName(book?.cells, top.location).place : "");
+  const first = mistakeSentence(top) + (top.location ? " · " + cellName(book?.cells, top.location).place +
+    (onHiddenSheet(top.location, sheets) ? " on a hidden sheet" : "") : "");
   const more = hidden.length - 1;
   if (!shown.length) return more ? first + ", and " + more + " more" : first;
   return first + (more ? ", " + more + " more" : "") + ", and " + shownSentence(shown);
@@ -186,8 +196,9 @@ function firstSentence(blocking, book) {
 
 export async function lintFolder(bytes, fallback) {
   try {
-    const book = await readWorkbook(bytes, {inflate: workbookInflater(fallback)});
-    return firstFound(lint(book, null, null, LINT_TIME_LIMIT), book);
+    const inflate = workbookInflater(fallback);
+    const book = await readWorkbook(bytes, {inflate});
+    return firstFound(lint(book, null, null, LINT_TIME_LIMIT), book, await hiddenSheets(bytes, inflate));
   } catch {
     return {complete: false, blocking: 0, text: ""};
   }

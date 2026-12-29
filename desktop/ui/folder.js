@@ -239,7 +239,7 @@ export function createFolder(invoke, listen, back, notify) {
     const mistakeRow = m => {
       const row = el("div", "row mistake");
       const copy = el("div", "copy");
-      copy.append(cellLabel(m), el("small", "", m.sentence));
+      copy.append(cellLabel(m), el("small", "", m.sentence + (m.hiddenSheet ? " · on a hidden sheet" : "")));
       const actions = el("div", "actions");
       if (canShow && where(m.location)) actions.append(textButton("Show in " + appName, () => showCell(m), "go"));
       if (m.oldFormula) {

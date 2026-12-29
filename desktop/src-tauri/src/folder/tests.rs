@@ -1678,3 +1678,25 @@ fn hidden_mistakes_come_first_in_the_first_look() {
     assert_eq!(names, ["B.xlsx", "D.xlsx", "A.xlsx", "C.xlsx"]);
     f.stop().unwrap();
 }
+
+#[test]
+fn the_first_looks_results_stay_while_the_folder_is_away() {
+    // The files didn't change: their possible mistakes are still there.
+    // Nothing is checked until the folder is back.
+    let (root, mut f) = setup("first-away");
+    workbook(&root.join("Plan.xlsx"), &["Plan"], 1, 1);
+    workbook(&root.join("Budget.xlsx"), &["Plan"], 9, 1);
+    f.scan(clock(), true).unwrap();
+    f.first_found(&choice_of(&f, "Plan.xlsx"), found(1, true, "1 cell shows #REF!")).unwrap();
+    let away = root.with_extension("away");
+    fs::rename(&root, &away).unwrap();
+    assert!(f.scan(clock(), true).is_err());
+    f.offline = true;
+    f.interrupted = true;
+    let l = look(&f);
+    assert_eq!(l.mistakes.len(), 1);
+    assert!(l.next.is_none());
+    assert_eq!(l.waiting, 0);
+    fs::rename(&away, &root).unwrap();
+    f.stop().unwrap();
+}

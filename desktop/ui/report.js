@@ -10,6 +10,7 @@ import {RECEIPT_CSS, analyzeSave, lint, readWorkbook, receiptBody, receiptPage} 
 import {errorReview} from "./error-review.js";
 import {buildReview, retainEdits} from "./review.js";
 import {cellName} from "./names.js";
+import {hiddenSheets} from "./sheets.js";
 import {pack, unpack, sameWorkbook} from "./session.js";
 export {RECEIPT_CSS as REPORT_CSS};
 
@@ -60,7 +61,7 @@ export function combine(compared, lintSaved, lintOpened) {
     const mine = added.filter((f) => f.code === c.id);
     const failed = mine.some((f) => f.severity === "blocking");
     checks.push({...c, status: failed ? "failed" : "passed",
-      detail: mine.length ? `${plural(mine.length, "finding", "findings")} in the saved workbook` : ""});
+      detail: mine.length ? `${plural(mine.length, "finding", "findings")} in the saved spreadsheet` : ""});
   }
   const required = checks.filter((c) => c.required);
   const outcome = required.some((c) => c.status === "failed") ? "FAIL"
@@ -71,9 +72,9 @@ export function combine(compared, lintSaved, lintOpened) {
   const newReviews = added.filter((f) => f.severity === "review").length;
   let headline = compared.headline;
   if (outcome === "FAIL" && compared.outcome !== "FAIL") {
-    headline = `The saved workbook has ${plural(newProblems, "formula mistake", "formula mistakes")} the previous version didn't have.`;
+    headline = `The saved spreadsheet has ${plural(newProblems, "formula mistake", "formula mistakes")} the previous version didn't have.`;
   } else if (outcome === "PASS" && newReviews && !compared.findings.some((f) => f.severity === "review")) {
-    headline = `Checks passed, but ${plural(newReviews, "thing in the saved workbook needs", "things in the saved workbook need")} a look.`;
+    headline = `Checks passed, but ${plural(newReviews, "thing in the saved spreadsheet needs", "things in the saved spreadsheet need")} a look.`;
   }
   const notInspected = [...new Set([...compared.not_inspected, ...lintSaved.not_inspected])];
   return {...compared, outcome, passed: outcome === "PASS", headline, findings, checks, not_inspected: notInspected};
@@ -124,6 +125,8 @@ export async function checkSaved(opened, saved, {artifact = null, changeList = n
   // How the window names each cell: its row label and column heading.
   if (review) retainEdits(review, pending, after, alignment);
   if (review) review.names = cellNames(review.items, after.cells);
+  // To say "on a hidden sheet": Excel's Show can't select a cell there.
+  if (review) review.hiddenSheets = [...await hiddenSheets(saved, inflate)];
   const next = retain ? pack(after, linted, current, reuse.index) : null;
   timings.reviewMs = performance.now() - reviewStart;
   return {report, review, next, facts: {...facts(), formulas}};
