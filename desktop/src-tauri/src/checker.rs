@@ -318,12 +318,12 @@ pub fn start(app: &AppHandle, mut show_after_poll: bool) {
                 if notices.len() != count { refresh(&app); }
                 for (path, book) in &active.books {
                     if !book.closing || !book.final_check || active.checking(path) { continue; }
-                    let result = match &book.last {
-                        Some(c) if c.outcome == "PASS" && c.issues == 0 => continue,
-                        Some(c) if c.outcome == "FAIL" || c.outcome == "PASS" => format!("{} · {}", c.headline, c.summary),
-                        _ => "Final save could not be fully checked".into(),
-                    };
-                    notices.insert(path.clone(), (now, format!("{} (closed) · {result}", name_of(path))));
+                    // Gone when Excel closed it: moved, deleted, or its folder is away.
+                    let gone = book.seen.is_none();
+                    let watched = gone && crate::folder::watches(&app, path);
+                    if let Some(result) = closed_result(book.last.as_ref(), gone, watched) {
+                        notices.insert(path.clone(), (now, format!("{} (closed) · {result}", name_of(path))));
+                    }
                 }
                 active.sweep(&checker.store, |p| pipeline.debouncer.contains(p))
             };
@@ -369,6 +369,20 @@ fn apply(app: &AppHandle, pipeline: &mut Pipeline, updates: Vec<Update>) {
         }
     }
     refresh(app);
+}
+
+/// The line a spreadsheet leaves after Excel closes it, if any. A file gone
+/// at close had no final save to check: unless an earlier check found
+/// something, one in the watched folder leaves no line, since the folder
+/// says it can't reach it or counts it as missing.
+fn closed_result(last: Option<&crate::active::Check>, gone: bool, watched: bool) -> Option<String> {
+    match last {
+        Some(c) if c.outcome == "PASS" && c.issues == 0 => None,
+        Some(c) if c.outcome == "FAIL" || c.outcome == "PASS" => Some(format!("{} · {}", c.headline, c.summary)),
+        _ if gone && watched => None,
+        _ if gone => Some("Moved or deleted before its final check".into()),
+        _ => Some("Final save could not be fully checked".into()),
+    }
 }
 
 /// A save that couldn't be read: say so in the list, instead of leaving the
@@ -1133,6 +1147,25 @@ pub fn popover_position(icon: (f64, f64, f64, f64), popover: (f64, f64), screen:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_gone_at_close_says_so_or_leaves_it_to_the_folder() {
+        let failed = crate::active::Check::error("Couldn't be checked. The saved file is missing or inaccessible.", 1);
+        // In the watched folder: the folder's lines say it can't reach it.
+        assert_eq!(closed_result(Some(&failed), true, true), None);
+        assert_eq!(closed_result(None, true, true), None);
+        // Elsewhere: no final save could be read, and no check failed.
+        assert_eq!(closed_result(Some(&failed), true, false).as_deref(), Some("Moved or deleted before its final check"));
+        // Still there, but its final save couldn't be checked.
+        assert_eq!(closed_result(Some(&failed), false, true).as_deref(), Some("Final save could not be fully checked"));
+        // An earlier result stays, gone or not.
+        let mut found = crate::active::Check::error("2 problems", 1);
+        found.outcome = "FAIL".into();
+        found.summary = "10 formulas".into();
+        assert_eq!(closed_result(Some(&found), true, true).as_deref(), Some("2 problems · 10 formulas"));
+        let clean = crate::active::Check { outcome: "PASS".into(), ..Default::default() };
+        assert_eq!(closed_result(Some(&clean), true, false), None);
+    }
 
     #[test]
     fn incomplete_inventory_cannot_be_green() {

@@ -5,6 +5,8 @@
 - Desktop, clear words:
   - **Hidden sheets:** a possible mistake on a hidden sheet says "on a hidden sheet" in the first look and on the file's screen, since Show in Excel can't select a cell there. Show in Excel then says how to unhide the sheet (right-click a sheet tab, Unhide), or that Excel's Unhide doesn't list a sheet set to "very hidden". Attestory still never unhides anything.
   - **Folder out of reach:** what the first look found stays listed and counted while the folder can't be reached; the files didn't change. Nothing is checked until it is back.
+  - **Folder out of reach, what to do:** the line names the folder and says what to do if it was moved: "We can’t reach Clients. If you moved or renamed it, choose it again with Change in Settings. We’ll keep trying."
+  - **File gone when Excel closes it:** no more "Final save could not be fully checked" for 5 minutes when nothing could be read. For a file in the watched folder there is no line, since the folder says it can't reach it or counts it as missing; elsewhere the line says "Moved or deleted before its final check". A result found before stays.
   - **Error cells:** several kinds of error are named, not "Excel errors": "2 cells show #DIV/0! or #REF!", "2343 cells show #REF! and other errors".
   - **One word for the file:** the window and its messages say spreadsheet, never workbook or worksheet ("Reading spreadsheet…", "This spreadsheet is too large to check.").
   - Findings, severities, codes, JSON and alert rules are unchanged. The shared core is unchanged.

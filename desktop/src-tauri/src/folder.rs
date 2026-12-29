@@ -1385,6 +1385,9 @@ pub(crate) struct Coverage {
     progress: Option<(usize, usize)>,
     /// The first look, until it is done: "Checking 500 spreadsheets".
     first: Option<FirstProgress>,
+    /// The watched folder, for [`watches`]. Not sent to the window.
+    #[serde(skip)]
+    root: PathBuf,
 }
 
 /// How far the first look is: the spreadsheets with a starting copy, those
@@ -1424,6 +1427,7 @@ impl Folder {
             gaps: self.checked != 0 && !self.notice.is_empty(),
             checked: self.checked,
             mac: cfg!(target_os = "macos"),
+            root: self.root.clone(),
             ..Default::default()
         };
         if c.scanning || c.offline {
@@ -1545,6 +1549,18 @@ pub(crate) fn flags(coverage: Option<&Coverage>, path: &str) -> bool {
 /// Whether the first look lists this file with a possible mistake.
 pub(crate) fn first_flags(coverage: Option<&Coverage>, path: &str) -> bool {
     coverage.is_some_and(|c| c.first_flagged.contains(&key(Path::new(path))))
+}
+
+/// Whether the watched folder holds this path, whether or not the folder
+/// can be reached now: then the folder's own lines say what happened to it.
+/// Reads the published coverage, never the folder lock held during scans.
+pub(crate) fn watches(app: &AppHandle, path: &Path) -> bool {
+    app.try_state::<Service>()
+        .and_then(|s| s.coverage.lock().unwrap().as_ref().map(|c| c.root.clone()))
+        .is_some_and(|root| inside(&root, path))
+}
+fn inside(root: &Path, path: &Path) -> bool {
+    !root.as_os_str().is_empty() && Path::new(&key(path)).starts_with(key(root))
 }
 
 struct Service {

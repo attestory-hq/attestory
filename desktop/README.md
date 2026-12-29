@@ -62,7 +62,8 @@ as it is: the folder is still checked.
 The heading says what needs you, in this order: possible mistakes ("2
 spreadsheets to check"), "Checking paused", "Checking 500 spreadsheets"
 during the first look, "Can’t reach Clients" when the folder can't be
-reached, then "Some checks couldn’t finish" only for a real failure: a
+reached (the line below says to choose it again with Change in Settings if
+it was moved or renamed), then "Some checks couldn’t finish" only for a real failure: a
 comparison or first-look check that failed or stopped halfway, a file that
 can't be read, or a saved list that can't be opened. Files only online,
 password-protected or too large are normal with OneDrive and don't go away:

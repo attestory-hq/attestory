@@ -1700,3 +1700,13 @@ fn the_first_looks_results_stay_while_the_folder_is_away() {
     fs::rename(&away, &root).unwrap();
     f.stop().unwrap();
 }
+
+#[test]
+fn the_watched_folder_holds_its_subfolders_files_only() {
+    let root = Path::new("/Users/me/Reports");
+    assert!(inside(root, Path::new("/Users/me/Reports/Q3/Plan.xlsx")));
+    assert!(inside(root, Path::new("/Users/me/reports/Plan.xlsx")), "case as Windows and macOS");
+    assert!(!inside(root, Path::new("/Users/me/Reports old/Plan.xlsx")));
+    assert!(!inside(root, Path::new("/Users/me/Plan.xlsx")));
+    assert!(!inside(Path::new(""), Path::new("/Users/me/Plan.xlsx")), "no folder");
+}
