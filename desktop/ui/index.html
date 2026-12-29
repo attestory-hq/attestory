@@ -13,7 +13,7 @@
   <header class="masthead">
     <img src="attestory.svg" width="132" height="24" alt="Attestory">
     <span id="monitoring" class="sr" role="status">Checking on this computer</span>
-    <button id="settings" class="plain" aria-expanded="false" aria-controls="preferences">Settings</button>
+    <button id="settings" class="plain" aria-expanded="false" aria-controls="preferences" hidden>Settings</button>
     <button id="folder-back" class="plain" hidden>← Back</button>
   </header>
   <main>
@@ -76,10 +76,10 @@
         <button id="setup-review" class="plain" hidden>Finish and view details</button>
       </div>
     </section>
-    <div id="workspace">
+    <div id="workspace" hidden>
     <section id="workbooks-section">
       <section id="folder-list">
-        <h1 id="folder-heading" tabindex="-1">Nothing to check</h1>
+        <h1 id="folder-heading" tabindex="-1"></h1>
         <p id="folder-notice" class="lead" role="status"></p>
         <progress id="list-progress" aria-label="Preparing folder" hidden></progress>
         <section id="first-look" class="first-look" aria-label="What the first scan found" hidden>

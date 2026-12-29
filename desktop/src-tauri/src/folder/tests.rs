@@ -1545,3 +1545,59 @@ fn comparisons_of_earlier_versions_are_part_of_the_first_look() {
     assert!(f.coverage().first.is_none());
     f.stop().unwrap();
 }
+
+#[test]
+fn files_only_online_or_protected_are_not_a_failed_check() {
+    let (root, mut f) = setup("calm-online");
+    workbook(&root.join("Plan.xlsx"), &["Plan"], 1, 1);
+    workbook(&root.join("Client.xlsx"), &["Plan"], 2, 1);
+    workbook(&root.join("Locked.xlsx"), &["Plan"], 3, 1);
+    f.scan(clock(), true).unwrap();
+    for b in f.books.values_mut() {
+        let issue = match b.relative.to_str() {
+            Some("Client.xlsx") => ONLINE,
+            Some("Locked.xlsx") => PROTECTED,
+            _ => continue,
+        };
+        b.issue = issue.into();
+        b.seen.clear();
+        b.current.clear();
+    }
+    f.first_found(&choice_of(&f, "Plan.xlsx"), found(0, true, ""))
+        .unwrap();
+    let c = f.coverage();
+    assert_eq!((c.online, c.protected, c.stopped), (1, 1, 0));
+    assert!(!c.limited());
+    // The first look still says they weren't read.
+    assert_eq!(look(&f).unchecked, 2);
+    f.stop().unwrap();
+}
+
+#[test]
+fn a_first_look_that_stopped_halfway_is_a_failed_check() {
+    let (root, mut f) = setup("calm-stopped");
+    workbook(&root.join("Budget v1.xlsx"), &["Plan"], 1, 2);
+    workbook(&root.join("Budget v2.xlsx"), &["Plan"], 2, 1);
+    f.scan(clock(), true).unwrap();
+    let (newer, older) = (
+        choice_of(&f, "Budget v2.xlsx"),
+        choice_of(&f, "Budget v1.xlsx"),
+    );
+    f.first_found(&older, found(0, true, "")).unwrap();
+    // The check of one starting copy stopped halfway.
+    f.first_found(&newer, found(0, false, "")).unwrap();
+    assert_eq!(f.coverage().stopped, 1);
+    assert!(f.coverage().limited());
+    // The comparison with the earlier version failed: it isn't tried again
+    // by itself, and it is counted until the first look is done.
+    f.first_compare_failed(&newer, &older).unwrap();
+    assert!(look(&f).next.is_none());
+    assert_eq!(f.coverage().stopped, 2);
+    assert!(f.coverage().first.is_none());
+    // A comparison that worked, with nothing to say, isn't a failure.
+    f.first_compared(&newer, &older, "").unwrap();
+    assert_eq!(f.coverage().stopped, 1);
+    f.first_done().unwrap();
+    assert_eq!(f.coverage().stopped, 0);
+    f.stop().unwrap();
+}

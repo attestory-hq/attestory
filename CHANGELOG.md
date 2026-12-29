@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Desktop, calm heading:
+  - **Normal files:** files only online, password-protected or too large keep the heading "Nothing to check", with "4 spreadsheets weren’t checked" below. "Some checks couldn’t finish" is only for a comparison or first-look check that failed or stopped halfway, a file that can't be read, or a saved list that can't be opened. A spreadsheet open in Excel and not saved yet, or not .xlsx or .xlsm, isn't a failed check either.
+  - **Folder out of reach:** the heading says "Can’t reach Clients".
+  - **Excel not answering:** Excel refuses calls while someone types in a cell or a dialog is open. A short silence changes nothing on screen. After 30 seconds, one line says "Excel isn’t answering. Attestory will try again." instead of "Connection lost" on every row, and the folder heading stays. A spreadsheet without a check says "Save it to check it.", not "Not checked while paused."
+  - **First start:** the window shows nothing until it knows whether setup or the list comes first, never "Nothing to check" before setup.
+  - The tray uses the same heading. Findings, severities, codes, JSON and alert rules are unchanged. The shared core is unchanged.
+
 - Desktop, honest status:
   - **Checking, not "Nothing to check":** until the first look of a folder is done, the window and the tray say "Checking 500 spreadsheets" with how many are left, also after a restart in the middle of it. The first look now rests twice as long as each check took, so it uses about a third of one processor core and takes longer; changes to watched files still go first.
   - **Large files:** a file too large to read in full says "Too large to check" when first seen and "Changed, but too large to compare" only after it changed. It is counted with the files that aren't checked, not as unreadable.

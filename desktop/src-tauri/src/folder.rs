@@ -191,6 +191,10 @@ struct First {
     found: BTreeMap<String, Found>,
     #[serde(default)]
     compared: BTreeMap<String, String>,
+    /// Comparisons that failed: not tried again by themselves, and counted
+    /// as checks that couldn't finish until the first look is done.
+    #[serde(default)]
+    failed: BTreeSet<String>,
     #[serde(default)]
     seq: u64,
 }
@@ -1326,6 +1330,8 @@ pub(crate) struct Coverage {
     offline: bool,
     gaps: bool,
     index_unavailable: bool,
+    /// Checks of the first look that failed or stopped halfway.
+    stopped: usize,
     checked: u64,
     progress: Option<(usize, usize)>,
     /// The first look, until it is done: "Checking 500 spreadsheets".
@@ -1347,7 +1353,7 @@ impl Coverage {
         self.scanning || self.first.is_some()
     }
     pub(crate) fn limited(&self) -> bool {
-        self.offline || self.gaps || self.unavailable > 0
+        self.offline || self.gaps || self.unavailable > 0 || self.stopped > 0
     }
 }
 
@@ -1407,7 +1413,38 @@ impl Folder {
             }
         }
         c.first = self.first_progress();
+        c.stopped = self.first_stopped();
         c
+    }
+    // The first look's checks that failed or stopped halfway.
+    fn first_stopped(&self) -> usize {
+        let Some(first) = self.first.as_ref() else {
+            return 0;
+        };
+        let lints = self
+            .books
+            .iter()
+            .filter(|(id, b)| {
+                b.issue != MISSING
+                    && !b.seen.is_empty()
+                    && first
+                        .found
+                        .get(*id)
+                        .is_some_and(|f| f.copy == b.seen && !f.complete)
+            })
+            .count();
+        let compares = self
+            .earlier_pairs()
+            .iter()
+            .filter(|(n, o)| {
+                let (nb, ob) = (&self.books[n], &self.books[o]);
+                !first.not_same.contains(&format!("{n} {o}"))
+                    && first
+                        .failed
+                        .contains(&format!("{} {}", nb.choice(n), ob.choice(o)))
+            })
+            .count();
+        lints + compares
     }
     // The same counts as the first look's summary, without building it.
     fn first_progress(&self) -> Option<FirstProgress> {
@@ -1737,9 +1774,19 @@ impl Folder {
         self.saved_token(newer)?;
         self.saved_token(older)?;
         let text = text.chars().take(200).collect();
-        self.first_mut()?
-            .compared
-            .insert(format!("{newer} {older}"), text);
+        let first = self.first_mut()?;
+        let key = format!("{newer} {older}");
+        first.failed.remove(&key);
+        first.compared.insert(key, text);
+        self.save()
+    }
+    fn first_compare_failed(&mut self, newer: &str, older: &str) -> Result<()> {
+        self.saved_token(newer)?;
+        self.saved_token(older)?;
+        let first = self.first_mut()?;
+        let key = format!("{newer} {older}");
+        first.compared.insert(key.clone(), String::new());
+        first.failed.insert(key);
         self.save()
     }
     fn not_same(&mut self, key: &str) -> Result<()> {
@@ -2118,11 +2165,13 @@ pub async fn folder_action(
             "all" => f.mark_all(&batch.unwrap_or_default())?,
             "remove" => f.remove(&job.ok_or(STALE)?)?,
             "first-found" => f.first_found(&token.ok_or(STALE)?, found.ok_or(STALE)?)?,
-            "first-compared" => f.first_compared(
-                &token.ok_or(STALE)?,
-                &earlier.ok_or(STALE)?,
-                &text.unwrap_or_default(),
-            )?,
+            // Without a text, the comparison failed.
+            "first-compared" => match text {
+                Some(text) => {
+                    f.first_compared(&token.ok_or(STALE)?, &earlier.ok_or(STALE)?, &text)?
+                }
+                None => f.first_compare_failed(&token.ok_or(STALE)?, &earlier.ok_or(STALE)?)?,
+            },
             "not-same" => f.not_same(&key.ok_or(STALE)?)?,
             "first-done" => f.first_done()?,
             _ => {
