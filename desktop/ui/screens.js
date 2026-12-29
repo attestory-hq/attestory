@@ -18,13 +18,18 @@ export function tile() {
   return node;
 }
 
-// A cell by its name, or its address without a clear label. The address is
-// also on hover and for screen readers.
+// The exact location stays visible even when a readable label is available.
 export function cellLabel(item, className = "name") {
-  const node = el("b", className, item.name ?? item.location);
+  const node = el("b", className, item.name ? null : item.location);
   if (item.name) {
-    node.title = item.locations?.join(", ") ?? item.location;
-    node.append(el("span", "sr", " (" + node.title + ")"));
+    node.append(el("span", "cell-title", item.name));
+    const where = item.locations?.join(", ") ?? item.location;
+    // The full name on hover: a long label is cut on screen.
+    node.title = (item.full ?? item.name) + " (" + where + ")";
+    const last = item.locations?.at(-1);
+    const address = last && item.locations.length > 1
+      ? item.locations[0] + ":" + last.slice(last.lastIndexOf("!") + 1) : item.location;
+    node.append(el("small", "address", address));
   }
   return node;
 }

@@ -29,7 +29,56 @@ function savedResults(old, current) {
   }
 }
 
+// Only direct comparison findings survive across saves. Lint rechecks its
+// own findings. A changed cell must be assessed again, never blindly carried.
+export function retainEdits(review, pending, after, alignment) {
+  if (!pending.length) return;
+  const active = new Set(review.items.filter(f => f.signature).map(key));
+  const edits = new Map(review.items.filter(f => f.changed && !f.signature).map(f => [f.location, f]));
+  const flagged = new Set(review.items.filter(f => f.signature).map(f => f.location));
+  const sheets = new Set(after.sheets);
+  for (const f of pending) {
+    const location = alignment ? alignment(f.location) : f.location;
+    if (!location || !sheets.has(location.slice(0, location.lastIndexOf("!"))) ||
+        active.has(key({...f, location}))) continue;
+    const current = after.cells[location];
+    const replacement = f.kind === "formula_replaced" || f.kind === "formula_removed" ||
+      f.kind === "check_references";
+    // Alignment maps cells, not the operands of the formula they used to
+    // contain. References on another sheet can move even if this cell didn't.
+    const unsafe = f.layoutChanged || review.layoutChanged || !!alignment || !review.compared;
+    if (replacement && unsafe && current?.formula && current.formula === f.from) {
+      if (active.has(key({code: "check_references", location}))) continue;
+      active.add(key({code: "check_references", location}));
+      const title = "Check the references in this formula after the layout changed";
+      const signature = JSON.stringify(["check_references", location, current.formula]);
+      review.items.push({...f, kind: "check_references", code: "check_references", title,
+        section: "existing", location, signature, changed: false, layoutChanged: true,
+        text: "", to: current.formula});
+      continue;
+    }
+    // Only an actual formula matching the original is a restoration.
+    const edit = edits.get(location);
+    if (!unsafe && replacement && edit && !review.incomplete && review.compared && !flagged.has(location) &&
+        current?.formula && current.formula === f.from && edit.from === f.to) {
+      Object.assign(edit, {section: "resolved", formulaRestored: true, title: "Previous formula restored"});
+    }
+    if (replacement ? current?.formula : content(current) !== f.to) continue;
+    // An intentional exception applies only to the exact content accepted.
+    const signature = location === f.location && content(current) === f.to ? f.signature
+      : JSON.stringify([f.code, location, f.from, identity(current)]);
+    review.items.push({...f, location, signature, layoutChanged: unsafe, section: "existing", changed: false,
+      kind: replacement ? (current ? "formula_replaced" : "formula_removed") : f.kind,
+      to: content(current)});
+  }
+}
+
+export function changedLayout(before, after, alignment) {
+  return !!alignment || (!!before && JSON.stringify(before.sheets) !== JSON.stringify(after.sheets));
+}
+
 export function buildReview(report, lint, previousLint, before, after, alignment) {
+  const layoutChanged = changedLayout(before, after, alignment);
   const prior = new Map();
   const origins = new Map();
   for (const f of (previousLint?.findings ?? []).filter(actionable)) {
@@ -97,6 +146,7 @@ export function buildReview(report, lint, previousLint, before, after, alignment
     const signature = JSON.stringify([id, f.severity, identity(current), members.map(addr => [addr, identity(after.cells[addr])])]);
     items.push({
       section: existing ? "existing" : "new", signature,
+      layoutChanged, pendingEdit: !live.has(id) && f.severity === "blocking" && direct.has(f.location),
       kind: f.kind, code: f.code || f.kind, location: f.location, severity: f.severity,
       title: f.title, text: evidence(f),
       broken: f.broken || f.kind === "deleted_reference_hidden", chain: f.chain, notify: f.notify ?? true,
@@ -124,7 +174,7 @@ export function buildReview(report, lint, previousLint, before, after, alignment
       title: input ? "Input changed" : "Cell edited", location, changed: true,
       from: content(f?.before ?? before?.cells[location]), to: content(f?.after ?? after.cells[location])});
   }
-  return {items, compared: !!before, edits: report.direct_edits.length, sheets: after.sheets.length,
+  return {items, layoutChanged, compared: !!before, edits: report.direct_edits.length, sheets: after.sheets.length,
     incomplete: report.outcome === "INCOMPLETE" || lint.checks.some(c => c.status === "incomplete"),
     coverage: report.checks.map(({id, label, status}) => ({label: label || id, status})),
     excluded: report.not_inspected ?? [],
@@ -173,8 +223,8 @@ export function consolidate(items) {
 // A comparison can flag the reverse edit too. Only recognize a restoration
 // when the exact formula returned and the same cell has no live lint error.
 export function recognizeRestoration(review, previous) {
-  if (!previous || review.incomplete || previous.incomplete || !review.compared) return;
-  const old = new Map(previous.items.filter(f => f.changed && f.section === "new" &&
+  if (!previous || review.layoutChanged || review.incomplete || previous.incomplete || !review.compared) return;
+  const old = new Map(previous.items.filter(f => !f.layoutChanged && (f.pendingEdit || (f.changed && f.section === "new")) &&
     (f.kind === "formula_changed" || f.kind === "range_narrowed")).map(f => [f.location, f]));
   const live = new Set(review.items.filter(f => f.signature && f.kind !== "formula_changed").map(f => f.location));
   const cleared = new Map(review.items.filter(f => f.section === "resolved").map(f => [f.location, f]));
@@ -184,11 +234,12 @@ export function recognizeRestoration(review, previous) {
         f.from !== prior.to || f.to !== prior.from || typeof f.to !== "string") continue;
     const resolved = cleared.get(f.location);
     if (resolved) {
-      Object.assign(resolved, {changed: true, from: f.from, to: f.to});
+      Object.assign(resolved, {formulaRestored: true, changed: true, from: f.from, to: f.to});
       f.restored = true;
       continue;
     }
     f.section = "resolved";
+    f.formulaRestored = true;
     f.title = "Previous formula restored";
     delete f.signature;
     delete f.text;

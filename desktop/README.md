@@ -70,8 +70,10 @@ review can be reused for identical bytes or identical parsed workbook data.
 When a workbook changes, the checker reuses parsing for unchanged sheets
 only if the relevant workbook settings, shared strings, styles and links
 still match. Rules still run across the workbook, including dependencies
-between sheets. The in-memory worker can stay warm for up to one minute
-between saves of the same workbook.
+between sheets. The worker can stay ready for another save of the same workbook
+for up to a minute. Before transferring the next save, the app checks that the
+worker responds. It replaces a stalled worker without interrupting a check
+that has already started.
 
 ## The window
 
@@ -83,20 +85,46 @@ rest is folded into one line, "3 others changed". When anything wasn't
 checked, one line says so, also when nothing else needs a look. At most five
 rows of a kind are shown, then "8 more".
 
-Opening a spreadsheet shows each possible mistake by the cell's row label and
-column heading, such as "Net income", or by its address when there is no
-clear label; the address is also on hover and read by screen readers. Each
-has **Show in Excel**, **Copy old formula** when a formula was lost, and
-**It's intentional**. Other changes are folded into "13 other changes".
-**Details** opens the full report, unchanged. The tray and alerts use the
+The review shows the workbook name and each cell’s sheet and address,
+alongside its row label and column heading when available. **Show in Excel**
+selects the cell. **Copy old formula** is available when a formula was lost.
+When rows, columns or sheets move, the old formula may point at different
+cells. Attestory withholds the copy button for affected comparisons. If the
+same formula text returns after a layout change, check its references before
+accepting it. An unrelated save keeps unresolved overwrites in the current open review
+without repeating the alert. Mark an edit intentional to set it aside.
+
+With more than five findings, repeated issues on the same sheet share a
+row. **Show in Excel** selects the first cell. Expand the row to review
+individual cells. Larger groups show ten at a time, with **Previous**,
+**Next** and a list of cell addresses for jumping between pages.
+
+Changes worth reviewing appear first, followed by numeric inputs, formulas
+and a collapsed list of text changes. Each section follows the workbook’s
+sheet order. Neighbouring inputs with the same label share a row, as do
+neighbouring formulas with the same label, edit and relative references.
+
+If rounding hides a difference, the review shows both numbers in full.
+A change beyond the visible portion of a text value says “text changed”.
+The count includes all cells in grouped rows. Hover over a shortened name
+or value to see it in full. **Details** opens the full report.
+
+
+A column heading is a year, a date, or short text (at most 20 characters and
+three words). It can come from a heading row further up, above other rows of
+text and numbers, when that row has a heading over most of the row's filled
+columns and its years run in order. Otherwise the row label stands alone. The tray and alerts use the
 same titles and sentences as the window (`ui/words.js`), and none of them
 says a spreadsheet is correct. Colours, text sizes, spacing and corners all
 come from `ui/brand.css`.
 
 In the tray, click a spreadsheet to open it in the window, or **Check now**
 while a save is waiting. Press Escape to dismiss the tray or go back.
-Open **Settings** from the tray or main window to pause, resume, mute critical
-alerts, hide workbook details in new notifications or quit. Closing the window keeps the app in the menu bar. Use
+Open **Settings** from the tray or main window: one row for the watched folder
+with **Change**, switches for alerts, hiding details in alerts and starting
+when you sign in, then quiet links to pause, stop watching (which asks first,
+because it deletes the saved copies), send feedback, check for updates, read
+**About your data** or quit. Closing the window keeps the app in the menu bar. Use
 Quit Attestory to stop it. Set `ATTESTORY_APP_DIR` to an isolated directory
 for development settings.
 
@@ -220,8 +248,7 @@ choice. **No** treats it as a new file.
 Changes are named by their row label and column heading in the newer
 version, such as "Revenue growth, 2027: 0.065 → 0.07 (Assumptions!C25)". With
 no clear label, only the address is shown. Neighbouring inputs with the same
-label are one row ("Price, 2025–2029"). In the window, values are rounded;
-Details shows them as saved.
+label are one row ("Price, 2025–2029"). Values stay compact unless rounding would hide a change.
 
 A file that disappears while one new file with the same contents appears was
 renamed or moved: it keeps its saved copy quietly. A deleted file is listed

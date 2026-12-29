@@ -3,6 +3,7 @@ import {compareFolder, lintFolder} from "./folder-report.js";
 import {coverage, onlineOnly, progress, savedCopies} from "./coverage.js";
 import {capped, cellLabel, el, linkRow, textButton, tile} from "./screens.js";
 import {count as plural, fileTitle} from "./words.js";
+import {changeCount, relatedFindings, where} from "./changes.js";
 // Only Rust knows paths. Keep the job that produced a displayed receipt,
 // even when a subsequent scan has already discovered another save.
 const $ = id => document.getElementById(id);
@@ -104,7 +105,11 @@ export function createFolder(invoke, listen, back, notify) {
         receipt.innerHTML = '<link rel="stylesheet" href="vendor/receipt.css">' + result.html;
         $("folder-full").hidden = false;
         file = {source: "folder", screen: result.screen, pair, othersOpen: false, allChanges: false};
-        if (!pair) reviewedSummary = result.summary;
+        if (!pair) {
+          reviewedSummary = result.summary;
+          await action("preview", {job, summary: reviewedSummary});
+          if (task !== run) return;
+        }
         drawFile();
       } else if (pair) {
         await action("first-compared", {token: pair.newer, earlier: pair.older, text: result.summary.text});
@@ -159,14 +164,13 @@ export function createFolder(invoke, listen, back, notify) {
   // "Show in Excel": only the file's ID, the sheet and the cell go to Rust,
   // which holds the path. Its answer is one line, or nothing when the cell
   // is selected.
-  async function showCell(item) {
+  async function showCell(item, target = null, line = $("folder-shown")) {
     const location = item.location;
     const at = location.lastIndexOf("!");
     const where = {sheet: location.slice(0, at), cell: location.slice(at + 1)};
-    const target = file.source === "open" ? {source: "open", id: file.id, hash: null}
+    target ??= file.source === "open" ? {source: "open", id: file.id, hash: null}
       : file.pair ? {source: "folder", id: file.pair.newer.split(".")[0], hash: file.pair.newer.split(".")[1] ?? null}
       : {source: "folder", id: review.id, hash: review.hash};
-    const line = $("folder-shown");
     line.textContent = "Opening in " + appName + "…";
     try {
       line.textContent = await invoke("show_cell", {...target, ...where});
@@ -195,6 +199,8 @@ export function createFolder(invoke, listen, back, notify) {
     });
     return button;
   }
+  // One change: its name on at least half of the row, its old and new value
+  // on the rest, each at most two lines. The full text is on hover.
   function changeRow(change) {
     const row = el("button", "row change");
     row.type = "button";
@@ -202,8 +208,9 @@ export function createFolder(invoke, listen, back, notify) {
     const shown = el("span", "value");
     if (change.phrase) shown.append(el("span", "was", change.phrase));
     else shown.append(el("span", "was", change.before + " → "), change.after);
+    if (change.hover) shown.title = change.hover;
     row.append(shown);
-    if (canShow) row.onclick = () => showCell(change);
+    if (canShow && where(change.location)) row.onclick = () => showCell(change);
     else row.disabled = true;
     return row;
   }
@@ -215,14 +222,15 @@ export function createFolder(invoke, listen, back, notify) {
     // folder file: the whole version, asked once.
     const open = file.source === "open";
     const items = [];
-    // Changes counted by cell: "Volume growth, 4 years" is 4 changes.
-    const edits = changes.reduce((n, c) => n + (c.locations?.length ?? 1), 0);
-    for (const m of mistakes) {
+    // Changes counted by cell: "Volume growth, 4 years" is 4 changes, and
+    // "12 text changes" 12. Unfolded, the screen shows each of them.
+    const edits = changeCount(changes);
+    const mistakeRow = m => {
       const row = el("div", "row mistake");
       const copy = el("div", "copy");
       copy.append(cellLabel(m), el("small", "", m.sentence));
       const actions = el("div", "actions");
-      if (canShow) actions.append(textButton("Show in " + appName, () => showCell(m), "go"));
+      if (canShow && where(m.location)) actions.append(textButton("Show in " + appName, () => showCell(m), "go"));
       if (m.oldFormula) {
         const copyButton = textButton("Copy old formula", () => copyFormula(copyButton, m.oldFormula));
         actions.append(copyButton);
@@ -231,21 +239,86 @@ export function createFolder(invoke, listen, back, notify) {
       else if (mistakes.length === 1 && !pair) actions.append(intentional(edits));
       copy.append(actions);
       row.append(tile(), copy);
+      return row;
+    };
+    const pageSize = 10;
+    const navigate = (group, page) => {
+      file.group = group.key;
+      file.page = page;
+      drawFile();
+      $("folder-items").querySelector?.('[aria-expanded="true"].family')?.focus();
+    };
+    for (const group of relatedFindings(mistakes)) {
+      if (!group.ranges.length) {
+        items.push(...group.items.map(mistakeRow));
+        continue;
+      }
+      const expanded = file.group === group.key && file.page >= 0;
+      const n = group.items.length;
+      const start = Math.min(file.page || 0, Math.floor((n - 1) / pageSize)) * pageSize;
+      const range = group.ranges.length <= 3 ? group.ranges.join(", ") : group.ranges.length + " ranges";
+      const row = el("div", "row mistake");
+      const copy = el("div", "copy");
+      copy.append(el("b", "name", group.sheet + " · " + range),
+        el("small", "", group.sentence + " · " + n + " cells"));
+      const actions = el("div", "actions");
+      if (canShow) actions.append(textButton("Show in " + appName, () => showCell(group.items[0]), "go"));
+      const label = n <= pageSize ? "Show all " + n : "Review cells";
+      const toggle = textButton(expanded ? "Hide" : label, () => navigate(group, expanded ? -1 : 0), "plain family");
+      toggle.setAttribute("aria-expanded", String(expanded));
+      actions.append(toggle);
+      copy.append(actions);
+      row.append(tile(), copy);
       items.push(row);
+      if (!expanded) continue;
+      if (n <= pageSize) {
+        items.push(...group.items.map(mistakeRow));
+        continue;
+      }
+      const end = Math.min(start + pageSize, n);
+      const nav = el("div", "row actions");
+      nav.append(el("span", "", (start + 1) + "–" + end + " of " + n));
+      if (n > pageSize * 2) {
+        const jump = el("select");
+        jump.setAttribute("aria-label", "Jump to cells on " + group.sheet);
+        const address = i => group.items[i].location.slice(group.sheet.length + 1);
+        for (let i = 0; i < n; i += pageSize) {
+          const last = Math.min(i + pageSize, n) - 1;
+          const option = el("option", "", address(i) + (last > i ? " … " + address(last) : ""));
+          option.value = String(i / pageSize);
+          option.selected = i === start;
+          jump.append(option);
+        }
+        jump.onchange = () => navigate(group, Number(jump.value));
+        nav.append(jump);
+      }
+      if (start) nav.append(textButton("Previous", () => navigate(group, start / pageSize - 1)));
+      if (end < n) nav.append(textButton("Next", () => navigate(group, start / pageSize + 1)));
+      items.push(nav, ...group.items.slice(start, end).map(mistakeRow));
     }
     if (mistakes.length > 1 && !pair && !open) {
       const once = el("div", "row actions");
       once.append(intentional(edits));
       items.push(once);
     }
-    const list = () => capped(changes, changeRow, file.allChanges, () => { file.allChanges = true; drawFile(); });
+    // At most five rows, then "8 more"; text and labels last, in one row.
+    const list = () => {
+      const rows = capped(changes.filter(c => !c.rows), changeRow, file.allChanges, () => { file.allChanges = true; drawFile(); });
+      for (const fold of changes.filter(c => c.rows)) {
+        const toggle = linkRow({title: fold.name, quiet: true, onClick: () => { file.textOpen = !file.textOpen; drawFile(); }});
+        toggle.setAttribute("aria-expanded", String(!!file.textOpen));
+        rows.push(toggle);
+        if (file.textOpen) rows.push(...capped(fold.rows, changeRow, file.allText, () => { file.allText = true; drawFile(); }));
+      }
+      return rows;
+    };
     if (mistakes.length && changes.length) {
       items.push(linkRow({title: plural(edits, "other change", "other changes"), quiet: true,
         onClick: () => { file.othersOpen = !file.othersOpen; drawFile(); }}));
       if (file.othersOpen) items.push(...list());
     } else items.push(...list());
     $("folder-items").replaceChildren(...items);
-    const lead = mistakes.length ? plural(mistakes.length, "possible mistake", "possible mistakes") + "."
+    const lead = screen.allResolved ? "All issues resolved." : mistakes.length ? plural(mistakes.length, "possible mistake", "possible mistakes") + "."
       : changes.length ? plural(edits, "change", "changes") + (canShow ? ". Click one to see it in " + appName + "." : ".")
       : open && !screen.compared ? "Save it to see what changed." : "No changes to show.";
     $("folder-progress").textContent = [lead, complete ? "" : "Some checks couldn’t finish."].filter(Boolean).join(" ");
@@ -268,10 +341,11 @@ export function createFolder(invoke, listen, back, notify) {
     const same = file?.source === "open" && file.id === id && !$("folder-details").hidden;
     if (!same) {
       close();
-      showScreen(fileTitle(name), path);
+      showScreen(name, path);
     }
-    file = {source: "open", id, screen: model, onIntentional,
-      othersOpen: same ? file.othersOpen : false, allChanges: same ? file.allChanges : false};
+    file = {source: "open", id, group: same ? file.group : null, page: same ? file.page : 0, screen: model, onIntentional,
+      othersOpen: same ? file.othersOpen : false, allChanges: same ? file.allChanges : false,
+      textOpen: same ? file.textOpen : false, allText: same ? file.allText : false};
     $("open-report").innerHTML = details;
     $("folder-full").hidden = false;
     drawFile();
@@ -287,7 +361,7 @@ export function createFolder(invoke, listen, back, notify) {
     clearReport();
     stale = false;
     review = row.job;
-    showScreen(fileTitle(row.name), row.name);
+    showScreen(row.name, row.name);
     $("folder-progress").textContent = "Comparing with your saved copy…";
     $("folder-name").focus();
     window.scrollTo(0, 0);
@@ -364,13 +438,26 @@ export function createFolder(invoke, listen, back, notify) {
       line.append(element("p", spreadsheets(first.mistakes.length, "has a possible mistake", "have a possible mistake")));
       const list = element("div", "", "rows");
       for (const m of mistakesAll ? first.mistakes : first.mistakes.slice(0, 5)) {
-        const li = el("div", "row mistake");
+        // The row shows the first cell with a possible mistake in Excel.
+        const show = canShow && m.location;
+        const li = el(show ? "button" : "div", "row mistake");
+        if (show) {
+          li.type = "button";
+          li.title = "Show " + m.location + " in " + appName;
+          li.onclick = () => showCell(m, {source: "folder", id: m.id, hash: m.hash}, $("first-shown"));
+        }
         li.append(tile());
         const copy = element("div", "", "folder-copy");
-        copy.append(element("strong", m.name));
+        copy.append(element("strong", fileTitle(m.name)));
         if (m.parent) copy.append(element("small", m.parent, "muted"));
+        if (m.location && !m.text.includes(m.location)) copy.append(element("small", m.location, "address"));
         copy.append(element("div", m.text));
         li.append(copy);
+        if (show) {
+          const chevron = el("span", "chevron", "›");
+          chevron.setAttribute("aria-hidden", "true");
+          li.append(chevron);
+        }
         list.append(li);
       }
       line.append(list, ...more(first.mistakes, mistakesAll, () => { mistakesAll = true; }));
@@ -383,7 +470,8 @@ export function createFolder(invoke, listen, back, notify) {
     if (row.comparable && !row.suggested) {
       return linkRow({title: fileTitle(row.name), hover: row.name, sentence: row.message, mistake: row.needs, onClick: () => open(row)});
     }
-    const li = el("div", "row");
+    // The file's name on its own line, the choices under it.
+    const li = el("div", "row choose");
     const copy = element("div", "", "folder-copy");
     li.append(copy);
     const button = (label, click, style = "plain") => {
@@ -428,7 +516,7 @@ export function createFolder(invoke, listen, back, notify) {
     }
     return li;
   }
-  let current, paused = false;
+  let current, paused = false, folderName = "";
   function health(c, notice = "") {
     current = c;
     notify(c, paused);
@@ -484,20 +572,25 @@ export function createFolder(invoke, listen, back, notify) {
     if (r.onCheck) node.append(textButton("Check now", r.onCheck));
     return node;
   }
-  function drawHome(rows, labels, c) {
-    homeArgs = [rows, labels, c];
+  function drawHome(rows, labels, c, first) {
+    homeArgs = [rows, labels, c, first];
     const needs = rows.filter(r => r.needs);
     const issues = rows.filter(r => !r.needs && !r.comparable && !r.new_file && !r.missing && !r.suggested);
     const others = rows.filter(r => !r.needs && !issues.includes(r));
     const openMistakes = openRows.filter(r => r.mistake);
     const openOthers = openRows.filter(r => !r.mistake);
-    const key = JSON.stringify([rows, c, home, openRows, openNotes]);
+    const key = JSON.stringify([rows, c, home, openRows, openNotes, paused, first?.mistakes.length, first?.waiting, first?.unchecked]);
     if (key === homeKey) return;
     homeKey = key;
     const focused = document.activeElement?.dataset?.key;
-    const total = needs.length + openMistakes.length;
+    const total = needs.length + openMistakes.length + (first?.mistakes.length ?? 0);
+    const parts = uncheckedParts(c, issues);
+    const partial = first?.unchecked || c?.offline || openNotes.length || parts.length || rows.some(r => r.incomplete) || openRows.some(r => r.incomplete);
+    const checking = first?.waiting || c?.scanning || openRows.some(r => r.checking);
     $("folder-heading").textContent = total
-      ? plural(total, "spreadsheet to check", "spreadsheets to check") : "Nothing to check";
+      ? plural(total, "spreadsheet to check", "spreadsheets to check")
+      : paused ? "Checking paused" : partial ? "Some checks couldn’t finish"
+      : checking ? "Checking spreadsheets…" : "Nothing to check";
     if (!c) {
       $("folder-notice").textContent = openRows.length || openNotes.length ? "" : "Save a spreadsheet in " + appName + " to check it.";
     }
@@ -528,7 +621,6 @@ export function createFolder(invoke, listen, back, notify) {
         }
       }
     }
-    const parts = uncheckedParts(c, issues);
     if (parts.length) {
       const total = parts.reduce((n, [k]) => n + k, 0);
       const title = parts.length === 1 ? parts[0][1]
@@ -569,10 +661,13 @@ export function createFolder(invoke, listen, back, notify) {
         $("folder-latest").onclick = latest ? () => open(latest) : null;
       }
     }
+    // Settings: one row for the folder, its name and "Change".
     $("folder-settings").hidden = !view.supported;
+    $("folder-row-name").textContent = name ? name + " folder" : "No folder";
     $("watch-folder").hidden = !!name;
-    $("change-folder").hidden = !!view.coverage?.index_unavailable;
-    $("folder-selected").hidden = !name;
+    $("change-folder").hidden = !name || !!view.coverage?.index_unavailable;
+    $("stop-folder").hidden = !name;
+    folderName = name;
     $("folder-storage").textContent = name ? name + " · " + savedCopies(count, bytes) : "";
     const batch = rows.filter(r => r.bulk).map(r => r.job);
     $("folder-all").hidden = !batch.length;
@@ -584,7 +679,7 @@ export function createFolder(invoke, listen, back, notify) {
     const c = view.coverage;
     $("folder-online").textContent = c?.scanning ? "" : onlineOnly(c);
     $("folder-online").hidden = !$("folder-online").textContent;
-    drawHome(rows, new Map(choices), c);
+    drawHome(rows, new Map(choices), c, view.first);
     firstLook(view.first);
     if (view.next && !task) compare(view.next, false);
     else if (view.first?.next && !task) {
@@ -643,7 +738,21 @@ export function createFolder(invoke, listen, back, notify) {
     };
     $("folder-retry").onclick = $("settings-retry").onclick = retry;
     await listen("folder-progress", ({payload}) => health(payload));
-    $("stop-folder").onclick = () => refresh("stop");
+    // Stopping deletes the saved copies: ask first, in place.
+    $("stop-folder").onclick = () => {
+      $("stop-confirm-text").textContent = "Stop watching " + (folderName || "this folder") +
+        "? This deletes the saved copies. Your spreadsheets stay where they are.";
+      $("stop-confirm").hidden = false;
+      $("stop-yes").focus();
+    };
+    $("stop-keep").onclick = () => {
+      $("stop-confirm").hidden = true;
+      $("stop-folder").focus();
+    };
+    $("stop-yes").onclick = async () => {
+      $("stop-confirm").hidden = true;
+      await refresh("stop");
+    };
     $("folder-back").onclick = back;
     $("folder-full").onclick = () => {
       const report = $(file?.source === "open" ? "open-report" : "folder-report");

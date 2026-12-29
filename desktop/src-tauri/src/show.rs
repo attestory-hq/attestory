@@ -59,6 +59,11 @@ fn valid(sheet: &str, cell: &str) -> bool {
     !sheet.is_empty() && sheet.chars().count() <= 31 && crate::stream::valid_cell(cell)
 }
 
+/// "Sheet!B2": one sheet and one cell, as the window sends them.
+pub(crate) fn valid_location(location: &str) -> bool {
+    location.rsplit_once('!').is_some_and(|(sheet, cell)| valid(sheet, cell))
+}
+
 /// The spreadsheets Excel has open, as it reports them.
 #[cfg(any(windows, target_os = "macos"))]
 fn open_in_excel(app: &AppHandle) -> Vec<PathBuf> {

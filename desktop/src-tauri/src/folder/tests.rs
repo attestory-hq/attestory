@@ -1282,3 +1282,51 @@ fn the_window_can_only_show_a_spreadsheet_of_the_folder() {
     assert!(f.source(&id, None).is_err());
     fs::remove_file(outside).unwrap();
 }
+
+#[test]
+fn a_possible_mistake_of_the_first_scan_can_be_shown_in_excel() {
+    let (root, mut f) = setup("first-show");
+    let path = root.join("Plan.xlsx");
+    workbook(&path, &["Plan"], 1, 1);
+    f.scan(clock(), true).unwrap();
+    let token = choice_of(&f, "Plan.xlsx");
+    let (id, hash) = token.split_once('.').unwrap();
+    let mut first = found(1, true, "14 cells show #REF!");
+    first.location = Some("Plan!B2".into());
+    f.first_found(&token, first).unwrap();
+    let l = look(&f);
+    // The row names the spreadsheet by its ID and the starting copy that was
+    // checked, never by a path, and the first cell with a possible mistake.
+    assert_eq!((l.mistakes[0].id.as_str(), l.mistakes[0].hash.as_str()), (id, hash));
+    assert_eq!(l.mistakes[0].location.as_deref(), Some("Plan!B2"));
+    assert_eq!(f.source(id, Some(hash)).unwrap(), (f.root.join("Plan.xlsx"), false));
+    // Anything but one sheet and one cell is dropped, not shown.
+    for bad in ["Plan!B2:C3", "B2", "Plan!", "C:\\Plan.xlsx", "Plan!B0"] {
+        let mut odd = found(1, true, "x");
+        odd.location = Some(bad.into());
+        f.first_found(&token, odd).unwrap();
+        assert_eq!(look(&f).mistakes[0].location, None, "{bad}");
+    }
+    f.stop().unwrap();
+}
+
+#[test]
+fn manual_preview_keeps_background_check_and_expires_on_save() {
+    let (root, mut f) = setup("manual-preview");
+    let path = root.join("Plan.xlsx");
+    book(&path, 0);
+    f.scan(1, true).unwrap();
+    book(&path, 1);
+    f.scan(2, true).unwrap();
+    let job = f.rows()[0].job.clone();
+    f.books.get_mut(&job.id).unwrap().preview = Some((job.clone(), blocking()));
+    assert!(f.rows()[0].needs);
+    assert_eq!(f.coverage().needs, 1);
+    assert!(f.next(3).is_none());
+    assert_eq!(f.next(QUIET + 3), Some(job));
+    book(&path, 2);
+    f.scan(4, true).unwrap();
+    assert!(!f.rows()[0].needs);
+    assert_eq!(f.coverage().needs, 0);
+    fs::remove_dir_all(root.parent().unwrap()).unwrap();
+}

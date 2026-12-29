@@ -125,6 +125,9 @@ jobs:
         include:
           - os: ${{ inputs.platform == 'macos' && 'macos-latest' || 'windows-latest' }}
             target: ${{ inputs.platform == 'macos' && 'aarch64-apple-darwin' || 'x86_64-pc-windows-msvc' }}
+          # Linux has no Excel and no installer, but the app must still compile there.
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -162,6 +165,9 @@ jobs:
       - name: Check taskbar popover in Edge
         if: runner.os == 'Windows'
         run: node desktop/scripts/test-popover.mjs
+      - name: Check long names on the file screen in Edge
+        if: runner.os == 'Windows'
+        run: node desktop/scripts/test-screens.mjs
       - name: Desktop Rust tests
         run: cargo test
         working-directory: desktop/src-tauri

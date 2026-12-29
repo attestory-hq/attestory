@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- Desktop, before release:
+  - **Change order:** a spreadsheet's changes come in a useful order: changes worth a look, changed numeric inputs, new or changed formulas, then text and labels folded into one row ("12 text changes"). Each group keeps the sheets' order.
+  - **Grouping:** neighbouring formulas with the same label, edit and relative formula are one row ("Total revenue ($M), 5 years: new formula").
+  - **Precision** — The review shows full numbers when rounding would hide an edit and keeps those edits in the count.
+  - **Review status** — Unrelated saves keep unresolved formula overwrites visible. Manual folder reviews update the list immediately. Incomplete checks have a separate status.
+  - **Location** — The review shows the workbook name and cell addresses alongside readable labels.
+  - **macOS** — Removed a regular expression that prevented startup on older WebKit versions.
+  - **Long names:** a long name keeps at least half of its row. Name and value are each cut at two lines, with the full text on hover, and on a narrow window the value goes under the name.
+  - **Column headings:** a heading must look like one: a year, a date, or at most 20 characters and three words. It may come from a heading row further up, above other rows of text and numbers, when it covers most of the row's filled columns; years must run in order. When that isn't clear, the row label stands alone. Labels are cut at a word, never inside a parenthesis.
+  - **Same name on other sheets:** when rows on different sheets would read the same ("Date, EPMI"), each gets its sheet: "Date, EPMI (LOSSES)".
+  - **Many possible mistakes** — Related findings share a range summary. Open the first cell in Excel or review individual cells ten at a time.
+  - **Settings:** one row for the folder, three switches and quiet links. "About your data" holds how checks work, the limits, the storage and what stopping deletes. "Stop watching" asks first. The folder line counts files as the list does ("38 spreadsheets are only online").
+  - **Setup and first scan:** setup says one sentence. In the first scan's summary, a spreadsheet with a possible mistake shows its first such cell in Excel. "Compare", "No" and "Choose another earlier file" sit under the file's name, and "Mark 2 as seen" is plain.
+  - **Linux:** the app compiles on Linux. Show in Excel's cell check was built only for Windows and macOS. CI now compiles and tests the app on Linux too.
+  - Findings, severities, codes, JSON and alert rules are unchanged.
+
 - The desktop app is redesigned as one minimal product. Spreadsheets saved in Excel and spreadsheets in the watched folder share one list and one screen. The list shows each possible mistake with an orange tile and one sentence, folds the rest into "3 others changed", and always mentions files that weren't checked. A spreadsheet's screen names each possible mistake by its row label and column heading, or by its address, with **Show in Excel**, **Copy old formula** when a formula was lost, and **It's intentional**. For a folder spreadsheet that asks once, in place, before accepting the whole version. **Details** opens the full report, unchanged. The tray and alerts share the window's titles and sentences: an alert reads "Q4 Forecast" / "A formula was replaced by a number at Revenue!B4." Colours, three text sizes, spacing and corners come from one file. **Show in Excel** (formerly **Go to cell**) also opens a closed spreadsheet the system's normal way and selects the cell. It accepts only a watched or open spreadsheet, says where to go when Excel can't select it, and says when the sheet is hidden or the file changed since the comparison. Settings say when the version is more than 90 days old, and **Check for updates** opens the downloads page. Findings, severities, JSON, alert rules and storage are unchanged.
 
 - `compare` fails a formula left pointing to a moved row again when the row labels repeat (loans all labelled `Active`, a `Total` every few rows, a unit such as `USD` beside the amounts), even when the cells hold the same values: the label can't tell the old line from the new one. A formula reading a row whose label is long (up to 200 characters) that didn't move no longer fails.

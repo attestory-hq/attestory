@@ -17,7 +17,7 @@ export function createSetup(invoke, folders, showDetails) {
     $("setup-result").hidden = choosing;
     $("setup-login-row").hidden = choosing || !desktop;
     $("dismiss-welcome").hidden = choosing || !!busy;
-    $("setup-title").textContent = choosing ? "Know when a spreadsheet you rely on changes."
+    $("setup-title").textContent = choosing ? "Know when a spreadsheet you rely on changes"
       : busy ? "Preparing your folder…" : health.limited ? "Check your folder setup"
       : "You’re all set.";
     $("setup-baseline").hidden = !c || !!busy || !c.covered;
@@ -73,9 +73,10 @@ export function createSetup(invoke, folders, showDetails) {
     active = true;
     $("settings").hidden = $("workspace").hidden = true;
     $("welcome").hidden = false;
-    if (platform === "macos") $("setup-folder-hint").textContent =
-      "Pick the folder where you keep finished spreadsheets. Make sure the files are downloaded to this Mac. Subfolders are included.";
-    if (platform === "linux") $("setup-intro").textContent = "Attestory checks spreadsheets you save in LibreOffice Calc.";
+    if (platform === "linux") {
+      $("setup-intro").textContent = "Attestory checks spreadsheets you save in LibreOffice Calc.";
+      $("setup-intro").hidden = false;
+    }
     $("where-to-find").textContent = "Attestory will keep checking in the background. " +
       (platform === "macos" ? "You’ll find it in the menu bar." : "You’ll find it in the system tray, near the clock.");
     $("setup-choose").onclick = () => folders.choose();

@@ -1,4 +1,4 @@
-import {relayInflate} from "./inflate.js";
+import {relayInflate, wakeWorker} from "./inflate.js";
 import {createSetup} from "./setup.js";
 import {createFolder} from "./folder.js";
 // The desktop app's window. It stays loaded while hidden: the checks of
@@ -29,7 +29,7 @@ let canNavigate = false;
 function progress(path, phase) {
   if (phase) phases.set(path, phase);
   else phases.delete(path);
-  statusChanged();
+  if (!document.hidden) statusChanged();
 }
 function remember(path, status, time) {
   const entries = historyByPath.get(path) ?? [];
@@ -85,24 +85,32 @@ function discardIdle() {
   idle = null;
 }
 
-async function analyze(path, bytes, previous, name, reuseHash) {
+async function analyze(path, bytes, previous, name, reuseHash, pending) {
   const early = kind => {
     const label = {formula_replaced: "A formula was replaced", formula_removed: "A formula was deleted",
       range_narrowed: "A formula’s range got shorter", reference_error: "A formula may point to deleted cells"}[kind];
     if (label) progress(path, label + ". Checking the other formulas…");
   };
   if (idle && idle.path !== path) discardIdle();
-  const warm = !!idle;
   let worker;
   if (idle) {
+    const id = current.get(path);
     clearTimeout(idle.timer);
     worker = idle.worker;
     idle = null;
-  } else {
+    const awake = await wakeWorker(worker);
+    if (!awake || current.get(path) !== id) {
+      worker.terminate();
+      if (current.get(path) !== id) throw new Error("Check cancelled");
+      worker = null;
+    }
+  }
+  const warm = !!worker;
+  if (!warm) {
     try {
       worker = new Worker("./check-worker.js", {type: "module"});
     } catch {
-      return fullCheck(bytes, previous, name, undefined, undefined, reuseHash, early, true);
+      return fullCheck(bytes, previous, name, undefined, undefined, reuseHash, early, true, pending);
     }
   }
   let reusable = false;
@@ -110,10 +118,10 @@ async function analyze(path, bytes, previous, name, reuseHash) {
     return await new Promise((resolve, reject) => {
       running = {path, cancel: () => reject(new Error("Check cancelled"))};
       let ready = warm;
-      const send = () => worker.postMessage({bytes, previous, name, reuseHash, reviewOnly: true}, [bytes.buffer]);
+      const send = () => worker.postMessage({bytes, previous, name, reuseHash, pending, reviewOnly: true}, [bytes.buffer]);
       worker.onerror = () => {
         if (ready) reject(new Error("Workbook worker stopped unexpectedly"));
-        else resolve(fullCheck(bytes, previous, name, undefined, undefined, reuseHash, early, true));
+        else resolve(fullCheck(bytes, previous, name, undefined, undefined, reuseHash, early, true, pending));
       };
       worker.onmessage = async ({data}) => {
         if (data.early) {
@@ -206,6 +214,7 @@ async function toggle(path, signature) {
   if (reports.get(path) !== data) return;
   exceptions.set(path, ignored);
   if (visible === path) showReport(path, true);
+  renderActive().catch(showError);
 }
 
 $("open-report").addEventListener("click", async event => {
@@ -292,9 +301,10 @@ async function checkSave({id, path, name}, queued) {
       progress(path, "Opening worksheets…");
       const previous = snapshots.get(path);
       const lastReport = reports.get(path);
-      const last = previous && lastReport ? JSON.parse(new TextDecoder().decode(lastReport)) : null;
-      const reuseHash = last?.review && !last.review.incomplete ? last.review.sha256 : null;
-      const checked = await analyze(path, bytes, previous, name, reuseHash);
+      const last = lastReport ? JSON.parse(new TextDecoder().decode(lastReport)) : null;
+      const reuseHash = previous && last?.review && !last.review.incomplete ? last.review.sha256 : null;
+      const pending = last?.review?.items.filter(f => f.pendingEdit && f.signature) ?? [];
+      const checked = await analyze(path, bytes, previous, name, reuseHash, pending);
       next = checked.next;
       const review = checked.unchanged ? {...last.review, ...checked.facts} : checked.review;
       Object.assign(review.timings, {
@@ -354,18 +364,27 @@ async function checkSave({id, path, name}, queued) {
       problems: null, issues: 0, report: null, checkedLabel,
       headline: limited ? `Check stopped: ${reason}` : `Couldn't be checked: ${reason}`});
   } finally {
-    if (live()) progress(path, null);
+    if (live()) {
+      phases.delete(path);
+      // The review can stay open while Excel is in front. Keep the list
+      // behind it current even when visibility throttles status events.
+      if (visible === path || document.hidden) renderActive().catch(showError);
+      else statusChanged();
+    }
   }
 }
 // ------------------------------------------------------------------ workbooks in use
 
 // Open spreadsheets, for the list: the title, one sentence, and the tile
 // when one has a possible mistake.
+let activeRevision = 0;
 async function renderActive() {
+  const revision = ++activeRevision;
   const status = await invoke("active_status");
+  if (revision !== activeRevision) return;
   const list = status.workbooks;
   order = stableRows(list, order);
-  $("pause").textContent = status.paused ? "Resume checking" : "Pause checking";
+  $("pause").textContent = status.paused ? "Resume" : "Pause";
   activeLabel = status.paused ? "Paused" : status.excel_message ? "Waiting" :
     list.some(w => w.unavailable) ? "Some files couldn’t be checked" : phases.size ? "Checking…" : "Watching";
   updateMonitoring();
@@ -377,7 +396,8 @@ async function renderActive() {
     const sentence = w.unavailable || phase || last?.headline || (monitoring ? "Save it to check it." : "Not checked while paused.");
     const report = !!last?.report && !w.unavailable && !phase;
     return {id: w.id || w.path, title: fileTitle(w.name), hover: w.path, sentence,
-      mistake: !phase && last?.outcome === "FAIL",
+      mistake: last?.outcome === "FAIL", incomplete: !!w.unavailable || ["INCOMPLETE", "ERROR"].includes(last?.outcome),
+      checking: !!phase,
       onClick: report ? () => showReport(w.path) : null,
       onCheck: !report && canCheck(w, monitoring) && !phases.has(w.path)
         ? () => invoke("tray_action", {action: "check", path: w.path}).catch(showError) : null};
@@ -413,7 +433,7 @@ async function displayPlatform() {
   // How old this version is. The app never asks the network: "Check for
   // updates" only opens the website.
   const days = built ? Math.floor((Date.now() - built) / 86400000) : 0;
-  $("version-age").textContent = days > 90 ? "This version is " + Math.floor(days / 30) + " months old." : "";
+  $("version-age").textContent = days > 90 ? " · This version is " + Math.floor(days / 30) + " months old." : "";
   if (welcomed === false) setup.start(platform);
   canNavigate = platform === "macos" || platform === "windows";
   folders.setPlatform(platform);
@@ -425,6 +445,7 @@ function closeSettings() {
   $("preferences").hidden = true;
   $("workspace").hidden = false;
   $("settings").setAttribute("aria-expanded", "false");
+  $("settings").textContent = "Settings";
   $("settings").focus();
 }
 
@@ -434,10 +455,13 @@ async function openSettings() {
   $("alerts").checked = !settings.alerts_muted;
   $("private").checked = settings.private_alerts;
   $("private").disabled = settings.alerts_muted;
-  $("pause").textContent = settings.paused ? "Resume checking" : "Pause checking";
+  $("pause").textContent = settings.paused ? "Resume" : "Pause";
   $("preferences").hidden = false;
   $("workspace").hidden = true;
   $("settings").setAttribute("aria-expanded", "true");
+  $("settings").textContent = "← Back";
+  $("about-data").hidden = true;
+  $("about-data-link").setAttribute("aria-expanded", "false");
   $("preferences").querySelector("h1").focus();
   if (["macos", "windows"].includes(settings.platform)) {
     $("login").checked = await invoke("launch_at_login", {enabled: null});
@@ -446,7 +470,10 @@ async function openSettings() {
 }
 
 $("settings").onclick = () => $("preferences").hidden ? openSettings().catch(showError) : closeSettings();
-$("done").onclick = closeSettings;
+$("about-data-link").onclick = () => {
+  $("about-data").hidden = !$("about-data").hidden;
+  $("about-data-link").setAttribute("aria-expanded", String(!$("about-data").hidden));
+};
 $("quit").onclick = () => invoke("tray_action", {action: "quit", path: null}).catch(showError);
 $("pause").onclick = async () => {
   $("pause").disabled = true;
@@ -476,9 +503,9 @@ document.addEventListener("keydown", event => {
 await listen("show-settings", () => openSettings().catch(showError));
 
 // Drawn at most four times a second, however many saves come in (redraw.js).
-const statusChanged = coalesced(() => {
-  if (!document.hidden) return renderActive().catch(showError);
-});
+// Excel can be in front for an entire editing session. A hidden window
+// still needs the latest workbook list when the user returns.
+const statusChanged = coalesced(() => renderActive().catch(showError));
 document.addEventListener("visibilitychange", statusChanged);
 await listen("status-changed", statusChanged);
 await listen("check-requested", (event) => enqueue(event.payload));

@@ -62,6 +62,9 @@ struct Book {
     issue: String,
     #[serde(skip)]
     result: Option<Summary>,
+    // Manual reviews update the list without consuming the scheduled check.
+    #[serde(skip)]
+    preview: Option<(Job, Summary)>,
     #[serde(skip)]
     pending: Option<Alert>,
 }
@@ -87,8 +90,14 @@ impl Book {
     fn ready(&self) -> bool {
         self.issue.is_empty() && !self.current.is_empty() && self.current != self.seen
     }
+    fn displayed(&self) -> Option<&Summary> {
+        self.result.as_ref().or_else(|| {
+            let (job, summary) = self.preview.as_ref()?;
+            (self.ready() && job.hash == self.current && job.base == self.seen).then_some(summary)
+        })
+    }
     fn needs(&self) -> bool {
-        self.result.as_ref().is_some_and(|s| s.blocking)
+        self.displayed().is_some_and(|s| s.blocking)
     }
 }
 
@@ -134,6 +143,7 @@ pub struct Row {
     changed: u64,
     message: String,
     needs: bool,
+    incomplete: bool,
     comparable: bool,
     new_file: bool,
     suggested: Option<String>,
@@ -180,6 +190,9 @@ pub struct Found {
     complete: bool,
     blocking: usize,
     text: String,
+    /// The first cell with a possible mistake, for "Show in Excel".
+    #[serde(default)]
+    location: Option<String>,
     #[serde(default)]
     seq: u64,
 }
@@ -198,6 +211,11 @@ pub struct Mistake {
     name: String,
     parent: String,
     text: String,
+    /// "Show in Excel" names the spreadsheet by its ID and the starting
+    /// copy that was checked; Rust alone knows the path.
+    id: String,
+    hash: String,
+    location: Option<String>,
 }
 /// The next background check: the lint of a copy, or with `older` the
 /// comparison of a pair.
@@ -991,7 +1009,7 @@ impl Folder {
                 b.issue.clone()
             } else if new_file {
                 "New spreadsheet".into()
-            } else if let Some(r) = &b.result {
+            } else if let Some(r) = b.displayed() {
                 r.text.clone()
             } else {
                 "Changed. Waiting for saves to finish.".into()
@@ -1013,6 +1031,7 @@ impl Folder {
                 changed: b.changed,
                 message,
                 needs: b.needs(),
+                incomplete: b.displayed().is_some_and(|s| !s.complete),
                 new_file,
                 comparable,
                 suggested,
@@ -1106,7 +1125,7 @@ impl Folder {
         let book = self.valid(job)?;
         let mistake = |s: &Summary| s.blocking;
         if !summary.complete
-            || (!intentional && (mistake(summary) || book.result.as_ref().is_some_and(mistake)))
+            || (!intentional && (mistake(summary) || book.displayed().is_some_and(mistake)))
         {
             return Err("Review these changes before accepting this version.".into());
         }
@@ -1278,7 +1297,7 @@ impl Folder {
                     if b.needs() {
                         c.needs += 1;
                     }
-                    if b.result.as_ref().is_some_and(|r| !r.complete) {
+                    if b.displayed().is_some_and(|r| !r.complete) {
                         c.gaps = true;
                     }
                 }
@@ -1521,6 +1540,9 @@ impl Folder {
                                 name: file_name(&b.relative),
                                 parent: parent_name(&b.relative),
                                 text: found.text.clone(),
+                                id: id.clone(),
+                                hash: b.seen.clone(),
+                                location: found.location.clone(),
                             },
                         ));
                     }
@@ -1570,6 +1592,7 @@ impl Folder {
         found.seq = first.seq;
         found.copy = hash.into();
         found.text = found.text.chars().take(200).collect();
+        found.location = found.location.filter(|l| crate::show::valid_location(l));
         first.found.insert(id.into(), found);
         self.save()
     }
@@ -1978,6 +2001,10 @@ pub async fn folder_action(
                         f.acknowledge(&job, &summary.ok_or(STALE)?, action == "intentional")?
                     }
                     "pair" => f.pair(&job, earlier.as_deref())?,
+                    "preview" => {
+                        let b = f.books.get_mut(&job.id).ok_or(STALE)?;
+                        b.preview = Some((job, summary.ok_or(STALE)?));
+                    }
                     "finish" => {
                         let silent = prefs.alerts_muted || prefs.paused_all || covered(&app, &path);
                         f.finish(&job, summary.ok_or(STALE)?, clock(), silent)?;

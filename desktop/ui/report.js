@@ -8,7 +8,7 @@ import {workbookInflater} from "./inflate.js";
 import {RECEIPT_CSS, analyzeSave, lint, readWorkbook, receiptBody, receiptPage} from "./vendor/attestory-core.mjs";
 
 import {errorReview} from "./error-review.js";
-import {buildReview} from "./review.js";
+import {buildReview, retainEdits} from "./review.js";
 import {cellName} from "./names.js";
 import {pack, unpack, sameWorkbook} from "./session.js";
 export {RECEIPT_CSS as REPORT_CSS};
@@ -86,7 +86,7 @@ export function combine(compared, lintSaved, lintOpened) {
  * report shows besides: how many formulas the saved workbook has and how
  * long the check took.
  */
-export async function checkSaved(opened, saved, {artifact = null, changeList = null, previous, retain = false, fallback, phase, reuseHash, early} = {}) {
+export async function checkSaved(opened, saved, {artifact = null, changeList = null, previous, retain = false, fallback, phase, reuseHash, early, pending = []} = {}) {
   const started = performance.now();
   // Earlier macOS WebKit lacks raw DEFLATE streams. Use the local Rust decoder there.
   const timings = {inflateMs: 0, xmlMs: 0, rules: {}, inflateCalls: 0};
@@ -122,6 +122,7 @@ export async function checkSaved(opened, saved, {artifact = null, changeList = n
   const previousReview = retain && before ? cached?.reviewLint ?? errorReview(before, prior) : null;
   const review = retain ? buildReview(report, current, previousReview, before, after, alignment) : null;
   // How the window names each cell: its row label and column heading.
+  if (review) retainEdits(review, pending, after, alignment);
   if (review) review.names = cellNames(review.items, after.cells);
   const next = retain ? pack(after, linted, current, reuse.index) : null;
   timings.reviewMs = performance.now() - reviewStart;
@@ -133,8 +134,8 @@ function cellNames(items, cells) {
   for (const f of items) {
     for (const location of [f.location, ...(f.affected ?? [])]) {
       if (!location || names[location]) continue;
-      const {name, label, heading} = cellName(cells, location);
-      names[location] = {name, label, heading};
+      const {name, full, label, heading} = cellName(cells, location);
+      names[location] = {name, full, label, heading};
     }
   }
   return names;
@@ -184,8 +185,8 @@ export function reportDocument(report, facts, {name, path, checkedAt, comparedWi
 }
 
 /** Pass only the summary, rendered report and encoded snapshot across the worker boundary. */
-export async function fullCheck(bytes, previous, name, fallback, phase, reuseHash, early, reviewOnly = false) {
-  const checked = await checkSaved(null, bytes, {artifact: name, previous, retain: true, fallback, phase, reuseHash, early});
+export async function fullCheck(bytes, previous, name, fallback, phase, reuseHash, early, reviewOnly = false, pending = []) {
+  const checked = await checkSaved(null, bytes, {artifact: name, previous, retain: true, fallback, phase, reuseHash, early, pending});
   if (checked.unchanged) return checked;
   const {report, facts, next, review} = checked;
   const result = {review: {...review, ...facts, sha256: report.candidate_sha256},

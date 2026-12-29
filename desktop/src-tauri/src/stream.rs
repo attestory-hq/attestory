@@ -149,7 +149,6 @@ impl Summary {
     }
 }
 
-#[cfg(any(test, windows, target_os = "macos"))]
 pub fn valid_cell(text: &str) -> bool {
     let letters = text.bytes().take_while(u8::is_ascii_uppercase).count();
     (1..=3).contains(&letters)

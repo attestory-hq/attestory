@@ -5,10 +5,10 @@ import {audit, changedInputs, lint, readWorkbook} from "./vendor/attestory-core.
 import {esc} from "./review-view.js";
 import {LINT_TIME_LIMIT, reportHtml} from "./report.js";
 import {sameWorkbook} from "./session.js";
-import {alertKey as openKey} from "./review.js";
+import {alertKey as openKey, changedLayout} from "./review.js";
 import {cellName, shown} from "./names.js";
-import {changePhrase, mistakeSentence, value} from "./words.js";
-import {arrange, where} from "./changes.js";
+import {changePhrase, changeValues, mistakeSentence, typedKind} from "./words.js";
+import {arrange, relative, where} from "./changes.js";
 
 // "Revenue growth, 2027: 0.065 → 0.07 (Assumptions!C25)", or the address
 // alone when the cell has no clear label.
@@ -98,7 +98,7 @@ export async function compareFolder(original, edited, show = false, fallback) {
   const html = show ? reportHtml(report, {reviewHeading: reviewHeading(report, summary), levels: LEVELS,
     afterBlocking: changes, omitOther: inputs.map(f => f.location),
     formulas: Object.values(after.cells).filter(c => c.formula).length}) : "";
-  return {report, summary, html, screen: show ? fileModel(report, before, after, save.origin, summary.complete) : null};
+  return {report, summary, html, screen: show ? fileModel(report, before, after, save.origin, summary.complete, save.alignment) : null};
 }
 
 const content = state => state?.formula ?? state?.value ?? null;
@@ -107,12 +107,13 @@ const content = state => state?.formula ?? state?.value ?? null;
 // in one line, old → new or a few words. Two findings about the same cell and
 // the same edit are one row; a different problem is never hidden. Strings
 // are display text, set with textContent.
-export function fileModel(report, before, after, origin, complete) {
+export function fileModel(report, before, after, origin, complete, alignment) {
+  const layoutChanged = changedLayout(before, after, alignment);
   const cells = after?.cells;
   const sheets = after?.sheets ?? [];
   const named = location => {
-    const {name, label, heading} = cellName(cells, location);
-    return {location, name, label, heading};
+    const {name, full, label, heading} = cellName(cells, location);
+    return {location, name, full, label, heading};
   };
   const mistakes = [];
   const edits = new Set();
@@ -121,8 +122,8 @@ export function fileModel(report, before, after, origin, complete) {
     const edit = JSON.stringify([f.location, content(f.before), content(f.after)]);
     if (edits.has(edit)) continue;
     edits.add(edit);
-    mistakes.push({...named(f.location), sentence: mistakeSentence(f),
-      oldFormula: f.before?.formula && !f.after?.formula ? f.before.formula : null});
+    mistakes.push({...named(f.location), kind: f.kind, sentence: mistakeSentence(f),
+      oldFormula: !layoutChanged && f.before?.formula && !f.after?.formula ? f.before.formula : null});
   }
   const taken = new Set(mistakes.map(m => m.location));
   const phrases = new Map();
@@ -139,10 +140,13 @@ export function fileModel(report, before, after, origin, complete) {
   const rows = [...locations].map(location => {
     const [old, now] = states.get(location) ?? [before?.cells[origin?.(location)?.[0] ?? location], cells?.[location]];
     let phrase = phrases.get(location) ?? null;
+    const kind = phrase ? "review" : old?.formula || now?.formula ? "formula" : typedKind(old, now);
     if (!phrase && now?.formula && old?.formula && now.formula !== old.formula) phrase = "formula changed";
     if (!phrase && now?.formula && !old?.formula) phrase = "new formula";
-    if (!phrase && old?.formula && !now?.formula && now?.value_type !== "empty") phrase = "formula replaced";
-    return {...named(location), before: phrase ? null : value(old), after: phrase ? null : value(now), phrase};
+    if (!phrase && old?.formula && !now?.formula) phrase = now?.value_type === "empty" ? "formula deleted" : "formula replaced";
+    return {...named(location), kind, phrase,
+      ...changeValues(old, now, phrase),
+      formula: kind === "formula" ? JSON.stringify([relative(old?.formula, location), relative(now?.formula, location)]) : null};
   });
   return {complete, mistakes, changes: arrange(rows, sheets)};
 }
@@ -153,7 +157,9 @@ export function fileModel(report, before, after, origin, complete) {
 export function firstFound(report, book) {
   const complete = report.outcome !== "INCOMPLETE" && !report.checks.some(c => c.status === "incomplete");
   const blocking = report.findings.filter(f => f.severity === "blocking");
-  return {complete, blocking: blocking.length, text: blocking.length ? firstSentence(blocking, book) : ""};
+  // The first cell with a possible mistake, for "Show in Excel".
+  const location = blocking.flatMap(f => f.locations ?? (f.location ? [f.location] : []))[0] ?? null;
+  return {complete, blocking: blocking.length, text: blocking.length ? firstSentence(blocking, book) : "", location};
 }
 
 // "14 cells show #REF!", or the first possible mistake and how many more.

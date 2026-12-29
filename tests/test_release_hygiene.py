@@ -200,9 +200,12 @@ def test_desktop_ci_splits_core_desktop_and_packaging():
     assert "cmp web/attestory-core.mjs desktop/ui/vendor/attestory-core.mjs" in "\n".join(
         step.get("run", "") for step in jobs["core"]["steps"]
     )
-    for job in ("rust", "package"):
-        [entry] = jobs[job]["strategy"]["matrix"]["include"]
-        assert "inputs.platform == 'macos' && 'macos-latest' || 'windows-latest'" in entry["os"]
+    [entry] = jobs["package"]["strategy"]["matrix"]["include"]
+    assert "inputs.platform == 'macos' && 'macos-latest' || 'windows-latest'" in entry["os"]
+    # The Rust tests also compile the app on Linux, which has no installer.
+    entry, linux = jobs["rust"]["strategy"]["matrix"]["include"]
+    assert "inputs.platform == 'macos' && 'macos-latest' || 'windows-latest'" in entry["os"]
+    assert linux == {"os": "ubuntu-latest", "target": "x86_64-unknown-linux-gnu"}
     package_text = "\n".join(
         json.dumps(step) for step in jobs["package"]["steps"]
     )

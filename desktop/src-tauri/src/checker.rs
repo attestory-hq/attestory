@@ -484,8 +484,6 @@ fn display(checker: &Checker) -> (Vec<BookStatus>, Option<&'static str>) {
             } else {
                 "Couldn’t connect to Excel"
             }
-        } else if rows.is_empty() {
-            "No spreadsheets open"
         } else {
             ""
         };
