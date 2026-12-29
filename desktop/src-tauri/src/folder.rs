@@ -15,6 +15,9 @@ use std::{
 mod tests;
 
 const QUIET: u64 = 600_000;
+/// A save the folder sees this soon after the spreadsheet closed in Excel was
+/// its final save (the folder rescans at least every 90 s).
+const CLOSED: u64 = 120_000;
 const MAX_FILES: usize = 500;
 const MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 // Too large to read in full. A file is "changed" only once it did change.
@@ -151,6 +154,8 @@ pub struct Row {
     job: Job,
     name: String,
     parent: String,
+    /// Where it is, to tell it's the same file as a workbook open in Excel.
+    path: String,
     changed: u64,
     message: String,
     needs: bool,
@@ -292,6 +297,10 @@ struct Folder {
     /// index no longer names it.
     #[serde(skip)]
     evicted: bool,
+    /// Spreadsheets closed in Excel whose last save the folder hadn't seen
+    /// yet, by key, and when.
+    #[serde(skip)]
+    closed: BTreeMap<String, u64>,
 }
 
 #[cfg(any(windows, test))]
@@ -669,6 +678,7 @@ impl Folder {
             checked: 0,
             interrupted: false,
             evicted: false,
+            closed: BTreeMap::new(),
         })
     }
 
@@ -884,6 +894,11 @@ impl Folder {
             if (old_issue == ONLINE || old_issue == PROTECTED) && b.seen.is_empty() {
                 b.new_file = false;
             }
+            let closed = self
+                .closed
+                .get(&key(&path))
+                .is_some_and(|ms| now.saturating_sub(*ms) < CLOSED);
+            let mut settled = false;
             let outcome = (|| -> Result<()> {
                 available?;
                 let len = stamp.ok_or(UNREADABLE)?.0;
@@ -910,7 +925,9 @@ impl Folder {
                     }
                     b.current = hash;
                     b.changed = stamp.unwrap().1.min(now);
-                    b.due = now.saturating_add(QUIET);
+                    // Closed in Excel: the edits are done, no need to wait.
+                    settled = closed;
+                    b.due = if closed { now } else { now.saturating_add(QUIET) };
                     b.result = None;
                     b.pending = None;
                     if b.current == b.seen {
@@ -921,6 +938,9 @@ impl Folder {
                 b.stamp = stamp;
                 Ok(())
             })();
+            if settled {
+                self.closed.remove(&key(&path));
+            }
             let mut issue = outcome.err().unwrap_or_default();
             if issue == LARGE {
                 // Only a file that changed since Attestory first saw it is
@@ -1108,6 +1128,7 @@ impl Folder {
                     .unwrap_or(Path::new(""))
                     .display()
                     .to_string(),
+                path: self.root.join(&b.relative).to_string_lossy().into_owned(),
                 changed: b.changed,
                 message,
                 needs: b.needs(),
@@ -1123,6 +1144,23 @@ impl Folder {
         }
         rows.sort_by_key(|r| (!r.needs, std::cmp::Reverse(r.changed)));
         rows
+    }
+    /// A spreadsheet of this folder closed in Excel: its edits are done.
+    /// A change the folder has seen is due now; otherwise the next one it
+    /// sees soon is (the final save may reach the folder after the close).
+    fn closed_in_excel(&mut self, path: &Path, now: u64) {
+        let k = key(&path.canonicalize().unwrap_or_else(|_| path.into()));
+        self.closed.retain(|_, ms| now.saturating_sub(*ms) < CLOSED);
+        let root = &self.root;
+        let waiting = self.books.values_mut().find(|b| {
+            key(&root.join(&b.relative)) == k && !b.seen.is_empty() && b.current != b.seen && b.result.is_none()
+        });
+        match waiting {
+            Some(b) => b.due = b.due.min(now),
+            None => {
+                self.closed.insert(k, now);
+            }
+        }
     }
     fn next(&self, now: u64) -> Option<Job> {
         if self.offline {
@@ -1313,6 +1351,10 @@ pub(crate) struct Coverage {
     unavailable: usize,
     pending: usize,
     pub(crate) needs: usize,
+    /// The files counted in `needs`, by key: one open in Excel is counted
+    /// once, by its own check, when it has one.
+    #[serde(skip)]
+    pub(crate) flagged: BTreeSet<String>,
     changed: usize,
     /// Neither is a failed check: deleted or moved files, files only online
     /// and password-protected files are counted on their own.
@@ -1405,6 +1447,7 @@ impl Folder {
                     c.changed += 1;
                     if b.needs() {
                         c.needs += 1;
+                        c.flagged.insert(key(&self.root.join(&b.relative)));
                     }
                     if b.displayed().is_some_and(|r| !r.complete) {
                         c.gaps = true;
@@ -1481,6 +1524,10 @@ impl Folder {
 pub(crate) fn tray_coverage(app: &AppHandle) -> Option<Coverage> {
     app.try_state::<Service>()?.coverage.lock().unwrap().clone()
 }
+/// Whether the folder flags this file as a possible mistake.
+pub(crate) fn flags(coverage: Option<&Coverage>, path: &str) -> bool {
+    coverage.is_some_and(|c| c.flagged.contains(&key(Path::new(path))))
+}
 
 struct Service {
     coverage: Mutex<Option<Coverage>>,
@@ -1488,6 +1535,8 @@ struct Service {
     folder: Mutex<Option<Folder>>,
     rescan: AtomicBool,
     recent: Mutex<BTreeMap<String, u64>>,
+    /// Workbooks closed in Excel, for the folder to apply.
+    closed: Mutex<Vec<(PathBuf, u64)>>,
 }
 
 fn key(path: &Path) -> String {
@@ -1873,6 +1922,7 @@ pub(crate) fn start(app: &AppHandle) {
         folder: Mutex::new(folder),
         rescan: AtomicBool::new(true),
         recent: Default::default(),
+        closed: Default::default(),
     });
     let app = app.clone();
     std::thread::spawn(move || {
@@ -1922,6 +1972,9 @@ pub(crate) fn start(app: &AppHandle) {
                 changed.store(true, Ordering::Release);
             }
             let Some(f) = guard.as_mut() else { continue };
+            for (path, ms) in std::mem::take(&mut *service.closed.lock().unwrap()) {
+                f.closed_in_excel(&path, ms);
+            }
             let Ok(prefs) = preferences(&app) else {
                 continue;
             };
@@ -2006,6 +2059,16 @@ pub(crate) fn start(app: &AppHandle) {
             }
         }
     });
+}
+
+/// A workbook closed in Excel: if it's in the watched folder, its review
+/// needn't wait for the folder's quiet period.
+pub fn closed_in_excel(app: &AppHandle, path: &Path) {
+    let Some(s) = app.try_state::<Service>() else {
+        return;
+    };
+    // The folder applies it: a scan may hold the folder for a while.
+    s.closed.lock().unwrap().push((path.to_path_buf(), clock()));
 }
 
 /// For "Show in Excel": a spreadsheet of the watched folder, by its ID.

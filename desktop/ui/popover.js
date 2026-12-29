@@ -38,7 +38,9 @@ async function render() {
   $("pill").textContent = s.label === "Up to date" ? "Watching" : s.label;
   const c = s.folder;
   const monitoring = !s.paused && !s.excel_message;
-  const mistakes = (c?.needs ?? 0) + s.workbooks.filter(w => !savePhase(w) && !w.unavailable && w.last?.outcome === "FAIL").length;
+  // A spreadsheet flagged by the folder and by Excel counts once.
+  const mistakes = (c?.needs ?? 0) + s.workbooks.filter(w => !savePhase(w) && !w.unavailable && w.last?.outcome === "FAIL"
+    && !w.folder_needs).length;
   // The window's heading. Excel not answering leaves it as it is: the
   // folder is still checked, and the line below says so.
   $("tray-title").textContent = folderHeading(c, {mistakes, paused: s.paused, partial: s.workbooks.some(openFailed),

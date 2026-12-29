@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Desktop, no false alarms:
+  - **Excel with nothing open (macOS):** Excel 2016 for Mac with no workbook open can fail to list its workbooks while it still answers. That is an empty Excel, not a silent one: no more "Excel isn’t answering… allow Attestory in System Settings → Automation", and the tray turns green. A timeout or a refusal still counts as not answering.
+  - **Closed in Excel:** a spreadsheet of the watched folder closed in Excel is checked by the folder right away, not after ten quiet minutes, so a possible mistake found while it was open doesn't drop out of the heading for minutes.
+  - **One row per spreadsheet:** a spreadsheet open in Excel that the folder also flags shows once and counts once, in the window and the tray: Excel's row when Excel's own check found a possible mistake, the folder's otherwise.
+  - **Heading in step:** the heading follows the folder's progress with the line under it, so it no longer says "Checking spreadsheets…" above "98 of 136", or "Can’t reach Clients" above "Getting started".
+  - **Not watched, apart:** files over the 500-file limit have their own line ("30 spreadsheets aren’t watched") apart from the files that couldn't be checked ("2 spreadsheets couldn’t be read"), instead of one "32 spreadsheets weren’t checked".
+  - Findings, severities, codes, JSON and alert rules are unchanged. The shared core is unchanged.
+
 - Desktop, calm heading:
   - **Normal files:** files only online, password-protected or too large keep the heading "Nothing to check", with "4 spreadsheets weren’t checked" below. "Some checks couldn’t finish" is only for a comparison or first-look check that failed or stopped halfway, a file that can't be read, or a saved list that can't be opened. A spreadsheet open in Excel and not saved yet, or not .xlsx or .xlsm, isn't a failed check either.
   - **Folder out of reach:** the heading says "Can’t reach Clients".

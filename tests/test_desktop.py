@@ -207,6 +207,52 @@ console.log(JSON.stringify({empty, open: JSON.parse(run()), queried}));
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_mac_excel_with_no_workbook_open_is_answering_not_disconnected():
+    """Excel 2016 for Mac with no workbook open can fail to list or count its
+    workbooks ("can't get object", -1728) while it still answers. That is an
+    empty Excel, not a silent one; a timeout or a refusal still is."""
+    script = DESKTOP / "src-tauri" / "src" / "excel_macos.js"
+    run = subprocess.run(
+        ["node", "-"],
+        input="""
+const ObjC = {import() {}};
+const pids = [7, 8, 9, 10];
+const $ = {
+  NSWorkspace: {sharedWorkspace: {frontmostApplication: {processIdentifier: 7}}},
+  NSRunningApplication: {runningApplicationsWithBundleIdentifier() {
+    return {count: pids.length, objectAtIndex: i => ({processIdentifier: pids[i]})};
+  }}
+};
+const fail = number => { const e = Error("Apple event failed"); e.errorNumber = number; throw e; };
+function Application(pid) {
+  const answers = pid === 7 || pid === 9 || pid === 10;
+  const list = () => fail(pid === 9 ? -1743 : -1728);
+  const excel = {version: () => answers ? "16.16.27" : fail(-1712)};
+  if (pid === 10) {
+    excel.workbooks = () => null;
+    Object.defineProperty(excel.workbooks, "length", {get: () => fail(-1728)});
+  } else {
+    excel.workbooks = list;
+  }
+  return excel;
+}
+"""
+        + script.read_text(encoding="utf-8")
+        + """
+console.log(run());
+""",
+        encoding="utf-8",
+        capture_output=True,
+        check=True,
+    )
+    empty, timeout, denied, uncounted = json.loads(run.stdout)
+    assert empty["books"] == []
+    assert timeout["books"] is None
+    assert denied["books"] is None
+    assert uncounted["books"] == []
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_memory_snapshot_matches_two_workbook_check_and_evicts(tmp_path):
     from openpyxl import Workbook
 
