@@ -193,7 +193,8 @@ assert(!get("folder-confirm").hidden);
 assert.equal(get("folder-confirm-text").textContent, "Accept this version, with its 1 other change?");
 get("folder-keep").onclick();
 assert(get("folder-confirm").hidden);
-assert(actions.every(a=>a.action==="status"));
+assert.deepEqual(actions.filter(a=>a.action!=="status").map(a=>a.action), ["preview"]);
+assert.equal(actions.find(a=>a.action==="preview").summary, flagged);
 find("folder-items", "It’s intentional").onclick();
 hash="b";
 await events["folder-update"]();
@@ -285,7 +286,7 @@ const invoke = async (cmd, args) => { actions.push(args); return view; };
 const ui = createFolder(invoke, async()=>{}, ()=>{}, ()=>{});
 await ui.start();
 // Nothing with a possible mistake: everything else is folded into one line.
-assert.equal(get("folder-heading").textContent, "Nothing to check");
+assert.equal(get("folder-heading").textContent, "Some checks couldn’t finish");
 assert.equal(get("folder-notice").textContent, "Watching 4 spreadsheets in Clients.");
 let rows = get("folder-rows").children;
 assert.equal(rows.length, 2);
@@ -354,7 +355,7 @@ for (const [cover, rows, line] of cases) {
   await ui.start();
   const lines = get("folder-rows").children.map(text);
   assert(lines.some(t => t.startsWith(line)), JSON.stringify([line, lines]));
-  if (!rows.some(r => r.needs)) assert.equal(get("folder-heading").textContent, "Nothing to check");
+  if (!rows.some(r => r.needs)) assert.equal(get("folder-heading").textContent, "Some checks couldn’t finish");
   // Open spreadsheets in the same list never push it out either.
   ui.setOpen([{id:"o", title:"Open", hover:"/o.xlsx", sentence:"3 changes", mistake:false, onClick(){}}]);
   assert(get("folder-rows").children.map(text).some(t => t.startsWith(line)));
@@ -444,6 +445,7 @@ await ui.refresh();
 assert.equal(get("first-lines").children.length, 1);
 assert.match(text(get("first-lines")), /^1 spreadsheet has a possible mistake Forecast/);
 assert.equal(get("first-status").textContent, "Still checking 3 spreadsheets.");
+assert.notEqual(get("folder-heading").textContent, "Nothing to check");
 // None: the screen stays as it was.
 first = {earlier:[], mistakes:[], unchecked:1, waiting:0, next:null};
 await ui.refresh();

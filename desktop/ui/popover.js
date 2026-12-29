@@ -39,7 +39,11 @@ async function render() {
   const c = s.folder;
   const monitoring = !s.paused && !s.excel_message;
   const mistakes = (c?.needs ?? 0) + s.workbooks.filter(w => !savePhase(w) && !w.unavailable && w.last?.outcome === "FAIL").length;
-  $("tray-title").textContent = mistakes ? plural(mistakes, "spreadsheet to check", "spreadsheets to check") : "Nothing to check";
+  const partial = c?.gaps || c?.offline || c?.index_unavailable || c?.online || c?.protected || c?.unavailable ||
+    s.excel_message || s.workbooks.some(w => w.unavailable || ["INCOMPLETE", "ERROR"].includes(w.last?.outcome));
+  $("tray-title").textContent = mistakes ? plural(mistakes, "spreadsheet to check", "spreadsheets to check")
+    : s.paused ? "Checking paused" : partial ? "Some checks couldn’t finish"
+    : c?.scanning || s.workbooks.some(w => savePhase(w)) ? "Checking spreadsheets…" : "Nothing to check";
   const state = coverage(c, s.paused);
   $("tray-lead").textContent = !c ? (s.workbooks.length ? "" : "Save a spreadsheet in Excel to check it.")
     : s.paused ? "Checking is paused." : c.scanning || state.limited ? state.text

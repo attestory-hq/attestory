@@ -83,24 +83,27 @@ rest is folded into one line, "3 others changed". When anything wasn't
 checked, one line says so, also when nothing else needs a look. At most five
 rows of a kind are shown, then "8 more".
 
-Opening a spreadsheet shows each possible mistake by the cell's row label and
-column heading, such as "Net income", or by its address when there is no
-clear label; the address is also on hover and read by screen readers. Each
-has **Show in Excel**, **Copy old formula** when a formula was lost, and
-**It's intentional**. With more than five, the cells of one sheet with the
-same mistake share a row, such as "DEFS: 43 cells": **Show in Excel** selects
-the first, and **Show all 43** lists each with its own buttons.
-Other changes are folded into "13 other changes".
-They come in this order: changes worth a look, changed numeric inputs, new
-or changed formulas, then text and labels in one row, "12 text changes";
-each group keeps the sheets' order. Neighbouring inputs with the same label
-are one row, and so are neighbouring formulas with the same label, edit and
-relative formula ("Total revenue ($M), 5 years: new formula"). A row whose
-sides look the same once shortened ("-72 → -72") is left out, and a text that
-differs only after the cut says "text changed". The count, such as "58
-changes", is what the screen shows with everything unfolded. A name keeps at
-least half of its row; name and value are each cut at two lines, with the
-full text on hover. **Details** opens the full report, unchanged.
+The review shows the workbook name and each cell’s sheet and address,
+alongside its row label and column heading when available. **Show in Excel**
+selects the cell. **Copy old formula** is available when a formula was lost.
+An unrelated save keeps unresolved overwrites in the current open review
+without repeating the alert. Mark an edit intentional to set it aside.
+
+With more than five findings, repeated issues on the same sheet share a
+row. **Show in Excel** selects the first cell. Expand the row to review
+individual cells. Larger groups show ten at a time, with **Previous**,
+**Next** and a list of cell addresses for jumping between pages.
+
+Changes worth reviewing appear first, followed by numeric inputs, formulas
+and a collapsed list of text changes. Each section follows the workbook’s
+sheet order. Neighbouring inputs with the same label share a row, as do
+neighbouring formulas with the same label, edit and relative references.
+
+If rounding hides a difference, the review shows both numbers in full.
+A change beyond the visible portion of a text value says “text changed”.
+The count includes all cells in grouped rows. Hover over a shortened name
+or value to see it in full. **Details** opens the full report.
+
 
 A column heading is a year, a date, or short text (at most 20 characters and
 three words). It can come from a heading row further up, above other rows of
@@ -240,8 +243,7 @@ choice. **No** treats it as a new file.
 Changes are named by their row label and column heading in the newer
 version, such as "Revenue growth, 2027: 0.065 → 0.07 (Assumptions!C25)". With
 no clear label, only the address is shown. Neighbouring inputs with the same
-label are one row ("Price, 2025–2029"). In the window, values are rounded;
-Details shows them as saved.
+label are one row ("Price, 2025–2029"). Values stay compact unless rounding would hide a change.
 
 A file that disappears while one new file with the same contents appears was
 renamed or moved: it keeps its saved copy quietly. A deleted file is listed

@@ -17,15 +17,13 @@ progress { display: block; width: 100%; height: var(--space-2); margin: var(--sp
 /* The list and a spreadsheet's screen. */
 .row.mistake { align-items: flex-start; }
 .row.mistake .tile { margin-top: var(--space-2); }
-/* The cells of an unfolded "DEFS: 43 cells", under it. */
-.row.mistake.member { padding-left: var(--space-5); }
 button.row .tile { align-self: center; }
 .row.note { display: block; }
 .row.note p { margin: 0 0 var(--space-2); color: var(--quiet); }
 .row.change { padding: var(--space-3) 0; }
 /* A change: the name keeps at least half of the row, the value the rest.
    Each is cut at two lines; the full text is on hover. */
-.row.change b, .row.change .value, .row.mistake .copy > b {
+.cell-title, .row.change .value {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
   overflow: hidden; overflow-wrap: anywhere; }
 .row.change b { font-weight: 400; flex: 1 1 50%; min-width: 50%; }
@@ -117,3 +115,8 @@ details p { color: var(--quiet); }
   .details .diff { grid-template-columns: 1fr; }
 }
 .row strong { display: block; font-weight: 600; }
+
+/* A row label can wrap independently of the exact worksheet and cell. */
+.row.change b.name, .row.mistake .copy > b.name {
+  display: block; overflow-wrap: anywhere; }
+.row .address { font-weight: 400; font-variant-numeric: tabular-nums; }

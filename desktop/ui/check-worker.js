@@ -6,7 +6,7 @@ import {fullCheck} from "./report.js";
 self.onmessage = workerReader(async (data, inflate) => {
   try {
     const result = await fullCheck(data.bytes, data.previous, data.name, inflate, phase => self.postMessage({phase}),
-      data.reuseHash, early => self.postMessage({early}), data.reviewOnly);
+      data.reuseHash, early => self.postMessage({early}), data.reviewOnly, data.pending);
     self.postMessage({result}, result.next ? [result.next.buffer] : []);
   } catch (error) {
     self.postMessage({error: error.message ?? String(error)});

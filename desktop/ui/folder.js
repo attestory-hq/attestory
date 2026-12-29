@@ -3,7 +3,7 @@ import {compareFolder, lintFolder} from "./folder-report.js";
 import {coverage, onlineOnly, progress, savedCopies} from "./coverage.js";
 import {capped, cellLabel, el, linkRow, textButton, tile} from "./screens.js";
 import {count as plural, fileTitle} from "./words.js";
-import {changeCount, groupMistakes} from "./changes.js";
+import {changeCount, relatedFindings, where} from "./changes.js";
 // Only Rust knows paths. Keep the job that produced a displayed receipt,
 // even when a subsequent scan has already discovered another save.
 const $ = id => document.getElementById(id);
@@ -105,7 +105,11 @@ export function createFolder(invoke, listen, back, notify) {
         receipt.innerHTML = '<link rel="stylesheet" href="vendor/receipt.css">' + result.html;
         $("folder-full").hidden = false;
         file = {source: "folder", screen: result.screen, pair, othersOpen: false, allChanges: false};
-        if (!pair) reviewedSummary = result.summary;
+        if (!pair) {
+          reviewedSummary = result.summary;
+          await action("preview", {job, summary: reviewedSummary});
+          if (task !== run) return;
+        }
         drawFile();
       } else if (pair) {
         await action("first-compared", {token: pair.newer, earlier: pair.older, text: result.summary.text});
@@ -206,7 +210,7 @@ export function createFolder(invoke, listen, back, notify) {
     else shown.append(el("span", "was", change.before + " → "), change.after);
     if (change.hover) shown.title = change.hover;
     row.append(shown);
-    if (canShow) row.onclick = () => showCell(change);
+    if (canShow && where(change.location)) row.onclick = () => showCell(change);
     else row.disabled = true;
     return row;
   }
@@ -221,12 +225,12 @@ export function createFolder(invoke, listen, back, notify) {
     // Changes counted by cell: "Volume growth, 4 years" is 4 changes, and
     // "12 text changes" 12. Unfolded, the screen shows each of them.
     const edits = changeCount(changes);
-    const mistakeRow = (m, className = "row mistake") => {
-      const row = el("div", className);
+    const mistakeRow = m => {
+      const row = el("div", "row mistake");
       const copy = el("div", "copy");
       copy.append(cellLabel(m), el("small", "", m.sentence));
       const actions = el("div", "actions");
-      if (canShow) actions.append(textButton("Show in " + appName, () => showCell(m), "go"));
+      if (canShow && where(m.location)) actions.append(textButton("Show in " + appName, () => showCell(m), "go"));
       if (m.oldFormula) {
         const copyButton = textButton("Copy old formula", () => copyFormula(copyButton, m.oldFormula));
         actions.append(copyButton);
@@ -237,30 +241,60 @@ export function createFolder(invoke, listen, back, notify) {
       row.append(tile(), copy);
       return row;
     };
-    // Many possible mistakes: one row per sheet and kind, "DEFS: 43
-    // cells". Show in Excel selects the first; "Show all 43" unfolds them.
-    const unfolded = file.unfolded ??= new Set();
-    for (const m of groupMistakes(mistakes)) {
-      if (!m.members) { items.push(mistakeRow(m)); continue; }
+    const pageSize = 10;
+    const navigate = (group, page) => {
+      file.group = group.key;
+      file.page = page;
+      drawFile();
+      $("folder-items").querySelector?.('[aria-expanded="true"].family')?.focus();
+    };
+    for (const group of relatedFindings(mistakes)) {
+      if (!group.ranges.length) {
+        items.push(...group.items.map(mistakeRow));
+        continue;
+      }
+      const expanded = file.group === group.key && file.page >= 0;
+      const n = group.items.length;
+      const start = Math.min(file.page || 0, Math.floor((n - 1) / pageSize)) * pageSize;
+      const range = group.ranges.length <= 3 ? group.ranges.join(", ") : group.ranges.length + " ranges";
       const row = el("div", "row mistake");
       const copy = el("div", "copy");
-      const name = el("b", "name", m.name);
-      const cells = m.members.map(x => x.location);
-      name.title = cells.length > 10 ? cells.slice(0, 10).join(", ") + "…" : cells.join(", ");
-      copy.append(name, el("small", "", m.sentence));
+      copy.append(el("b", "name", group.sheet + " · " + range),
+        el("small", "", group.sentence + " · " + n + " cells"));
       const actions = el("div", "actions");
-      if (canShow) actions.append(textButton("Show in " + appName, () => showCell(m), "go"));
-      const shown = unfolded.has(m.key);
-      const toggle = textButton(shown ? "Hide" : "Show all " + m.members.length, () => {
-        if (shown) unfolded.delete(m.key); else unfolded.add(m.key);
-        drawFile();
-      });
-      toggle.setAttribute("aria-expanded", String(shown));
+      if (canShow) actions.append(textButton("Show in " + appName, () => showCell(group.items[0]), "go"));
+      const label = n <= pageSize ? "Show all " + n : "Review cells";
+      const toggle = textButton(expanded ? "Hide" : label, () => navigate(group, expanded ? -1 : 0), "plain family");
+      toggle.setAttribute("aria-expanded", String(expanded));
       actions.append(toggle);
       copy.append(actions);
       row.append(tile(), copy);
       items.push(row);
-      if (shown) items.push(...m.members.map(x => mistakeRow(x, "row mistake member")));
+      if (!expanded) continue;
+      if (n <= pageSize) {
+        items.push(...group.items.map(mistakeRow));
+        continue;
+      }
+      const end = Math.min(start + pageSize, n);
+      const nav = el("div", "row actions");
+      nav.append(el("span", "", (start + 1) + "–" + end + " of " + n));
+      if (n > pageSize * 2) {
+        const jump = el("select");
+        jump.setAttribute("aria-label", "Jump to cells on " + group.sheet);
+        const address = i => group.items[i].location.slice(group.sheet.length + 1);
+        for (let i = 0; i < n; i += pageSize) {
+          const last = Math.min(i + pageSize, n) - 1;
+          const option = el("option", "", address(i) + (last > i ? " … " + address(last) : ""));
+          option.value = String(i / pageSize);
+          option.selected = i === start;
+          jump.append(option);
+        }
+        jump.onchange = () => navigate(group, Number(jump.value));
+        nav.append(jump);
+      }
+      if (start) nav.append(textButton("Previous", () => navigate(group, start / pageSize - 1)));
+      if (end < n) nav.append(textButton("Next", () => navigate(group, start / pageSize + 1)));
+      items.push(nav, ...group.items.slice(start, end).map(mistakeRow));
     }
     if (mistakes.length > 1 && !pair && !open) {
       const once = el("div", "row actions");
@@ -307,12 +341,11 @@ export function createFolder(invoke, listen, back, notify) {
     const same = file?.source === "open" && file.id === id && !$("folder-details").hidden;
     if (!same) {
       close();
-      showScreen(fileTitle(name), path);
+      showScreen(name, path);
     }
-    file = {source: "open", id, screen: model, onIntentional,
+    file = {source: "open", id, group: same ? file.group : null, page: same ? file.page : 0, screen: model, onIntentional,
       othersOpen: same ? file.othersOpen : false, allChanges: same ? file.allChanges : false,
-      textOpen: same ? file.textOpen : false, allText: same ? file.allText : false,
-      unfolded: same ? file.unfolded : new Set()};
+      textOpen: same ? file.textOpen : false, allText: same ? file.allText : false};
     $("open-report").innerHTML = details;
     $("folder-full").hidden = false;
     drawFile();
@@ -328,7 +361,7 @@ export function createFolder(invoke, listen, back, notify) {
     clearReport();
     stale = false;
     review = row.job;
-    showScreen(fileTitle(row.name), row.name);
+    showScreen(row.name, row.name);
     $("folder-progress").textContent = "Comparing with your saved copy…";
     $("folder-name").focus();
     window.scrollTo(0, 0);
@@ -417,6 +450,7 @@ export function createFolder(invoke, listen, back, notify) {
         const copy = element("div", "", "folder-copy");
         copy.append(element("strong", fileTitle(m.name)));
         if (m.parent) copy.append(element("small", m.parent, "muted"));
+        if (m.location && !m.text.includes(m.location)) copy.append(element("small", m.location, "address"));
         copy.append(element("div", m.text));
         li.append(copy);
         if (show) {
@@ -538,20 +572,25 @@ export function createFolder(invoke, listen, back, notify) {
     if (r.onCheck) node.append(textButton("Check now", r.onCheck));
     return node;
   }
-  function drawHome(rows, labels, c) {
-    homeArgs = [rows, labels, c];
+  function drawHome(rows, labels, c, first) {
+    homeArgs = [rows, labels, c, first];
     const needs = rows.filter(r => r.needs);
     const issues = rows.filter(r => !r.needs && !r.comparable && !r.new_file && !r.missing && !r.suggested);
     const others = rows.filter(r => !r.needs && !issues.includes(r));
     const openMistakes = openRows.filter(r => r.mistake);
     const openOthers = openRows.filter(r => !r.mistake);
-    const key = JSON.stringify([rows, c, home, openRows, openNotes]);
+    const key = JSON.stringify([rows, c, home, openRows, openNotes, paused, first?.mistakes.length, first?.waiting, first?.unchecked]);
     if (key === homeKey) return;
     homeKey = key;
     const focused = document.activeElement?.dataset?.key;
-    const total = needs.length + openMistakes.length;
+    const total = needs.length + openMistakes.length + (first?.mistakes.length ?? 0);
+    const parts = uncheckedParts(c, issues);
+    const partial = first?.unchecked || c?.offline || openNotes.length || parts.length || rows.some(r => r.incomplete) || openRows.some(r => r.incomplete);
+    const checking = first?.waiting || c?.scanning || openRows.some(r => r.checking);
     $("folder-heading").textContent = total
-      ? plural(total, "spreadsheet to check", "spreadsheets to check") : "Nothing to check";
+      ? plural(total, "spreadsheet to check", "spreadsheets to check")
+      : paused ? "Checking paused" : partial ? "Some checks couldn’t finish"
+      : checking ? "Checking spreadsheets…" : "Nothing to check";
     if (!c) {
       $("folder-notice").textContent = openRows.length || openNotes.length ? "" : "Save a spreadsheet in " + appName + " to check it.";
     }
@@ -582,7 +621,6 @@ export function createFolder(invoke, listen, back, notify) {
         }
       }
     }
-    const parts = uncheckedParts(c, issues);
     if (parts.length) {
       const total = parts.reduce((n, [k]) => n + k, 0);
       const title = parts.length === 1 ? parts[0][1]
@@ -641,7 +679,7 @@ export function createFolder(invoke, listen, back, notify) {
     const c = view.coverage;
     $("folder-online").textContent = c?.scanning ? "" : onlineOnly(c);
     $("folder-online").hidden = !$("folder-online").textContent;
-    drawHome(rows, new Map(choices), c);
+    drawHome(rows, new Map(choices), c, view.first);
     firstLook(view.first);
     if (view.next && !task) compare(view.next, false);
     else if (view.first?.next && !task) {

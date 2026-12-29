@@ -5,7 +5,9 @@
 // Each kind keeps the sheets' order. Display only.
 
 export const where = location => {
+  if (!location) return null;
   const at = location.lastIndexOf("!");
+  if (at < 1) return null;
   const m = /^\$?([A-Z]{1,3})\$?(\d+)$/.exec(location.slice(at + 1));
   if (!m) return null;
   let col = 0;
@@ -20,11 +22,11 @@ export const KINDS = ["review", "input", "formula", "text"];
 export function relative(formula, location) {
   const at = where(location);
   if (!formula || !at) return formula ?? null;
-  return String(formula).replace(/(?<![A-Za-z0-9_.])(\$?)([A-Z]{1,3})(\$?)(\d+)(?![\d(A-Za-z_])/g,
-    (_, fixedCol, letters, fixedRow, digits) => {
+  return String(formula).replace(/(^|[^A-Za-z0-9_.])(\$?)([A-Z]{1,3})(\$?)(\d+)(?![\d(A-Za-z_])/g,
+    (_, prefix, fixedCol, letters, fixedRow, digits) => {
       let col = 0;
       for (const ch of letters) col = col * 26 + ch.charCodeAt(0) - 64;
-      return (fixedCol ? "C" + col : "C[" + (col - at.col) + "]") + (fixedRow ? "R" + digits : "R[" + (digits - at.row) + "]");
+      return prefix + (fixedCol ? "C" + col : "C[" + (col - at.col) + "]") + (fixedRow ? "R" + digits : "R[" + (digits - at.row) + "]");
     });
 }
 
@@ -56,12 +58,10 @@ export function arrange(rows, sheets = []) {
     return i < 0 ? KINDS.length : i;
   };
   rows = rows.flatMap(row => {
-    // Both sides look the same once shortened: "-72 → -72". A text that
-    // differs only after the cut says so; anything else is left out here,
-    // and stays in the full report.
+    // A change must still count when its abbreviated labels coincide.
     if (!row.phrase && row.before === row.after) {
-      if (row.kind !== "text") return [];
-      row = {...row, before: null, after: null, phrase: "text changed"};
+      const phrase = row.kind === "text" ? "text changed" : "value changed";
+      row = {...row, before: null, after: null, phrase};
     }
     return [{...row, at: where(row.location) ?? {sheet: "", row: 0, col: 0}}];
   });
@@ -116,27 +116,33 @@ export function changeCount(rows) {
   return rows.reduce((n, row) => n + (row.rows ? changeCount(row.rows) : row.locations?.length ?? 1), 0);
 }
 
-// A file with many possible mistakes: the cells of one sheet with the same
-// mistake are one row, "DEFS: 43 cells", in the place of the first of
-// them. Five or fewer stay one row each. Display only: every cell is still
-// a possible mistake, and unfolding the row shows each one.
-export const GROUP_AFTER = 5;
-export function groupMistakes(mistakes) {
-  if (mistakes.length <= GROUP_AFTER) return mistakes;
-  const sheet = m => where(m.location)?.sheet ?? "";
-  const kinds = new Map();
-  for (const m of mistakes) {
-    const key = JSON.stringify([sheet(m), m.sentence]);
-    kinds.set(key, [...kinds.get(key) ?? [], m]);
+// One family per sheet and reason. Choose the shorter exact cover of
+// horizontal or vertical runs, without filling gaps between affected cells.
+export function relatedFindings(items) {
+  const groups = new Map();
+  for (const item of items) {
+    const at = where(item.location);
+    const sheet = at?.sheet ?? "";
+    const key = JSON.stringify([sheet, item.kind, item.sentence]);
+    if (!groups.has(key)) groups.set(key, {key, sheet, sentence: item.sentence, entries: []});
+    groups.get(key).entries.push({item, at});
   }
-  const out = [];
-  for (const [key, members] of kinds) {
-    if (members.length === 1) { out.push(members[0]); continue; }
-    const [first] = members;
-    out.push({key, location: first.location, members, name: sheet(first) + ": " + members.length + " cells",
-      sentence: /^This cell /.test(first.sentence) ? first.sentence.replace(/^This cell /, "Each ") : first.sentence + " in each"});
-  }
-  // Each row in the place of its first cell.
-  const place = new Map(mistakes.map((m, i) => [m, i]));
-  return out.sort((a, b) => place.get(a.members?.[0] ?? a) - place.get(b.members?.[0] ?? b));
+  return Array.from(groups.values(), ({entries, ...group}) => {
+    function runs(axis, along) {
+      const sorted = [...entries].sort((a, b) => a.at[axis] - b.at[axis] || a.at[along] - b.at[along]);
+      const ranges = [];
+      let last;
+      for (const {at, item} of sorted) {
+        const cell = item.location.slice(item.location.lastIndexOf("!") + 1);
+        if (last && last[axis] === at[axis] && last[along] + 1 === at[along]) {
+          ranges.at(-1).end = cell;
+        } else ranges.push({start: cell});
+        last = at;
+      }
+      return {items: sorted.map(e => e.item), ranges: ranges.map(r => r.end ? r.start + ":" + r.end : r.start)};
+    }
+    if (items.length <= 5 || entries.length === 1 || !group.sheet) return {...group, items: entries.map(e => e.item), ranges: []};
+    const vertical = runs("col", "row"), horizontal = runs("row", "col");
+    return {...group, ...(horizontal.ranges.length < vertical.ranges.length ? horizontal : vertical)};
+  });
 }

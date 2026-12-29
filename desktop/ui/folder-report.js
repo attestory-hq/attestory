@@ -7,7 +7,7 @@ import {LINT_TIME_LIMIT, reportHtml} from "./report.js";
 import {sameWorkbook} from "./session.js";
 import {alertKey as openKey} from "./review.js";
 import {cellName, shown} from "./names.js";
-import {changePhrase, fullValue, mistakeSentence, typedKind, value} from "./words.js";
+import {changePhrase, changeValues, mistakeSentence, typedKind} from "./words.js";
 import {arrange, relative, where} from "./changes.js";
 
 // "Revenue growth, 2027: 0.065 → 0.07 (Assumptions!C25)", or the address
@@ -121,7 +121,7 @@ export function fileModel(report, before, after, origin, complete) {
     const edit = JSON.stringify([f.location, content(f.before), content(f.after)]);
     if (edits.has(edit)) continue;
     edits.add(edit);
-    mistakes.push({...named(f.location), sentence: mistakeSentence(f),
+    mistakes.push({...named(f.location), kind: f.kind, sentence: mistakeSentence(f),
       oldFormula: f.before?.formula && !f.after?.formula ? f.before.formula : null});
   }
   const taken = new Set(mistakes.map(m => m.location));
@@ -144,8 +144,7 @@ export function fileModel(report, before, after, origin, complete) {
     if (!phrase && now?.formula && !old?.formula) phrase = "new formula";
     if (!phrase && old?.formula && !now?.formula) phrase = now?.value_type === "empty" ? "formula deleted" : "formula replaced";
     return {...named(location), kind, phrase,
-      before: phrase ? null : value(old), after: phrase ? null : value(now),
-      hover: phrase ? null : fullValue(old) + " → " + fullValue(now),
+      ...changeValues(old, now, phrase),
       formula: kind === "formula" ? JSON.stringify([relative(old?.formula, location), relative(now?.formula, location)]) : null};
   });
   return {complete, mistakes, changes: arrange(rows, sheets)};

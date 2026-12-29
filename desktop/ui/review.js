@@ -29,6 +29,27 @@ function savedResults(old, current) {
   }
 }
 
+// Only direct comparison findings survive across saves. Lint rechecks its
+// own findings. A changed cell must be assessed again, never blindly carried.
+export function retainEdits(review, pending, after, alignment) {
+  const active = new Set(review.items.filter(f => f.signature).map(key));
+  const sheets = new Set(after.sheets);
+  for (const f of pending) {
+    const location = alignment ? alignment(f.location) : f.location;
+    if (!location || !sheets.has(location.slice(0, location.lastIndexOf("!"))) ||
+        active.has(key({...f, location}))) continue;
+    const current = after.cells[location];
+    const replacement = f.kind === "formula_replaced" || f.kind === "formula_removed";
+    if (replacement ? current?.formula : content(current) !== f.to) continue;
+    // An intentional exception applies only to the exact content accepted.
+    const signature = location === f.location && content(current) === f.to ? f.signature
+      : JSON.stringify([f.code, location, f.from, identity(current)]);
+    review.items.push({...f, location, signature, section: "existing", changed: false,
+      kind: replacement ? (current ? "formula_replaced" : "formula_removed") : f.kind,
+      to: content(current)});
+  }
+}
+
 export function buildReview(report, lint, previousLint, before, after, alignment) {
   const prior = new Map();
   const origins = new Map();
@@ -97,6 +118,7 @@ export function buildReview(report, lint, previousLint, before, after, alignment
     const signature = JSON.stringify([id, f.severity, identity(current), members.map(addr => [addr, identity(after.cells[addr])])]);
     items.push({
       section: existing ? "existing" : "new", signature,
+      pendingEdit: !live.has(id) && f.severity === "blocking" && direct.has(f.location),
       kind: f.kind, code: f.code || f.kind, location: f.location, severity: f.severity,
       title: f.title, text: evidence(f),
       broken: f.broken || f.kind === "deleted_reference_hidden", chain: f.chain, notify: f.notify ?? true,

@@ -85,7 +85,7 @@ function discardIdle() {
   idle = null;
 }
 
-async function analyze(path, bytes, previous, name, reuseHash) {
+async function analyze(path, bytes, previous, name, reuseHash, pending) {
   const early = kind => {
     const label = {formula_replaced: "A formula was replaced", formula_removed: "A formula was deleted",
       range_narrowed: "A formula’s range got shorter", reference_error: "A formula may point to deleted cells"}[kind];
@@ -102,7 +102,7 @@ async function analyze(path, bytes, previous, name, reuseHash) {
     try {
       worker = new Worker("./check-worker.js", {type: "module"});
     } catch {
-      return fullCheck(bytes, previous, name, undefined, undefined, reuseHash, early, true);
+      return fullCheck(bytes, previous, name, undefined, undefined, reuseHash, early, true, pending);
     }
   }
   let reusable = false;
@@ -110,10 +110,10 @@ async function analyze(path, bytes, previous, name, reuseHash) {
     return await new Promise((resolve, reject) => {
       running = {path, cancel: () => reject(new Error("Check cancelled"))};
       let ready = warm;
-      const send = () => worker.postMessage({bytes, previous, name, reuseHash, reviewOnly: true}, [bytes.buffer]);
+      const send = () => worker.postMessage({bytes, previous, name, reuseHash, pending, reviewOnly: true}, [bytes.buffer]);
       worker.onerror = () => {
         if (ready) reject(new Error("Workbook worker stopped unexpectedly"));
-        else resolve(fullCheck(bytes, previous, name, undefined, undefined, reuseHash, early, true));
+        else resolve(fullCheck(bytes, previous, name, undefined, undefined, reuseHash, early, true, pending));
       };
       worker.onmessage = async ({data}) => {
         if (data.early) {
@@ -292,9 +292,10 @@ async function checkSave({id, path, name}, queued) {
       progress(path, "Opening worksheets…");
       const previous = snapshots.get(path);
       const lastReport = reports.get(path);
-      const last = previous && lastReport ? JSON.parse(new TextDecoder().decode(lastReport)) : null;
-      const reuseHash = last?.review && !last.review.incomplete ? last.review.sha256 : null;
-      const checked = await analyze(path, bytes, previous, name, reuseHash);
+      const last = lastReport ? JSON.parse(new TextDecoder().decode(lastReport)) : null;
+      const reuseHash = previous && last?.review && !last.review.incomplete ? last.review.sha256 : null;
+      const pending = last?.review?.items.filter(f => f.pendingEdit && f.signature) ?? [];
+      const checked = await analyze(path, bytes, previous, name, reuseHash, pending);
       next = checked.next;
       const review = checked.unchanged ? {...last.review, ...checked.facts} : checked.review;
       Object.assign(review.timings, {
@@ -377,7 +378,8 @@ async function renderActive() {
     const sentence = w.unavailable || phase || last?.headline || (monitoring ? "Save it to check it." : "Not checked while paused.");
     const report = !!last?.report && !w.unavailable && !phase;
     return {id: w.id || w.path, title: fileTitle(w.name), hover: w.path, sentence,
-      mistake: !phase && last?.outcome === "FAIL",
+      mistake: last?.outcome === "FAIL", incomplete: !!w.unavailable || ["INCOMPLETE", "ERROR"].includes(last?.outcome),
+      checking: !!phase,
       onClick: report ? () => showReport(w.path) : null,
       onCheck: !report && canCheck(w, monitoring) && !phases.has(w.path)
         ? () => invoke("tray_action", {action: "check", path: w.path}).catch(showError) : null};

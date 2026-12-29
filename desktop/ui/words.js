@@ -107,6 +107,19 @@ export function value(state) {
   return [...text].length > 30 ? [...text].slice(0, 29).join("") + "…" : text;
 }
 
+// Use compact formatting until it would conceal an edit. Show the original
+// numbers then, without inventing a difference through further rounding.
+export function changeValues(old, now, phrase) {
+  if (phrase) return {before: null, after: null, hover: null};
+  const left = fullValue(old), right = fullValue(now);
+  const before = value(old), after = value(now);
+  const hover = left + " → " + right;
+  if (before === after && old?.value_type === "number" && now?.value_type === "number") {
+    return {before: left, after: right, hover};
+  }
+  return {before, after, hover};
+}
+
 // The same value in full, for hover: nothing shortened, nothing rounded.
 export function fullValue(state) {
   if (!state || state.value_type === "empty" || state.value == null) return "empty";

@@ -1309,3 +1309,24 @@ fn a_possible_mistake_of_the_first_scan_can_be_shown_in_excel() {
     }
     f.stop().unwrap();
 }
+
+#[test]
+fn manual_preview_keeps_background_check_and_expires_on_save() {
+    let (root, mut f) = setup("manual-preview");
+    let path = root.join("Plan.xlsx");
+    book(&path, 0);
+    f.scan(1, true).unwrap();
+    book(&path, 1);
+    f.scan(2, true).unwrap();
+    let job = f.rows()[0].job.clone();
+    f.books.get_mut(&job.id).unwrap().preview = Some((job.clone(), blocking()));
+    assert!(f.rows()[0].needs);
+    assert_eq!(f.coverage().needs, 1);
+    assert!(f.next(3).is_none());
+    assert_eq!(f.next(QUIET + 3), Some(job));
+    book(&path, 2);
+    f.scan(4, true).unwrap();
+    assert!(!f.rows()[0].needs);
+    assert_eq!(f.coverage().needs, 0);
+    fs::remove_dir_all(root.parent().unwrap()).unwrap();
+}

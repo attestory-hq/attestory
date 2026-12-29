@@ -77,8 +77,9 @@ process.stdout.write(JSON.stringify({changes: screen.changes.map(show), count: c
     assert result["changes"] == [
         # 1. Changes worth a look.
         "Profit, 2027: sign flipped",
-        # 2. Changed numeric inputs. "-72 → -72" is left out.
+        # 2. Changed numeric inputs. Small differences retain their precision.
         "Price, 2026: 49 → 52",
+        "Rounding, 2025: -72.00001 → -72.00002",
         # 3. New or changed formulas: the same label, edit and relative
         # formula in neighbouring cells are one row.
         "Total revenue ($M), 5 years: new formula",
@@ -89,8 +90,8 @@ process.stdout.write(JSON.stringify({changes: screen.changes.map(show), count: c
         ["3 text changes", ["Comment, 2025: text changed", "Model!A30: empty → INTERNATIONAL REVENUE",
                             "Model!A31: Old heading → New heading"]],
     ]
-    # "12 changes" is what the screen shows, everything unfolded.
-    assert result["count"] == 1 + 1 + 5 + 1 + 1 + 3
+    # "13 changes" is what the screen shows, everything unfolded.
+    assert result["count"] == 1 + 2 + 5 + 1 + 1 + 3
 
 
 @needs_node
@@ -103,7 +104,7 @@ const rows = arrange([row("North!B3", "Date, EPMI", "2002-03-19"), row("South!B3
 process.stdout.write(JSON.stringify(rows.map(show)));
 """))
     # Five sheets with the same layout: the sheet tells the rows apart. Two
-    # cells of one sheet keep their name; the hover gives the cell.
+    # cells of one sheet keep their name; the address remains visible.
     assert out == ["Date, EPMI (North): 2002-03-19 → 2002-04-02", "Date, EPMI (South): 2002-03-19 → 2002-04-02",
                    "Fee: 1 → 2002-04-02", "Fee: 2 → 2002-04-02"]
 
@@ -307,9 +308,9 @@ const rows = () => get("folder-items").children.filter(r => r.className.includes
 // Seven possible mistakes, three rows. Each kind keeps the place of its
 // first cell; a cell alone keeps its own row.
 assert.deepEqual(rows(), [
-  "DEFS: 4 cells A formula was deleted in each Show in Excel Show all 4",
-  "Mojave: 2 cells A formula may still point to the old cells in each Show in Excel Show all 2",
-  "Fee (DEFS!B2) A formula was replaced by a number Show in Excel Copy old formula"]);
+  "DEFS · F4:F7 A formula was deleted · 4 cells Show in Excel Show all 4",
+  "Mojave · D4:D5 A formula may still point to the old cells · 2 cells Show in Excel Show all 2",
+  "Fee DEFS!B2 A formula was replaced by a number Show in Excel Copy old formula"]);
 assert.equal(get("folder-progress").textContent, "7 possible mistakes.");
 // Show in Excel selects the first of them.
 find("folder-items", "Show in Excel").onclick();
@@ -318,7 +319,7 @@ assert.deepEqual([actions.at(-1).cmd, actions.at(-1).sheet, actions.at(-1).cell]
 // Unfolded, each cell has its own row and buttons again.
 find("folder-items", "Show all 4").onclick();
 assert.deepEqual(rows().slice(0, 5), [
-  "DEFS: 4 cells A formula was deleted in each Show in Excel Hide",
+  "DEFS · F4:F7 A formula was deleted · 4 cells Show in Excel Hide",
   "DEFS!F4 A formula was deleted Show in Excel Copy old formula",
   "DEFS!F5 A formula was deleted Show in Excel Copy old formula",
   "DEFS!F6 A formula was deleted Show in Excel Copy old formula",

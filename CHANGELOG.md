@@ -5,11 +5,14 @@
 - Desktop, before release:
   - **Change order:** a spreadsheet's changes come in a useful order: changes worth a look, changed numeric inputs, new or changed formulas, then text and labels folded into one row ("12 text changes"). Each group keeps the sheets' order.
   - **Grouping:** neighbouring formulas with the same label, edit and relative formula are one row ("Total revenue ($M), 5 years: new formula").
-  - **Shortened values:** a row whose two sides look the same once shortened is left out ("-72 → -72"). A text that differs only after the cut says "text changed". The count ("58 changes") matches what the screen shows unfolded, and the full report still lists everything.
+  - **Precision** — The review shows full numbers when rounding would hide an edit and keeps those edits in the count.
+  - **Review status** — Unrelated saves keep unresolved formula overwrites visible. Manual folder reviews update the list immediately. Incomplete checks have a separate status.
+  - **Location** — The review shows the workbook name and cell addresses alongside readable labels.
+  - **macOS** — Removed a regular expression that prevented startup on older WebKit versions.
   - **Long names:** a long name keeps at least half of its row. Name and value are each cut at two lines, with the full text on hover, and on a narrow window the value goes under the name.
   - **Column headings:** a heading must look like one: a year, a date, or at most 20 characters and three words. It may come from a heading row further up, above other rows of text and numbers, when it covers most of the row's filled columns; years must run in order. When that isn't clear, the row label stands alone. Labels are cut at a word, never inside a parenthesis.
   - **Same name on other sheets:** when rows on different sheets would read the same ("Date, EPMI"), each gets its sheet: "Date, EPMI (LOSSES)".
-  - **Many possible mistakes:** with more than five, the cells of one sheet with the same mistake share a row ("DEFS: 43 cells / A formula was deleted in each"). **Show in Excel** selects the first; **Show all 43** lists each cell with its own buttons. A real file with 143 possible mistakes now shows 11 rows. The count of possible mistakes is unchanged.
+  - **Many possible mistakes** — Related findings share a range summary. Open the first cell in Excel or review individual cells ten at a time.
   - **Settings:** one row for the folder, three switches and quiet links. "About your data" holds how checks work, the limits, the storage and what stopping deletes. "Stop watching" asks first. The folder line counts files as the list does ("38 spreadsheets are only online").
   - **Setup and first scan:** setup says one sentence. In the first scan's summary, a spreadsheet with a possible mistake shows its first such cell in Excel. "Compare", "No" and "Choose another earlier file" sit under the file's name, and "Mark 2 as seen" is plain.
   - **Linux:** the app compiles on Linux. Show in Excel's cell check was built only for Windows and macOS. CI now compiles and tests the app on Linux too.
