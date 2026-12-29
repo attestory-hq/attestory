@@ -63,6 +63,8 @@ pub struct Checker {
     pub(crate) active: Mutex<Active>,
     pub(crate) excel: std::sync::Arc<Mutex<crate::watch::excel::Snapshot>>,
     tx: Mutex<Option<Sender<Msg>>>,
+    /// How long Excel hasn't answered.
+    silence: Mutex<Silence>,
     /// Something shown changed: the tray and the windows are redrawn by the
     /// checker's loop, at most every [`REDRAW_EVERY`].
     refresh_due: AtomicBool,
@@ -96,6 +98,7 @@ impl Checker {
             active: Mutex::new(Active::new()),
             excel: Default::default(),
             tx: Mutex::new(None),
+            silence: Default::default(),
             refresh_due: AtomicBool::new(false),
         })
     }
@@ -147,6 +150,7 @@ pub fn start(app: &AppHandle, mut show_after_poll: bool) {
         // Capture Calc's active frame before taking focus on Linux.
         let show_deadline = Instant::now() + Duration::from_secs(2);
         let mut last_redraw = Instant::now().checked_sub(REDRAW_EVERY).unwrap_or_else(Instant::now);
+        let mut said_silence = false;
         let mut reload = true;
         loop {
             if reload {
@@ -180,6 +184,7 @@ pub fn start(app: &AppHandle, mut show_after_poll: bool) {
                     let changed = *current != snapshot;
                     if changed { current.clone_from(&snapshot); }
                     drop(current);
+                    checker.silence.lock().unwrap().update(!snapshot.disconnected, Instant::now());
                     if changed { refresh(&app); }
                     connected = !snapshot.disconnected && settings.watching();
                     if !settings.watching() && !snapshot.disconnected {
@@ -220,6 +225,15 @@ pub fn start(app: &AppHandle, mut show_after_poll: bool) {
             if connected && last_inventory.elapsed() > Duration::from_secs(10) {
                 connected = false;
                 app.state::<Checker>().excel.lock().unwrap().disconnected = true;
+                // Silent since it was last asked.
+                app.state::<Checker>().silence.lock().unwrap().update(false, last_inventory);
+                refresh(&app);
+            }
+            // Thirty seconds without an answer: say it, once.
+            let checker = app.state::<Checker>();
+            let long = checker.excel.lock().unwrap().disconnected && checker.silence.lock().unwrap().long(Instant::now());
+            if long != said_silence {
+                said_silence = long;
                 refresh(&app);
             }
             // Discovery (COM / Apple Events) can take seconds. Between inventories,
@@ -388,6 +402,49 @@ fn timeouts(app: &AppHandle) {
 
 // ------------------------------------------------------------------ tray
 
+/// Excel refuses calls while someone types in a cell or a dialog is open
+/// (RPC_E_CALL_REJECTED, or VBA_E_IGNORE). That is normal: only a silence
+/// of [`SILENCE`] or more is said, and then on one line.
+const SILENCE: Duration = Duration::from_secs(30);
+
+#[derive(Default)]
+pub(crate) struct Silence {
+    since: Option<Instant>,
+}
+
+impl Silence {
+    /// `since`: when Excel last answered, or was last asked.
+    fn update(&mut self, answering: bool, since: Instant) {
+        if answering {
+            self.since = None;
+        } else {
+            self.since.get_or_insert(since);
+        }
+    }
+    fn long(&self, now: Instant) -> bool {
+        self.since.is_some_and(|since| now.saturating_duration_since(since) >= SILENCE)
+    }
+}
+
+/// The one line said when Excel hasn't answered for a while.
+fn excel_message(long: bool) -> Option<&'static str> {
+    long.then_some(if cfg!(target_os = "macos") {
+        "Excel isn’t answering. Attestory will try again. If this lasts, allow Attestory in System Settings → Privacy & Security → Automation."
+    } else if cfg!(target_os = "linux") {
+        "LibreOffice Calc isn’t answering. Attestory will try again."
+    } else {
+        "Excel isn’t answering. Attestory will try again."
+    })
+}
+
+/// While Excel doesn't answer, saves aren't seen: the tray isn't green.
+fn with_excel(state: (Light, String), message: Option<&str>, watching: bool) -> (Light, String) {
+    match (state.0, message) {
+        (Light::Pass | Light::Idle, Some(msg)) if watching => (Light::Idle, format!("Attestory — {msg}")),
+        _ => state,
+    }
+}
+
 /// The tray's four states.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Light {
@@ -473,21 +530,9 @@ fn display(checker: &Checker) -> (Vec<BookStatus>, Option<&'static str>) {
             row.label = "Closed · Final check".into();
             rows.push(row);
         }
-        if snapshot.disconnected {
-            for row in &mut rows { row.unavailable = Some("Connection lost · Trying again…".into()); }
-        }
-        let message = if snapshot.disconnected {
-            if cfg!(target_os = "macos") {
-                "Couldn’t connect to Excel. Check System Settings → Privacy & Security → Automation."
-            } else if cfg!(target_os = "linux") {
-                "Couldn’t connect to LibreOffice Calc"
-            } else {
-                "Couldn’t connect to Excel"
-            }
-        } else {
-            ""
-        };
-        (rows, (!message.is_empty()).then_some(message))
+        // The rows stay as they were: Excel keeps the last list it gave.
+        let long = snapshot.disconnected && checker.silence.lock().unwrap().long(Instant::now());
+        (rows, excel_message(long))
     }
 }
 
@@ -618,11 +663,8 @@ fn redraw(app: &AppHandle) {
     let settings = settings_path(app).map(|p| load_settings(&p)).unwrap_or_default();
     let checker = app.state::<Checker>();
     let (books, message) = display(&checker);
-    let (state, tooltip) = overall(&books, !settings.watching(), !checker.notices.lock().unwrap().is_empty());
-    let tooltip = match message {
-        Some(msg) if !msg.is_empty() && state == Light::Idle && settings.watching() => format!("Attestory — {msg}"),
-        _ => tooltip,
-    };
+    let state = overall(&books, !settings.watching(), !checker.notices.lock().unwrap().is_empty());
+    let (state, tooltip) = with_excel(state, message, settings.watching());
     let folder = crate::folder::tray_coverage(app);
     let (state, tooltip) = match folder.filter(|_| settings.watching() && state != Light::Fail) {
         Some(c) if c.needs > 0 => (Light::Fail, format!("Attestory — {}", crate::active::to_check(c.needs as usize))),
@@ -1001,8 +1043,10 @@ pub fn tray_action(app: AppHandle, action: String, path: Option<String>) -> Resu
         let snapshot = checker.excel.lock().unwrap();
         let file = snapshot.books.iter().filter_map(|book| book.file.as_ref().ok())
             .find(|file| Some(file.to_string_lossy().as_ref()) == path.as_deref())
-            .filter(|_| !snapshot.disconnected)
             .ok_or("This spreadsheet is no longer available.")?;
+        if snapshot.disconnected {
+            return Err("Excel isn’t answering. Try again in a moment.".into());
+        }
         checker.send(Msg::CheckNow(file.clone()));
         return Ok(());
     }
@@ -1207,5 +1251,40 @@ mod tests {
         assert_eq!(popover_position((1500.0, 0.0, 30.0, 24.0), (340.0, 200.0), screen), (1345.0, 30.0));
         // Windows taskbar: above the icon, kept on screen at the right edge.
         assert_eq!(popover_position((1880.0, 1040.0, 40.0, 40.0), (340.0, 200.0), screen), (1574.0, 834.0));
+    }
+
+    #[test]
+    fn a_short_silence_from_excel_changes_nothing() {
+        // Excel refuses calls while someone types in a cell or a dialog is open.
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        let mut silence = Silence::default();
+        silence.update(true, start);
+        assert!(!silence.long(at(60)));
+        silence.update(false, at(1));
+        silence.update(false, at(10));
+        assert!(!silence.long(at(30)));
+        assert!(silence.long(at(31)));
+        // It answers again: the line goes at once, and a new silence starts over.
+        silence.update(true, at(40));
+        assert!(!silence.long(at(40)));
+        silence.update(false, at(50));
+        assert!(!silence.long(at(79)) && silence.long(at(80)));
+    }
+
+    #[test]
+    fn excel_not_answering_is_one_quiet_line() {
+        assert_eq!(excel_message(false), None);
+        let line = excel_message(true).unwrap();
+        let app = if cfg!(target_os = "linux") { "LibreOffice Calc" } else { "Excel" };
+        assert!(line.starts_with(&format!("{app} isn’t answering. Attestory will try again.")), "{line}");
+        // While it doesn't answer, the tray isn't green: saves aren't seen.
+        let pass = (Light::Pass, "Attestory — Up to date".to_string());
+        assert_eq!(with_excel(pass.clone(), Some(line), true).0, Light::Idle);
+        assert_eq!(with_excel(pass.clone(), None, true), pass);
+        let fail = (Light::Fail, "Attestory — Needs review".to_string());
+        assert_eq!(with_excel(fail.clone(), Some(line), true), fail);
+        let paused = (Light::Idle, "Attestory — Paused".to_string());
+        assert_eq!(with_excel(paused.clone(), Some(line), false), paused);
     }
 }

@@ -286,7 +286,8 @@ const invoke = async (cmd, args) => { actions.push(args); return view; };
 const ui = createFolder(invoke, async()=>{}, ()=>{}, ()=>{});
 await ui.start();
 // Nothing with a possible mistake: everything else is folded into one line.
-assert.equal(get("folder-heading").textContent, "Some checks couldn’t finish");
+// Files only online or password-protected are normal: no check failed.
+assert.equal(get("folder-heading").textContent, "Nothing to check");
 assert.equal(get("folder-notice").textContent, "Watching 4 spreadsheets in Clients.");
 let rows = get("folder-rows").children;
 assert.equal(rows.length, 2);
@@ -355,7 +356,9 @@ for (const [cover, rows, line] of cases) {
   await ui.start();
   const lines = get("folder-rows").children.map(text);
   assert(lines.some(t => t.startsWith(line)), JSON.stringify([line, lines]));
-  if (!rows.some(r => r.needs)) assert.equal(get("folder-heading").textContent, "Some checks couldn’t finish");
+  // Files only online or password-protected aren't a failed check.
+  if (!rows.some(r => r.needs)) assert.equal(get("folder-heading").textContent,
+    cover.online || cover.protected ? "Nothing to check" : "Some checks couldn’t finish");
   // Open spreadsheets in the same list never push it out either.
   ui.setOpen([{id:"o", title:"Open", hover:"/o.xlsx", sentence:"3 changes", mistake:false, onClick(){}}]);
   assert(get("folder-rows").children.map(text).some(t => t.startsWith(line)));

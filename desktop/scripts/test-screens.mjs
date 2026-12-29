@@ -44,6 +44,8 @@ const view = {name: "Clients", coverage: {covered: 3, total: 3}, supported: true
 const ui = createFolder(async cmd => cmd === "folder_action" ? view : null, async () => {}, () => {}, () => {});
 ui.setPlatform("windows");
 await ui.start();
+// What app.js does once it knows the list is the screen it needs.
+$("workspace").hidden = false;
 await document.fonts.ready;
 
 // The list: "Compare", "No" and "Choose another earlier file" sit under the text.

@@ -112,14 +112,15 @@ export function createFolder(invoke, listen, back, notify) {
         }
         drawFile();
       } else if (pair) {
-        await action("first-compared", {token: pair.newer, earlier: pair.older, text: result.summary.text});
+        await action("first-compared", {token: pair.newer, earlier: pair.older, text: result.summary.text ?? ""});
       } else {
         await action("finish", {job, summary: result.summary});
       }
     } catch (e) {
       if (task !== run) return;
       if (show) $("folder-progress").textContent = String(e);
-      else if (pair) await action("first-compared", {token: pair.newer, earlier: pair.older, text: ""}).catch(() => {});
+      // Without a text: the comparison failed.
+      else if (pair) await action("first-compared", {token: pair.newer, earlier: pair.older}).catch(() => {});
       else await action("failed", {job}).catch(() => {});
     } finally {
       clearTimeout(run.timer);
@@ -561,9 +562,7 @@ export function createFolder(invoke, listen, back, notify) {
     if (over) {
       const why = [c.unwatched ? "Attestory watches up to 500, the most recently changed." : "",
         c.full ? "Attestory keeps up to 2 GB of copies." : "", "To watch the others, choose a smaller folder in Settings."];
-      const part = [...some(over, "isn’t watched", "aren’t watched"), why.filter(Boolean).join(" ")];
-      part.over = true;
-      parts.push(part);
+      parts.push([...some(over, "isn’t watched", "aren’t watched"), why.filter(Boolean).join(" ")]);
     }
     if (c?.gaps) parts.push([0, "Some checks couldn’t finish"]);
     if (c?.index_unavailable) parts.push([0, "The saved list can’t be opened"]);
@@ -606,9 +605,10 @@ export function createFolder(invoke, listen, back, notify) {
     const focused = document.activeElement?.dataset?.key;
     const total = needs.length + openMistakes.length + (first?.mistakes.length ?? 0);
     const parts = uncheckedParts(c, issues);
-    // Files over the limits can be read: no check failed for them.
-    const partial = first?.unchecked || c?.offline || openNotes.length || parts.some(p => !p.over) ||
-      rows.some(r => r.incomplete) || openRows.some(r => r.incomplete);
+    // Only a check that failed: the folder's counts are read by
+    // folderHeading, as for the tray. Files only online, protected, too
+    // large or over the limits, and Excel not answering, are normal.
+    const partial = issues.some(r => !r.large) || rows.some(r => r.incomplete) || openRows.some(r => r.incomplete);
     const busy = first?.waiting || openRows.some(r => r.checking);
     $("folder-heading").textContent = folderHeading(c, {mistakes: total, paused, partial, busy});
     if (!c) {

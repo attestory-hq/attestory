@@ -23,7 +23,7 @@ const inline = (code, name) => {
 };
 const script = ["redraw.js", "freshness.js", "coverage.js"].reduce(inline, read("popover.js"));
 const mock = `
-let count = 1;
+let count = 1, folder = null, excel = null;
 window.__TAURI__ = {
   event: {listen: async () => {}},
   core: {invoke: async name => {
@@ -31,7 +31,7 @@ window.__TAURI__ = {
     if (name === "launch_at_login") return false;
     if (name === "fit_popover") return;
     if (name !== "tray_summary") throw Error(name);
-    return {light: "fail", label: "Needs review", workbooks: Array.from({length: count}, () => ({
+    return {light: "fail", label: "Needs review", folder, excel_message: excel, workbooks: Array.from({length: count}, () => ({
       name: "Quarterly forecast for the whole financial year with a very long filename.xlsx", path: "C:/Forecast.xlsx",
       label: "Active in Excel", last: {issues: 123, outcome: "FAIL", report: true, checked_ms: Date.now(),
         headline: "A formula was replaced by a number, and 1 more"}
@@ -61,6 +61,24 @@ for (count of [1, 6]) {
     if (rect.left < 0 || rect.right > 380 || !rect.width) throw Error("Horizontal overflow");
   }
   if ($("open").getBoundingClientRect().bottom > height) throw Error("Footer clipped");
+}
+// The tray's heading agrees with the window's: files only online,
+// protected or too large, and Excel not answering, are normal.
+count = 0;
+const quiet = "Excel isn’t answering. Attestory will try again.";
+for (const [cover, message, heading] of [
+  [{name: "Clients", covered: 6, total: 11, online: 3, protected: 1, large: 1}, null, "Nothing to check"],
+  [{name: "Clients", covered: 6, total: 6}, quiet, "Nothing to check"],
+  [{name: "Clients", covered: 6, total: 6, first: {total: 6, left: 2, compares: 0}}, quiet, "Checking 6 spreadsheets"],
+  [{name: "Clients", offline: true}, null, "Can’t reach Clients"],
+  [{name: "Clients", covered: 6, total: 7, unavailable: 1}, null, "Some checks couldn’t finish"],
+  [{name: "Clients", covered: 6, total: 6, stopped: 1}, null, "Some checks couldn’t finish"],
+]) {
+  folder = cover;
+  excel = message;
+  await render();
+  if ($("tray-title").textContent !== heading) throw Error("Tray heading: " + $("tray-title").textContent + ", not " + heading);
+  if (message && [...$("books").children].filter(n => n.textContent === message).length !== 1) throw Error("Excel line");
 }
 const sample = {name: "Book.xlsx", path: "/Book.xlsx", last: {outcome: "PASS", headline: "3 changes", checked_ms: Date.now() - 10000}};
 if (!row(sample, true).includes("3 changes") || !row(sample, true).includes(">Book<")) throw Error("Sentence");

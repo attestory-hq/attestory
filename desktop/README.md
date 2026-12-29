@@ -51,8 +51,24 @@ Attestory polls file size and modification time for discovered paths.
 For OneDrive, it uses local paths reported by Excel and can also map cloud
 URLs through the sync provider's registered mounts on Windows. If
 there is no matching copy, the workbook remains listed with an explanation.
-“Couldn’t connect to Excel” means the list may be stale while Attestory
-retries.
+Excel refuses these calls while someone types in a cell or a dialog is
+open. A short silence changes nothing on screen: the list stays as Excel last
+gave it. After 30 seconds without an answer, one line says “Excel isn’t
+answering. Attestory will try again.” and the tray icon is no longer green,
+because saves of open workbooks aren't seen until Excel answers. On the Mac
+the line also points to Automation access. The heading about the folder stays
+as it is: the folder is still checked.
+
+The heading says what needs you, in this order: possible mistakes ("2
+spreadsheets to check"), "Checking paused", "Checking 500 spreadsheets"
+during the first look, "Can’t reach Clients" when the folder can't be
+reached, then "Some checks couldn’t finish" only for a real failure: a
+comparison or first-look check that failed or stopped halfway, a file that
+can't be read, or a saved list that can't be opened. Files only online,
+password-protected or too large are normal with OneDrive and don't go away:
+the heading stays "Nothing to check" and the list says "4 spreadsheets
+weren’t checked". The window shows nothing until it knows whether setup or
+the list comes first.
 
 By default, the app checks workbooks reported open by the spreadsheet
 application. Windows and macOS can also watch one folder. When an observed workbook closes, Attestory compares its last observed size

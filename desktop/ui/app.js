@@ -12,6 +12,7 @@ import {esc, renderReview, jumpButton} from "./review-view.js";
 import {alertKey, describeReview, recognizeRestoration} from "./review.js";
 import {itemSentence, openModel, openSentence} from "./open-model.js";
 import {fileTitle} from "./words.js";
+import {openFailed, waitingLine} from "./coverage.js";
 import {feedbackEmail} from "./vendor/attestory-core.mjs";
 
 import {startClock, savePhase, canCheck, stableRows} from "./freshness.js";
@@ -393,10 +394,10 @@ async function renderActive() {
   const rows = list.map(w => {
     const phase = w.settling ? savePhase(w) : phases.get(w.path) || savePhase(w);
     const last = w.last;
-    const sentence = w.unavailable || phase || last?.headline || (monitoring ? "Save it to check it." : "Not checked while paused.");
+    const sentence = w.unavailable || phase || last?.headline || waitingLine(status.paused);
     const report = !!last?.report && !w.unavailable && !phase;
     return {id: w.id || w.path, title: fileTitle(w.name), hover: w.path, sentence,
-      mistake: last?.outcome === "FAIL", incomplete: !!w.unavailable || ["INCOMPLETE", "ERROR"].includes(last?.outcome),
+      mistake: last?.outcome === "FAIL", incomplete: openFailed(w),
       checking: !!phase,
       onClick: report ? () => showReport(w.path) : null,
       onCheck: !report && canCheck(w, monitoring) && !phases.has(w.path)
@@ -438,6 +439,13 @@ async function displayPlatform() {
   canNavigate = platform === "macos" || platform === "windows";
   folders.setPlatform(platform);
   if (["macos", "windows"].includes(platform)) await folders.start();
+  if (!setup.active) reveal();
+}
+// Nothing shows until the app knows which screen it needs: setup, or the
+// list once the folder's first view is drawn.
+function reveal() {
+  $("workspace").hidden = false;
+  $("settings").hidden = false;
 }
 
 function closeSettings() {
@@ -510,5 +518,8 @@ document.addEventListener("visibilitychange", statusChanged);
 await listen("status-changed", statusChanged);
 await listen("check-requested", (event) => enqueue(event.payload));
 for (const request of await invoke("pending_checks")) enqueue(request);
-displayPlatform().catch(showError);
+displayPlatform().catch(error => {
+  if (!setup.active) reveal();
+  showError(error);
+});
 statusChanged();

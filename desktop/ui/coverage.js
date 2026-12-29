@@ -38,17 +38,32 @@ function checking(c) {
   return !c.offline && c.first ? c.first.total : null;
 }
 
-// The heading of the window and the tray. The first look's count comes
-// before "Some checks couldn’t finish": until it is done, more is coming.
+// The heading of the window and the tray: a possible mistake, then paused,
+// then checking. The first look's count comes before "Some checks couldn’t
+// finish": until it is done, more is coming. "Some checks couldn’t finish"
+// is only for real failures: a comparison or first look that failed or
+// stopped halfway, a file that can't be read, the saved list. Files only
+// online, password-protected or too large are normal with OneDrive and
+// don't go away: the list says they weren't checked. `partial`: a check of
+// a spreadsheet open in Excel failed (openFailed).
 export function folderHeading(c, {mistakes = 0, paused = false, partial = false, busy = false} = {}) {
   if (mistakes) return spreadsheets(mistakes) + " to check";
   if (paused) return "Checking paused";
   const n = checking(c);
   if (n) return "Checking " + spreadsheets(n);
   if (n === 0) return "Checking spreadsheets…";
-  if (partial) return "Some checks couldn’t finish";
+  if (c?.index_unavailable) return "Some checks couldn’t finish";
+  if (c?.offline) return "Can’t reach " + c.name;
+  if (partial || c?.gaps || c?.unavailable || c?.stopped) return "Some checks couldn’t finish";
   return busy ? "Checking spreadsheets…" : "Nothing to check";
 }
+
+// A spreadsheet open in Excel whose check failed or stopped halfway. One
+// not saved yet, or not .xlsx or .xlsm, isn't a failed check.
+export const openFailed = w => ["INCOMPLETE", "ERROR"].includes(w?.last?.outcome);
+
+// A spreadsheet open in Excel with no check yet.
+export const waitingLine = paused => paused ? "Not checked while paused." : "Save it to check it.";
 
 // The line under it: how many are left, else what is watched.
 export function folderLead(c, paused = false, mistakes = 0) {
