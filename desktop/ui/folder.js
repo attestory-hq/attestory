@@ -1,6 +1,6 @@
 import {relayInflate} from "./inflate.js";
 import {compareFolder, lintFolder} from "./folder-report.js";
-import {coverage, onlineOnly, progress, savedCopies} from "./coverage.js";
+import {coverage, folderHeading, folderLead, onlineOnly, progress, savedCopies} from "./coverage.js";
 import {capped, cellLabel, el, linkRow, textButton, tile} from "./screens.js";
 import {count as plural, fileTitle} from "./words.js";
 import {changeCount, relatedFindings, where} from "./changes.js";
@@ -88,7 +88,7 @@ export function createFolder(invoke, listen, back, notify) {
   // scan's summary two starting copies (pair), which only reads Attestory's
   // own copies and never offers "Mark as seen".
   async function compare(job, show, pair = null) {
-    const run = task = {show};
+    const run = task = {show, started: Date.now()};
     try {
       const bytes = async prior => new Uint8Array(pair
         ? await invoke("folder_copy", {token: prior ? pair.older : pair.newer})
@@ -125,15 +125,24 @@ export function createFolder(invoke, listen, back, notify) {
       clearTimeout(run.timer);
       run.worker?.terminate();
       if (task === run) {
+        if (pair && !show) rest(run.started);
         task = null;
         refresh();
       }
     }
   }
+  // The first look runs gently, so a laptop stays quiet: after each of its
+  // checks it rests twice as long as the check took, about a third of one
+  // processor core. It may take longer. A changed file never waits.
+  let restUntil = 0, restTimer = null;
+  function rest(started) {
+    const took = Date.now() - started;
+    restUntil = Date.now() + Math.min(30000, Math.max(250, 2 * took));
+  }
   // The first scan's check of one starting copy. The result is only
   // recorded: it never alerts.
   async function lintCopy(token) {
-    const run = task = {show: false};
+    const run = task = {show: false, started: Date.now()};
     let found = {complete: false, blocking: 0, text: ""};
     try {
       const edited = new Uint8Array(await invoke("folder_copy", {token}));
@@ -151,6 +160,7 @@ export function createFolder(invoke, listen, back, notify) {
     catch {}
     finally {
       if (task === run) {
+        rest(run.started);
         task = null;
         refresh();
       }
@@ -521,11 +531,10 @@ export function createFolder(invoke, listen, back, notify) {
     current = c;
     notify(c, paused);
     const state = coverage(c, paused);
-    // "Watching 46 spreadsheets in Clients." What wasn't checked has its own line.
-    const message = !c ? "" : paused ? "Checking is paused." : c.scanning ? state.text
-      : c.offline ? "We can’t reach this folder. We’ll keep trying."
-      : "Watching " + plural(c.covered, "spreadsheet", "spreadsheets") + " in " + c.name + ".";
-    $("folder-notice").textContent = message;
+    // "Watching 46 spreadsheets in Clients.", or while the first look runs
+    // "320 left.". What wasn't checked has its own line.
+    const mistakes = (c?.needs ?? 0) + openRows.filter(r => r.mistake).length;
+    $("folder-notice").textContent = folderLead(c, paused, mistakes);
     $("folder-notice").classList.toggle("limited", state.limited);
     $("folder-health").textContent = state.text;
     if (!c || !state.limited) $("folder-error").textContent = "";
@@ -543,7 +552,19 @@ export function createFolder(invoke, listen, back, notify) {
     const some = (n, one, many) => [n, plural(n, "spreadsheet", "spreadsheets") + " " + (n === 1 ? one : many)];
     if (c?.online) parts.push(some(c.online, "is only online, so it isn’t checked", "are only online, so they aren’t checked"));
     if (c?.protected) parts.push(some(c.protected, "is password-protected, so it isn’t checked", "are password-protected, so they aren’t checked"));
-    if (issues.length) parts.push(some(issues.length, "couldn’t be read", "couldn’t be read"));
+    // Too large to check: not unreadable. Over the limits: they can be
+    // read, there are just too many. Said once, with what to do.
+    const large = issues.filter(r => r.large).length;
+    if (large) parts.push(some(large, "is too large to check", "are too large to check"));
+    if (issues.length > large) parts.push(some(issues.length - large, "couldn’t be read", "couldn’t be read"));
+    const over = (c?.unwatched ?? 0) + (c?.full ?? 0);
+    if (over) {
+      const why = [c.unwatched ? "Attestory watches up to 500, the most recently changed." : "",
+        c.full ? "Attestory keeps up to 2 GB of copies." : "", "To watch the others, choose a smaller folder in Settings."];
+      const part = [...some(over, "isn’t watched", "aren’t watched"), why.filter(Boolean).join(" ")];
+      part.over = true;
+      parts.push(part);
+    }
     if (c?.gaps) parts.push([0, "Some checks couldn’t finish"]);
     if (c?.index_unavailable) parts.push([0, "The saved list can’t be opened"]);
     return parts;
@@ -585,12 +606,11 @@ export function createFolder(invoke, listen, back, notify) {
     const focused = document.activeElement?.dataset?.key;
     const total = needs.length + openMistakes.length + (first?.mistakes.length ?? 0);
     const parts = uncheckedParts(c, issues);
-    const partial = first?.unchecked || c?.offline || openNotes.length || parts.length || rows.some(r => r.incomplete) || openRows.some(r => r.incomplete);
-    const checking = first?.waiting || c?.scanning || openRows.some(r => r.checking);
-    $("folder-heading").textContent = total
-      ? plural(total, "spreadsheet to check", "spreadsheets to check")
-      : paused ? "Checking paused" : partial ? "Some checks couldn’t finish"
-      : checking ? "Checking spreadsheets…" : "Nothing to check";
+    // Files over the limits can be read: no check failed for them.
+    const partial = first?.unchecked || c?.offline || openNotes.length || parts.some(p => !p.over) ||
+      rows.some(r => r.incomplete) || openRows.some(r => r.incomplete);
+    const busy = first?.waiting || openRows.some(r => r.checking);
+    $("folder-heading").textContent = folderHeading(c, {mistakes: total, paused, partial, busy});
     if (!c) {
       $("folder-notice").textContent = openRows.length || openNotes.length ? "" : "Save a spreadsheet in " + appName + " to check it.";
     }
@@ -631,7 +651,8 @@ export function createFolder(invoke, listen, back, notify) {
         const why = el("div", "row note");
         // The hint on files only online already says they aren't checked.
         const hint = !$("folder-online").hidden;
-        why.append(...parts.filter(([, text]) => !(hint && text.includes("only online"))).map(([, text]) => el("p", "", text + ".")));
+        why.append(...parts.filter(([, text]) => !(hint && text.includes("only online")))
+          .map(([, text, more]) => el("p", "", text + "." + (more ? " " + more : ""))));
         if (hint) why.append($("folder-online"));
         if (!$("folder-retry").hidden) why.append($("folder-retry"));
         items.push(why, ...issues.map(r => rowNode(r, labels)));
@@ -683,6 +704,11 @@ export function createFolder(invoke, listen, back, notify) {
     firstLook(view.first);
     if (view.next && !task) compare(view.next, false);
     else if (view.first?.next && !task) {
+      const wait = restUntil - Date.now();
+      if (wait > 0) {
+        restTimer ??= setTimeout(() => { restTimer = null; refresh(); }, wait);
+        return;
+      }
       // Once per session: a result that can't be saved isn't retried in a loop.
       const next = view.first.next, id = next.token + " " + next.older;
       if (tried.has(id)) return;
