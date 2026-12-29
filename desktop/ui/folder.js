@@ -610,9 +610,11 @@ export function createFolder(invoke, listen, back, notify) {
     if (key === homeKey) return;
     homeKey = key;
     const focused = document.activeElement?.dataset?.key;
-    // One count per spreadsheet: one open in Excel that the first look lists
-    // is counted there.
-    const total = needs.length + openMistakes.filter(r => !(first && r.firstNeeds)).length + (first?.mistakes.length ?? 0);
+    // One count per spreadsheet: one open in Excel, or with a possible
+    // mistake after a save, that the first look lists is counted there.
+    const firstIds = new Set(first?.mistakes.map(m => m.id) ?? []);
+    const total = needs.filter(r => !firstIds.has(r.job?.id)).length +
+      openMistakes.filter(r => !(first && r.firstNeeds)).length + (first?.mistakes.length ?? 0);
     const parts = uncheckedParts(c, issues);
     // Only a check that failed: the folder's counts are read by
     // folderHeading, as for the tray. Files only online, protected, too

@@ -113,3 +113,21 @@ assert.equal(s.heading, "2 spreadsheets to check");
 s = await screenOf({covered:2, total:2}, [], first, open(false, "Other"));
 assert.equal(s.heading, "3 spreadsheets to check");
 """)
+
+
+@needs_node
+def test_a_spreadsheet_the_first_look_lists_and_saved_with_a_new_mistake_counts_once():
+    """Saved after the first look with another possible mistake: the folder's
+    row and the first look's row are both shown, and counted once."""
+    _node(SCREEN + r"""
+const first = {earlier:[], mistakes:[{name:"Plan.xlsx", parent:"", text:"A total counts a subtotal twice", id:"p", hash:"h"},
+  {name:"Budget.xlsx", parent:"", text:"3 cells show #REF!", id:"b", hash:"h"}], unchecked:0, waiting:0};
+const saved = (id, name) => ({name, parent:"", path:"/x/" + name, job:{id, hash:"h2", base:"h"},
+  needs:true, comparable:true, message:"A formula was replaced by a number"});
+let s = await screenOf({covered:3, total:3, needs:1}, [saved("p", "Plan.xlsx")], first);
+assert.equal(s.heading, "2 spreadsheets to check");
+assert(s.lines.some(t => t.startsWith("Plan A formula was replaced by a number")), JSON.stringify(s.lines));
+// Another spreadsheet: counted on its own.
+s = await screenOf({covered:3, total:3, needs:1}, [saved("o", "Other.xlsx")], first);
+assert.equal(s.heading, "3 spreadsheets to check");
+""")

@@ -72,6 +72,8 @@ spreadsheets aren’t watched", apart from the files that weren't checked. The
 heading and the line under it always read the same counts. A spreadsheet
 open in Excel that the folder also flags has one row and counts once: Excel's
 row when Excel's own check found a possible mistake, the folder's otherwise.
+A spreadsheet the first look lists counts once too, also when a later save
+finds another possible mistake.
 The window shows nothing until it knows whether setup or the list comes first.
 
 By default, the app checks workbooks reported open by the spreadsheet
