@@ -209,6 +209,11 @@ before it, newest first, five at a time. A click opens the normal report,
 with nothing to accept; **Not the same file** removes the pair for good.
 Possible mistakes come from the same rules as `attestory lint`, run on each
 starting copy in the background, one at a time, files open in Excel first.
+The first look runs gently: after each check it rests twice as long as the
+check took, so it uses about a third of one processor core and may take a
+few minutes. A change to a watched file never waits for it. Until it is done,
+the window and the tray say "Checking 500 spreadsheets" with how many are
+left, also after a restart in the middle of it, and never "Nothing to check".
 Only possible mistakes are counted, in one sentence such as "14 cells show
 #REF!". Files only online, password-protected or unreadable, and checks that
 couldn't finish, are counted as not checked. The summary never claims that
@@ -273,7 +278,15 @@ one line: "Password-protected, can’t be checked". Attestory never asks for a
 password. Neither kind is a failed check. If the
 folder disappears, keep the copies and check again when it returns.
 
-The limit is 500 workbooks and 2 GiB of copies. Files beyond it are listed.
+The limit is 500 workbooks and 2 GiB of copies. Attestory watches the 500
+most recently changed. A file that changes later takes the place of the one
+that has been quiet the longest, whose saved copy is deleted; a file with an
+unreviewed change or a possible mistake never loses its place. The others are
+said once, "30 spreadsheets aren’t watched. Attestory watches up to 500",
+with the suggestion to choose a smaller folder. A file over 10 MB is "Too
+large to check" when first seen, and "Changed, but too large to compare" only
+once it did change; both are counted with the files that aren't checked, not
+as unreadable.
 The app stores the full workbook copies, including any private data, in
 `watched` under its local app data directory (normally
 `%LOCALAPPDATA%\io.github.attestory-hq.attestory\watched` on Windows or

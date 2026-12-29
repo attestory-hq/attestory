@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Desktop, honest status:
+  - **Checking, not "Nothing to check":** until the first look of a folder is done, the window and the tray say "Checking 500 spreadsheets" with how many are left, also after a restart in the middle of it. The first look now rests twice as long as each check took, so it uses about a third of one processor core and takes longer; changes to watched files still go first.
+  - **Large files:** a file too large to read in full says "Too large to check" when first seen and "Changed, but too large to compare" only after it changed. It is counted with the files that aren't checked, not as unreadable.
+  - **Over 500 spreadsheets:** Attestory watches the 500 most recently changed. A file that changes later takes the place of the quietest one, but never of a file with an unreviewed change or a possible mistake. The others are said once, "30 spreadsheets aren’t watched. Attestory watches up to 500", with a smaller folder suggested, instead of "couldn’t be read" on every row.
+  - **Damaged saved list:** the window says only that the saved list can't be opened, not also "We can’t reach this folder".
+  - Findings, severities, codes, JSON and alert rules are unchanged. The shared core is unchanged.
+
 - Desktop, before release:
   - **Change order:** a spreadsheet's changes come in a useful order: changes worth a look, changed numeric inputs, new or changed formulas, then text and labels folded into one row ("12 text changes"). Each group keeps the sheets' order.
   - **Grouping:** neighbouring formulas with the same label, edit and relative formula are one row ("Total revenue ($M), 5 years: new formula").

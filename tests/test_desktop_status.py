@@ -1,0 +1,193 @@
+"""What the desktop window and tray say about a watched folder must be true:
+never "Nothing to check" while the first look still runs, a large file only
+"changed" once it did, files over the 500 limit can be read, and a damaged
+saved list doesn't blame the folder. Display and scheduling only: findings,
+severities, codes, JSON and alert rules don't change."""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+from test_desktop_setup import STUB
+
+DESKTOP = Path(__file__).resolve().parents[1] / "desktop"
+needs_node = pytest.mark.skipif(not shutil.which("node"), reason="needs Node 22")
+
+
+def _node(script: str) -> None:
+    out = subprocess.run(["node", "--input-type=module", "-e", script], cwd=DESKTOP,
+                         check=False, capture_output=True, text=True, encoding="utf-8")
+    assert out.returncode == 0, out.stderr
+
+
+# The window with one view, and what it says.
+SCREEN = STUB + """
+const screenOf = async (coverage, rows = [], first = null, notice = "") => {
+  const view = {name:"Clients", coverage:{name:"Clients", covered:0, total:0, ...coverage}, count:1, bytes:1,
+    choices:[], notice, first, rows: rows.map((r, i) => ({name:"F" + i + ".xlsx", parent:"", job:{id:"f" + i, hash:"h", base:"b"}, ...r}))};
+  const ui = createFolder(async () => view, async()=>{}, ()=>{}, ()=>{});
+  await ui.start();
+  return {heading: get("folder-heading").textContent, notice: get("folder-notice").textContent,
+    lines: get("folder-rows").children.map(text), ui};
+};
+"""
+
+
+@needs_node
+def test_never_nothing_to_check_before_the_first_look_is_done():
+    _node(SCREEN + """
+import {folderHeading, folderLead} from './ui/coverage.js';
+// Reading the folder, after choosing it or after a restart: how many, once known.
+let s = await screenOf({scanning:true});
+assert.equal(s.heading, "Checking spreadsheets…");
+assert.equal(s.notice, "Finding spreadsheets…");
+s = await screenOf({scanning:true, progress:[12, 500]});
+assert.equal(s.heading, "Checking 500 spreadsheets");
+assert.equal(s.notice, "Getting started · 12 of 500 spreadsheets");
+// The first look: how many are left, until it is done.
+const first = {total:500, left:320, compares:4};
+s = await screenOf({covered:500, total:500, first});
+assert.equal(s.heading, "Checking 500 spreadsheets");
+assert.equal(s.notice, "320 left.");
+s = await screenOf({covered:500, total:500, first:{total:500, left:0, compares:4}});
+assert.equal(s.heading, "Checking 500 spreadsheets");
+assert.equal(s.notice, "Comparing earlier versions.");
+s = await screenOf({covered:1, total:1, first:{total:1, left:1, compares:0}});
+assert.equal(s.heading, "Checking 1 spreadsheet");
+// A possible mistake found meanwhile comes first; the count stays.
+s = await screenOf({covered:500, total:500, needs:1, first},
+  [{comparable:true, needs:true, message:"A formula was deleted"}]);
+assert.equal(s.heading, "1 spreadsheet to check");
+assert.equal(s.notice, "Still checking: 320 of 500 left.");
+// Paused: still not done, and not "Nothing to check".
+s = await screenOf({covered:500, total:500, first}, [], null, "Checking paused");
+assert.equal(s.heading, "Checking paused");
+assert.equal(s.notice, "Checking is paused.");
+// Done.
+s = await screenOf({covered:500, total:500});
+assert.equal(s.heading, "Nothing to check");
+assert.equal(s.notice, "Watching 500 spreadsheets in Clients.");
+// The tray says the same.
+assert.equal(folderHeading({scanning:true, progress:[3, 500]}), "Checking 500 spreadsheets");
+assert.equal(folderHeading({covered:500, first}), "Checking 500 spreadsheets");
+assert.equal(folderHeading({covered:500, first}, {mistakes:2}), "2 spreadsheets to check");
+assert.equal(folderHeading({covered:500, first}, {paused:true}), "Checking paused");
+// A check that couldn't finish: said once the first look is done.
+assert.equal(folderHeading({covered:500, first}, {partial:true}), "Checking 500 spreadsheets");
+assert.equal(folderHeading({covered:500}, {partial:true}), "Some checks couldn’t finish");
+assert.equal(folderHeading({covered:500}, {busy:true}), "Checking spreadsheets…");
+assert.equal(folderHeading({covered:500}), "Nothing to check");
+assert.equal(folderLead({name:"Clients", covered:500, first}, false), "320 left.");
+assert.equal(folderLead({name:"Clients", covered:500}, false), "Watching 500 spreadsheets in Clients.");
+""")
+
+
+@needs_node
+def test_the_popover_uses_the_same_heading():
+    source = (DESKTOP / "ui" / "popover.js").read_text(encoding="utf-8")
+    assert "folderHeading(" in source and "folderLead(" in source
+    assert '"Nothing to check"' not in source
+
+
+@needs_node
+def test_the_first_look_rests_between_checks_but_a_change_does_not_wait():
+    _node(STUB + """
+const asked = [];
+let next = {token:"a.h", older:null}, job = null;
+const invoke = async (cmd, args) => {
+  if (cmd === "folder_copy") { asked.push("lint " + args.token); return new Uint8Array(1); }
+  if (cmd === "folder_bytes") { if (args.prior) asked.push("compare " + args.job.id); return new Uint8Array(1); }
+  actions.push(args);
+  return {name:"Clients", coverage:{name:"Clients", covered:2, first:{total:2, left:2, compares:0}},
+    choices:[], rows:[], next: job, first:{earlier:[], mistakes:[], unchecked:0, waiting:2, next}};
+};
+const ui = createFolder(invoke, async()=>{}, ()=>{}, ()=>{});
+await ui.start();
+await tick(); await tick();
+assert.deepEqual(asked, ["lint a.h"]);
+// The check takes 100 ms.
+await new Promise(r => setTimeout(r, 100));
+next = {token:"b.h", older:null};
+workers.at(-1).onmessage({data:{found:{complete:true, blocking:0, text:""}}});
+for (let i = 0; i < 5; i++) await tick();
+// It rests before the next one: about twice as long as the check took.
+assert.deepEqual(asked, ["lint a.h"]);
+await new Promise(r => setTimeout(r, 120));
+await ui.refresh(); await tick(); await tick();
+assert.deepEqual(asked, ["lint a.h"]);
+// A changed file doesn't wait for the rest.
+job = {id:"c", hash:"h", base:"b"};
+await ui.refresh(); await tick(); await tick();
+assert.deepEqual(asked, ["lint a.h", "compare c"]);
+workers.at(-1).onmessage({data:{summary:{complete:true, blocking:false, text:"x", alerts:[]}}});
+job = null;
+for (let i = 0; i < 5; i++) await tick();
+// After the rest, the first look goes on by itself.
+await new Promise(r => setTimeout(r, 400));
+for (let i = 0; i < 5; i++) await tick();
+assert.deepEqual(asked, ["lint a.h", "compare c", "lint b.h"]);
+ui.interrupt();
+""")
+
+
+@needs_node
+def test_a_large_file_isnt_checked_and_isnt_unreadable():
+    _node(SCREEN + """
+import {coverage} from './ui/coverage.js';
+const rows = [{large:true, message:"Too large to check"}, {large:true, message:"Changed, but too large to compare"},
+  {message:"Couldn’t read this spreadsheet"}];
+// Not checked, so not "Nothing to check".
+const s = await screenOf({covered:4, total:7, large:2, unavailable:1}, rows);
+assert.equal(s.heading, "Some checks couldn’t finish");
+const fold = get("folder-rows").children.find(r => text(r).startsWith("3 spreadsheets weren’t checked"));
+fold.onclick();
+const lines = get("folder-rows").children.map(text);
+assert(lines.some(t => t === "2 spreadsheets are too large to check. 1 spreadsheet couldn’t be read."), JSON.stringify(lines));
+assert(lines.some(t => t.startsWith("F0 Too large to check")));
+assert(lines.some(t => t.startsWith("F1 Changed, but too large to compare")));
+assert.equal(coverage({covered:4, large:1}).text, "Watching 4 spreadsheets · 1 spreadsheet is too large to check");
+assert(!coverage({covered:4, large:1}).limited);
+const one = await screenOf({covered:4, total:5, large:1}, rows.slice(0, 1));
+assert(one.lines.some(t => t.startsWith("1 spreadsheet is too large to check")), JSON.stringify(one.lines));
+""")
+
+
+@needs_node
+def test_files_over_the_limit_are_said_once_with_a_smaller_folder():
+    _node(SCREEN + """
+import {coverage} from './ui/coverage.js';
+const s = await screenOf({covered:500, total:530, unwatched:30});
+// They can be read: no check failed.
+assert.equal(s.heading, "Nothing to check");
+const fold = get("folder-rows").children.find(r => text(r).startsWith("30 spreadsheets aren’t watched"));
+assert(fold, JSON.stringify(s.lines));
+fold.onclick();
+const lines = get("folder-rows").children.map(text);
+const said = lines.filter(t => t.includes("Attestory watches up to 500"));
+assert.deepEqual(said, ["30 spreadsheets aren’t watched. Attestory watches up to 500, the most recently changed. " +
+  "To watch the others, choose a smaller folder in Settings."]);
+assert(!lines.some(t => /couldn’t be read|storage limit/.test(t)));
+assert.equal(coverage({covered:500, unwatched:30}).text, "Watching 500 spreadsheets · 30 spreadsheets aren’t watched");
+assert(!coverage({covered:500, unwatched:30}).limited);
+// The saved copies' size limit is said the same way, with its own reason.
+await screenOf({covered:200, total:230, full:30});
+get("folder-rows").children.find(r => text(r).startsWith("30 spreadsheets aren’t watched")).onclick();
+assert(get("folder-rows").children.map(text).some(t => t === "30 spreadsheets aren’t watched. " +
+  "Attestory keeps up to 2 GB of copies. To watch the others, choose a smaller folder in Settings."));
+""")
+
+
+@needs_node
+def test_a_damaged_saved_list_doesnt_blame_the_folder():
+    _node(SCREEN + """
+const s = await screenOf({index_unavailable:true, offline:true, name:"Folder unavailable"}, [], null,
+  "Local index unavailable. Stop watching to remove its copies.");
+assert.doesNotMatch(s.notice + " " + s.lines.join(" "), /reach this folder/);
+assert.equal(s.notice, "We can’t open the saved list. In Settings, stop watching to delete the saved copies, then choose the folder again.");
+// A folder that really is gone still says so.
+const gone = await screenOf({offline:true});
+assert.equal(gone.notice, "We can’t reach this folder. We’ll keep trying.");
+""")

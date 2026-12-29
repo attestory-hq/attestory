@@ -94,12 +94,16 @@ fn change_storm() {
     assert_eq!(f.rows().len(), 200);
     assert!(f.next(QUIET).is_none());
     assert!(f.next(QUIET + 100).is_some());
+    // A 501st file is newer than the quiet ones: it takes the place of one
+    // of them. The 200 unreviewed changes all keep theirs.
     book(&root.join("extra.xlsx"), 2);
     f.scan(101, false).unwrap();
     assert!(f
         .rows()
         .iter()
-        .any(|row| row.name == "extra.xlsx" && row.message == LIMIT));
+        .any(|row| row.name == "extra.xlsx" && row.new_file));
+    assert_eq!(f.rows().len(), 201);
+    assert_eq!(f.coverage().unwatched, 1);
     let dir = f.dir.clone();
     f.stop().unwrap();
     assert!(!dir.exists());
@@ -257,7 +261,7 @@ fn partial_saves_and_limits_are_visible() {
         .set_len(stream::FULL_FILE + 1)
         .unwrap();
     f.scan(3, true).unwrap();
-    assert_eq!(f.rows()[0].message, LARGE);
+    assert_eq!(f.rows()[0].message, LARGE_CHANGED);
     let temp = root.join("tmp.tmp");
     book(&temp, 123);
     fs::rename(temp, &path).unwrap();
@@ -1329,4 +1333,215 @@ fn manual_preview_keeps_background_check_and_expires_on_save() {
     assert!(!f.rows()[0].needs);
     assert_eq!(f.coverage().needs, 0);
     fs::remove_dir_all(root.parent().unwrap()).unwrap();
+}
+
+// A workbook last changed `secs` seconds ago.
+fn aged(path: &Path, n: usize, secs: u64) {
+    book(path, n);
+    let when = SystemTime::now() - Duration::from_secs(secs);
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(when)
+        .unwrap();
+}
+fn issue_of<'a>(f: &'a Folder, relative: &str) -> &'a str {
+    &f.books
+        .values()
+        .find(|b| b.relative == Path::new(relative))
+        .unwrap()
+        .issue
+}
+fn watched(f: &Folder) -> usize {
+    f.books.values().filter(|b| !b.seen.is_empty()).count()
+}
+
+#[test]
+fn the_500_most_recently_changed_of_530_are_watched() {
+    let (root, mut f) = setup("newest-500");
+    // File 0 changed longest ago, file 529 most recently.
+    for n in 0..530 {
+        aged(&root.join(format!("{n}.xlsx")), n, 10_000 - n as u64 * 10);
+    }
+    f.scan(clock(), true).unwrap();
+    assert_eq!(watched(&f), 500);
+    for n in 0..30 {
+        assert_eq!(issue_of(&f, &format!("{n}.xlsx")), UNWATCHED);
+    }
+    assert!(issue_of(&f, "30.xlsx").is_empty());
+    // They can be read: there are just too many. Said once, never per row,
+    // and not as a possible-mistake summary line.
+    let c = f.coverage();
+    assert_eq!((c.unwatched, c.unavailable, c.covered), (30, 0, 500));
+    assert!(!c.limited());
+    assert!(f.rows().is_empty());
+    assert_eq!(look(&f).unchecked, 0);
+    assert_eq!(
+        fs::read_dir(&f.dir)
+            .unwrap()
+            .filter(|e| e
+                .as_ref()
+                .unwrap()
+                .path()
+                .extension()
+                .is_some_and(|x| x == "copy"))
+            .count(),
+        500
+    );
+    f.stop().unwrap();
+}
+
+#[test]
+fn a_file_that_changes_takes_the_place_of_the_quietest_one() {
+    let (root, mut f) = setup("newest-place");
+    for n in 0..502 {
+        aged(&root.join(format!("{n}.xlsx")), n, 10_000 - n as u64 * 10);
+    }
+    f.scan(1, true).unwrap();
+    assert_eq!(issue_of(&f, "0.xlsx"), UNWATCHED);
+    assert_eq!(issue_of(&f, "1.xlsx"), UNWATCHED);
+    // Two quiet files change: one has an unreviewed change, one a possible
+    // mistake. Neither loses its place, even when a sync tool later puts
+    // back a timestamp older than any other.
+    let (changed, mistaken) = (root.join("2.xlsx"), root.join("3.xlsx"));
+    aged(&changed, 1000, 5);
+    aged(&mistaken, 1000, 5);
+    f.scan(2, true).unwrap();
+    let id = f.id(Path::new("3.xlsx"));
+    f.finish(&f.books[&id].job(&id), blocking(), QUIET + 2, true)
+        .unwrap();
+    let when = SystemTime::now() - Duration::from_secs(20_000);
+    for path in [&changed, &mistaken] {
+        fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(when)
+            .unwrap();
+    }
+    // File 0 changes: it takes the place of the quietest file that has
+    // nothing waiting, 4.xlsx, whose saved copy goes.
+    let quiet = f.id(Path::new("4.xlsx"));
+    let quiet_copy = f.copy(&quiet, &f.books[&quiet].seen);
+    assert!(quiet_copy.exists());
+    aged(&root.join("0.xlsx"), 7, 0);
+    f.scan(3, false).unwrap();
+    assert!(issue_of(&f, "0.xlsx").is_empty());
+    assert!(issue_of(&f, "2.xlsx").is_empty() && f.books[&f.id(Path::new("2.xlsx"))].ready());
+    assert!(issue_of(&f, "3.xlsx").is_empty() && f.books[&id].needs());
+    assert_eq!(issue_of(&f, "4.xlsx"), UNWATCHED);
+    assert!(f.books[&quiet].seen.is_empty() && !quiet_copy.exists());
+    assert_eq!(watched(&f), 500);
+    assert_eq!(f.coverage().unwatched, 2);
+    // Its first version is a quiet starting point: nothing to compare with.
+    let zero = &f.books[&f.id(Path::new("0.xlsx"))];
+    assert!(!zero.seen.is_empty() && !zero.ready());
+    // The same after a restart.
+    let mut again = Folder::load(f.dir.clone()).unwrap();
+    again.scan(4, true).unwrap();
+    assert_eq!(issue_of(&again, "4.xlsx"), UNWATCHED);
+    assert_eq!(watched(&again), 500);
+    again.stop().unwrap();
+}
+
+#[test]
+fn a_large_file_says_whether_it_changed() {
+    let (root, mut f) = setup("large");
+    let big = root.join("Big.xlsx");
+    fs::File::create(&big)
+        .unwrap()
+        .set_len(stream::FULL_FILE + 1)
+        .unwrap();
+    let grown = root.join("Grown.xlsx");
+    book(&grown, 0);
+    f.scan(1, true).unwrap();
+    let row = |f: &Folder, name: &str| {
+        let rows = f.rows();
+        let r = named(&rows, name);
+        (r.message.clone(), r.large)
+    };
+    // First seen: too large to check. Not "changed", not "couldn't be read".
+    assert_eq!(row(&f, "Big.xlsx"), (TOO_LARGE.to_string(), true));
+    let c = f.coverage();
+    assert_eq!((c.large, c.unavailable), (1, 0));
+    // Unchanged, also after a restart.
+    f.scan(2, true).unwrap();
+    assert_eq!(row(&f, "Big.xlsx").0, TOO_LARGE);
+    let mut f = Folder::load(f.dir.clone()).unwrap();
+    f.scan(3, true).unwrap();
+    assert_eq!(row(&f, "Big.xlsx").0, TOO_LARGE);
+    // Changed, and from then on.
+    fs::File::options()
+        .write(true)
+        .open(&big)
+        .unwrap()
+        .set_len(stream::FULL_FILE + 2)
+        .unwrap();
+    f.scan(4, true).unwrap();
+    assert_eq!(row(&f, "Big.xlsx").0, LARGE_CHANGED);
+    f.scan(5, true).unwrap();
+    assert_eq!(row(&f, "Big.xlsx").0, LARGE_CHANGED);
+    // A watched file that grew too large did change.
+    fs::File::create(&grown)
+        .unwrap()
+        .set_len(stream::FULL_FILE + 1)
+        .unwrap();
+    f.scan(6, true).unwrap();
+    assert_eq!(row(&f, "Grown.xlsx"), (LARGE_CHANGED.to_string(), true));
+    let c = f.coverage();
+    assert_eq!((c.large, c.unavailable), (2, 0));
+    f.stop().unwrap();
+}
+
+#[test]
+fn the_first_look_is_counted_until_it_is_done() {
+    let (root, mut f) = setup("first-progress");
+    for n in 0..3 {
+        book(&root.join(format!("{n}.xlsx")), n);
+    }
+    // Before the folder is read, after choosing it or a restart: checking.
+    assert!(f.coverage().scanning);
+    f.scan(1, true).unwrap();
+    let progress = |f: &Folder| f.coverage().first.map(|p| (p.total, p.left, p.compares));
+    assert_eq!(progress(&f), Some((3, 3, 0)));
+    let token = choice_of(&f, "0.xlsx");
+    f.first_found(&token, found(0, true, "")).unwrap();
+    assert_eq!(progress(&f), Some((3, 2, 0)));
+    // A restart in the middle: still checking, the same two left.
+    let mut f = Folder::load(f.dir.clone()).unwrap();
+    assert!(f.coverage().scanning);
+    f.scan(2, true).unwrap();
+    assert_eq!(progress(&f), Some((3, 2, 0)));
+    assert!(f.coverage().checking());
+    for name in ["1.xlsx", "2.xlsx"] {
+        let token = choice_of(&f, name);
+        f.first_found(&token, found(0, true, "")).unwrap();
+    }
+    // Done: nothing left, so "Nothing to check" is true now.
+    assert_eq!(progress(&f), None);
+    assert!(!f.coverage().checking());
+    f.stop().unwrap();
+}
+
+#[test]
+fn comparisons_of_earlier_versions_are_part_of_the_first_look() {
+    let (root, mut f) = setup("first-compares");
+    workbook(&root.join("Budget v1.xlsx"), &["Plan"], 1, 2);
+    workbook(&root.join("Budget v2.xlsx"), &["Plan"], 2, 1);
+    f.scan(1, true).unwrap();
+    for name in ["Budget v1.xlsx", "Budget v2.xlsx"] {
+        let token = choice_of(&f, name);
+        f.first_found(&token, found(0, true, "")).unwrap();
+    }
+    let p = f.coverage().first.unwrap();
+    assert_eq!((p.total, p.left, p.compares), (2, 0, 1));
+    let (newer, older) = (
+        choice_of(&f, "Budget v2.xlsx"),
+        choice_of(&f, "Budget v1.xlsx"),
+    );
+    f.first_compared(&newer, &older, "2 inputs changed.")
+        .unwrap();
+    assert!(f.coverage().first.is_none());
+    f.stop().unwrap();
 }

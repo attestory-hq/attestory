@@ -14,9 +14,14 @@ const ui = new URL("../ui/", import.meta.url);
 const read = name => readFileSync(new URL(name, ui), "utf8");
 const page = read("popover.html").replace("<head>", `<head><base href="${ui.href}">`)
   .replace('src="popover.js"', "");
-const script = read("popover.js").replace('import {coalesced} from "./redraw.js";', read("redraw.js"))
-  .replace('import {savePhase, canCheck, stableRows} from "./freshness.js";', read("freshness.js"))
-  .replace('import {coverage} from "./coverage.js";', read("coverage.js"));
+// Each import is replaced by the module itself; one that doesn't match stops
+// the test here rather than as a page that never loads.
+const inline = (code, name) => {
+  const line = new RegExp('^import \\{[^}]*\\} from "\\./' + name.replace(".", "\\.") + '";$', "m");
+  if (!line.test(code)) throw Error("popover.js doesn't import " + name);
+  return code.replace(line, () => read(name));
+};
+const script = ["redraw.js", "freshness.js", "coverage.js"].reduce(inline, read("popover.js"));
 const mock = `
 let count = 1;
 window.__TAURI__ = {

@@ -17,12 +17,19 @@ mod tests;
 const QUIET: u64 = 600_000;
 const MAX_FILES: usize = 500;
 const MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
-const LARGE: &str = "Changed. Too large for a full comparison here";
+// Too large to read in full. A file is "changed" only once it did change.
+const LARGE: &str = "Too large to compare";
+const TOO_LARGE: &str = "Too large to check";
+const LARGE_CHANGED: &str = "Changed, but too large to compare";
 const ONLINE: &str = "Online only, not checked";
 const MISSING: &str = "Deleted or moved";
 const PROTECTED: &str = "Password-protected, can’t be checked";
 const UNREADABLE: &str = "Couldn’t read this spreadsheet";
 const LIMIT: &str = "Not watched. Folder storage limit reached";
+// More files than Attestory watches, or than its copies may take. They can
+// be read: the window says so once, never on each file's row.
+const UNWATCHED: &str = "Not watched: more than 500 spreadsheets";
+const FULL: &str = "Not watched: the saved copies are full";
 const STALE: &str = "This file changed again. Review its latest version.";
 const GONE: &str = "This spreadsheet is no longer in the watched folder.";
 const STORAGE: &str = "Couldn’t save the local copy";
@@ -56,6 +63,10 @@ struct Book {
     seen_sheets: Vec<String>,
     known: BTreeSet<String>,
     new_file: bool,
+    /// The fingerprint of a file too large to check when it was first seen,
+    /// to tell whether it changed since.
+    #[serde(default)]
+    large: Option<(u64, u64)>,
     #[serde(skip)]
     stamp: Option<(u64, u64)>,
     #[serde(skip)]
@@ -151,6 +162,8 @@ pub struct Row {
     likely: Vec<String>,
     missing: bool,
     bulk: bool,
+    /// Too large to check: counted with the files that aren't checked.
+    large: bool,
 }
 #[derive(Serialize)]
 pub struct View {
@@ -271,6 +284,10 @@ struct Folder {
     checked: u64,
     #[serde(skip)]
     interrupted: bool,
+    /// A scan took a file's place away: its saved copy is deleted once the
+    /// index no longer names it.
+    #[serde(skip)]
+    evicted: bool,
 }
 
 #[cfg(any(windows, test))]
@@ -647,6 +664,7 @@ impl Folder {
             last_alert: 0,
             checked: 0,
             interrupted: false,
+            evicted: false,
         })
     }
 
@@ -758,6 +776,9 @@ impl Folder {
         if self.scan_contents(now, force, progress)? {
             self.save()?;
         }
+        if std::mem::take(&mut self.evicted) {
+            self.cleanup();
+        }
         Ok(())
     }
     fn scan_contents(
@@ -778,24 +799,70 @@ impl Folder {
         };
         let mut present = BTreeSet::new();
         let mut used = self.total();
-        let mut slots = self
-            .books
-            .values()
-            .filter(|b| b.size > 0 || !b.current.is_empty())
-            .count();
         let mut dirty = !self.initialized || self.offline;
-        for (done, path) in paths.into_iter().enumerate() {
+        // At most MAX_FILES are watched: the most recently changed. A file
+        // with an unreviewed change or a possible mistake keeps its place
+        // whatever its age. Files only online or links take no place: they
+        // keep their own reason. Storage goes to the newest first too.
+        let mut files: Vec<_> = paths
+            .into_iter()
+            .map(|path| {
+                let relative = path.strip_prefix(&self.root).unwrap().to_owned();
+                let id = self.id(&relative);
+                let available = fs::symlink_metadata(&path)
+                    .map_err(|_| UNREADABLE.to_owned())
+                    .and_then(|m| local(&m));
+                let stamp = available
+                    .is_ok()
+                    .then(|| watch::fingerprint(&path))
+                    .flatten();
+                let kept = self.books.get(&id).is_some_and(|b| b.ready() || b.needs());
+                (path, relative, id, available, stamp, kept)
+            })
+            .collect();
+        files.sort_by(|a, b| {
+            let rank = |f: &(
+                PathBuf,
+                PathBuf,
+                String,
+                Result<()>,
+                Option<(u64, u64)>,
+                bool,
+            )| { (f.4.is_some(), f.5, f.4.map(|s| s.1)) };
+            rank(b).cmp(&rank(a)).then_with(|| a.0.cmp(&b.0))
+        });
+        let places = MAX_FILES.max(files.iter().filter(|f| f.5).count());
+        let mut placed = 0;
+        for (done, (path, relative, id, available, stamp, _)) in files.into_iter().enumerate() {
             progress(done, total);
-            let relative = path.strip_prefix(&self.root).unwrap().to_owned();
-            let id = self.id(&relative);
             present.insert(id.clone());
-            let available = fs::symlink_metadata(&path)
-                .map_err(|_| UNREADABLE.to_owned())
-                .and_then(|m| local(&m));
-            let stamp = available
-                .is_ok()
-                .then(|| watch::fingerprint(&path))
-                .flatten();
+            if stamp.is_some() {
+                placed += 1;
+            }
+            if stamp.is_some() && placed > places {
+                // No place: a quiet file loses its saved copy. If it changes
+                // later, its first version is a quiet starting point.
+                let old = self.books.remove(&id);
+                let had_copy = old.as_ref().is_some_and(|b| !b.seen.is_empty());
+                if old.as_ref().map(|b| b.issue.as_str()) != Some(UNWATCHED) {
+                    dirty = true;
+                }
+                if had_copy {
+                    used -= old.as_ref().unwrap().size;
+                    self.evicted = true;
+                }
+                let new_file = !had_copy && old.as_ref().map_or(self.initialized, |b| b.new_file);
+                self.books.insert(
+                    id,
+                    Book {
+                        relative,
+                        new_file,
+                        issue: UNWATCHED.into(),
+                        ..Default::default()
+                    },
+                );
+                continue;
+            }
             if let Some(b) = self.books.get(&id) {
                 if !force && b.stamp == stamp && b.issue.is_empty() && stamp.is_some() {
                     continue;
@@ -820,9 +887,8 @@ impl Folder {
                 if len > stream::FULL_FILE {
                     return Err(LARGE.into());
                 }
-                let extra = b.size == 0 && b.current.is_empty();
-                if extra && slots >= MAX_FILES || used - b.size + len > MAX_BYTES {
-                    return Err(LIMIT.into());
+                if used - b.size + len > MAX_BYTES {
+                    return Err(FULL.into());
                 }
                 let bytes = read(&self.root, &path)?;
                 if stamp != watch::fingerprint(&path) {
@@ -838,9 +904,6 @@ impl Folder {
                         b.seen_sheets = b.sheets.clone();
                         used += len;
                     }
-                    if extra {
-                        slots += 1
-                    }
                     b.current = hash;
                     b.changed = stamp.unwrap().1.min(now);
                     b.due = now.saturating_add(QUIET);
@@ -854,7 +917,20 @@ impl Folder {
                 b.stamp = stamp;
                 Ok(())
             })();
-            b.issue = outcome.err().unwrap_or_default();
+            let mut issue = outcome.err().unwrap_or_default();
+            if issue == LARGE {
+                // Only a file that changed since Attestory first saw it is
+                // "changed": one with a saved copy did, as copies are small.
+                let changed =
+                    !b.seen.is_empty() || b.large.is_some_and(|first| Some(first) != stamp);
+                if b.large.is_none() && b.seen.is_empty() {
+                    b.large = stamp;
+                }
+                issue = if changed { LARGE_CHANGED } else { TOO_LARGE }.into();
+            } else if issue.is_empty() {
+                b.large = None;
+            }
+            b.issue = issue;
             if !b.issue.is_empty() {
                 b.stamp = None;
                 b.pending = None;
@@ -962,9 +1038,9 @@ impl Folder {
             .map(|(id, b)| (id, b, stem(&b.relative)))
             .collect();
         for (id, b) in &self.books {
-            // Files only online or password-protected are one line each in
-            // the window, from the coverage counts.
-            if b.issue == ONLINE || b.issue == PROTECTED {
+            // Files only online, password-protected or over the limits are
+            // one line each in the window, from the coverage counts.
+            if [ONLINE, PROTECTED, UNWATCHED, FULL].contains(&b.issue.as_str()) {
                 continue;
             }
             if b.issue.is_empty()
@@ -1038,6 +1114,7 @@ impl Folder {
                 likely,
                 missing: b.issue == MISSING,
                 bulk: comparable && b.result.as_ref().is_some_and(reviewable),
+                large: b.issue == TOO_LARGE || b.issue == LARGE_CHANGED,
             });
         }
         rows.sort_by_key(|r| (!r.needs, std::cmp::Reverse(r.changed)));
@@ -1238,6 +1315,11 @@ pub(crate) struct Coverage {
     missing: usize,
     online: usize,
     protected: usize,
+    /// Too large to check, and over the limits: not checked, but not
+    /// unreadable either.
+    large: usize,
+    unwatched: usize,
+    full: usize,
     total: usize,
     mac: bool,
     pub(crate) scanning: bool,
@@ -1246,9 +1328,24 @@ pub(crate) struct Coverage {
     index_unavailable: bool,
     checked: u64,
     progress: Option<(usize, usize)>,
+    /// The first look, until it is done: "Checking 500 spreadsheets".
+    first: Option<FirstProgress>,
+}
+
+/// How far the first look is: the spreadsheets with a starting copy, those
+/// not checked yet, and the comparisons of earlier versions still to run.
+#[derive(Clone, Serialize, Default, PartialEq, Debug)]
+pub(crate) struct FirstProgress {
+    total: usize,
+    left: usize,
+    compares: usize,
 }
 
 impl Coverage {
+    /// Reading the folder or running the first look: not done yet.
+    pub(crate) fn checking(&self) -> bool {
+        self.scanning || self.first.is_some()
+    }
     pub(crate) fn limited(&self) -> bool {
         self.offline || self.gaps || self.unavailable > 0
     }
@@ -1286,6 +1383,12 @@ impl Folder {
                 c.online += 1;
             } else if b.issue == PROTECTED {
                 c.protected += 1;
+            } else if b.issue == TOO_LARGE || b.issue == LARGE_CHANGED {
+                c.large += 1;
+            } else if b.issue == UNWATCHED {
+                c.unwatched += 1;
+            } else if b.issue == FULL {
+                c.full += 1;
             } else if !b.issue.is_empty() {
                 c.unavailable += 1;
             } else if b.seen.is_empty() {
@@ -1303,7 +1406,38 @@ impl Folder {
                 }
             }
         }
+        c.first = self.first_progress();
         c
+    }
+    // The same counts as the first look's summary, without building it.
+    fn first_progress(&self) -> Option<FirstProgress> {
+        let first = self.first.as_ref()?;
+        let (mut total, mut left) = (0, 0);
+        for (id, b) in &self.books {
+            if b.issue == MISSING || b.seen.is_empty() {
+                continue;
+            }
+            total += 1;
+            if b.issue.is_empty() && !first.found.get(id).is_some_and(|f| f.copy == b.seen) {
+                left += 1;
+            }
+        }
+        let compares = self
+            .earlier_pairs()
+            .iter()
+            .filter(|(n, o)| {
+                let (nb, ob) = (&self.books[n], &self.books[o]);
+                !first.not_same.contains(&format!("{n} {o}"))
+                    && !first
+                        .compared
+                        .contains_key(&format!("{} {}", nb.choice(n), ob.choice(o)))
+            })
+            .count();
+        (left + compares > 0).then_some(FirstProgress {
+            total,
+            left,
+            compares,
+        })
     }
 }
 
@@ -1525,8 +1659,11 @@ impl Folder {
             }
             if b.seen.is_empty() {
                 // Only online, password-protected or unreadable at the
-                // first scan: never read for this.
-                if !b.issue.is_empty() {
+                // first scan: never read for this. Files too large or over
+                // the limits have their own line in the list.
+                if ![TOO_LARGE, LARGE_CHANGED, UNWATCHED, FULL].contains(&b.issue.as_str())
+                    && !b.issue.is_empty()
+                {
                     unchecked += 1;
                 }
                 continue;

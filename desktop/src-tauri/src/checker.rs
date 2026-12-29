@@ -626,7 +626,7 @@ fn redraw(app: &AppHandle) {
     let folder = crate::folder::tray_coverage(app);
     let (state, tooltip) = match folder.filter(|_| settings.watching() && state != Light::Fail) {
         Some(c) if c.needs > 0 => (Light::Fail, format!("Attestory — {}", crate::active::to_check(c.needs as usize))),
-        Some(c) if c.scanning => (Light::Busy, "Attestory — Checking folder".into()),
+        Some(c) if c.checking() => (Light::Busy, "Attestory — Checking folder".into()),
         Some(c) if c.limited() => (Light::Idle, "Attestory — Some files couldn’t be checked".into()),
         Some(_) if books.is_empty() && message.is_none() => (Light::Idle, "Attestory — Watching folder".into()),
         _ => (state, tooltip),

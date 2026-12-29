@@ -19,10 +19,49 @@ export function coverage(c, paused = false) {
   const some = (n, one, many) => n + (n === 1 ? " spreadsheet " + one : " spreadsheets " + many);
   if (c.online) text.push(some(c.online, "is only online", "are only online"));
   if (c.protected) text.push(some(c.protected, "is password-protected", "are password-protected"));
+  if (c.large) text.push(some(c.large, "is too large to check", "are too large to check"));
+  if (c.unwatched || c.full) text.push(some((c.unwatched ?? 0) + (c.full ?? 0), "isn’t watched", "aren’t watched"));
   if (c.unavailable) text.push(some(c.unavailable, "couldn’t be read", "couldn’t be read"));
   if (c.gaps) text.push("Some checks couldn’t finish");
   if (!c.covered && !c.pending && !limited) text.push("Waiting for .xlsx or .xlsm files");
   return {text: text.join(" · "), label: c.needs ? "Needs a look" : limited ? "Some files couldn’t be checked" : "Watching", limited};
+}
+
+const spreadsheets = n => n + (n === 1 ? " spreadsheet" : " spreadsheets");
+
+// How many spreadsheets the first look checks while it runs, 0 while the
+// folder is still being read and the number isn't known; else null. Also
+// right after a restart: until then, "Nothing to check" wouldn't be true.
+function checking(c) {
+  if (!c || c.index_unavailable) return null;
+  if (c.scanning) return c.progress?.[1] ?? 0;
+  return !c.offline && c.first ? c.first.total : null;
+}
+
+// The heading of the window and the tray. The first look's count comes
+// before "Some checks couldn’t finish": until it is done, more is coming.
+export function folderHeading(c, {mistakes = 0, paused = false, partial = false, busy = false} = {}) {
+  if (mistakes) return spreadsheets(mistakes) + " to check";
+  if (paused) return "Checking paused";
+  const n = checking(c);
+  if (n) return "Checking " + spreadsheets(n);
+  if (n === 0) return "Checking spreadsheets…";
+  if (partial) return "Some checks couldn’t finish";
+  return busy ? "Checking spreadsheets…" : "Nothing to check";
+}
+
+// The line under it: how many are left, else what is watched.
+export function folderLead(c, paused = false, mistakes = 0) {
+  if (!c) return "";
+  if (paused) return "Checking is paused.";
+  if (c.index_unavailable || c.scanning) return coverage(c).text;
+  if (c.offline) return "We can’t reach this folder. We’ll keep trying.";
+  const first = c.first;
+  if (first && mistakes) {
+    return first.left ? "Still checking: " + first.left + " of " + first.total + " left." : "Still comparing earlier versions.";
+  }
+  if (first) return first.left ? first.left + " left." : "Comparing earlier versions.";
+  return "Watching " + spreadsheets(c.covered) + " in " + c.name + ".";
 }
 
 // Files only online are never downloaded. Say once how to include them,

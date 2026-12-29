@@ -1,4 +1,4 @@
-import {coverage} from "./coverage.js";
+import {coverage, folderHeading, folderLead} from "./coverage.js";
 // The small window that opens when you click the tray icon: the spreadsheets
 // in use, each with its latest result and report. The figures come from the
 // app side.
@@ -40,14 +40,13 @@ async function render() {
   const monitoring = !s.paused && !s.excel_message;
   const mistakes = (c?.needs ?? 0) + s.workbooks.filter(w => !savePhase(w) && !w.unavailable && w.last?.outcome === "FAIL").length;
   const partial = c?.gaps || c?.offline || c?.index_unavailable || c?.online || c?.protected || c?.unavailable ||
-    s.excel_message || s.workbooks.some(w => w.unavailable || ["INCOMPLETE", "ERROR"].includes(w.last?.outcome));
-  $("tray-title").textContent = mistakes ? plural(mistakes, "spreadsheet to check", "spreadsheets to check")
-    : s.paused ? "Checking paused" : partial ? "Some checks couldn’t finish"
-    : c?.scanning || s.workbooks.some(w => savePhase(w)) ? "Checking spreadsheets…" : "Nothing to check";
+    c?.large || s.excel_message || s.workbooks.some(w => w.unavailable || ["INCOMPLETE", "ERROR"].includes(w.last?.outcome));
+  // The window's heading: "Checking 500 spreadsheets" until the first look is done.
+  $("tray-title").textContent = folderHeading(c, {mistakes, paused: s.paused, partial,
+    busy: s.workbooks.some(w => savePhase(w))});
   const state = coverage(c, s.paused);
   $("tray-lead").textContent = !c ? (s.workbooks.length ? "" : "Save a spreadsheet in Excel to check it.")
-    : s.paused ? "Checking is paused." : c.scanning || state.limited ? state.text
-    : "Watching " + plural(c.covered, "spreadsheet", "spreadsheets") + " in " + c.name + ".";
+    : state.limited && !s.paused && !c.first ? state.text : folderLead(c, s.paused, mistakes);
   order = stableRows(s.workbooks, order);
   const focus = document.activeElement?.dataset;
   const notes = [s.excel_message, ...(s.notices ?? [])].filter(Boolean)
