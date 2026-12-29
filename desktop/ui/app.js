@@ -396,7 +396,7 @@ async function renderActive() {
     const last = w.last;
     const sentence = w.unavailable || phase || last?.headline || waitingLine(status.paused);
     const report = !!last?.report && !w.unavailable && !phase;
-    return {id: w.id || w.path, title: fileTitle(w.name), hover: w.path, path: w.path, sentence,
+    return {id: w.id || w.path, title: fileTitle(w.name), hover: w.path, path: w.path, place: w.subfolder, sentence,
       mistake: last?.outcome === "FAIL", folderNeeds: w.folder_needs, firstNeeds: w.first_needs, incomplete: openFailed(w),
       checking: !!phase,
       onClick: report ? () => showReport(w.path) : null,

@@ -8,6 +8,8 @@
   - **Folder out of reach, what to do:** the line names the folder and says what to do if it was moved: "We can’t reach Clients. If you moved or renamed it, choose it again with Change in Settings. We’ll keep trying."
   - **File gone when Excel closes it:** no more "Final save could not be fully checked" for 5 minutes when nothing could be read. For a file in the watched folder there is no line, since the folder says it can't reach it or counts it as missing; elsewhere the line says "Moved or deleted before its final check". A result found before stays.
   - **Error cells:** several kinds of error are named, not "Excel errors": "2 cells show #DIV/0! or #REF!", "2343 cells show #REF! and other errors".
+  - **Subfolders:** a spreadsheet open in Excel, or with a possible mistake after a save, shows its subfolder under its name ("2024", "Archive/Q3"), as the first look's rows already did, so two files with one name can be told apart.
+  - **New files:** the folded line says "1 other new spreadsheet" or "4 others, new or changed", not "changed" for a file that is new.
   - **One word for the file:** the window and its messages say spreadsheet, never workbook or worksheet ("Reading spreadsheet…", "This spreadsheet is too large to check.").
   - Findings, severities, codes, JSON and alert rules are unchanged. The shared core is unchanged.
 

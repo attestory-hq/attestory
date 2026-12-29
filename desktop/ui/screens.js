@@ -35,7 +35,8 @@ export function cellLabel(item, className = "name") {
 }
 
 // A row that opens something: the whole row is one button.
-export function linkRow({title, sentence = null, mistake = false, quiet = false, hover = null, onClick}) {
+// `place`: the subfolder, under the name, as in the first look's rows.
+export function linkRow({title, sentence = null, mistake = false, quiet = false, hover = null, place = "", onClick}) {
   const row = el("button", "row" + (quiet ? " quiet" : ""));
   row.type = "button";
   if (mistake) row.append(tile());
@@ -43,6 +44,7 @@ export function linkRow({title, sentence = null, mistake = false, quiet = false,
   const name = el("b", "", title);
   if (hover) name.title = hover;
   copy.append(name);
+  if (place) copy.append(el("small", "muted", place));
   if (sentence) copy.append(el("small", "", sentence));
   const chevron = el("span", "chevron", "›");
   chevron.setAttribute("aria-hidden", "true");

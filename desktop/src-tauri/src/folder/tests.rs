@@ -1710,3 +1710,13 @@ fn the_watched_folder_holds_its_subfolders_files_only() {
     assert!(!inside(root, Path::new("/Users/me/Plan.xlsx")));
     assert!(!inside(Path::new(""), Path::new("/Users/me/Plan.xlsx")), "no folder");
 }
+
+#[test]
+fn an_open_files_subfolder_is_shown_as_the_folders_rows_show_it() {
+    let root = Path::new("/Users/me/Reports");
+    let sub = |p: &str| subfolder_of(root, Path::new(p));
+    assert_eq!(sub("/Users/me/Reports/Plan.xlsx").as_deref(), Some(""));
+    assert_eq!(sub("/Users/me/Reports/2024/Plan.xlsx").as_deref(), Some("2024"));
+    assert_eq!(sub("/Users/me/Reports/Archive/Q3/Plan.xlsx"), Some(Path::new("Archive/Q3").display().to_string()));
+    assert_eq!(sub("/Users/me/Downloads/Plan.xlsx"), None);
+}

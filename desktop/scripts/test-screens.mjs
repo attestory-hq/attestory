@@ -49,7 +49,7 @@ $("workspace").hidden = false;
 await document.fonts.ready;
 
 // The list: "Compare", "No" and "Choose another earlier file" sit under the text.
-[...$("folder-rows").querySelectorAll("button.row")].find(b => /changed/.test(b.textContent))?.click();
+[...$("folder-rows").querySelectorAll("button.row")].find(b => /changed|new spreadsheet/.test(b.textContent))?.click();
 const suggestion = [...$("folder-rows").children].find(r => /Compare with/.test(r.textContent));
 check(suggestion, "no suggestion row");
 if (suggestion) {

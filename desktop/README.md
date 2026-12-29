@@ -103,8 +103,11 @@ that has already started.
 Spreadsheets saved in Excel and spreadsheets in the watched folder share one
 list and one screen. The list shows each spreadsheet with a possible mistake,
 marked with an orange tile and the words "possible mistake" for screen
-readers, and one sentence such as "A formula was replaced by a number". The
-rest is folded into one line, "3 others changed". When anything wasn't
+readers, and one sentence such as "A formula was replaced by a number". A
+file in a subfolder of the watched folder shows the subfolder under its name
+("2024", "Archive/Q3"), so two files with one name can be told apart. The
+rest is folded into one line, "3 others changed", "1 other new spreadsheet"
+or "4 others, new or changed". When anything wasn't
 checked, one line says so, also when nothing else needs a look. At most five
 rows of a kind are shown, then "8 more".
 

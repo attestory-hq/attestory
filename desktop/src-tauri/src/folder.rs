@@ -1563,6 +1563,20 @@ fn inside(root: &Path, path: &Path) -> bool {
     !root.as_os_str().is_empty() && Path::new(&key(path)).starts_with(key(root))
 }
 
+/// The subfolder of the watched folder a file is in, as the folder's own rows
+/// show it ("2024", "Archive/Q3"); empty at the top. None outside the folder.
+pub(crate) fn subfolder(app: &AppHandle, path: &Path) -> Option<String> {
+    let root = app.try_state::<Service>()?.coverage.lock().unwrap().as_ref()?.root.clone();
+    subfolder_of(&root, path)
+}
+fn subfolder_of(root: &Path, path: &Path) -> Option<String> {
+    if !inside(root, path) {
+        return None;
+    }
+    let parent: PathBuf = path.parent()?.components().skip(root.components().count()).collect();
+    Some(parent.display().to_string())
+}
+
 struct Service {
     coverage: Mutex<Option<Coverage>>,
     dir: PathBuf,

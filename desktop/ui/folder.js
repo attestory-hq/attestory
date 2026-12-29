@@ -544,6 +544,14 @@ export function createFolder(invoke, listen, back, notify) {
     $("folder-retry").hidden = $("settings-retry").hidden = paused || !state.limited || c?.index_unavailable;
     $("folder-manage").hidden = true;
   }
+  // A new file isn't a changed one: "1 other new spreadsheet",
+  // "3 others changed", "4 others, new or changed".
+  function othersTitle(others, total) {
+    const n = others.length, fresh = others.filter(r => r.new_file).length;
+    if (fresh === n) return total ? plural(n, "other new spreadsheet", "other new spreadsheets") : plural(n, "new spreadsheet", "new spreadsheets");
+    if (fresh) return total ? plural(n, "other", "others") + ", new or changed" : n + " new or changed";
+    return total ? plural(n, "other changed", "others changed") : plural(n, "changed", "changed");
+  }
   // The list: spreadsheets with a possible mistake, each with its orange
   // tile and one sentence; everything else folded into "3 others changed";
   // and one line whenever anything wasn't checked, even with nothing else.
@@ -579,7 +587,7 @@ export function createFolder(invoke, listen, back, notify) {
   }
   function openNode(r) {
     if (r.onClick) {
-      const node = linkRow({title: r.title, hover: r.hover, sentence: r.sentence, mistake: r.mistake, onClick: r.onClick});
+      const node = linkRow({title: r.title, hover: r.hover, place: r.place, sentence: r.sentence, mistake: r.mistake, onClick: r.onClick});
       node.dataset.key = "open " + r.id;
       return node;
     }
@@ -588,7 +596,9 @@ export function createFolder(invoke, listen, back, notify) {
     const copy = el("span", "copy");
     const name = el("b", "", r.title);
     name.title = r.hover;
-    copy.append(name, el("small", "", r.sentence));
+    copy.append(name);
+    if (r.place) copy.append(el("small", "muted", r.place));
+    copy.append(el("small", "", r.sentence));
     node.append(copy);
     if (r.onCheck) node.append(textButton("Check now", r.onCheck));
     return node;
@@ -627,7 +637,7 @@ export function createFolder(invoke, listen, back, notify) {
       $("folder-notice").textContent = openRows.length || openNotes.length ? "" : "Save a spreadsheet in " + appName + " to check it.";
     }
     const folderRow = r => {
-      const node = linkRow({title: fileTitle(r.name), hover: r.name, sentence: r.message, mistake: true, onClick: () => open(r)});
+      const node = linkRow({title: fileTitle(r.name), hover: r.name, place: r.parent, sentence: r.message, mistake: true, onClick: () => open(r)});
       node.dataset.key = "folder " + r.job.id;
       return node;
     };
@@ -640,8 +650,7 @@ export function createFolder(invoke, listen, back, notify) {
     }));
     items.push(...openOthers.map(openNode));
     if (others.length) {
-      items.push(linkRow({title: total ? plural(others.length, "other changed", "others changed")
-        : plural(others.length, "changed", "changed"), quiet: true,
+      items.push(linkRow({title: othersTitle(others, total), quiet: true,
         onClick: () => { home.othersOpen = !home.othersOpen; drawHome(...homeArgs); }}));
       items.at(-1).setAttribute("aria-expanded", String(home.othersOpen));
       if (home.othersOpen) {

@@ -478,6 +478,8 @@ pub struct BookStatus {
     unavailable: Option<String>,
     path: String,
     name: String,
+    /// Its subfolder in the watched folder, as the folder's rows show it.
+    subfolder: String,
     /// "Open in Excel", "Saved by a program", "Edited by claude".
     label: String,
     since_ms: u64,
@@ -505,6 +507,7 @@ fn statuses(active: &Active) -> Vec<BookStatus> {
             unavailable: None,
             path: path.to_string_lossy().into_owned(),
             name: name_of(path),
+            subfolder: String::new(),
             label: book.label.to_string(),
             since_ms: book.since_ms,
             checking: active.checking(path),
@@ -535,7 +538,7 @@ fn display(app: &AppHandle) -> (Vec<BookStatus>, Option<&'static str>) {
                 .unwrap_or_else(|_| book.location.clone());
             let mut row = sessions.iter().find(|s| s.path == path).cloned().unwrap_or_else(|| BookStatus {
                 id: book.file.as_ref().map(|p| crate::show::file_id(p)).unwrap_or_default(),
-                name: book.name.clone(), path, label: String::new(), since_ms: now_ms(),
+                name: book.name.clone(), path, subfolder: String::new(), label: String::new(), since_ms: now_ms(),
                 excel: true, unavailable: None, checking: false, settling: false, last: None,
                 pinned: false, last_pinned: None, pin_since_ms: None, folder_needs: false, first_needs: false,
             });
@@ -953,7 +956,10 @@ pub struct ActiveStatus {
 #[tauri::command]
 pub fn active_status(app: AppHandle) -> ActiveStatus {
     let settings = settings_path(&app).map(|p| load_settings(&p)).unwrap_or_default();
-    let (workbooks, excel_message) = display(&app);
+    let (mut workbooks, excel_message) = display(&app);
+    for w in &mut workbooks {
+        w.subfolder = crate::folder::subfolder(&app, Path::new(&w.path)).unwrap_or_default();
+    }
     ActiveStatus { notices: notices(&app), excel_message, paused: !settings.watching(), workbooks }
 }
 
@@ -1192,6 +1198,7 @@ mod tests {
             unavailable: None,
             path: format!("/w/{name}"),
             name: name.into(),
+            subfolder: String::new(),
             label: "Open in Excel".into(),
             since_ms: 1,
             checking,

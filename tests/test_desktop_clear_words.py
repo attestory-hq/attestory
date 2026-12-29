@@ -143,3 +143,47 @@ def test_one_word_for_the_file():
                 "saved workbook", "Current workbook only", "while this workbook is open",
                 "or the workbook closes", "Excel errors"):
         assert not [s for s in said if old in s], old
+
+
+@needs_node
+def test_rows_name_the_subfolder_and_a_new_file_is_new():
+    # Two files with one name in two subfolders: each row says which, as the
+    # first look's rows do. A new file is folded as new, not "changed".
+    from test_desktop_status import SCREEN
+    from test_desktop_status import _node as screen_node
+
+    screen_node(SCREEN + """
+const mistake = {needs:true, message:"A total counts a subtotal twice"};
+let s = await screenOf({covered:3, total:3, needs:2}, [
+  {name:"Storage totals.xlsx", parent:"2024", ...mistake},
+  {name:"Storage totals.xlsx", parent:"2025", ...mistake},
+  {name:"Q3 Forecast.xlsx", parent:"2025", new_file:true, message:"New spreadsheet"}]);
+assert(s.lines.includes("Storage totals 2024 A total counts a subtotal twice ›"), JSON.stringify(s.lines));
+assert(s.lines.includes("Storage totals 2025 A total counts a subtotal twice ›"), JSON.stringify(s.lines));
+assert(s.lines.includes("1 other new spreadsheet ›"), JSON.stringify(s.lines));
+// At the top of the folder there is nothing to add.
+s = await screenOf({covered:1, total:1, needs:1}, [{name:"Plan.xlsx", parent:"", ...mistake}]);
+assert(s.lines.includes("Plan A total counts a subtotal twice ›"), JSON.stringify(s.lines));
+// Folded: new only, changed only, both.
+const fresh = {new_file:true, message:"New spreadsheet"}, changed = {comparable:true, message:"Changed"};
+s = await screenOf({covered:2, total:2}, [fresh, fresh]);
+assert(s.lines.includes("2 new spreadsheets ›"), JSON.stringify(s.lines));
+s = await screenOf({covered:2, total:2}, [changed, changed]);
+assert(s.lines.includes("2 changed ›"), JSON.stringify(s.lines));
+s = await screenOf({covered:2, total:2}, [fresh, changed]);
+assert(s.lines.includes("2 new or changed ›"), JSON.stringify(s.lines));
+s = await screenOf({covered:3, total:3, needs:1}, [{...mistake}, fresh, changed]);
+assert(s.lines.includes("2 others, new or changed ›"), JSON.stringify(s.lines));
+// A spreadsheet open in Excel, in a subfolder of the watched folder.
+s.ui.setOpen([{id:"a", title:"Storage totals", hover:"/w/2025/Storage totals.xlsx", place:"2025",
+  sentence:"A total counts a subtotal twice", mistake:true, onClick:() => {}}], []);
+const open = get("folder-rows").children.map(text);
+assert(open.includes("Storage totals 2025 A total counts a subtotal twice ›"), JSON.stringify(open));
+""")
+
+
+def test_the_window_gets_the_open_files_subfolder():
+    app = (DESKTOP / "ui/app.js").read_text(encoding="utf-8")
+    assert "place: w.subfolder" in app
+    checker = (DESKTOP / "src-tauri/src/checker.rs").read_text(encoding="utf-8")
+    assert "crate::folder::subfolder(&app, Path::new(&w.path))" in checker
