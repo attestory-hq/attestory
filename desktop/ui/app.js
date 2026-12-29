@@ -206,6 +206,7 @@ async function toggle(path, signature) {
   if (reports.get(path) !== data) return;
   exceptions.set(path, ignored);
   if (visible === path) showReport(path, true);
+  renderActive().catch(showError);
 }
 
 $("open-report").addEventListener("click", async event => {
@@ -355,15 +356,24 @@ async function checkSave({id, path, name}, queued) {
       problems: null, issues: 0, report: null, checkedLabel,
       headline: limited ? `Check stopped: ${reason}` : `Couldn't be checked: ${reason}`});
   } finally {
-    if (live()) progress(path, null);
+    if (live()) {
+      phases.delete(path);
+      // The review can stay open while Excel is in front. Keep the list
+      // behind it current even when visibility throttles status events.
+      if (visible === path) renderActive().catch(showError);
+      else statusChanged();
+    }
   }
 }
 // ------------------------------------------------------------------ workbooks in use
 
 // Open spreadsheets, for the list: the title, one sentence, and the tile
 // when one has a possible mistake.
+let activeRevision = 0;
 async function renderActive() {
+  const revision = ++activeRevision;
   const status = await invoke("active_status");
+  if (revision !== activeRevision) return;
   const list = status.workbooks;
   order = stableRows(list, order);
   $("pause").textContent = status.paused ? "Resume" : "Pause";
@@ -485,9 +495,9 @@ document.addEventListener("keydown", event => {
 await listen("show-settings", () => openSettings().catch(showError));
 
 // Drawn at most four times a second, however many saves come in (redraw.js).
-const statusChanged = coalesced(() => {
-  if (!document.hidden) return renderActive().catch(showError);
-});
+// Excel can be in front for an entire editing session. A hidden window
+// still needs the latest workbook list when the user returns.
+const statusChanged = coalesced(() => renderActive().catch(showError));
 document.addEventListener("visibilitychange", statusChanged);
 await listen("status-changed", statusChanged);
 await listen("check-requested", (event) => enqueue(event.payload));

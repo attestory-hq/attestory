@@ -33,6 +33,8 @@ function savedResults(old, current) {
 // own findings. A changed cell must be assessed again, never blindly carried.
 export function retainEdits(review, pending, after, alignment) {
   const active = new Set(review.items.filter(f => f.signature).map(key));
+  const edits = new Map(review.items.filter(f => f.changed && !f.signature).map(f => [f.location, f]));
+  const flagged = new Set(review.items.filter(f => f.signature).map(f => f.location));
   const sheets = new Set(after.sheets);
   for (const f of pending) {
     const location = alignment ? alignment(f.location) : f.location;
@@ -40,6 +42,12 @@ export function retainEdits(review, pending, after, alignment) {
         active.has(key({...f, location}))) continue;
     const current = after.cells[location];
     const replacement = f.kind === "formula_replaced" || f.kind === "formula_removed";
+    // Only an actual formula matching the original is a restoration.
+    const edit = edits.get(location);
+    if (replacement && edit && !review.incomplete && review.compared && !flagged.has(location) &&
+        current?.formula && current.formula === f.from && edit.from === f.to) {
+      Object.assign(edit, {section: "resolved", formulaRestored: true, title: "Previous formula restored"});
+    }
     if (replacement ? current?.formula : content(current) !== f.to) continue;
     // An intentional exception applies only to the exact content accepted.
     const signature = location === f.location && content(current) === f.to ? f.signature
@@ -196,7 +204,7 @@ export function consolidate(items) {
 // when the exact formula returned and the same cell has no live lint error.
 export function recognizeRestoration(review, previous) {
   if (!previous || review.incomplete || previous.incomplete || !review.compared) return;
-  const old = new Map(previous.items.filter(f => f.changed && f.section === "new" &&
+  const old = new Map(previous.items.filter(f => (f.pendingEdit || (f.changed && f.section === "new")) &&
     (f.kind === "formula_changed" || f.kind === "range_narrowed")).map(f => [f.location, f]));
   const live = new Set(review.items.filter(f => f.signature && f.kind !== "formula_changed").map(f => f.location));
   const cleared = new Map(review.items.filter(f => f.section === "resolved").map(f => [f.location, f]));
@@ -206,11 +214,12 @@ export function recognizeRestoration(review, previous) {
         f.from !== prior.to || f.to !== prior.from || typeof f.to !== "string") continue;
     const resolved = cleared.get(f.location);
     if (resolved) {
-      Object.assign(resolved, {changed: true, from: f.from, to: f.to});
+      Object.assign(resolved, {formulaRestored: true, changed: true, from: f.from, to: f.to});
       f.restored = true;
       continue;
     }
     f.section = "resolved";
+    f.formulaRestored = true;
     f.title = "Previous formula restored";
     delete f.signature;
     delete f.text;

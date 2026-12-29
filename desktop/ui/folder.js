@@ -318,7 +318,7 @@ export function createFolder(invoke, listen, back, notify) {
       if (file.othersOpen) items.push(...list());
     } else items.push(...list());
     $("folder-items").replaceChildren(...items);
-    const lead = mistakes.length ? plural(mistakes.length, "possible mistake", "possible mistakes") + "."
+    const lead = screen.allResolved ? "All issues resolved." : mistakes.length ? plural(mistakes.length, "possible mistake", "possible mistakes") + "."
       : changes.length ? plural(edits, "change", "changes") + (canShow ? ". Click one to see it in " + appName + "." : ".")
       : open && !screen.compared ? "Save it to see what changed." : "No changes to show.";
     $("folder-progress").textContent = [lead, complete ? "" : "Some checks couldn’t finish."].filter(Boolean).join(" ");

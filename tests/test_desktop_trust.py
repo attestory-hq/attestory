@@ -31,7 +31,7 @@ def test_unrelated_saves_keep_overwrites_until_restored(tmp_path):
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fullCheck} from './ui/report.js';
-import {openModel} from './ui/open-model.js';
+import {openModel, openSentence} from './ui/open-model.js';
 import {describeReview} from './ui/review.js';
 let previous, pending = [];
 for (let i = 0; i <= 4; i++) {
@@ -43,6 +43,11 @@ for (let i = 0; i <= 4; i++) {
     assert.equal(rows[0].oldFormula, "=B5+1");
     assert(!describeReview(review, new Set()).problems.some(p => p.location === "Plan!B6"));
     assert(!openModel(review, new Set([rows[0].signature])).mistakes.some(m => m.oldFormula));
+  }
+  if (i === 4) {
+    const model = openModel(review);
+    assert.equal(model.changes.find(c => c.location === "Plan!B6").phrase, "Formula restored");
+    assert.equal(openSentence(model), "All issues resolved");
   }
   previous = next;
   pending = review.items.filter(f => f.pendingEdit && f.signature);
@@ -92,4 +97,30 @@ const items = pairs.map(([from,to],i) => ({from,to,changed:true,section:'inputs'
 const model = openModel({items,compared:true});
 assert.equal(changeCount(model.changes),3);
 assert.deepEqual(model.changes.map(row => [row.before,row.after]),pairs.map(pair => pair.map(String)));
+""")
+
+
+def test_only_exact_restorations_can_clear_the_review():
+    run("""
+import assert from 'node:assert/strict';
+import {retainEdits, recognizeRestoration} from './ui/review.js';
+import {openModel, openSentence} from './ui/open-model.js';
+const location = "Plan!B6";
+const old = {location, kind:"formula_replaced", from:"=B5+1", to:15};
+const warning = {location:"Plan!C7", signature:"review", severity:"review", kind:"formula_changed"};
+function restore(formula, incomplete = false, extra = []) {
+  const review = {compared:true, incomplete, items:[{location, section:"other", changed:true,
+    from:15, to:formula}, ...extra]};
+  retainEdits(review, [old], {sheets:["Plan"], cells:{[location]:{formula}}});
+  return openModel(review);
+}
+assert.equal(restore("=B5+2").changes[0].phrase, "new formula");
+assert(!restore(old.from, true).allResolved);
+assert(!restore(old.from, false, [warning]).allResolved);
+const prior = {location, pendingEdit:true, section:"existing", kind:"range_narrowed",
+  from:"=SUM(A1:A5)", to:"=SUM(A1:A4)"};
+const current = {compared:true, items:[{location, kind:"formula_changed", severity:"review",
+  section:"new", signature:"reverse", changed:true, from:prior.to, to:prior.from}]};
+recognizeRestoration(current, {items:[prior]});
+assert.equal(openSentence(openModel(current)), "All issues resolved");
 """)

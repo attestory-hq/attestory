@@ -41,10 +41,10 @@ export function openModel(review, ignored = new Set()) {
   const rows = [];
   const seen = new Set();
   for (const f of items) {
-    if (f.section === "resolved" || mistaken.has(f.location) || seen.has(f.location)) continue;
+    if ((f.section === "resolved" && !f.formulaRestored) || mistaken.has(f.location) || seen.has(f.location)) continue;
     if (!f.changed && !f.signature) continue;
     seen.add(f.location);
-    let phrase = f.ignored ? "marked intentional" : f.signature ? changePhrase(asFinding(f)) : null;
+    let phrase = f.formulaRestored ? "Formula restored" : f.ignored ? "marked intentional" : f.signature ? changePhrase(asFinding(f)) : null;
     const formulas = isFormula(f.from) || isFormula(f.to);
     const kind = phrase ? "review" : formulas ? "formula" : typedKind(state(f.from), state(f.to));
     if (!phrase && isFormula(f.to) && isFormula(f.from) && f.to !== f.from) phrase = "formula changed";
@@ -54,7 +54,9 @@ export function openModel(review, ignored = new Set()) {
       formula: formulas ? JSON.stringify([relative(isFormula(f.from) ? f.from : null, f.location),
         relative(isFormula(f.to) ? f.to : null, f.location)]) : null});
   }
-  return {complete: !review?.incomplete, compared: !!review?.compared, mistakes, changes: arrange(rows)};
+  const allResolved = !review?.incomplete && items.some(f => f.formulaRestored) &&
+    !items.some(f => f.signature && !f.ignored);
+  return {allResolved, complete: !review?.incomplete, compared: !!review?.compared, mistakes, changes: arrange(rows)};
 }
 
 // The one sentence under the spreadsheet's name, in the window's list and
@@ -63,6 +65,7 @@ export function openSentence(model) {
   const [first, ...rest] = model.mistakes;
   if (first) return first.sentence + (rest.length ? ", and " + rest.length + " more" : "") +
     (model.complete ? "" : ". Some checks couldn’t finish");
+  if (model.allResolved) return "All issues resolved";
   const edits = changeCount(model.changes);
   const changed = !model.compared && !edits ? "Checked. Save to see what changed"
     : edits ? count(edits, "change", "changes") : "No changes";
