@@ -70,8 +70,10 @@ review can be reused for identical bytes or identical parsed workbook data.
 When a workbook changes, the checker reuses parsing for unchanged sheets
 only if the relevant workbook settings, shared strings, styles and links
 still match. Rules still run across the workbook, including dependencies
-between sheets. The in-memory worker can stay warm for up to one minute
-between saves of the same workbook.
+between sheets. The worker can stay ready for another save of the same workbook
+for up to a minute. Before transferring the next save, the app checks that the
+worker responds. It replaces a stalled worker without interrupting a check
+that has already started.
 
 ## The window
 
@@ -86,7 +88,10 @@ rows of a kind are shown, then "8 more".
 The review shows the workbook name and each cell’s sheet and address,
 alongside its row label and column heading when available. **Show in Excel**
 selects the cell. **Copy old formula** is available when a formula was lost.
-An unrelated save keeps unresolved overwrites in the current open review
+When rows, columns or sheets move, the old formula may point at different
+cells. Attestory withholds the copy button for affected comparisons. If the
+same formula text returns after a layout change, check its references before
+accepting it. An unrelated save keeps unresolved overwrites in the current open review
 without repeating the alert. Mark an edit intentional to set it aside.
 
 With more than five findings, repeated issues on the same sheet share a

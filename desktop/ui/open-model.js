@@ -35,7 +35,7 @@ export function openModel(review, ignored = new Set()) {
     if (taken.has(edit)) continue;
     taken.add(edit);
     mistakes.push({...named(f.location), kind: f.kind, sentence: mistakeSentence(asFinding(f)), signature: f.signature,
-      oldFormula: isFormula(f.from) && !isFormula(f.to) ? f.from : null});
+      oldFormula: !f.layoutChanged && isFormula(f.from) && !isFormula(f.to) ? f.from : null});
   }
   const mistaken = new Set(mistakes.map(m => m.location));
   const rows = [];

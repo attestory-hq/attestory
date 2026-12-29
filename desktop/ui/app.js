@@ -1,4 +1,4 @@
-import {relayInflate} from "./inflate.js";
+import {relayInflate, wakeWorker} from "./inflate.js";
 import {createSetup} from "./setup.js";
 import {createFolder} from "./folder.js";
 // The desktop app's window. It stays loaded while hidden: the checks of
@@ -29,7 +29,7 @@ let canNavigate = false;
 function progress(path, phase) {
   if (phase) phases.set(path, phase);
   else phases.delete(path);
-  statusChanged();
+  if (!document.hidden) statusChanged();
 }
 function remember(path, status, time) {
   const entries = historyByPath.get(path) ?? [];
@@ -92,13 +92,21 @@ async function analyze(path, bytes, previous, name, reuseHash, pending) {
     if (label) progress(path, label + ". Checking the other formulas…");
   };
   if (idle && idle.path !== path) discardIdle();
-  const warm = !!idle;
   let worker;
   if (idle) {
+    const id = current.get(path);
     clearTimeout(idle.timer);
     worker = idle.worker;
     idle = null;
-  } else {
+    const awake = await wakeWorker(worker);
+    if (!awake || current.get(path) !== id) {
+      worker.terminate();
+      if (current.get(path) !== id) throw new Error("Check cancelled");
+      worker = null;
+    }
+  }
+  const warm = !!worker;
+  if (!warm) {
     try {
       worker = new Worker("./check-worker.js", {type: "module"});
     } catch {
@@ -360,7 +368,7 @@ async function checkSave({id, path, name}, queued) {
       phases.delete(path);
       // The review can stay open while Excel is in front. Keep the list
       // behind it current even when visibility throttles status events.
-      if (visible === path) renderActive().catch(showError);
+      if (visible === path || document.hidden) renderActive().catch(showError);
       else statusChanged();
     }
   }

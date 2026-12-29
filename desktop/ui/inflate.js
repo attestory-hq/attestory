@@ -14,6 +14,24 @@ export function workbookInflater(fallback, timings) {
   }
 }
 
+// A suspended WebKit worker can take seconds to resume. Probe only an
+// idle worker before transferring the one copy of the saved bytes. Never
+// time out a check in progress or send workbook data twice.
+export function wakeWorker(worker, timeout = 100) {
+  return new Promise(resolve => {
+    const finish = awake => {
+      clearTimeout(timer);
+      worker.onmessage = worker.onerror = null;
+      resolve(awake);
+    };
+    const timer = setTimeout(() => finish(false), timeout);
+    worker.onmessage = ({data}) => finish(data?.awake === true);
+    worker.onerror = () => finish(false);
+    try { worker.postMessage({wake: true}); }
+    catch { finish(false); }
+  });
+}
+
 // Workbook reads in each worker are serial. Relay only the compressed part
 // to the main window, which owns the Tauri IPC connection.
 export function workerReader(check) {
@@ -26,6 +44,7 @@ export function workerReader(check) {
     });
   }
   return async ({data}) => {
+    if (!pending && data.wake) return self.postMessage({awake: true});
     if (!pending) return check(data, inflate);
     const reply = pending;
     pending = null;

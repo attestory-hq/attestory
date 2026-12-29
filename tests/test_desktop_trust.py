@@ -124,3 +124,98 @@ const current = {compared:true, items:[{location, kind:"formula_changed", severi
 recognizeRestoration(current, {items:[prior]});
 assert.equal(openSentence(openModel(current)), "All issues resolved");
 """)
+
+
+def test_references_after_a_row_moves(tmp_path):
+    """A copied formula can be textually identical but read a different row."""
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "Plan"
+    sheet.append(["Team", "Units", "Rate", "Amount"])
+    for row in range(2, 30):
+        sheet.append([f"Team {row}", row, 50])
+    sheet["D9"] = "=B9*C9"
+    book.save(tmp_path / "0.xlsx")
+    sheet["D9"] = 450
+    book.save(tmp_path / "1.xlsx")
+    sheet.insert_rows(4)
+    book.save(tmp_path / "2.xlsx")
+    sheet["A27"] = "Updated team"
+    book.save(tmp_path / "3.xlsx")
+    sheet["D10"] = "=B9*C9"
+    book.save(tmp_path / "4.xlsx")
+    sheet["A26"] = "Updated label"
+    book.save(tmp_path / "5.xlsx")
+    sheet["D10"] = "=B10*C10"
+    book.save(tmp_path / "6.xlsx")
+    run("""
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {fullCheck} from "./ui/report.js";
+import {compareFolder} from "./ui/folder-report.js";
+import {openModel} from "./ui/open-model.js";
+const read = i => new Uint8Array(readFileSync(process.argv[1] + "/" + i + ".xlsx"));
+let previous, pending = [];
+for (let i = 0; i <= 6; ++i) {
+  const {review, next} = await fullCheck(read(i), previous, "Plan.xlsx", null, null, null, null, true, pending);
+  const model = openModel(review);
+  assert(!model.allResolved, "save " + i);
+  const row = model.mistakes.find(m => m.location === (i < 2 ? "Plan!D9" : "Plan!D10"));
+  if (i === 1) assert.equal(row.oldFormula, "=B9*C9");
+  if (i >= 2 && i <= 5) assert.equal(row.oldFormula, null);
+  if (i === 4 || i === 5) assert.match(row.sentence, /references/);
+  if (i === 6) assert(!row);
+  pending = review.items.filter(f => f.signature && f.pendingEdit);
+  previous = next;
+}
+const folder = await compareFolder(read(0), read(2), true);
+const row = folder.screen.mistakes.find(m => m.location === "Plan!D10");
+assert.equal(row.oldFormula, null);
+""", str(tmp_path))
+
+
+def test_other_sheet_layout_changes_invalidate_old_references():
+    run("""
+import assert from 'node:assert/strict';
+import {retainEdits, recognizeRestoration} from './ui/review.js';
+import {openModel} from './ui/open-model.js';
+const location = "Board!A1", from = "=Sales!B4", to = 42;
+const after = {sheets:["Board","Sales"], cells:{[location]:{value:to}}};
+const finding = {location, from, to, kind:"formula_replaced", code:"formula_replaced",
+  section:"new", pendingEdit:true, severity:"blocking", signature:"old"};
+const review = {items:[], compared:true};
+retainEdits(review, [finding], after, cell => cell === "Sales!B4" ? "Sales!B5" : cell);
+assert.equal(openModel(review).mistakes[0].oldFormula, null);
+assert(review.items[0].layoutChanged);
+const narrow = {location, from:"=SUM(A1:A5)",to:"=SUM(A1:A4)",kind:"range_narrowed",
+  pendingEdit:true,layoutChanged:true};
+const reverse = {compared:true, items:[{location,kind:"formula_changed",severity:"review",
+  signature:"live",section:"new",changed:true,from:narrow.to,to:narrow.from}]};
+recognizeRestoration(reverse,{items:[narrow]});
+assert.equal(reverse.items[0].signature, "live");
+assert(!openModel(reverse).allResolved);
+""")
+
+
+def test_probe_idle_worker_before_transferring_a_save():
+    run("""
+import assert from "node:assert/strict";
+import {wakeWorker, workerReader} from "./ui/inflate.js";
+let checks = 0;
+const reader = workerReader(() => { checks++; });
+const worker = {postMessage(data) {
+  assert.deepEqual(data, {wake:true});
+  queueMicrotask(() => reader({data}));
+}};
+globalThis.self = {postMessage: data => worker.onmessage({data})};
+assert.equal(await wakeWorker(worker), true);
+assert.equal(checks, 0);
+assert.equal(worker.onmessage, null);
+assert.equal(worker.onerror, null);
+await reader({data:{bytes:new Uint8Array(10)}});
+assert.equal(checks, 1);
+const suspended = {postMessage() {}};
+assert.equal(await wakeWorker(suspended, 5), false);
+assert.equal(suspended.onmessage, null);
+assert.equal(await wakeWorker({postMessage(){ throw Error("closed"); }}), false);
+""")

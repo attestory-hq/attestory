@@ -5,7 +5,7 @@ import {audit, changedInputs, lint, readWorkbook} from "./vendor/attestory-core.
 import {esc} from "./review-view.js";
 import {LINT_TIME_LIMIT, reportHtml} from "./report.js";
 import {sameWorkbook} from "./session.js";
-import {alertKey as openKey} from "./review.js";
+import {alertKey as openKey, changedLayout} from "./review.js";
 import {cellName, shown} from "./names.js";
 import {changePhrase, changeValues, mistakeSentence, typedKind} from "./words.js";
 import {arrange, relative, where} from "./changes.js";
@@ -98,7 +98,7 @@ export async function compareFolder(original, edited, show = false, fallback) {
   const html = show ? reportHtml(report, {reviewHeading: reviewHeading(report, summary), levels: LEVELS,
     afterBlocking: changes, omitOther: inputs.map(f => f.location),
     formulas: Object.values(after.cells).filter(c => c.formula).length}) : "";
-  return {report, summary, html, screen: show ? fileModel(report, before, after, save.origin, summary.complete) : null};
+  return {report, summary, html, screen: show ? fileModel(report, before, after, save.origin, summary.complete, save.alignment) : null};
 }
 
 const content = state => state?.formula ?? state?.value ?? null;
@@ -107,7 +107,8 @@ const content = state => state?.formula ?? state?.value ?? null;
 // in one line, old → new or a few words. Two findings about the same cell and
 // the same edit are one row; a different problem is never hidden. Strings
 // are display text, set with textContent.
-export function fileModel(report, before, after, origin, complete) {
+export function fileModel(report, before, after, origin, complete, alignment) {
+  const layoutChanged = changedLayout(before, after, alignment);
   const cells = after?.cells;
   const sheets = after?.sheets ?? [];
   const named = location => {
@@ -122,7 +123,7 @@ export function fileModel(report, before, after, origin, complete) {
     if (edits.has(edit)) continue;
     edits.add(edit);
     mistakes.push({...named(f.location), kind: f.kind, sentence: mistakeSentence(f),
-      oldFormula: f.before?.formula && !f.after?.formula ? f.before.formula : null});
+      oldFormula: !layoutChanged && f.before?.formula && !f.after?.formula ? f.before.formula : null});
   }
   const taken = new Set(mistakes.map(m => m.location));
   const phrases = new Map();
