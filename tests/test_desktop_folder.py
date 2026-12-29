@@ -356,8 +356,9 @@ process.stdout.write(JSON.stringify(out));
     assert keys["moved"] == keys["moved_twice"] == keys["alerted"]
     assert len(keys["second"]) == 2 and keys["alerted"] < keys["second"]
     # The error also reaches the total, which is an original cell.
-    assert [at for _, at in alerts["new_line"]] == ["Revenue!F5", "Revenue!F24"]
-    assert [at for _, at in alerts["new_line_moved"]] == ["Revenue!F6", "Revenue!F25"]
+    # The cell that now shows #DIV/0! is seen on opening: the other one first.
+    assert [at for _, at in alerts["new_line"]] == ["Revenue!F24", "Revenue!F5"]
+    assert [at for _, at in alerts["new_line_moved"]] == ["Revenue!F25", "Revenue!F6"]
     assert keys["new_line_moved"] == keys["new_line"]
 
 
@@ -570,8 +571,9 @@ process.stdout.write(JSON.stringify(out));
                             cwd=DESKTOP, check=True, capture_output=True, text=True, encoding="utf-8")
     out = json.loads(result.stdout)
     # With the first cell to show in Excel.
-    assert out["refs"] == {"complete": True, "blocking": 1, "text": "14 cells show #REF!", "location": "Plan!B2"}
-    assert out["warnings"] == {"complete": True, "blocking": 0, "text": "", "location": None}
+    assert out["refs"] == {"complete": True, "blocking": 1, "text": "14 cells show #REF!", "location": "Plan!B2",
+                           "visible": True}
+    assert out["warnings"] == {"complete": True, "blocking": 0, "text": "", "location": None, "visible": False}
     assert out["mixed"]["text"] == "2 cells show Excel errors"
     assert out["broken"] == {"complete": False, "blocking": 0, "text": ""}
     assert out["later"]["alerts"] == [] and not out["later"]["blocking"]

@@ -7,7 +7,7 @@ import {LINT_TIME_LIMIT, reportHtml} from "./report.js";
 import {sameWorkbook} from "./session.js";
 import {alertKey as openKey, changedLayout} from "./review.js";
 import {cellName, shown} from "./names.js";
-import {changePhrase, changeValues, mistakeSentence, typedKind} from "./words.js";
+import {changePhrase, changeValues, hiddenFirst, mistakeSentence, typedKind, visible} from "./words.js";
 import {arrange, relative, where} from "./changes.js";
 
 // "Revenue growth, 2027: 0.065 → 0.07 (Assumptions!C25)", or the address
@@ -38,7 +38,7 @@ export function alertKey(f, origin = null, before = null) {
 export function folderSummary(report, inputs = [], origin = null, before = null, after = null) {
   const place = f => cellName(after?.cells, f.location).place;
   const complete = report.outcome !== "INCOMPLETE" && !report.checks.some(c => c.status === "incomplete");
-  const errors = report.findings.filter(f => f.severity === "blocking");
+  const errors = hiddenFirst(report.findings.filter(f => f.severity === "blocking"));
   const top = errors[0] ?? report.findings.find(f => f.severity === "review");
   const seen = new Set();
   const alerts = [];
@@ -117,7 +117,7 @@ export function fileModel(report, before, after, origin, complete, alignment) {
   };
   const mistakes = [];
   const edits = new Set();
-  for (const f of report.findings) {
+  for (const f of hiddenFirst(report.findings)) {
     if (f.severity !== "blocking" || !f.location) continue;
     const edit = JSON.stringify([f.location, content(f.before), content(f.after)]);
     if (edits.has(edit)) continue;
@@ -156,23 +156,32 @@ export function fileModel(report, before, after, origin, complete, alignment) {
 // mentioned. A check that didn't finish is no "no mistakes".
 export function firstFound(report, book) {
   const complete = report.outcome !== "INCOMPLETE" && !report.checks.some(c => c.status === "incomplete");
-  const blocking = report.findings.filter(f => f.severity === "blocking");
-  // The first cell with a possible mistake, for "Show in Excel".
+  const blocking = hiddenFirst(report.findings.filter(f => f.severity === "blocking"));
+  // The first cell with a possible mistake, for "Show in Excel": a hidden one first.
   const location = blocking.flatMap(f => f.locations ?? (f.location ? [f.location] : []))[0] ?? null;
-  return {complete, blocking: blocking.length, text: blocking.length ? firstSentence(blocking, book) : "", location};
+  return {complete, blocking: blocking.length, text: blocking.length ? firstSentence(blocking, book) : "", location,
+    visible: blocking.length > 0 && blocking.every(visible)};
 }
 
-// "14 cells show #REF!", or the first possible mistake and how many more.
+// "14 cells show #REF!"
+function shownSentence(shown) {
+  const cells = shown.reduce((n, f) => n + (f.locations?.length ?? 1), 0);
+  const errors = new Set(shown.map(f => String(f.after?.value ?? "")));
+  const what = errors.size === 1 ? [...errors][0] : "Excel errors";
+  return cells + (cells === 1 ? " cell shows " : " cells show ") + what;
+}
+
+// The first hidden possible mistake, how many more, and the error cells
+// together: "A sum adds some cells twice · Plan!K569, and 14 cells show #REF!".
 function firstSentence(blocking, book) {
-  if (blocking.every(f => f.kind === "error_shown")) {
-    const cells = blocking.reduce((n, f) => n + (f.locations?.length ?? 1), 0);
-    const errors = new Set(blocking.map(f => String(f.after?.value ?? "")));
-    const what = errors.size === 1 ? [...errors][0] : "Excel errors";
-    return cells + (cells === 1 ? " cell shows " : " cells show ") + what;
-  }
-  const top = blocking[0];
+  const hidden = blocking.filter(f => !visible(f));
+  const shown = blocking.filter(visible);
+  if (!hidden.length) return shownSentence(shown);
+  const top = hidden[0];
   const first = mistakeSentence(top) + (top.location ? " · " + cellName(book?.cells, top.location).place : "");
-  return blocking.length === 1 ? first : first + ", and " + (blocking.length - 1) + " more";
+  const more = hidden.length - 1;
+  if (!shown.length) return more ? first + ", and " + more + " more" : first;
+  return first + (more ? ", " + more + " more" : "") + ", and " + shownSentence(shown);
 }
 
 export async function lintFolder(bytes, fallback) {

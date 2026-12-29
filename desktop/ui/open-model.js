@@ -4,7 +4,7 @@
 // mistake can be marked intentional on its own, as before.
 import {consolidate} from "./review.js";
 import {arrange, changeCount, relative} from "./changes.js";
-import {changePhrase, count, changeValues, mistakeSentence, typedKind} from "./words.js";
+import {changePhrase, count, changeValues, hiddenFirst, mistakeSentence, typedKind} from "./words.js";
 
 // A review item keeps the old and new content as plain values.
 const isFormula = v => typeof v === "string" && v.startsWith("=");
@@ -28,7 +28,8 @@ export function openModel(review, ignored = new Set()) {
   const items = consolidate((review?.items ?? []).map((f, index) => ({...f, index, ignored: ignored.has(f.signature)})));
   const mistakes = [];
   const taken = new Set();
-  for (const f of items) {
+  // Hidden mistakes first: they lead the sentence, the alerts and the list.
+  for (const f of hiddenFirst(items)) {
     if (!f.signature || f.ignored || f.severity !== "blocking" || f.section === "resolved") continue;
     // Two findings about the same cell and the same edit are one row.
     const edit = JSON.stringify([f.location, f.from, f.to]);

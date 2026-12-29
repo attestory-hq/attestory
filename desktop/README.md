@@ -237,7 +237,12 @@ few minutes. A change to a watched file never waits for it. Until it is done,
 the window and the tray say "Checking 500 spreadsheets" with how many are
 left, also after a restart in the middle of it, and never "Nothing to check".
 Only possible mistakes are counted, in one sentence such as "14 cells show
-#REF!". Files only online, password-protected or unreadable, and checks that
+#REF!". A mistake nobody sees on opening the file comes first: "A sum adds
+some cells twice · Plan!K569, and 14 cells show #REF!", and its cell is the
+one shown in Excel. Spreadsheets with such a mistake are listed before those
+whose possible mistakes are only error cells; otherwise rows keep the order
+they arrived in. Comparisons, alerts and the file screen name hidden
+mistakes first the same way. Files only online, password-protected or unreadable, and checks that
 couldn't finish, are counted as not checked. The summary never claims that
 the other files are correct. It reads Attestory's own copies only, never
 downloads a file, changes no starting copy and never alerts: problems found

@@ -1659,3 +1659,22 @@ fn the_first_looks_files_are_known_for_counting_once() {
     assert!(!first_flags(Some(&f.coverage()), &plan));
     f.stop().unwrap();
 }
+
+#[test]
+fn hidden_mistakes_come_first_in_the_first_look() {
+    // A mistake nobody sees on opening the file comes before error cells
+    // everybody sees. Otherwise rows keep the order they arrived in.
+    let (root, mut f) = setup("first-hidden");
+    for (n, name) in ["A.xlsx", "B.xlsx", "C.xlsx", "D.xlsx"].iter().enumerate() {
+        workbook(&root.join(name), &["Plan"], n * 7 + 1, 2);
+    }
+    f.scan(clock(), true).unwrap();
+    let shows = |text: &str| Found { visible: true, ..found(1, true, text) };
+    f.first_found(&choice_of(&f, "A.xlsx"), shows("3 cells show #REF!")).unwrap();
+    f.first_found(&choice_of(&f, "B.xlsx"), found(1, true, "A sum adds some cells twice")).unwrap();
+    f.first_found(&choice_of(&f, "C.xlsx"), shows("1 cell shows #DIV/0!")).unwrap();
+    f.first_found(&choice_of(&f, "D.xlsx"), found(1, true, "A formula’s range got shorter")).unwrap();
+    let names: Vec<_> = look(&f).mistakes.into_iter().map(|m| m.name).collect();
+    assert_eq!(names, ["B.xlsx", "D.xlsx", "A.xlsx", "C.xlsx"]);
+    f.stop().unwrap();
+}

@@ -217,6 +217,10 @@ pub struct Found {
     location: Option<String>,
     #[serde(default)]
     seq: u64,
+    /// Every possible mistake shows on opening the file (error cells): such
+    /// files come after those with a mistake nobody sees.
+    #[serde(default)]
+    visible: bool,
 }
 #[derive(Serialize)]
 pub struct Earlier {
@@ -1772,7 +1776,7 @@ impl Folder {
                 Some(found) => {
                     if found.blocking > 0 {
                         mistakes.push((
-                            found.seq,
+                            (found.visible, found.seq),
                             Mistake {
                                 name: file_name(&b.relative),
                                 parent: parent_name(&b.relative),
@@ -1795,8 +1799,9 @@ impl Folder {
                 None => unchecked += 1,
             }
         }
-        // Results stay in the order they arrived, so rows never jump.
-        mistakes.sort_by_key(|(seq, _)| *seq);
+        // Mistakes nobody sees on opening the file first. Otherwise results
+        // stay in the order they arrived: a row only ever moves down.
+        mistakes.sort_by_key(|(order, _)| *order);
         waiting.sort();
         let lint = |t: &(bool, PathBuf, String)| FirstJob {
             token: t.2.clone(),
