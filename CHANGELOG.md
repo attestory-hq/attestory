@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Desktop, hidden mistakes first:
+  - **What nobody sees, first:** a cell that shows #REF! or #DIV/0! is seen by anyone who opens the spreadsheet; a sum that adds a cell twice, or a formula replaced by a number, is not. The sentence under a spreadsheet's name, the first look, alerts and the file screen's list now name such hidden mistakes before error cells.
+  - **Error cells together:** with a hidden mistake, the first look says the error cells in one go: "A sum adds some cells twice · Plan!K569, and 14 cells show #REF!". "Show in Excel" opens the hidden mistake's cell.
+  - **First look order:** spreadsheets with a hidden mistake are listed before those with only error cells. Otherwise rows keep the order they arrived in, so a row only ever moves down.
+  - Findings, severities, codes, JSON and alert rules are unchanged. The shared core is unchanged.
+
 - Desktop, no false alarms:
   - **Excel with nothing open (macOS):** Excel 2016 for Mac with no workbook open can fail to list its workbooks while it still answers. That is an empty Excel, not a silent one: no more "Excel isn’t answering… allow Attestory in System Settings → Automation", and the tray turns green. A timeout or a refusal still counts as not answering.
   - **Closed in Excel:** a spreadsheet of the watched folder closed in Excel is checked by the folder right away, not after ten quiet minutes, so a possible mistake found while it was open doesn't drop out of the heading for minutes.

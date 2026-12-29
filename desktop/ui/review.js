@@ -1,4 +1,5 @@
 import {changedInputs} from "./vendor/attestory-core.mjs";
+import {hiddenFirst} from "./words.js";
 // Separate findings about the current workbook from findings about a single edit.
 // Only a rerun of the same lint rule can establish that a finding was resolved.
 const key = f => JSON.stringify([f.code || f.kind, f.location]);
@@ -272,8 +273,9 @@ export function describeReview(review, ignored) {
   const summary = [review.compared ? count(review.edits, "cell edit") : null,
     count(errors.length, "error"), count(warnings, "warning")].filter(Boolean).join(" · ");
   const freshErrors = fresh.filter(f => f.severity === "blocking");
-  // The verdict counts every error. Notifications leave out those that shouldn't interrupt.
-  const problems = freshErrors.filter(f => f.notify !== false)
+  // The verdict counts every error. Notifications leave out those that
+  // shouldn't interrupt, and name a mistake nobody sees on opening first.
+  const problems = hiddenFirst(freshErrors).filter(f => f.notify !== false)
     .map(f => ({key: alertKey(f), title: f.title, severity: f.severity, location: f.location}));
   // The verdict is the saved workbook's state, as `attestory lint` gives it:
   // an error it still shows keeps it red on every save, new or not. The

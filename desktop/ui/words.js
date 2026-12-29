@@ -82,6 +82,14 @@ const CHANGES = {
 
 const title = f => String(f.title ?? "").replace(/\.$/, "");
 
+// A possible mistake anyone sees on opening the spreadsheet: the cell shows
+// an error. The others (a total counting a cell twice, a formula replaced by
+// a number) are why Attestory is worth having, so they are named first.
+const SEEN = new Set(["error_shown", "new_error", "spill_blocked"]);
+export const visible = f => SEEN.has(f?.kind);
+// Hidden mistakes first, otherwise in the order given.
+export const hiddenFirst = list => [...list.filter(f => !visible(f)), ...list.filter(visible)];
+
 export function mistakeSentence(f) {
   return MISTAKES[f.kind]?.(f) ?? title(f);
 }
