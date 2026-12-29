@@ -328,6 +328,7 @@ pub fn start(app: &AppHandle, mut show_after_poll: bool) {
                 active.sweep(&checker.store, |p| pipeline.debouncer.contains(p))
             };
             for path in &forgotten {
+                crate::folder::closed_in_excel(&app, path);
                 app.state::<Checker>().alerts.lock().unwrap().retain(|_, (p, _)| p != path);
                 app.state::<Checker>().snapshots.lock().unwrap().remove(path);
                 let _ = app.emit_to("main", "forget-workbook", path);
@@ -474,6 +475,10 @@ pub struct BookStatus {
     last_pinned: Option<Check>,
     /// When the pinned baseline was set (the last pass, or pinning, or a reset).
     pin_since_ms: Option<u64>,
+    /// The watched folder flags this file too: one row and one count for it.
+    folder_needs: bool,
+    /// The folder's first look lists this file too: one count for it.
+    first_needs: bool,
 }
 
 fn statuses(active: &Active) -> Vec<BookStatus> {
@@ -494,6 +499,8 @@ fn statuses(active: &Active) -> Vec<BookStatus> {
             pinned: book.pinned,
             last_pinned: book.last_pinned.clone(),
             pin_since_ms: active.pin_baseline(path).map(|(_, ms)| ms),
+            folder_needs: false,
+            first_needs: false,
         })
         .collect();
     // The latest activity first.
@@ -503,7 +510,8 @@ fn statuses(active: &Active) -> Vec<BookStatus> {
 
 // Keep the Excel inventory separate from explicit pins and agent requests.
 // A closing session can finish its receipt without remaining in the list.
-fn display(checker: &Checker) -> (Vec<BookStatus>, Option<&'static str>) {
+fn display(app: &AppHandle) -> (Vec<BookStatus>, Option<&'static str>) {
+    let checker = app.state::<Checker>();
     let sessions = statuses(&checker.active.lock().unwrap());
     {
         let snapshot = checker.excel.lock().unwrap();
@@ -515,7 +523,7 @@ fn display(checker: &Checker) -> (Vec<BookStatus>, Option<&'static str>) {
                 id: book.file.as_ref().map(|p| crate::show::file_id(p)).unwrap_or_default(),
                 name: book.name.clone(), path, label: String::new(), since_ms: now_ms(),
                 excel: true, unavailable: None, checking: false, settling: false, last: None,
-                pinned: false, last_pinned: None, pin_since_ms: None,
+                pinned: false, last_pinned: None, pin_since_ms: None, folder_needs: false, first_needs: false,
             });
             row.excel = true;
             row.name.clone_from(&book.name);
@@ -529,6 +537,11 @@ fn display(checker: &Checker) -> (Vec<BookStatus>, Option<&'static str>) {
             if !row.checking || rows.iter().any(|r| r.path == row.path) { continue; }
             row.label = "Closed · Final check".into();
             rows.push(row);
+        }
+        let coverage = crate::folder::tray_coverage(app);
+        for row in &mut rows {
+            row.folder_needs = crate::folder::flags(coverage.as_ref(), &row.path);
+            row.first_needs = crate::folder::first_flags(coverage.as_ref(), &row.path);
         }
         // The rows stay as they were: Excel keeps the last list it gave.
         let long = snapshot.disconnected && checker.silence.lock().unwrap().long(Instant::now());
@@ -662,7 +675,7 @@ fn calc_menu(app: &AppHandle, items: &TrayItems, books: &[BookStatus], message: 
 fn redraw(app: &AppHandle) {
     let settings = settings_path(app).map(|p| load_settings(&p)).unwrap_or_default();
     let checker = app.state::<Checker>();
-    let (books, message) = display(&checker);
+    let (books, message) = display(app);
     let state = overall(&books, !settings.watching(), !checker.notices.lock().unwrap().is_empty());
     let (state, tooltip) = with_excel(state, message, settings.watching());
     let folder = crate::folder::tray_coverage(app);
@@ -926,7 +939,7 @@ pub struct ActiveStatus {
 #[tauri::command]
 pub fn active_status(app: AppHandle) -> ActiveStatus {
     let settings = settings_path(&app).map(|p| load_settings(&p)).unwrap_or_default();
-    let (workbooks, excel_message) = display(&app.state::<Checker>());
+    let (workbooks, excel_message) = display(&app);
     ActiveStatus { notices: notices(&app), excel_message, paused: !settings.watching(), workbooks }
 }
 
@@ -962,7 +975,7 @@ pub struct TraySummary {
 #[tauri::command]
 pub fn tray_summary(app: AppHandle) -> TraySummary {
     let settings = settings_path(&app).map(|p| load_settings(&p)).unwrap_or_default();
-    let (all, excel_message) = display(&app.state::<Checker>());
+    let (all, excel_message) = display(&app);
     let notices = notices(&app);
     let (state, _) = overall(&all, !settings.watching(), !notices.is_empty());
     let headline = all.iter().filter_map(worst).find(|c| c.needs_attention()).or_else(|| all.iter().find_map(worst));
@@ -1153,6 +1166,8 @@ mod tests {
             pinned: false,
             last_pinned: None,
             pin_since_ms: None,
+            folder_needs: false,
+            first_needs: false,
             last: last.map(|(outcome, issues, ms)| Check {
                 outcome: outcome.into(),
                 issues,

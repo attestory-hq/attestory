@@ -534,7 +534,8 @@ export function createFolder(invoke, listen, back, notify) {
     const state = coverage(c, paused);
     // "Watching 46 spreadsheets in Clients.", or while the first look runs
     // "320 left.". What wasn't checked has its own line.
-    const mistakes = (c?.needs ?? 0) + openRows.filter(r => r.mistake).length;
+    // A spreadsheet flagged by the folder and by Excel counts once.
+    const mistakes = (c?.needs ?? 0) + openRows.filter(r => r.mistake && !r.folderNeeds).length;
     $("folder-notice").textContent = folderLead(c, paused, mistakes);
     $("folder-notice").classList.toggle("limited", state.limited);
     $("folder-health").textContent = state.text;
@@ -546,7 +547,7 @@ export function createFolder(invoke, listen, back, notify) {
   // The list: spreadsheets with a possible mistake, each with its orange
   // tile and one sentence; everything else folded into "3 others changed";
   // and one line whenever anything wasn't checked, even with nothing else.
-  const home = {mistakesAll: false, othersOpen: false, othersAll: false, uncheckedOpen: false};
+  const home = {mistakesAll: false, othersOpen: false, othersAll: false, uncheckedOpen: false, overOpen: false};
   // Whole sentences: "2 spreadsheets are only online, so they aren’t checked".
   function uncheckedParts(c, issues) {
     const parts = [];
@@ -562,7 +563,7 @@ export function createFolder(invoke, listen, back, notify) {
     if (over) {
       const why = [c.unwatched ? "Attestory watches up to 500, the most recently changed." : "",
         c.full ? "Attestory keeps up to 2 GB of copies." : "", "To watch the others, choose a smaller folder in Settings."];
-      parts.push([...some(over, "isn’t watched", "aren’t watched"), why.filter(Boolean).join(" ")]);
+      parts.push([...some(over, "isn’t watched", "aren’t watched"), why.filter(Boolean).join(" "), "over"]);
     }
     if (c?.gaps) parts.push([0, "Some checks couldn’t finish"]);
     if (c?.index_unavailable) parts.push([0, "The saved list can’t be opened"]);
@@ -570,7 +571,7 @@ export function createFolder(invoke, listen, back, notify) {
   }
   // Spreadsheets open in Excel join the same list: those with a possible
   // mistake among the folder's, the others right after, one line each.
-  let openRows = [], openNotes = [], homeArgs = [[], new Map(), null], homeKey;
+  let openRows = [], openNotes = [], homeArgs = [[], new Map(), null], homeKey, headingState = {};
   function setOpen(rows, notes = []) {
     openRows = rows;
     openNotes = notes;
@@ -594,23 +595,34 @@ export function createFolder(invoke, listen, back, notify) {
   }
   function drawHome(rows, labels, c, first) {
     homeArgs = [rows, labels, c, first];
-    const needs = rows.filter(r => r.needs);
+    // One spreadsheet, one row: open in Excel and flagged by the folder, it
+    // is Excel's row when Excel's own check found a possible mistake, and
+    // the folder's otherwise. The tray counts it the same way.
+    const same = p => String(p ?? "").replace(/^\\\\\?\\/, "").toLowerCase();
+    const openFlagged = new Set(openRows.filter(r => r.mistake).map(r => same(r.path ?? r.hover)));
+    const folderFlagged = new Set(rows.filter(r => r.needs && r.path).map(r => same(r.path)));
+    const needs = rows.filter(r => r.needs && !openFlagged.has(same(r.path)));
     const issues = rows.filter(r => !r.needs && !r.comparable && !r.new_file && !r.missing && !r.suggested);
     const others = rows.filter(r => !r.needs && !issues.includes(r));
     const openMistakes = openRows.filter(r => r.mistake);
-    const openOthers = openRows.filter(r => !r.mistake);
+    const openOthers = openRows.filter(r => !r.mistake && !folderFlagged.has(same(r.path ?? r.hover)));
     const key = JSON.stringify([rows, c, home, openRows, openNotes, paused, first?.mistakes.length, first?.waiting, first?.unchecked]);
     if (key === homeKey) return;
     homeKey = key;
     const focused = document.activeElement?.dataset?.key;
-    const total = needs.length + openMistakes.length + (first?.mistakes.length ?? 0);
+    // One count per spreadsheet: one open in Excel, or with a possible
+    // mistake after a save, that the first look lists is counted there.
+    const firstIds = new Set(first?.mistakes.map(m => m.id) ?? []);
+    const total = needs.filter(r => !firstIds.has(r.job?.id)).length +
+      openMistakes.filter(r => !(first && r.firstNeeds)).length + (first?.mistakes.length ?? 0);
     const parts = uncheckedParts(c, issues);
     // Only a check that failed: the folder's counts are read by
     // folderHeading, as for the tray. Files only online, protected, too
     // large or over the limits, and Excel not answering, are normal.
     const partial = issues.some(r => !r.large) || rows.some(r => r.incomplete) || openRows.some(r => r.incomplete);
     const busy = first?.waiting || openRows.some(r => r.checking);
-    $("folder-heading").textContent = folderHeading(c, {mistakes: total, paused, partial, busy});
+    headingState = {mistakes: total, paused, partial, busy};
+    $("folder-heading").textContent = folderHeading(c, headingState);
     if (!c) {
       $("folder-notice").textContent = openRows.length || openNotes.length ? "" : "Save a spreadsheet in " + appName + " to check it.";
     }
@@ -641,21 +653,25 @@ export function createFolder(invoke, listen, back, notify) {
         }
       }
     }
-    if (parts.length) {
-      const total = parts.reduce((n, [k]) => n + k, 0);
-      const title = parts.length === 1 ? parts[0][1]
+    // Over the limits, and not checked: each its own line, as each asks
+    // something different of the user.
+    const groups = [[parts.filter(p => p[3] !== "over"), "uncheckedOpen"], [parts.filter(p => p[3] === "over"), "overOpen"]];
+    for (const [group, flag] of groups) {
+      if (!group.length) continue;
+      const total = group.reduce((n, [k]) => n + k, 0);
+      const title = group.length === 1 ? group[0][1]
         : total ? plural(total, "spreadsheet wasn’t checked", "spreadsheets weren’t checked") : "Some checks couldn’t finish";
-      items.push(linkRow({title, quiet: true, onClick: () => { home.uncheckedOpen = !home.uncheckedOpen; drawHome(...homeArgs); }}));
-      items.at(-1).setAttribute("aria-expanded", String(home.uncheckedOpen));
-      if (home.uncheckedOpen) {
+      items.push(linkRow({title, quiet: true, onClick: () => { home[flag] = !home[flag]; drawHome(...homeArgs); }}));
+      items.at(-1).setAttribute("aria-expanded", String(home[flag]));
+      if (home[flag]) {
         const why = el("div", "row note");
         // The hint on files only online already says they aren't checked.
-        const hint = !$("folder-online").hidden;
-        why.append(...parts.filter(([, text]) => !(hint && text.includes("only online")))
+        const hint = flag === "uncheckedOpen" && !$("folder-online").hidden;
+        why.append(...group.filter(([, text]) => !(hint && text.includes("only online")))
           .map(([, text, more]) => el("p", "", text + "." + (more ? " " + more : ""))));
         if (hint) why.append($("folder-online"));
-        if (!$("folder-retry").hidden) why.append($("folder-retry"));
-        items.push(why, ...issues.map(r => rowNode(r, labels)));
+        if (flag === "uncheckedOpen" && !$("folder-retry").hidden) why.append($("folder-retry"));
+        items.push(why, ...(flag === "uncheckedOpen" ? issues.map(r => rowNode(r, labels)) : []));
       }
     }
     $("folder-rows").replaceChildren(...items);
@@ -763,7 +779,11 @@ export function createFolder(invoke, listen, back, notify) {
       }
     };
     $("folder-retry").onclick = $("settings-retry").onclick = retry;
-    await listen("folder-progress", ({payload}) => health(payload));
+    // The heading and the line under it read the same coverage.
+    await listen("folder-progress", ({payload}) => {
+      health(payload);
+      $("folder-heading").textContent = folderHeading(payload, headingState);
+    });
     // Stopping deletes the saved copies: ask first, in place.
     $("stop-folder").onclick = () => {
       $("stop-confirm-text").textContent = "Stop watching " + (folderName || "this folder") +

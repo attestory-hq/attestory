@@ -67,8 +67,14 @@ comparison or first-look check that failed or stopped halfway, a file that
 can't be read, or a saved list that can't be opened. Files only online,
 password-protected or too large are normal with OneDrive and don't go away:
 the heading stays "Nothing to check" and the list says "4 spreadsheets
-weren’t checked". The window shows nothing until it knows whether setup or
-the list comes first.
+weren’t checked". Files over the 500-file limit have their own line, "30
+spreadsheets aren’t watched", apart from the files that weren't checked. The
+heading and the line under it always read the same counts. A spreadsheet
+open in Excel that the folder also flags has one row and counts once: Excel's
+row when Excel's own check found a possible mistake, the folder's otherwise.
+A spreadsheet the first look lists counts once too, also when a later save
+finds another possible mistake.
+The window shows nothing until it knows whether setup or the list comes first.
 
 By default, the app checks workbooks reported open by the spreadsheet
 application. Windows and macOS can also watch one folder. When an observed workbook closes, Attestory compares its last observed size
@@ -241,7 +247,9 @@ starts over. Pausing pauses it, and checks of open Excel workbooks go first.
 
 **Changed since you last looked** lists changes, including moved or missing
 files. Review a change immediately or wait for ten quiet minutes. Saving
-again restarts that wait. Opening a report or going back keeps your saved copy.
+again restarts that wait. Closing the spreadsheet in Excel ends the wait: its
+edits are done, so the folder checks it right away, also when the last save
+reaches the folder up to two minutes after the close. Opening a report or going back keeps your saved copy.
 If the spreadsheet changes during review, the old report disappears.
 Choose **Review latest version** to check the new save.
 

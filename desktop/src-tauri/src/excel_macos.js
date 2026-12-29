@@ -2,6 +2,22 @@
 // their PIDs so a quit between enumeration and the query can't open Excel.
 ObjC.import("AppKit");
 
+// Excel 2016 can return null after the last window closes, or fail to list
+// or count its workbooks ("can't get object", -1728). If Excel still answers,
+// nothing is open. Anything else (busy, denied) throws: keep the old rows.
+function workbooks(excel) {
+  try {
+    const books = excel.workbooks();
+    if (books !== null) return books;
+    if (excel.workbooks.length === 0) return [];
+    throw Error("Workbooks unavailable");
+  } catch (error) {
+    if (error.errorNumber !== -1728) throw error;
+  }
+  excel.version();
+  return [];
+}
+
 function run(args) {
   const target = args && args.length === 3 ? args : null;
   const apps = $.NSRunningApplication.runningApplicationsWithBundleIdentifier("com.microsoft.Excel");
@@ -13,10 +29,7 @@ function run(args) {
     const instance = {pid, front: pid === front, books: null};
     try {
       const excel = Application(pid);
-      // Excel 2016 can return null after the last window closes. Confirm
-      // the count before treating an automation failure as a close.
-      const inventory = excel.workbooks();
-      const books = inventory === null && excel.workbooks.length === 0 ? [] : inventory;
+      const books = workbooks(excel);
       let active = null;
       try { active = excel.activeWorkbook.name(); } catch (_) { /* No active window. */ }
       instance.books = books.map(book => {

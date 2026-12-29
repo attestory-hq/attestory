@@ -1601,3 +1601,61 @@ fn a_first_look_that_stopped_halfway_is_a_failed_check() {
     assert_eq!(f.coverage().stopped, 0);
     f.stop().unwrap();
 }
+
+#[test]
+fn closing_in_excel_ends_the_quiet_wait() {
+    // Closing a spreadsheet in Excel means its edits are done: its review
+    // needn't wait the quiet period, whether the folder saw the save before
+    // the close or only after it. Another file still waits.
+    let (root, mut f) = setup("closed");
+    let (plan, other, late) = (root.join("Plan.xlsx"), root.join("Other.xlsx"), root.join("Late.xlsx"));
+    for p in [&plan, &other, &late] {
+        book(p, 0);
+    }
+    f.scan(100, true).unwrap();
+    book(&plan, 1);
+    book(&other, 1);
+    f.scan(200, true).unwrap();
+    assert!(f.next(300).is_none());
+    f.closed_in_excel(&plan, 300);
+    let job = f.next(300).unwrap();
+    assert_eq!(f.books[&job.id].relative, Path::new("Plan.xlsx"));
+    f.finish(&job, blocking(), 300, true).unwrap();
+    assert!(f.next(300).is_none());
+    // Closed before the folder saw its last save.
+    f.closed_in_excel(&late, 400);
+    book(&late, 1);
+    f.scan(500, true).unwrap();
+    let job = f.next(500).unwrap();
+    assert_eq!(f.books[&job.id].relative, Path::new("Late.xlsx"));
+    // The close is used once: a later save waits again.
+    f.finish(&job, blocking(), 500, true).unwrap();
+    book(&late, 2);
+    f.scan(600, true).unwrap();
+    assert!(f.next(700).is_none());
+    // A close long before a save doesn't count.
+    f.closed_in_excel(&plan, 1000);
+    book(&plan, 2);
+    f.scan(1000 + QUIET, true).unwrap();
+    let due = |f: &Folder, name: &str| f.books.values().find(|b| b.relative == Path::new(name)).unwrap().due;
+    assert_eq!(due(&f, "Plan.xlsx"), 1000 + 2 * QUIET);
+    f.stop().unwrap();
+}
+
+#[test]
+fn the_first_looks_files_are_known_for_counting_once() {
+    let (root, mut f) = setup("first-flagged");
+    workbook(&root.join("Plan.xlsx"), &["Plan"], 1, 1);
+    workbook(&root.join("Budget.xlsx"), &["Plan"], 9, 1);
+    f.scan(clock(), true).unwrap();
+    f.first_found(&choice_of(&f, "Plan.xlsx"), found(1, true, "A sum adds some cells twice")).unwrap();
+    f.first_found(&choice_of(&f, "Budget.xlsx"), found(0, true, "")).unwrap();
+    let c = f.coverage();
+    let plan = f.root.join("Plan.xlsx").to_string_lossy().into_owned();
+    let budget = f.root.join("Budget.xlsx").to_string_lossy().into_owned();
+    assert!(first_flags(Some(&c), &plan) && !first_flags(Some(&c), &budget));
+    // After "Done" the first look counts nothing.
+    f.first_done().unwrap();
+    assert!(!first_flags(Some(&f.coverage()), &plan));
+    f.stop().unwrap();
+}
