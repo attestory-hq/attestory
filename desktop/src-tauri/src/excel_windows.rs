@@ -230,8 +230,11 @@ fn select_in(
             return Ok(None);
         }
         // xlSheetVisible is -1. A hidden sheet stays hidden: say so instead.
-        if ws.property("Visible", None).and_then(|v| i32::try_from(&v)).is_ok_and(|v| v != -1) {
-            return Ok(Some(crate::show::Selection::Hidden));
+        // xlSheetVeryHidden is 2: Excel's Unhide doesn't list such a sheet.
+        match ws.property("Visible", None).and_then(|v| i32::try_from(&v)) {
+            Ok(2) => return Ok(Some(crate::show::Selection::VeryHidden)),
+            Ok(v) if v != -1 => return Ok(Some(crate::show::Selection::Hidden)),
+            _ => {}
         }
         let range = ws.invoke("Range", DISPATCH_PROPERTYGET, Some(cell.into()))?;
         let reference = IDispatch::try_from(&range)?;

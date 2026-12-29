@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Desktop, clear words:
+  - **Hidden sheets:** a possible mistake on a hidden sheet says "on a hidden sheet" in the first look and on the file's screen, since Show in Excel can't select a cell there. Show in Excel then says how to unhide the sheet (right-click a sheet tab, Unhide), or that Excel's Unhide doesn't list a sheet set to "very hidden". Attestory still never unhides anything.
+  - **Folder out of reach:** what the first look found stays listed and counted while the folder can't be reached; the files didn't change. Nothing is checked until it is back.
+  - **Folder out of reach, what to do:** the line names the folder and says what to do if it was moved: "We can’t reach Clients. If you moved or renamed it, choose it again with Change in Settings. We’ll keep trying."
+  - **File gone when Excel closes it:** no more "Final save could not be fully checked" for 5 minutes when nothing could be read. For a file in the watched folder there is no line, since the folder says it can't reach it or counts it as missing; elsewhere the line says "Moved or deleted before its final check". A result found before stays.
+  - **Error cells:** several kinds of error are named, not "Excel errors": "2 cells show #DIV/0! or #REF!", "2343 cells show #REF! and other errors".
+  - **Subfolders:** a spreadsheet open in Excel, or with a possible mistake after a save, shows its subfolder under its name ("2024", "Archive/Q3"), as the first look's rows already did, so two files with one name can be told apart.
+  - **New files:** the folded line says "1 other new spreadsheet" or "4 others, new or changed", not "changed" for a file that is new.
+  - **One word for the file:** the window and its messages say spreadsheet, never workbook or worksheet ("Reading spreadsheet…", "This spreadsheet is too large to check.").
+  - Findings, severities, codes, JSON and alert rules are unchanged. The shared core is unchanged.
+
 - Desktop, hidden mistakes first:
   - **What nobody sees, first:** a cell that shows #REF! or #DIV/0! is seen by anyone who opens the spreadsheet; a sum that adds a cell twice, or a formula replaced by a number, is not. The sentence under a spreadsheet's name, the first look, alerts and the file screen's list now name such hidden mistakes before error cells.
   - **Error cells together:** with a hidden mistake, the first look says the error cells in one go: "A sum adds some cells twice · Plan!K569, and 14 cells show #REF!". "Show in Excel" opens the hidden mistake's cell.

@@ -1385,6 +1385,9 @@ pub(crate) struct Coverage {
     progress: Option<(usize, usize)>,
     /// The first look, until it is done: "Checking 500 spreadsheets".
     first: Option<FirstProgress>,
+    /// The watched folder, for [`watches`]. Not sent to the window.
+    #[serde(skip)]
+    root: PathBuf,
 }
 
 /// How far the first look is: the spreadsheets with a starting copy, those
@@ -1424,6 +1427,7 @@ impl Folder {
             gaps: self.checked != 0 && !self.notice.is_empty(),
             checked: self.checked,
             mac: cfg!(target_os = "macos"),
+            root: self.root.clone(),
             ..Default::default()
         };
         if c.scanning || c.offline {
@@ -1545,6 +1549,32 @@ pub(crate) fn flags(coverage: Option<&Coverage>, path: &str) -> bool {
 /// Whether the first look lists this file with a possible mistake.
 pub(crate) fn first_flags(coverage: Option<&Coverage>, path: &str) -> bool {
     coverage.is_some_and(|c| c.first_flagged.contains(&key(Path::new(path))))
+}
+
+/// Whether the watched folder holds this path, whether or not the folder
+/// can be reached now: then the folder's own lines say what happened to it.
+/// Reads the published coverage, never the folder lock held during scans.
+pub(crate) fn watches(app: &AppHandle, path: &Path) -> bool {
+    app.try_state::<Service>()
+        .and_then(|s| s.coverage.lock().unwrap().as_ref().map(|c| c.root.clone()))
+        .is_some_and(|root| inside(&root, path))
+}
+fn inside(root: &Path, path: &Path) -> bool {
+    !root.as_os_str().is_empty() && Path::new(&key(path)).starts_with(key(root))
+}
+
+/// The subfolder of the watched folder a file is in, as the folder's own rows
+/// show it ("2024", "Archive/Q3"); empty at the top. None outside the folder.
+pub(crate) fn subfolder(app: &AppHandle, path: &Path) -> Option<String> {
+    let root = app.try_state::<Service>()?.coverage.lock().unwrap().as_ref()?.root.clone();
+    subfolder_of(&root, path)
+}
+fn subfolder_of(root: &Path, path: &Path) -> Option<String> {
+    if !inside(root, path) {
+        return None;
+    }
+    let parent: PathBuf = path.parent()?.components().skip(root.components().count()).collect();
+    Some(parent.display().to_string())
 }
 
 struct Service {
@@ -1725,9 +1755,12 @@ impl Folder {
     // starting copy, and nothing here alerts.
     fn first_look(&self, open: impl Fn(&Path) -> bool) -> Option<FirstLook> {
         let first = self.first.as_ref()?;
-        if self.checked == 0 || self.offline || self.interrupted {
+        if self.checked == 0 {
             return None;
         }
+        // Out of reach after a scan, the results found so far stay: the
+        // files didn't change. Nothing more is checked until it is back.
+        let away = self.offline || self.interrupted;
         let mut earlier = vec![];
         let mut compare = None;
         for (newer, older) in self.earlier_pairs() {
@@ -1818,8 +1851,8 @@ impl Folder {
             earlier,
             mistakes: mistakes.into_iter().map(|(_, m)| m).collect(),
             unchecked,
-            waiting: waiting.len(),
-            next,
+            waiting: if away { 0 } else { waiting.len() },
+            next: next.filter(|_| !away),
         })
     }
     fn first_mut(&mut self) -> Result<&mut First> {

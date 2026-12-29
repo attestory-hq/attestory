@@ -256,11 +256,11 @@ pub use attestory_watcher::is_workbook;
 
 pub fn read_workbook_file(path: &Path) -> Result<Vec<u8>, String> {
     if !is_workbook(path) {
-        return Err("Choose an Excel workbook (.xlsx or .xlsm).".into());
+        return Err("Choose an Excel spreadsheet (.xlsx or .xlsm).".into());
     }
     let size = fs::metadata(path).map_err(|e| e.to_string())?.len();
     if size > MAX_WORKBOOK_BYTES {
-        return Err("This workbook is too large to check.".into());
+        return Err("This spreadsheet is too large to check.".into());
     }
     fs::read(path).map_err(|e| e.to_string())
 }

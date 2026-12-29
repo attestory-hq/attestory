@@ -10,8 +10,7 @@ export function coverage(c, paused = false) {
       (c.progress[1] === 1 ? " spreadsheet" : " spreadsheets") : "Finding spreadsheets…";
     return {text, label: "Setting up", limited: false};
   }
-  if (c.offline) return {text: "We can’t reach this folder. We’ll keep trying.",
-    label: "Interrupted", limited: true};
+  if (c.offline) return {text: unreachable(c), label: "Interrupted", limited: true};
   const limited = !!(c.gaps || c.unavailable);
   const text = ["Watching " + c.covered + (c.covered === 1 ? " spreadsheet" : " spreadsheets")];
   if (c.pending) text.push(c.pending + (c.pending === 1 ? " new file to review" : " new files to review"));
@@ -26,6 +25,11 @@ export function coverage(c, paused = false) {
   if (!c.covered && !c.pending && !limited) text.push("Waiting for .xlsx or .xlsm files");
   return {text: text.join(" · "), label: c.needs ? "Needs a look" : limited ? "Some files couldn’t be checked" : "Watching", limited};
 }
+
+// The folder by name, and what to do if it was moved: "Change" is the
+// button next to the folder in Settings.
+const unreachable = c => "We can’t reach " + (c.name || "this folder") +
+  ". If you moved or renamed it, choose it again with Change in Settings. We’ll keep trying.";
 
 const spreadsheets = n => n + (n === 1 ? " spreadsheet" : " spreadsheets");
 
@@ -70,7 +74,7 @@ export function folderLead(c, paused = false, mistakes = 0) {
   if (!c) return "";
   if (paused) return "Checking is paused.";
   if (c.index_unavailable || c.scanning) return coverage(c).text;
-  if (c.offline) return "We can’t reach this folder. We’ll keep trying.";
+  if (c.offline) return unreachable(c);
   const first = c.first;
   if (first && mistakes) {
     return first.left ? "Still checking: " + first.left + " of " + first.total + " left." : "Still comparing earlier versions.";

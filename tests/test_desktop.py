@@ -148,7 +148,7 @@ console.log(JSON.stringify({outcome: report.outcome, checks: report.checks.map((
     assert result["checks"] == [
         ["formulas_kept", "passed", ""],
         ["ERR001", "incomplete", stopped],  # stopped on the opened version
-        ["ERR006", "failed", "1 finding in the saved workbook"],
+        ["ERR006", "failed", "1 finding in the saved spreadsheet"],
         ["ERR007", "incomplete", stopped],
     ]
     assert result["findings"] == ["ERR006"]

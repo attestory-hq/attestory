@@ -121,7 +121,7 @@ async function analyze(path, bytes, previous, name, reuseHash, pending) {
       let ready = warm;
       const send = () => worker.postMessage({bytes, previous, name, reuseHash, pending, reviewOnly: true}, [bytes.buffer]);
       worker.onerror = () => {
-        if (ready) reject(new Error("Workbook worker stopped unexpectedly"));
+        if (ready) reject(new Error("The check stopped unexpectedly"));
         else resolve(fullCheck(bytes, previous, name, undefined, undefined, reuseHash, early, true, pending));
       };
       worker.onmessage = async ({data}) => {
@@ -299,7 +299,7 @@ async function checkSave({id, path, name}, queued) {
     if (streamed) { // JSON summary instead of a PK ZIP archive.
       result = limited(JSON.parse(new TextDecoder().decode(bytes)));
     } else {
-      progress(path, "Opening worksheets…");
+      progress(path, "Reading spreadsheet…");
       const previous = snapshots.get(path);
       const lastReport = reports.get(path);
       const last = lastReport ? JSON.parse(new TextDecoder().decode(lastReport)) : null;
@@ -360,7 +360,7 @@ async function checkSave({id, path, name}, queued) {
     const checkedLabel = when(Date.now());
     const reason = error.message ?? String(error);
     remember(path, {headline: "Check stopped", summary: reason}, checkedLabel);
-    const limited = /limit reached|exceeds|too many workbook parts/i.test(reason);
+    const limited = /limit reached|exceeds|too many (workbook )?parts/i.test(reason);
     await invoke("finish_check", {id, outcome: limited ? "INCOMPLETE" : "ERROR", summary: null,
       problems: null, issues: 0, report: null, checkedLabel,
       headline: limited ? `Check stopped: ${reason}` : `Couldn't be checked: ${reason}`});
@@ -396,7 +396,7 @@ async function renderActive() {
     const last = w.last;
     const sentence = w.unavailable || phase || last?.headline || waitingLine(status.paused);
     const report = !!last?.report && !w.unavailable && !phase;
-    return {id: w.id || w.path, title: fileTitle(w.name), hover: w.path, path: w.path, sentence,
+    return {id: w.id || w.path, title: fileTitle(w.name), hover: w.path, path: w.path, place: w.subfolder, sentence,
       mistake: last?.outcome === "FAIL", folderNeeds: w.folder_needs, firstNeeds: w.first_needs, incomplete: openFailed(w),
       checking: !!phase,
       onClick: report ? () => showReport(w.path) : null,

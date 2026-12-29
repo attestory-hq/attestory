@@ -47,7 +47,7 @@ function finding(f, canNavigate) {
     ${f.affected?.length ? `<details><summary>${f.chain ? "Dependent" : "Other affected"} cells (${f.affected.length})</summary>
       ${f.affected.map(address => `<div class="lineup">${esc(address)} ${jumpButton(address, canNavigate)}</div>`).join("")}</details>` : ""}
     <div class="lineup">${jumpButton(f.location, canNavigate)}
-    ${f.signature ? `<button title="Applies until this cell changes or the workbook closes" data-toggle="${f.index}">${f.ignored ? "Restore finding" : "Mark as intentional"}</button>` : ""}</div>
+    ${f.signature ? `<button title="Applies until this cell changes or the spreadsheet closes" data-toggle="${f.index}">${f.ignored ? "Restore finding" : "Mark as intentional"}</button>` : ""}</div>
     ${RULE.test(f.code ?? "") && !resolved && f.section !== "other" ? `<p class="feedback"><button type="button" class="textlink" data-feedback="false_alarm" data-rule="${esc(f.code)}">Report a false alarm</button></p>` : ""}
     ${f.related?.length ? `<details><summary>Related observations (${f.related.length})</summary>
       ${f.related.map(item => finding(item, canNavigate)).join("")}</details>` : ""}
@@ -66,7 +66,7 @@ function timeline(history) {
   return `<details class="panel"><summary>Session history <b>${history.length}</b></summary>
     <ol class="history">${history.map(h => `<li><time>${esc(h.time)}</time><div><strong>${esc(h.headline)}</strong>
     <div class="muted">${esc(h.summary)}</div></div></li>`).join("")}</ol>
-    <p class="muted">Last 20 checks while this workbook is open. Times and summaries only.</p></details>`;
+    <p class="muted">Last 20 checks while this spreadsheet is open. Times and summaries only.</p></details>`;
 }
 
 export function renderReview({review, html, checkedLabel}, ignored, history, canNavigate) {
@@ -89,7 +89,7 @@ export function renderReview({review, html, checkedLabel}, ignored, history, can
         groupFindings(rows).map(g => group(g, canNavigate)).join("")}</details>`;
   }).join("");
   const quantity = (n, word) => n.toLocaleString() + " " + word + (n === 1 ? "" : "s");
-  const scope = review.incomplete ? "Incomplete" : review.compared ? "Compared with previous check" : "Current workbook only";
+  const scope = review.incomplete ? "Incomplete" : review.compared ? "Compared with previous check" : "This spreadsheet only";
   return `<div class="overview" role="status">
     <strong>${esc(status.headline)}</strong> · ${esc(checkedLabel)}
     ${review.stopped.length ? `<p>Checks that stopped early · ${esc(review.stopped.join(", "))}</p>` : ""}

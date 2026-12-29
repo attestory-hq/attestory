@@ -371,7 +371,7 @@ fn read_with_limit(
     let mut zip =
         ZipArchive::new(BufReader::with_capacity(65536, Guarded { file, live })).map_err(err)?;
     if zip.len() > MAX_PARTS {
-        return Err("Too many workbook parts".into());
+        return Err("Too many parts in this spreadsheet".into());
     }
     let mut total = 0u64;
     let mut parts = HashMap::new();

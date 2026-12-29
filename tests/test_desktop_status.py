@@ -185,9 +185,9 @@ def test_a_damaged_saved_list_doesnt_blame_the_folder():
     _node(SCREEN + """
 const s = await screenOf({index_unavailable:true, offline:true, name:"Folder unavailable"}, [], null,
   "Local index unavailable. Stop watching to remove its copies.");
-assert.doesNotMatch(s.notice + " " + s.lines.join(" "), /reach this folder/);
+assert.doesNotMatch(s.notice + " " + s.lines.join(" "), /can’t reach/);
 assert.equal(s.notice, "We can’t open the saved list. In Settings, stop watching to delete the saved copies, then choose the folder again.");
 // A folder that really is gone still says so.
 const gone = await screenOf({offline:true});
-assert.equal(gone.notice, "We can’t reach this folder. We’ll keep trying.");
+assert.equal(gone.notice, "We can’t reach Clients. If you moved or renamed it, choose it again with Change in Settings. We’ll keep trying.");
 """)

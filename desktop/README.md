@@ -62,7 +62,8 @@ as it is: the folder is still checked.
 The heading says what needs you, in this order: possible mistakes ("2
 spreadsheets to check"), "Checking paused", "Checking 500 spreadsheets"
 during the first look, "Can’t reach Clients" when the folder can't be
-reached, then "Some checks couldn’t finish" only for a real failure: a
+reached (the line below says to choose it again with Change in Settings if
+it was moved or renamed), then "Some checks couldn’t finish" only for a real failure: a
 comparison or first-look check that failed or stopped halfway, a file that
 can't be read, or a saved list that can't be opened. Files only online,
 password-protected or too large are normal with OneDrive and don't go away:
@@ -102,8 +103,11 @@ that has already started.
 Spreadsheets saved in Excel and spreadsheets in the watched folder share one
 list and one screen. The list shows each spreadsheet with a possible mistake,
 marked with an orange tile and the words "possible mistake" for screen
-readers, and one sentence such as "A formula was replaced by a number". The
-rest is folded into one line, "3 others changed". When anything wasn't
+readers, and one sentence such as "A formula was replaced by a number". A
+file in a subfolder of the watched folder shows the subfolder under its name
+("2024", "Archive/Q3"), so two files with one name can be told apart. The
+rest is folded into one line, "3 others changed", "1 other new spreadsheet"
+or "4 others, new or changed". When anything wasn't
 checked, one line says so, also when nothing else needs a look. At most five
 rows of a kind are shown, then "8 more".
 
@@ -183,7 +187,11 @@ report it, then selects the cell. The window sends only an ID, the sheet and
 the cell: Attestory looks up the path itself and only shows a watched or
 open spreadsheet. In Protected View, while Excel is busy or when selection
 fails, it says "Opened in Excel. Go to LBO!F57." If the sheet is hidden it
-says so. If the file changed since the comparison it says that first.
+says so and how to unhide it (right-click a sheet tab, Unhide); a sheet set
+to "very hidden" isn't listed by Excel's Unhide, and the message says that.
+A possible mistake on a hidden sheet says "on a hidden sheet" before you
+click, in the first look and on the file's screen. If the file changed since
+the comparison it says that first.
 Attestory never unhides, edits, saves or enables anything. **Copy old
 formula** copies text only. Finish editing in Excel before clicking.
 

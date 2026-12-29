@@ -13,6 +13,8 @@ pub enum Selection {
     Selected,
     /// The sheet is hidden. It stays hidden.
     Hidden,
+    /// The sheet is "very hidden": Excel's Unhide doesn't list it.
+    VeryHidden,
     /// Excel didn't list the spreadsheet, or couldn't select the cell:
     /// Protected View, a busy Excel, a dialog or an edit in progress.
     Missing,
@@ -49,7 +51,14 @@ pub fn message(selection: &Selection, sheet: &str, cell: &str, changed: bool, op
     let changed = if changed { "This file changed since this comparison. " } else { "" };
     let rest = match selection {
         Selection::Selected => String::new(),
-        Selection::Hidden => format!("Opened in {opened_in}. The sheet {sheet} is hidden, so the cell can’t be shown."),
+        Selection::Hidden => format!(
+            "Opened in {opened_in}. The sheet {sheet} is hidden. To see {}, right-click a sheet tab, choose Unhide, then pick {sheet}.",
+            address(sheet, cell)
+        ),
+        Selection::VeryHidden => format!(
+            "Opened in {opened_in}. The sheet {sheet} is set to very hidden, so Excel’s Unhide doesn’t list it. The cell is {}.",
+            address(sheet, cell)
+        ),
         Selection::Missing => format!("Opened in {opened_in}. Go to {}.", address(sheet, cell)),
     };
     format!("{changed}{rest}").trim_end().to_string()
@@ -95,6 +104,7 @@ fn select(path: &Path, sheet: &str, cell: &str) -> Selection {
     match output {
         Ok(out) if out.status.success() && out.stdout == b"selected\n" => Selection::Selected,
         Ok(out) if out.status.success() && out.stdout == b"hidden\n" => Selection::Hidden,
+        Ok(out) if out.status.success() && out.stdout == b"very hidden\n" => Selection::VeryHidden,
         _ => Selection::Missing,
     }
 }
@@ -187,7 +197,11 @@ mod tests {
         );
         assert_eq!(
             message(&Selection::Hidden, "Inputs", "B2", false, "Excel"),
-            "Opened in Excel. The sheet Inputs is hidden, so the cell can’t be shown."
+            "Opened in Excel. The sheet Inputs is hidden. To see Inputs!B2, right-click a sheet tab, choose Unhide, then pick Inputs."
+        );
+        assert_eq!(
+            message(&Selection::VeryHidden, "Old data", "B2", false, "Excel"),
+            "Opened in Excel. The sheet Old data is set to very hidden, so Excel’s Unhide doesn’t list it. The cell is 'Old data'!B2."
         );
         assert_eq!(message(&Selection::Selected, "LBO", "F57", true, "Excel"), "This file changed since this comparison.");
         assert_eq!(address("Bob's", "A1"), "'Bob''s'!A1");

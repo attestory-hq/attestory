@@ -50,6 +50,7 @@ function run(args) {
           // A hidden sheet stays hidden: say so instead.
           let visible = "sheet visible";
           try { visible = String(sheet.visible()); } catch (_) { /* Older dictionaries omit this. */ }
+          if (visible === "sheet very hidden") return {hidden: "very"};
           if (visible !== "sheet visible" && visible !== "true") return {hidden: true};
           const cell = sheet.ranges.byName(target[2]);
           excel.goto({reference: cell, scroll: true});
@@ -64,6 +65,7 @@ function run(args) {
       // Busy or denied. Keep the previous rows for this process and retry.
     }
     if (target && instance.books && instance.books.some(b => b.selected)) return "selected";
+    if (target && instance.books && instance.books.some(b => b.hidden === "very")) return "very hidden";
     if (target && instance.books && instance.books.some(b => b.hidden)) return "hidden";
     instances.push(instance);
   }

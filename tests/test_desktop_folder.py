@@ -574,6 +574,7 @@ process.stdout.write(JSON.stringify(out));
     assert out["refs"] == {"complete": True, "blocking": 1, "text": "14 cells show #REF!", "location": "Plan!B2",
                            "visible": True}
     assert out["warnings"] == {"complete": True, "blocking": 0, "text": "", "location": None, "visible": False}
-    assert out["mixed"]["text"] == "2 cells show Excel errors"
+    # Two kinds of error: both named, the most common first.
+    assert out["mixed"]["text"] == "2 cells show #DIV/0! or #REF!"
     assert out["broken"] == {"complete": False, "blocking": 0, "text": ""}
     assert out["later"]["alerts"] == [] and not out["later"]["blocking"]

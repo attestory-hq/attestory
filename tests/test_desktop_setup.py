@@ -291,7 +291,7 @@ assert.equal(get("folder-heading").textContent, "Nothing to check");
 assert.equal(get("folder-notice").textContent, "Watching 4 spreadsheets in Clients.");
 let rows = get("folder-rows").children;
 assert.equal(rows.length, 2);
-assert.match(text(rows[0]), /^4 changed/);
+assert.match(text(rows[0]), /^4 new or changed/);
 rows[0].onclick();
 rows = get("folder-rows").children;
 // 1. The next version: ask, with the earlier file named.
