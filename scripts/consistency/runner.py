@@ -132,6 +132,7 @@ def run(cases, root):
             "/review-view.js",
             "/report.js",
             "/session.js",
+            "/sheets.js",
             "/words.js",
             "/vendor/attestory-core.mjs",
         ):
