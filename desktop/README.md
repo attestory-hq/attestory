@@ -67,8 +67,9 @@ reached (the line below says to choose it again with Change in Settings if
 it was moved or renamed), then "Some checks couldn’t finish" only for a real failure: a
 comparison or first-look check that failed or stopped halfway, a file that
 can't be read, or a saved list that can't be opened. After those come "2
-spreadsheets waiting to be checked" for saved changes in the folder not
-compared yet (including the quiet minutes after a save), "Waiting for Excel",
+spreadsheets waiting to be checked" for saved changes in the folder due to
+be compared (the quiet minutes after a save are over, or the spreadsheet was
+closed in Excel) and not compared yet, "Waiting for Excel",
 and "Waiting for a save" for a spreadsheet open in Excel not saved since it
 was opened. Files only online,
 password-protected or too large are normal with OneDrive and don't go away:
@@ -152,12 +153,14 @@ come from `ui/brand.css`.
 The tray lists the same spreadsheets as the window, one row each, with the
 same heading: possible mistakes in spreadsheets open in Excel, then those the
 folder found, first look included, then the other open spreadsheets, each
-with when it was checked ("Checked 8s ago"). It shows at most four rows, and
+with when it was checked ("Checked 8s ago"). The folder's rows come in the
+window's order: the latest changes first, then the first look's, hidden
+mistakes first. It shows at most four rows, and
 only as many as fit; **View all (8)** opens the window. Two spreadsheets with
 one name show their folder. In the tray, click a spreadsheet to open its
 review in the window: a folder's review opens only for the same version, else
-the window says the review has changed. **Check now** shows while a save is
-waiting. Press Escape to dismiss the tray or go back.
+the window says the review has changed. **Check now** shows only on a row without a
+result, while a save is waiting. Press Escape to dismiss the tray or go back.
 Open **Settings** from the tray or main window: one row for the watched folder
 with **Change**, switches for alerts, hiding details in alerts and starting
 when you sign in, then quiet links to pause, stop watching (which asks first,

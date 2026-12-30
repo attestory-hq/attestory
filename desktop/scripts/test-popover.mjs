@@ -73,6 +73,8 @@ for (count of [1, 6]) {
     if (rect.left < 0 || rect.right > 380 || !rect.width) throw Error("Horizontal overflow");
   }
   if ($("open").getBoundingClientRect().bottom > height) throw Error("Footer clipped");
+  // Each row has a result to open: none offers "Check now".
+  if ($("books").textContent.includes("Check now")) throw Error("Check now beside a result");
 }
 // A possible mistake the folder found is listed too, and opens its review.
 count = 1;

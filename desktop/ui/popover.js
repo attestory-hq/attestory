@@ -30,7 +30,8 @@ function row(r) {
     showTime(copy, r);
     box.append(copy);
   }
-  if (r.canCheck) {
+  // As in the window: a row with a result opens it, so it has no "Check now".
+  if (r.canCheck && !action) {
     const check = el("button", "plain", "Check now");
     check.setAttribute("aria-label", "Check now · " + r.title);
     check.dataset.key = "check" + r.path;

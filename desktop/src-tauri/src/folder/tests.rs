@@ -1740,3 +1740,41 @@ fn an_open_files_subfolder_is_shown_as_the_folders_rows_show_it() {
     assert_eq!(sub("/Users/me/Reports/Archive/Q3/Plan.xlsx"), Some(Path::new("Archive").join("Q3").display().to_string()));
     assert_eq!(sub("/Users/me/Downloads/Plan.xlsx"), None);
 }
+
+#[test]
+fn a_save_waits_to_be_checked_only_once_the_quiet_minutes_are_over() {
+    // While someone is still editing, the folder isn't behind: a changed
+    // file counts as waiting once it's due, or when it's closed in Excel.
+    let (root, mut f) = setup("awaiting");
+    let plan = root.join("Plan.xlsx");
+    book(&plan, 0);
+    f.scan(clock(), true).unwrap();
+    book(&plan, 1);
+    let now = clock();
+    f.scan(now, true).unwrap();
+    assert_eq!(f.coverage().changed, 1);
+    assert_eq!(f.coverage().awaiting_comparison, 0, "in its quiet minutes");
+    f.closed_in_excel(&plan, now);
+    assert_eq!(f.coverage().awaiting_comparison, 1, "closed: due now");
+    f.stop().unwrap();
+}
+
+#[test]
+fn the_tray_lists_the_first_looks_mistakes_in_the_windows_order() {
+    let (root, mut f) = setup("tray-order");
+    for (n, name) in ["A.xlsx", "B.xlsx", "C.xlsx", "D.xlsx"].iter().enumerate() {
+        workbook(&root.join(name), &["Plan"], n * 7 + 1, 2);
+    }
+    f.scan(clock(), true).unwrap();
+    let shows = |text: &str| Found { visible: true, ..found(1, true, text) };
+    f.first_found(&choice_of(&f, "A.xlsx"), shows("3 cells show #REF!")).unwrap();
+    f.first_found(&choice_of(&f, "B.xlsx"), found(1, true, "A sum adds some cells twice")).unwrap();
+    f.first_found(&choice_of(&f, "C.xlsx"), shows("1 cell shows #DIV/0!")).unwrap();
+    f.first_found(&choice_of(&f, "D.xlsx"), found(1, true, "A formula’s range got shorter")).unwrap();
+    let window: Vec<_> = look(&f).mistakes.into_iter().map(|m| m.name).collect();
+    let tray: Vec<_> = f.coverage().findings.iter()
+        .map(|t| Path::new(&t.path).file_name().unwrap().to_string_lossy().into_owned()).collect();
+    assert_eq!(tray, window);
+    assert_eq!(tray, ["B.xlsx", "D.xlsx", "A.xlsx", "C.xlsx"]);
+    f.stop().unwrap();
+}

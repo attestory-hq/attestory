@@ -1456,6 +1456,11 @@ impl Folder {
             return c;
         }
         c.total = self.books.len();
+        let now = clock();
+        // The tray lists them as the window does: the folder's possible
+        // mistakes, most recently changed first, then the first look's,
+        // hidden ones first, in the order they were found.
+        let (mut saved, mut looked) = (vec![], vec![]);
         for (id, b) in &self.books {
             if b.issue == MISSING {
                 c.missing += 1;
@@ -1478,19 +1483,21 @@ impl Folder {
                 c.covered += 1;
                 if b.ready() && !b.result.as_ref().is_some_and(|r| r.complete && r.unchanged) {
                     c.changed += 1;
-                    if b.displayed().is_none() {
+                    // Due: the quiet minutes after a save are over, or it
+                    // was closed in Excel. Until then it's being edited.
+                    if b.displayed().is_none() && b.due <= now {
                         c.awaiting_comparison += 1;
                     }
                     if b.needs() {
                         c.needs += 1;
                         let result = b.displayed().unwrap();
-                        c.findings.push(TrayFinding {
+                        saved.push((std::cmp::Reverse(b.changed), TrayFinding {
                             path: self.root.join(&b.relative).to_string_lossy().into_owned(),
                             job: b.job(id),
                             message: result.text.clone(),
                             first: false,
                             checked_ms: if result.complete { b.checked_ms } else { 0 },
-                        });
+                        }));
                         c.flagged.insert(key(&self.root.join(&b.relative)));
                     }
                     if b.displayed().is_some_and(|r| !r.complete) {
@@ -1506,17 +1513,20 @@ impl Folder {
                     c.first_flagged.insert(key(&path));
                     if !c.flagged.contains(&key(&path)) {
                         let found = &first.found[id];
-                        c.findings.push(TrayFinding {
+                        looked.push(((found.visible, found.seq), TrayFinding {
                             path: path.to_string_lossy().into_owned(),
                             job: b.job(id),
                             message: found.text.clone(),
                             first: true,
                             checked_ms: if found.complete { found.checked_ms } else { 0 },
-                        });
+                        }));
                     }
                 }
             }
         }
+        saved.sort_by_key(|(order, _)| *order);
+        looked.sort_by_key(|(order, _)| *order);
+        c.findings = saved.into_iter().map(|(_, f)| f).chain(looked.into_iter().map(|(_, f)| f)).collect();
         c.first = self.first_progress();
         c.stopped = self.first_stopped();
         c

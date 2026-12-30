@@ -156,9 +156,15 @@ assert.equal(get("books").children.length,1);
 await all(get("books")).find(n => n.tag === "button").onclick();
 assert.equal(actions.at(-1).action, "review-folder");
 assert.deepEqual(JSON.parse(actions.at(-1).path),{job,first:false});
-assert.match(await tray([plan]),/Checked [89]s ago/);
+// A row with a result opens it: no "Check now", as in the window.
+const shown = await tray([plan]);
+assert.match(shown,/Checked [89]s ago/);
+assert.doesNotMatch(shown,/Check now/);
+// Without one, "Check now" starts a check.
+await tray([{...plan,last:{...plan.last,report:false}}]);
 await find("books","Check now").onclick();
 assert.deepEqual(actions.at(-1),{action:"check",path:plan.path});
+await tray([plan]);
 await all(get("books")).find(n=>n.dataset.key?.startsWith("report")).onclick();
 assert.deepEqual(actions.at(-1),{action:"report",path:plan.path});
 assert.match(await tray([plan,{...plan,subfolder:"",path:"/West/Plan.xlsx"}]),/East.*West/);
