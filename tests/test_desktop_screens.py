@@ -193,7 +193,7 @@ def test_settings_are_as_minimal_as_the_other_screens():
     about = settings[settings.index('id="about-data"'):]
     shown = settings[:settings.index('id="about-data"')]
     # One row for the folder, three switches, then quiet links.
-    assert 'id="folder-settings" class="row"' in shown and ">Change<" in shown
+    assert 'id="folder-settings" class="row"' in shown and ">Change folder…<" in shown
     assert shown.count('role="switch"') == 3
     links = re.findall(r'<button[^>]*class="link"[^>]*>([^<]+)</button>', shown)
     assert links[:3] == ["Pause", "Feedback", "Check for updates"], links
@@ -331,3 +331,24 @@ assert(find("folder-items", "It’s intentional"));
 await show({...many, mistakes: many.mistakes.slice(0, 5)});
 assert.equal(rows().length, 5);
 """)
+
+
+def test_one_way_to_say_each_thing_across_the_screens():
+    """Headings have no full stop; a folder is chosen with "Choose a
+    folder…" and changed with "Change folder…"; times say "Last checked"."""
+    ui = {p.name: p.read_text(encoding="utf-8") for p in UI.glob("*.*") if p.suffix in {".html", ".js"}}
+    headings = re.findall(r"<h1[^>]*>([^<]+)</h1>", ui["index.html"])
+    setup = ui["setup.js"]
+    title = setup[setup.index('$("setup-title").textContent ='):]
+    headings += re.findall(r'"([^"]+)"', title[:title.index(";")])
+    coverage = ui["coverage.js"]
+    heading = coverage[coverage.index("export function folderHeading"):]
+    headings += re.findall(r'return "([^"]+)"', heading[:heading.index("\n}\n")])
+    assert len(headings) > 20 and "Trust the numbers you work with" in headings
+    for text in headings:
+        assert not text.rstrip().endswith("."), text
+    labels = re.findall(r"<button[^>]*>([^<]+)</button>", ui["index.html"])
+    for words in ("Choose folder…", "Choose another folder…", "Change"):
+        assert words not in labels, words
+    assert {"Choose a folder…", "Change folder…"} <= set(labels)
+    assert "Latest completed check" not in "".join(ui.values())

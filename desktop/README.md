@@ -63,7 +63,7 @@ still come first, since the folder is still checked.
 The heading says what needs you, in this order: possible mistakes ("2
 spreadsheets to check"), "Checking paused", "Checking 500 spreadsheets"
 during the first look, "Can’t reach Clients" when the folder can't be
-reached (the line below says to choose it again with Change in Settings if
+reached (the line below says to choose it again with Change folder in Settings if
 it was moved or renamed), then "Some checks couldn’t finish" only for a real failure: a
 comparison or first-look check that failed or stopped halfway, a file that
 can't be read, or a saved list that can't be opened. After those come "2
@@ -166,8 +166,8 @@ result, while a save is waiting. Press Escape to dismiss the tray or go back.
 The main window and tray show the same review status. **You’re up to date**
 means there’s nothing waiting for review. Expand **watched spreadsheets**
 to see the files and available check times. **Folder scanned** means
-Attestory looked for files. **Latest completed check** refers to the most
-recent completed workbook check, which can be older than the folder scan.
+Attestory looked for files. **Last checked** refers to the most recent
+completed spreadsheet check, which can be older than the folder scan.
 
 **Recent activity** shows up to three results from the current list.
 Attestory keeps no separate activity log. If you skipped folder setup, save a

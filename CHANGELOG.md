@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Desktop, first run:
-  - **Setup:** the first window says "Trust the numbers you work with." with **Choose a folder…** and **Skip for now**, and "Attestory keeps a copy of each spreadsheet on this computer. Nothing is uploaded." under them. It opens at 820 × 540. While a chosen folder is read and checked it says "Checking your spreadsheets…", with the progress line and bar below and "2 spreadsheets with a possible mistake so far."; **Continue in background** goes back to work. An empty folder offers **Choose another folder…**. A folder with files not checked, or something to review, offers **Finish and view details**.
+  - **Setup:** the first window says "Trust the numbers you work with" with **Choose a folder…** and **Skip for now**, and "Attestory keeps a copy of each spreadsheet on this computer. Nothing is uploaded." under them. It opens at 820 × 540. While a chosen folder is read and checked it says "Checking your spreadsheets…", with the progress line and bar below and "2 spreadsheets with a possible mistake so far."; **Continue in background** goes back to work. An empty folder offers **Change folder…**. A folder with files not checked, or something to review, offers **Finish and view details**.
   - **Done** opens the tray menu beside the icon once, on Windows and macOS. When the icon is hidden, such as among Windows' hidden icons, the window stays open instead. Setup says "Closing this window keeps Attestory running."
   - **Start at sign-in on a Mac:** run from the disk image, Downloads or a copy macOS moved aside, setup shows "To start Attestory when you sign in, move it to Applications first." in place of the box, and Done works the first time. Turned on in Settings from there, it says "To start at sign-in, move Attestory to Applications, open it there and turn this on in Settings." instead of registering a path that goes away. Settings shows it off until it is registered from Applications.
 - Desktop, the first scan of a folder:
@@ -17,11 +17,17 @@
   - **The tray icon's tooltip** says the heading's words also for a folder with nothing open in Excel: "You’re up to date" instead of "Watching folder", "Waiting for spreadsheets", "Watching 10 spreadsheets", and "Some checks couldn’t finish" or "Can’t reach Clients" instead of "Some files couldn’t be checked".
   - A folder with files that aren't checked, such as ones only online, says "Watching 10 spreadsheets" also when every file it counts is checked, instead of "Nothing to check".
 - Desktop, home and settings:
-  - **When it was checked:** under the heading, "Latest completed check 2 min ago", or "Folder scanned" when the folder was read but nothing checked yet. The tray says the same.
+  - **When it was checked:** under the heading, "Last checked 2 min ago", as on the rows, or "Folder scanned" when the folder was read but nothing checked yet. The tray says the same.
   - **Watched spreadsheets** opens to list each watched file with its last check. **Recent activity** shows up to three recent results from the current list, named as in the rest of the window. A spreadsheet with a possible mistake, or whose check couldn't finish, isn't listed there: it has its own row above. Attestory keeps no activity log.
   - Without a folder, the home screen offers **Choose a folder…**.
   - **Settings** comes in three groups: Monitoring (the folder and Pause), Preferences (alerts, hiding details, starting at sign-in) and About Attestory (feedback, updates, About your data). Stop watching and Quit come last.
   - **Dark mode:** the window and the tray follow the system's dark appearance. The pictures sit on yellow so their outlines show.
+- Desktop, one way to say each thing on every screen:
+  - **Names without ".xlsx"** on a spreadsheet's own screen too: "Budget 2025", and "Budget v4, compared with Budget v3", as in the lists, the tray and alerts. The full names show on hover.
+  - **Folders:** "Choose a folder…" and "Change folder…" in setup, the window and Settings, where Settings said "Choose folder…" and "Change" and setup "Choose another folder…". The line for a folder out of reach says "choose it again with Change folder in Settings".
+  - **Headings** have no full stop, in setup as in the window: "You’re all set", "Your folder is connected".
+  - **The first look's button** says "Hide" while it is still checking, and "Done" once it has finished.
+  - **Files that weren't checked** are said once: the line under the heading gives every reason, now including files that couldn't be read ("3 spreadsheets weren’t checked: too large, couldn’t be read."), and the list opened below names the files, each with its reason, and what to do, without the reasons again.
 - Desktop, Mac installer: the disk image shows the app and the Applications folder side by side on a background. `desktop/scripts/verify-macos-release.sh` checks a signed image: it mounts it read-only and checks the Applications link, the signature, the notarization ticket and Gatekeeper.
 - Findings, severities, codes, JSON and alert rules are unchanged. The shared core is unchanged.
 

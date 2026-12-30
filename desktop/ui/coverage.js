@@ -25,7 +25,7 @@ export function coverage(c, paused = false) {
 // The folder by name, and what to do if it was moved: "Change" is the
 // button next to the folder in Settings.
 const unreachable = c => "We can’t reach " + (c.name || "this folder") +
-  ". If you moved or renamed it, choose it again with Change in Settings. We’ll keep trying.";
+  ". If you moved or renamed it, choose it again with Change folder in Settings. We’ll keep trying.";
 
 const spreadsheets = n => n + (n === 1 ? " spreadsheet" : " spreadsheets");
 
@@ -87,6 +87,13 @@ export function exclusions(c) {
   return (c.online || 0) + (c.protected || 0) + (c.large || 0) + (c.unwatched || 0) + (c.full || 0);
 }
 
+// Whether the line under the heading gives the reasons files weren't checked:
+// only when nothing else needs saying. The list then names just the files.
+export function leadSaysWhy(c, paused = false, mistakes = 0) {
+  return !!c && !paused && !c.index_unavailable && !c.scanning && !c.offline && !noCoverage(c) && !c.first &&
+    !!(c.covered || c.total) && exclusions(c) + (c.unavailable || 0) > 0 && !c.pending && !mistakes && !c.awaiting_comparison;
+}
+
 // The line under it: how many are left, else what is watched.
 export function folderLead(c, paused = false, mistakes = 0) {
   if (!c) return "";
@@ -101,16 +108,19 @@ export function folderLead(c, paused = false, mistakes = 0) {
   // The same line with or without a possible mistake in the heading.
   if (c.first) return checkingLine(c);
   if (!c.covered && c.total === 0 && !mistakes) return "Add .xlsx or .xlsm files to " + c.name + ".";
-  if (exclusions(c) && !c.pending && !mistakes && !c.awaiting_comparison) {
-    const n = exclusions(c);
+  // Every reason, once: the list below names the files, not the reasons again.
+  const unread = c.unavailable || 0;
+  if (leadSaysWhy(c, paused, mistakes)) {
+    const n = exclusions(c) + unread;
     const files = spreadsheets(n) + (n === 1 ? " is " : " are ");
     if (c.online === n) return files + "only online.";
     if (c.protected === n) return files + "password-protected.";
     if (c.large === n) return files + "too large to check.";
     if ((c.unwatched || 0) + (c.full || 0) === n) return files + "over Attestory’s limits.";
+    if (unread === n) return spreadsheets(n) + " couldn’t be read.";
     // A mix: why, in the list's words, without repeating its row.
     const why = [c.online && "only online", c.protected && "password-protected", c.large && "too large",
-      (c.unwatched || c.full) && "over Attestory’s limits"].filter(Boolean);
+      (c.unwatched || c.full) && "over Attestory’s limits", unread && "couldn’t be read"].filter(Boolean);
     return spreadsheets(n) + (n === 1 ? " wasn’t" : " weren’t") + " checked: " + why.join(", ") + ".";
   }
   return "Watching " + spreadsheets(c.covered) + " in " + c.name + ".";

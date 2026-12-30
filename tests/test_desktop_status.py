@@ -150,10 +150,13 @@ const rows = [{large:true, message:"Too large to check"}, {large:true, message:"
 // Not checked, so not "You’re up to date".
 const s = await screenOf({covered:4, total:7, large:2, unavailable:1}, rows);
 assert.equal(s.heading, "Some checks couldn’t finish");
+// Every reason once, under the heading, the unreadable one included.
+assert.equal(s.notice, "3 spreadsheets weren’t checked: too large, couldn’t be read.");
 const fold = get("folder-rows").children.find(r => text(r).startsWith("3 spreadsheets weren’t checked"));
 fold.onclick();
 const lines = get("folder-rows").children.map(text);
-assert(lines.some(t => t === "2 spreadsheets are too large to check. 1 spreadsheet couldn’t be read."), JSON.stringify(lines));
+// Opened: the files, each with its reason, not the reasons again.
+assert(!lines.some(t => /too large to check\\.|couldn’t be read\\./.test(t)), JSON.stringify(lines));
 assert(lines.some(t => t.startsWith("F0 Too large to check")));
 assert(lines.some(t => t.startsWith("F1 Changed, but too large to compare")));
 assert.equal(coverage({covered:4, large:1}).text, "Watching 4 spreadsheets · 1 spreadsheet is too large to check");
@@ -197,7 +200,7 @@ assert.doesNotMatch(s.notice + " " + s.lines.join(" "), /can’t reach/);
 assert.equal(s.notice, "We can’t open the saved list. In Settings, stop watching to delete the saved copies, then choose the folder again.");
 // A folder that really is gone still says so.
 const gone = await screenOf({offline:true});
-assert.equal(gone.notice, "We can’t reach Clients. If you moved or renamed it, choose it again with Change in Settings. We’ll keep trying.");
+assert.equal(gone.notice, "We can’t reach Clients. If you moved or renamed it, choose it again with Change folder in Settings. We’ll keep trying.");
 """)
 
 
@@ -218,7 +221,7 @@ assert.match(text(get("watched-files")), /East\/B.xlsx.*West\/B.xlsx/);
 view.watched.forEach((entry,i)=>entry[1]=Date.now()-5000+i);
 view.coverage.latest_check_ms=view.watched[3][1];
 await ui.refresh();
-assert.match(text(get("home-time")), /Latest completed check/);
+assert.match(text(get("home-time")), /^Last checked /);
 assert.equal(get("recent-files").children.length,3);
 // Named as open spreadsheets are, without ".xlsx".
 assert.match(text(get("recent-files").children[0]), /^D \d+s ago$/);

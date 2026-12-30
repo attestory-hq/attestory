@@ -89,5 +89,5 @@ export function freshness(node, c, open, paused) {
   node.hidden = paused || !(checked || scan);
   if (node.hidden) return;
   node.replaceChildren();
-  showTime(node, {checked: checked || scan}, checked ? "Latest completed check " : "Folder scanned ");
+  showTime(node, {checked: checked || scan}, checked ? "Last checked " : "Folder scanned ");
 }

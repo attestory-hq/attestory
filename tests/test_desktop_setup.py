@@ -463,7 +463,7 @@ assert.equal(text(mistaken), "2 spreadsheets have a possible mistake " +
 button(earlier, "See what changed").onclick();
 let open = lines.children[0];
 assert.equal(all(open).filter(x => x.textContent === "Not the same file").length, 5);
-assert.match(text(open), /Budget 1 v4\\.xlsx, compared with Budget 1 v3\\.xlsx 2 inputs changed\\./);
+assert.match(text(open), /Budget 1 v4, compared with Budget 1 v3 2 inputs changed\\./);
 button(open, "3 more").onclick();
 open = lines.children[0];
 assert.equal(all(open).filter(x => x.textContent === "Not the same file").length, 8);
@@ -475,14 +475,16 @@ assert.doesNotMatch(words, /warning|worth reviewing|Mark /i);
 await button(open, "Not the same file").onclick();
 assert.deepEqual([actions.at(-1).action, actions.at(-1).key], ["not-same", "k1"]);
 // A click opens the normal report, without "Mark as seen".
-button(lines.children[0], "Budget 2 v4.xlsx, compared with Budget 2 v3.xlsx").onclick();
+button(lines.children[0], "Budget 2 v4, compared with Budget 2 v3").onclick();
 await tick(); await tick();
 assert.deepEqual(copies, ["o2.h", "n2.h"]);
 workers.at(-1).onmessage({data:{summary:{complete:true, blocking:true, text:"x"}, html:"report"}});
 await tick();
 assert.match(receipt.innerHTML, /report/);
 assert(get("folder-seen").hidden);
-assert.equal(get("folder-name").textContent, "Budget 2 v4.xlsx, compared with Budget 2 v3.xlsx");
+assert.equal(get("folder-name").textContent, "Budget 2 v4, compared with Budget 2 v3");
+// The full names on hover.
+assert.equal(get("folder-name").title, "Budget 2 v4.xlsx, compared with Budget 2 v3.xlsx");
 assert(!actions.some(a => ["seen", "intentional", "finish", "pair"].includes(a.action)));
 ui.close();
 // One line: possible mistakes only.
@@ -492,7 +494,12 @@ assert.equal(get("first-lines").children.length, 1);
 assert.match(text(get("first-lines")), /^1 spreadsheet has a possible mistake Forecast/);
 // The line under the heading says how far the check is; not again here.
 assert.equal(get("first-status").textContent, "");
+// Still checking: the list can be hidden, not done.
+assert.equal(get("first-done").textContent, "Hide");
 assert.notEqual(get("folder-heading").textContent, "You’re up to date");
+first = {earlier:[], mistakes:mistakes.slice(0, 1), unchecked:0, waiting:0, next:null};
+await ui.refresh();
+assert.equal(get("first-done").textContent, "Done");
 // None: the screen stays as it was.
 first = {earlier:[], mistakes:[], unchecked:1, waiting:0, next:null};
 await ui.refresh();

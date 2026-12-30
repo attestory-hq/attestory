@@ -1,6 +1,6 @@
 import {relayInflate} from "./inflate.js";
 import {compareFolder, lintFolder} from "./folder-report.js";
-import {currentHeading, reviewRows, coverage, folderHeading, folderLead, onlineOnly, progress, savedCopies} from "./coverage.js";
+import {currentHeading, leadSaysWhy, reviewRows, coverage, folderHeading, folderLead, onlineOnly, progress, savedCopies} from "./coverage.js";
 import {freshness, showTime, capped, cellLabel, el, linkRow, textButton, tile} from "./screens.js";
 import {count as plural, fileTitle} from "./words.js";
 import {changeCount, relatedFindings, where} from "./changes.js";
@@ -355,7 +355,7 @@ export function createFolder(invoke, listen, back, notify) {
     const same = file?.source === "open" && file.id === id && !$("folder-details").hidden;
     if (!same) {
       close();
-      showScreen(name, path);
+      showScreen(fileTitle(name), path);
     }
     file = {source: "open", id, group: same ? file.group : null, page: same ? file.page : 0, screen: model, onIntentional,
       othersOpen: same ? file.othersOpen : false, allChanges: same ? file.allChanges : false,
@@ -375,7 +375,7 @@ export function createFolder(invoke, listen, back, notify) {
     clearReport();
     stale = false;
     review = row.job;
-    showScreen(row.name, row.name);
+    showScreen(fileTitle(row.name), row.name);
     $("folder-progress").textContent = "Comparing with your saved copy…";
     $("folder-name").focus();
     window.scrollTo(0, 0);
@@ -387,13 +387,14 @@ export function createFolder(invoke, listen, back, notify) {
     clearReport();
     stale = false;
     review = null;
-    showScreen(pairName(pair), pairName(pair));
+    showScreen(pairName(pair), pair.name + ", compared with " + pair.older_name);
     $("folder-progress").textContent = "Comparing…";
     $("folder-name").focus();
     window.scrollTo(0, 0);
     return compare(null, true, pair);
   }
-  const pairName = pair => pair.name + ", compared with " + pair.older_name;
+  // Named as everywhere else, without ".xlsx"; the full names on hover.
+  const pairName = pair => fileTitle(pair.name) + ", compared with " + fileTitle(pair.older_name);
   const spreadsheets = (n, one, many) => n + (n === 1 ? " spreadsheet " + one : " spreadsheets " + many);
 
   // After the first scan, once: earlier versions, then possible mistakes.
@@ -409,6 +410,7 @@ export function createFolder(invoke, listen, back, notify) {
     const status = [];
     if (first.unchecked) status.push(spreadsheets(first.unchecked, "couldn’t be checked.", "couldn’t be checked."));
     $("first-status").textContent = paused && first.waiting ? "Checking paused." : status.join(" ");
+    $("first-done").textContent = first.waiting ? "Hide" : "Done";
     const data = JSON.stringify([first.earlier, first.mistakes, earlierOpen, earlierAll, mistakesAll, paused]);
     if (firstShown === data) return;
     firstShown = data;
@@ -756,8 +758,11 @@ export function createFolder(invoke, listen, back, notify) {
         const why = el("div", "row note");
         // The hint on files only online already says they aren't checked.
         const hint = flag === "uncheckedOpen" && !$("folder-online").hidden;
-        why.append(...group.filter(([, text]) => !(hint && text.includes("only online")))
-          .map(([, text, more]) => el("p", "", text + "." + (more ? " " + more : ""))));
+        // When the line under the heading gave the reasons, and each file
+        // says its own, only what to do about them; else the reasons too.
+        const said = flag === "uncheckedOpen" && leadSaysWhy(c, paused, headingState.mistakes);
+        why.append(...group.filter(([, text, more]) => (said ? more : !(hint && text.includes("only online"))))
+          .map(([, text, more]) => el("p", "", said ? more : text + "." + (more ? " " + more : ""))));
         if (hint) why.append($("folder-online"));
         if (flag === "uncheckedOpen" && !$("folder-retry").hidden) why.append($("folder-retry"));
         items.push(why, ...(flag === "uncheckedOpen" ? issues.map(r => rowNode(r, labels)) : []));

@@ -96,7 +96,7 @@ s = await screenOf({covered:6, total:6, stopped:1});
 assert.equal(s.heading, "Some checks couldn’t finish");
 s = await screenOf({offline:true});
 assert.equal(s.heading, "Can’t reach Clients");
-assert.equal(s.notice, "We can’t reach Clients. If you moved or renamed it, choose it again with Change in Settings. We’ll keep trying.");
+assert.equal(s.notice, "We can’t reach Clients. If you moved or renamed it, choose it again with Change folder in Settings. We’ll keep trying.");
 """)
 
 

@@ -24,10 +24,10 @@ export function createSetup(invoke, folders, showDetails) {
     const empty = c && !c.covered && !c.pending && !c.total;
     $("setup-background").hidden = !busy;
     $("welcome").setAttribute?.("data-step", choosing ? "choose" : busy ? "scan" : "finish");
-    $("setup-title").textContent = choosing ? "Trust the numbers you work with."
+    $("setup-title").textContent = choosing ? "Trust the numbers you work with"
       : busy ? "Checking your spreadsheets…" : limited ? "Check your folder setup"
       : empty ? "Waiting for spreadsheets" : c?.pending || c?.needs ? "Ready for review"
-      : c ? "Your folder is connected." : "You’re all set.";
+      : c ? "Your folder is connected" : "You’re all set";
     $("setup-baseline").hidden = !c?.covered || busy || limited;
     $("setup-name").textContent = c?.name ?? "";
     // The online-only explanation below already includes its count.
