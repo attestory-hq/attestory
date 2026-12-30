@@ -222,7 +222,7 @@ Attestory never unhides, edits, saves or enables anything. **Copy old
 formula** copies text only. Finish editing in Excel before clicking.
 
 On first run, Attestory on Windows and macOS offers **Choose a folder** or **Skip for now**. Choosing
-starts a local scan. The setup screen shows progress and how many workbooks
+starts a local scan. The setup screen shows the same progress line and bar, what was found so far, and how many workbooks
 are watched. **Continue in background** lets you return to work during the scan.
 Skipping leaves Excel save checks available. Files that need a version choice or are unavailable appear
 separately. Open the tray to see the last scan and select the folder to
@@ -231,8 +231,10 @@ review changes. When access is interrupted, reconnect the folder and choose
 without stopping first.
 
 On Windows and macOS, **Start Attestory when I sign in** is preselected on
-the final setup screen. Clear it to opt out. Finishing setup applies your
-choice. On Windows and macOS, **Done** opens the menu beside the icon once.
+the final setup screen. Clear it to opt out. On a Mac running from the disk
+image, Downloads or anywhere outside Applications, setup says "To start
+Attestory when you sign in, move it to Applications first." in its place.
+Finishing setup applies your choice. On Windows and macOS, **Done** opens the menu beside the icon once.
 If Attestory cannot locate a visible icon, the main window stays open.
 Existing users keep their settings. **Start Attestory when I sign in** in Settings registers the
 current executable for your account using the Windows Run key or a macOS
@@ -271,8 +273,11 @@ starting copy in the background, one at a time, files open in Excel first.
 The first look runs gently: after each check it rests twice as long as the
 check took, so it uses about a third of one processor core and may take a
 few minutes. A change to a watched file never waits for it. Until it is done,
-the window and the tray say "Checking 500 spreadsheets" with how many are
-left, also after a restart in the middle of it, and never "You’re up to date".
+the window and the tray say "Checking 500 spreadsheets", also after a
+restart in the middle of it, and never "You’re up to date". One line under
+it counts up, in setup, the window and the tray: "Reading the folder · 56 of
+500", then "44 of 500 checked · about 6 min left", with a bar. The time left
+shows once 10 spreadsheets are checked, at this run's pace per byte.
 Only possible mistakes are counted, in one sentence such as "14 cells show
 #REF!". A mistake nobody sees on opening the file comes first: "A sum adds
 some cells twice · Plan!K569, and 14 cells show #REF!", and its cell is the
