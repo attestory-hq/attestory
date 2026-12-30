@@ -1424,7 +1424,7 @@ pub(crate) struct FirstProgress {
     compares: usize,
     /// Spreadsheets with a possible mistake so far.
     mistakes: usize,
-    /// About how long the rest takes, at the pace of the latest checks.
+    /// About how long the rest takes, at this run's pace per byte.
     eta_ms: Option<u64>,
 }
 
@@ -1432,17 +1432,20 @@ pub(crate) struct FirstProgress {
 /// would count the time the app wasn't running.
 static STARTED: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
 
-/// The pace of the latest checks in this run, at most 20, from at least 5:
-/// the time each took, rests included, times what is left.
-fn eta(mut times: Vec<u64>, started: u64, left: usize) -> Option<u64> {
-    times.retain(|t| *t >= started);
-    times.sort_unstable();
-    let recent = &times[times.len().saturating_sub(20)..];
-    if recent.len() < 5 || left == 0 {
+/// The time the rest takes at this run's pace per byte: a check takes about
+/// as long as the file is large, rests included, so counting files is far
+/// off when the large ones come first. From the first check to the latest,
+/// over the bytes checked after the first; from at least 10 checks and 15 s.
+/// `checks`: (when, bytes) of each check; `left`: the bytes still to check.
+fn eta(mut checks: Vec<(u64, u64)>, started: u64, left: u64) -> Option<u64> {
+    checks.retain(|(t, _)| *t >= started);
+    checks.sort_unstable();
+    let (first, last) = (checks.first()?.0, checks.last()?.0);
+    let bytes: u64 = checks[1..].iter().map(|(_, b)| b).sum();
+    if checks.len() < 10 || last - first < 15_000 || bytes == 0 || left == 0 {
         return None;
     }
-    let each = (recent[recent.len() - 1] - recent[0]) / (recent.len() as u64 - 1);
-    Some(each.saturating_mul(left as u64))
+    Some(((last - first) as u128 * left as u128 / bytes as u128) as u64)
 }
 
 impl Coverage {
@@ -1621,7 +1624,7 @@ impl Folder {
     fn first_progress(&self) -> Option<FirstProgress> {
         let started = *STARTED.get_or_init(clock);
         let first = self.first.as_ref()?;
-        let (mut total, mut left) = (0, 0);
+        let (mut total, mut left, mut left_bytes) = (0, 0, 0);
         for (id, b) in &self.books {
             if b.issue == MISSING || b.seen.is_empty() {
                 continue;
@@ -1629,6 +1632,7 @@ impl Folder {
             total += 1;
             if b.issue.is_empty() && !first.found.get(id).is_some_and(|f| f.copy == b.seen) {
                 left += 1;
+                left_bytes += b.size;
             }
         }
         let compares = self
@@ -1647,13 +1651,17 @@ impl Folder {
             .iter()
             .filter(|(id, b)| b.issue != MISSING && first.found.get(*id).is_some_and(|f| f.copy == b.seen && f.blocking > 0))
             .count();
-        let times = first.found.values().map(|f| f.checked_ms).collect();
+        let checks: Vec<(u64, u64)> = first.found.iter()
+            .filter_map(|(id, f)| Some((f.checked_ms, self.books.get(id)?.size)))
+            .collect();
+        // A comparison reads two files: counted as two of the average size.
+        let average = checks.iter().map(|(_, b)| b).sum::<u64>() / (checks.len() as u64).max(1);
         (left + compares > 0).then(|| FirstProgress {
             total,
             left,
             compares,
             mistakes,
-            eta_ms: eta(times, started, left + compares),
+            eta_ms: eta(checks, started, left_bytes + 2 * average * compares as u64),
         })
     }
 }

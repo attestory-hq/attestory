@@ -1821,21 +1821,23 @@ fn the_tray_says_the_quiet_headings_in_the_window_s_words() {
 }
 
 #[test]
-fn the_time_left_follows_the_pace_of_the_latest_checks_in_this_run() {
+fn the_time_left_follows_this_run_s_pace_per_byte() {
     let started = 1_000_000;
-    // Four checks aren't enough to tell; five are.
-    let every = |n: u64, gap: u64| (0..n).map(|i| started + i * gap).collect::<Vec<_>>();
-    assert_eq!(eta(every(4, 3000), started, 10), None);
-    assert_eq!(eta(every(5, 3000), started, 10), Some(30_000));
+    // Every 2 s a check of 1000 bytes: 2 ms a byte.
+    let even = |n: u64| (0..n).map(|i| (started + i * 2000, 1000)).collect::<Vec<_>>();
+    // Fewer than 10 checks, or less than 15 s: not yet.
+    assert_eq!(eta(even(9), started, 50_000), None);
+    assert_eq!(eta((0..12).map(|i| (started + i * 100, 1000)).collect(), started, 50_000), None);
+    assert_eq!(eta(even(10), started, 50_000), Some(100_000));
     // Nothing left: no estimate.
-    assert_eq!(eta(every(5, 3000), started, 0), None);
-    // Only the latest 20: slow checks long ago don't count.
-    let mut times = every(10, 60_000);
-    let last = times[9];
-    times.extend((1..=20).map(|i| last + i * 2000));
-    assert_eq!(eta(times, started, 5), Some(10_000));
+    assert_eq!(eta(even(10), started, 0), None);
+    // Large files first: the pace per byte holds where a count would be off.
+    // Ten checks of 10 kB, 20 s apart: 2 ms a byte, so 100 small files of
+    // 1 kB left take 200 s, not the 2000 s ten-per-200-s would say.
+    let large: Vec<_> = (0..10).map(|i| (started + i * 20_000, 10_000)).collect();
+    assert_eq!(eta(large, started, 100 * 1000), Some(200_000));
     // Checks before this run started, such as before a restart, don't count.
-    let mut times = vec![1, 2, 3, 4, 5, 6];
-    times.extend(every(3, 1000));
-    assert_eq!(eta(times, started, 5), None);
+    let mut checks = (0..10).map(|i| (i, 1000)).collect::<Vec<_>>();
+    checks.extend(even(3));
+    assert_eq!(eta(checks, started, 5000), None);
 }
