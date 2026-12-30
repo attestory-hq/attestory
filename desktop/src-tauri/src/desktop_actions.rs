@@ -43,8 +43,18 @@ fn configure(file: &Path, executable: &Path, enabled: Option<bool>) -> Result<bo
     if existing.as_ref().is_some_and(|s| !s.contains(MARK)) {
         return Err("A different login item already uses this name.".into());
     }
+    // A mounted DMG or Gatekeeper's translocated copy disappears after launch.
+    let installed = executable.starts_with("/Applications")
+        || std::env::var_os("HOME").is_some_and(|home| {
+            executable.starts_with(PathBuf::from(home).join("Applications"))
+        });
+    let stable = installed && executable.ancestors().nth(3).is_some_and(|bundle| {
+        bundle.extension().is_some_and(|ext| ext == "app")
+            && executable.parent() == Some(bundle.join("Contents/MacOS").as_path())
+    });
     match enabled {
-        None => Ok(existing.is_some()),
+        None => Ok(stable && existing.as_ref() == Some(&contents)),
+        Some(true) if !stable => Err("To start at sign-in, move Attestory to Applications, open it there and turn this on in Settings.".into()),
         Some(false) => {
             if existing.is_some() {
                 fs::remove_file(file).map_err(|e| e.to_string())?;
@@ -87,12 +97,23 @@ mod tests {
     fn opt_in_and_out_only_manage_our_own_file() {
         let path =
             std::env::temp_dir().join(format!("attestory-login-{}.plist", std::process::id()));
-        let set = |enabled| configure(&path, Path::new("/Applications/A & B/Attestory"), enabled);
+        let set = |enabled| configure(&path, Path::new("/Applications/A & B.app/Contents/MacOS/Attestory"), enabled);
         assert!(!set(None).unwrap());
         assert!(set(Some(true)).unwrap());
         let xml = fs::read_to_string(&path).unwrap();
         assert!(xml.contains("A &amp; B") && xml.contains("--background"));
         assert!(set(None).unwrap());
+        for exe in [
+            "/Volumes/Attestory/Attestory.app/Contents/MacOS/Attestory",
+            "/private/var/AppTranslocation/id/d/Attestory.app/Contents/MacOS/Attestory",
+        ] {
+            assert!(configure(&path, Path::new(exe), Some(true)).is_err());
+            assert_eq!(fs::read_to_string(&path).unwrap(), xml);
+        }
+        let moved = Path::new("/Applications/Attestory.app/Contents/MacOS/Attestory");
+        assert!(!configure(&path, moved, None).unwrap());
+        assert!(configure(&path, moved, Some(true)).unwrap());
+        assert!(configure(&path, moved, None).unwrap());
         assert!(!set(Some(false)).unwrap());
         fs::write(&path, "unrelated").unwrap();
         assert!(set(Some(false)).is_err());

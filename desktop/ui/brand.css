@@ -8,8 +8,10 @@
    15.9:1), and black for the one safe next step (white on it 18.5:1). */
 :root {
   --page: #f6f6ef;
-  --text: #121410;
-  --quiet: #5f6258;
+  --text: var(--ink);
+  --ink: #121410;
+  --quiet: var(--secondary);
+  --secondary: #5f6258;
   --rule: #dfe0d7;
   --on-dark: #ffffff;
   --mistake: #ff4100;
@@ -73,3 +75,20 @@ button.row:hover:enabled b { text-decoration: underline; text-underline-offset: 
 .lead:empty { display: none; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--space-5); row-gap: var(--space-2); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #191b17;
+    --ink: #f6f6ef;
+    --secondary: #bdc1b5;
+    --rule: #40433a;
+    --on-dark: #121410;
+    --dark-hover: #dfe0d7;
+  }
+  img[src="attestory.svg"] { filter: invert(1) hue-rotate(180deg); }
+  button.go { color: var(--on-dark); }
+}
+#welcome[data-step="choose"] { --size-title: 36px; }
+.fresh { margin: var(--space-1) 0 0; color: var(--quiet); }
+.fresh small { font-size: var(--size-small); }

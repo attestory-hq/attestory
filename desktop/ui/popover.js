@@ -1,7 +1,7 @@
 import {noCoverage, coverage, folderHeading, folderLead, reviewRows} from "./coverage.js";
 import {coalesced} from "./redraw.js";
 import {openRows, stableRows, startClock} from "./freshness.js";
-import {el, linkRow, showTime, tile} from "./screens.js";
+import {freshness, el, linkRow, showTime, tile} from "./screens.js";
 import {fileTitle} from "./words.js";
 
 const {invoke} = window.__TAURI__.core;
@@ -64,12 +64,13 @@ async function render() {
     c?.offline || c?.index_unavailable ? "Interrupted" :
     s.discovering || c?.scanning || c?.first || open.some(w => w.checking) ? "Checking…" :
     noCoverage(c) || open.some(w => w.unavailable || w.incomplete) ? "" : "Watching";
-  $("tray-title").textContent = folderHeading(c, {mistakes, paused: s.paused, disconnected,
+  $("tray-title").textContent = folderHeading(c, {checked: open.some(r => r.checked), mistakes, paused: s.paused, disconnected,
     closed: ordinary.some(r => r.closed && !r.incomplete), discovering: s.discovering,
     unavailable: ordinary.some(r => r.unavailable), partial: open.some(w => w.incomplete), waiting: ordinary.some(w => w.waiting),
     busy: open.some(w => w.checking)});
   $("tray-lead").textContent = !c ? (s.discovering || open.length || s.paused || disconnected ? "" : "Save a spreadsheet in Excel to check it.")
     : state.limited && !noCoverage(c) && !s.paused && !c.first ? state.text : folderLead(c, s.paused, mistakes);
+  freshness($("tray-time"), c, open, s.paused);
   const focus = document.activeElement?.dataset?.key;
   $("resume").hidden = !s.paused;
   const notes = [s.excel_message].filter(Boolean).map(text => {

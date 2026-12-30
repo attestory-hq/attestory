@@ -163,14 +163,20 @@ checking** in the tray after pausing. Click a spreadsheet to open its
 review in the window: a folder's review opens only for the same version, else
 the window says the review has changed. **Check now** shows only on a row without a
 result, while a save is waiting. Press Escape to dismiss the tray or go back.
-Hovering over the tray icon says what the heading says: "2 spreadsheets to
-check", "Some checks couldn’t finish", "Nothing to check" or "2 spreadsheets
-waiting to be checked", or what is being checked.
-Open **Settings** from the tray or main window: one row for the watched folder
-with **Change**, switches for alerts, hiding details in alerts and starting
-when you sign in, then quiet links to pause, stop watching (which asks first,
-because it deletes the saved copies), send feedback, check for updates, read
-**About your data** or quit. Closing the window keeps the app in the menu bar. Use
+The main window and tray show the same review status. **You’re up to date**
+means there’s nothing waiting for review. Expand **watched spreadsheets**
+to see the files and available check times. **Folder scanned** means
+Attestory looked for files. **Latest completed check** refers to the most
+recent completed workbook check, which can be older than the folder scan.
+
+**Recent activity** shows up to three results from the current list.
+Attestory keeps no separate activity log. If you skipped folder setup, save a
+spreadsheet in Excel to start checking or choose a folder from the main window.
+
+Open **Settings** from the tray or main window. **Monitoring** contains folder
+controls and Pause. **Preferences** controls alerts, privacy and sign-in.
+**About Attestory** includes feedback, updates and local data information.
+**Stop watching** asks before deleting saved copies. Closing the window keeps the app in the menu bar. Use
 Quit Attestory to stop it. Set `ATTESTORY_APP_DIR` to an isolated directory
 for development settings.
 
@@ -215,9 +221,10 @@ the comparison it says that first.
 Attestory never unhides, edits, saves or enables anything. **Copy old
 formula** copies text only. Finish editing in Excel before clicking.
 
-On first run, Attestory on Windows and macOS offers **Choose folder** or **Skip for now**. Choosing
+On first run, Attestory on Windows and macOS offers **Choose a folder** or **Skip for now**. Choosing
 starts a local scan. The setup screen shows progress and how many workbooks
-are watched. Files that need a version choice or are unavailable appear
+are watched. **Continue in background** lets you return to work during the scan.
+Skipping leaves Excel save checks available. Files that need a version choice or are unavailable appear
 separately. Open the tray to see the last scan and select the folder to
 review changes. When access is interrupted, reconnect the folder and choose
 **Try again** or wait for the automatic retry. Use **Settings → Change folder** to switch
@@ -225,10 +232,12 @@ without stopping first.
 
 On Windows and macOS, **Start Attestory when I sign in** is preselected on
 the final setup screen. Clear it to opt out. Finishing setup applies your
-choice and hides the main window when a tray or menu bar icon is available.
+choice. On Windows and macOS, **Done** opens the menu beside the icon once.
+If Attestory cannot locate a visible icon, the main window stays open.
 Existing users keep their settings. **Start Attestory when I sign in** in Settings registers the
 current executable for your account using the Windows Run key or a macOS
-LaunchAgent. The app starts in the background. Enable this from the installed
+LaunchAgent. On a Mac, open the app from Applications or your personal
+Applications folder before enabling this. The app starts in the background. Enable this from the installed
 app and turn it off before moving or removing the executable.
 
 ## Changed inputs
@@ -263,7 +272,7 @@ The first look runs gently: after each check it rests twice as long as the
 check took, so it uses about a third of one processor core and may take a
 few minutes. A change to a watched file never waits for it. Until it is done,
 the window and the tray say "Checking 500 spreadsheets" with how many are
-left, also after a restart in the middle of it, and never "Nothing to check".
+left, also after a restart in the middle of it, and never "You’re up to date".
 Only possible mistakes are counted, in one sentence such as "14 cells show
 #REF!". A mistake nobody sees on opening the file comes first: "A sum adds
 some cells twice · Plan!K569, and 14 cells show #REF!", and its cell is the
@@ -523,3 +532,21 @@ and message handling, so it cannot isolate IPC cost. On older WebKit,
 matching worksheet compression methods and compressed payload hashes
 let the checker skip a Rust decoder call when reuse is safe. Re-encoding
 a worksheet can cause a cache miss even if its XML is unchanged.
+
+## Mac installer release check
+
+For a signed release, use a dedicated signing environment with an approved
+Developer ID Application identity. Confirm the public signer name before
+distribution. Keep credentials out of the repository. Sign the app before
+packaging and notarize and staple the final disk image. Run the following
+from the desktop directory against the exact image intended for distribution.
+
+```sh
+bash scripts/verify-macos-release.sh /path/to/Attestory-macos-universal.dmg
+```
+
+This manual check mounts the image read-only, checks the Applications link,
+signature, ticket and Gatekeeper assessment, then ejects it. Also test the
+download in a fresh Mac account. Check that the arrow sits between the icons,
+drag the app to Applications, eject the image, and launch the installed copy.
+Verify setup appears once and a subsequent sign-in starts quietly.

@@ -50,7 +50,8 @@ function checking(c) {
 // online, password-protected or too large are normal with OneDrive and
 // don't go away: the list says they weren't checked. `partial`: a check of
 // a spreadsheet open in Excel failed (openFailed).
-export function folderHeading(c, {mistakes = 0, paused = false, partial = false, busy = false, waiting = false, disconnected = false, unavailable = false, closed = false, discovering = false} = {}) {
+export const currentHeading = "You’re up to date";
+export function folderHeading(c, {checked = false, mistakes = 0, paused = false, partial = false, busy = false, waiting = false, disconnected = false, unavailable = false, closed = false, discovering = false} = {}) {
   if (mistakes) return spreadsheets(mistakes) + " to check";
   if (paused) return "Checking paused";
   if (closed) return "Review a closed spreadsheet";
@@ -69,8 +70,10 @@ export function folderHeading(c, {mistakes = 0, paused = false, partial = false,
   if (c?.pending) return spreadsheets(c.pending) + " to review";
   if (noCoverage(c)) return "No spreadsheets checked in this folder";
   if (c?.covered === 0 && c.total === 0) return "Waiting for spreadsheets";
-  if (c?.covered > 0 && c.total > c.covered && exclusions(c)) return "Watching " + spreadsheets(c.covered);
-  return "Nothing to check";
+  if (c?.covered > 0 && exclusions(c)) return "Watching " + spreadsheets(c.covered);
+  if (c?.settling) return "Waiting for saves to finish";
+  if (c?.missing) return "Some spreadsheets are missing";
+  return c?.covered || checked ? currentHeading : "Ready to check your next save";
 }
 
 // A spreadsheet open in Excel whose check failed or stopped halfway. One
@@ -84,7 +87,7 @@ export function noCoverage(c) {
 // A spreadsheet open in Excel with no check yet.
 export const waitingLine = paused => paused ? "Not checked while paused." : "Save it to check it.";
 
-function exclusions(c) {
+export function exclusions(c) {
   return (c.online || 0) + (c.protected || 0) + (c.large || 0) + (c.unwatched || 0) + (c.full || 0);
 }
 

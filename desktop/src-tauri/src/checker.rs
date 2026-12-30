@@ -637,7 +637,7 @@ pub fn light(books: &[BookStatus], paused: bool, pinned_only: bool) -> (Light, S
         } else { "Attestory — Some spreadsheets haven’t been checked".into() });
     }
     if !checked.is_empty() {
-        return (Light::Pass, "Attestory — Nothing to check".into());
+        return (Light::Pass, "Attestory — You’re up to date".into());
     }
     let what = match (books.len(), pinned_only) {
         (0, true) => "no pinned workbook".to_string(),
@@ -1220,7 +1220,15 @@ pub fn tray_action(app: AppHandle, action: String, path: Option<String>) -> Resu
         ("finish-setup", None) => {
             if app.state::<crate::HasTray>().0 {
                 if let Some(main) = app.get_webview_window("main") {
+                    #[cfg(target_os = "linux")]
                     main.hide().map_err(|e| e.to_string())?;
+                    #[cfg(not(target_os = "linux"))]
+                    if let Some(icon) = visible_tray_icon(&app) {
+                        main.hide().map_err(|e| e.to_string())?;
+                        if !show_popover(&app, icon) {
+                            crate::show_main_window(&app);
+                        }
+                    }
                 }
             }
             Ok(())
@@ -1249,6 +1257,27 @@ pub fn tray_action(app: AppHandle, action: String, path: Option<String>) -> Resu
     }
 }
 
+// If the system hides the icon (including Windows overflow), keep the
+// workspace visible instead of opening a floating panel at a guessed point.
+#[cfg(not(target_os = "linux"))]
+fn visible_tray_icon(app: &AppHandle) -> Option<TrayRect> {
+    let rect = app.tray_by_id("main")?.rect().ok()??;
+    let window = app.get_webview_window("popover")?;
+    let scale = window.scale_factor().ok()?;
+    let p = rect.position.to_physical::<f64>(scale);
+    let s = rect.size.to_physical::<f64>(scale);
+    if s.width <= 0.0 || s.height <= 0.0 { return None; }
+    let (x, y) = (p.x + s.width / 2.0, p.y + s.height / 2.0);
+    let monitor = window.monitor_from_point(x, y).ok()??;
+    let area = monitor.work_area();
+    let (left, top) = (f64::from(area.position.x), f64::from(area.position.y));
+    if (left..left + f64::from(area.size.width)).contains(&x)
+        && (top..top + f64::from(area.size.height)).contains(&y) {
+        return None;
+    }
+    Some((p.x, p.y, s.width, s.height))
+}
+
 /// Show the popover next to the tray icon, or hide it if it's showing.
 /// `icon` is the icon's position and size on screen, in physical pixels.
 pub fn toggle_popover(app: &AppHandle, icon: (f64, f64, f64, f64)) {
@@ -1257,15 +1286,24 @@ pub fn toggle_popover(app: &AppHandle, icon: (f64, f64, f64, f64)) {
         let _ = popover.hide();
         return;
     }
+    show_popover(app, icon);
+}
+
+fn show_popover(app: &AppHandle, icon: TrayRect) -> bool {
+    let Some(popover) = app.get_webview_window("popover") else { return false };
     let state = app.state::<PopoverLayout>();
     *state.icon.lock().unwrap() = Some(icon);
     let height = state.height.lock().unwrap().unwrap_or(254);
     if let Err(error) = layout(&popover, icon, height) {
         eprintln!("Attestory: could not position menu: {error}");
+        return false;
     }
     let _ = app.emit_to("popover", "status-changed", ());
-    let _ = popover.show();
-    let _ = popover.set_focus();
+    if popover.show().and_then(|_| popover.set_focus()).is_err() {
+        let _ = popover.hide();
+        return false;
+    }
+    true
 }
 
 /// Centred on the icon, below it when the icon is in the top half of the
@@ -1296,7 +1334,7 @@ mod tests {
         assert_eq!(say(&[pass.clone()], &["FAIL"]), (Light::Fail, "Attestory — 1 spreadsheet to check".into()));
         assert_eq!(say(&[pass.clone(), fail.clone()], &["FAIL", "REVIEW"]).1, "Attestory — 2 spreadsheets to check");
         assert_eq!(say(std::slice::from_ref(&fail), &["REVIEW"]).1, "Attestory — 1 spreadsheet to check");
-        assert_eq!(say(std::slice::from_ref(&pass), &[]), (Light::Pass, "Attestory — Nothing to check".into()));
+        assert_eq!(say(std::slice::from_ref(&pass), &[]), (Light::Pass, "Attestory — You’re up to date".into()));
         assert_eq!(overall(std::slice::from_ref(&pass), true, &["FAIL"]).1, "Attestory — Paused");
         assert_eq!(say(&[book("C.xlsx", true, None)], &["FAIL"]).0, Light::Busy);
     }
@@ -1433,7 +1471,7 @@ mod tests {
         assert_eq!(light(&[book("A.xlsx", false, None)], false, false).1, "Attestory — 1 spreadsheet open");
         assert_eq!(light(&[book("A.xlsx", true, None)], true, false).0, Light::Idle, "paused");
         let pass = book("Q4.xlsx", false, Some(("PASS", 0, 5)));
-        assert_eq!(light(std::slice::from_ref(&pass), false, false), (Light::Pass, "Attestory — Nothing to check".into()));
+        assert_eq!(light(std::slice::from_ref(&pass), false, false), (Light::Pass, "Attestory — You’re up to date".into()));
         let fail = book("Budget.xlsx", false, Some(("FAIL", 2, 3)));
         let error = book("Other.xlsx", false, Some(("ERROR", 0, 2)));
         assert_eq!(
@@ -1453,7 +1491,7 @@ mod tests {
         let other_fail = book("Other.xlsx", false, Some(("FAIL", 1, 6)));
         let both = [pinned_pass.clone(), other_fail.clone()];
         assert_eq!(light(&both, false, false).0, Light::Fail);
-        assert_eq!(light(&both, false, true), (Light::Pass, "Attestory — Nothing to check".into()));
+        assert_eq!(light(&both, false, true), (Light::Pass, "Attestory — You’re up to date".into()));
         assert_eq!(light(std::slice::from_ref(&other_fail), false, true), (Light::Idle, "Attestory — no pinned workbook".into()));
         // A pinned workbook whose comparison with its baseline failed is red,
         // even when the comparison with the version as opened passed.

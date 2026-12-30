@@ -196,7 +196,9 @@ def test_settings_are_as_minimal_as_the_other_screens():
     assert 'id="folder-settings" class="row"' in shown and ">Change<" in shown
     assert shown.count('role="switch"') == 3
     links = re.findall(r'<button[^>]*class="link"[^>]*>([^<]+)</button>', shown)
-    assert links[:4] == ["Pause", "Stop watching", "Feedback", "Check for updates"], links
+    assert links[:3] == ["Pause", "Feedback", "Check for updates"], links
+    assert re.findall(r"<h2>(.*?)</h2>", shown) == ["Monitoring", "Preferences", "About Attestory"]
+    assert settings.index('id="stop-folder"') > settings.index('id="about-data"')
     assert "About your data" in links
     # The long texts wait behind "About your data".
     for text in ("Unsaved edits aren’t checked", "Up to 500 spreadsheets", 'id="folder-storage"',
@@ -210,9 +212,9 @@ def test_setup_is_one_sentence():
     page = (UI / "index.html").read_text(encoding="utf-8")
     step = page[page.index('<div id="setup-folder"'):page.index('<div id="setup-result"')]
     sentences = re.findall(r'<p[^>]*>([^<]*)</p>', step)
-    assert sentences == [("Choose the folder where finished spreadsheets land. Attestory keeps a copy of each "
-                          "on this computer. Nothing is uploaded.")]
-    assert re.findall(r'<button[^>]*>([^<]+)</button>', step) == ["Choose folder…", "Skip"]
+    assert sentences == ["Choose a folder of finished spreadsheets to see what changes when a new version arrives."]
+    assert "on this computer. Nothing is uploaded." in step
+    assert re.findall(r'<button[^>]*>([^<]+)</button>', step) == ["Choose a folder…", "Skip for now"]
 
 
 @needs_node

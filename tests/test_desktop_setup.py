@@ -48,6 +48,19 @@ assert.deepEqual(calls.map(([cmd,args])=>args.action ?? cmd),
   ['launch_at_login','launch_at_login','set_preferences','finish-setup']);
 assert.equal(calls[1][1].enabled,true);
 assert.equal(setup.active,false);
+const scan = fixture('macos');
+scan.setup.update({name:'Reports',total:0,covered:0},false);
+assert(!scan.get('setup-change').hidden);
+scan.setup.update({...folder,first:{total:47,left:20}},false);
+assert.equal(scan.get('setup-coverage').textContent,'27 of 47 checked');
+assert(!scan.get('setup-background').hidden);
+await Promise.all([scan.get('setup-background').onclick(),scan.get('setup-background').onclick()]);
+assert.equal(scan.calls.filter(([cmd])=>cmd==='set_preferences').length,1);
+const partial = fixture('macos');
+partial.setup.update({...folder,online:2,total:49},false);
+assert(!partial.get('setup-review').hidden);
+assert(partial.get('setup-baseline').hidden);
+assert(partial.get('setup-online').textContent.includes("only online"));
 const skip=fixture('windows');
 skip.get('setup-skip').onclick();
 skip.get('setup-login').checked=false;
@@ -338,7 +351,7 @@ assert.equal(get("setup-online").textContent, message);
 
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node")
 def test_an_unchecked_file_is_always_mentioned():
-    """"Nothing to check" never hides a file that wasn't checked: with nothing
+    """"You’re up to date" never hides a file that wasn't checked: with nothing
     else in the list, with ordinary changes, and with possible mistakes."""
     script = STUB + """
 const cases = [
@@ -448,7 +461,7 @@ await ui.refresh();
 assert.equal(get("first-lines").children.length, 1);
 assert.match(text(get("first-lines")), /^1 spreadsheet has a possible mistake Forecast/);
 assert.equal(get("first-status").textContent, "Still checking 3 spreadsheets.");
-assert.notEqual(get("folder-heading").textContent, "Nothing to check");
+assert.notEqual(get("folder-heading").textContent, "You’re up to date");
 // None: the screen stays as it was.
 first = {earlier:[], mistakes:[], unchecked:1, waiting:0, next:null};
 await ui.refresh();

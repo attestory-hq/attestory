@@ -180,6 +180,7 @@ pub struct View {
     supported: bool,
     name: Option<String>,
     rows: Vec<Row>,
+    watched: Vec<(String, u64)>,
     choices: Vec<(String, String)>,
     notice: String,
     next: Option<Job>,
@@ -1404,6 +1405,8 @@ pub(crate) struct Coverage {
     /// Checks of the first look that failed or stopped halfway.
     stopped: usize,
     checked: u64,
+    latest_check_ms: u64,
+    settling: bool,
     progress: Option<(usize, usize)>,
     /// The first look, until it is done: "Checking 500 spreadsheets".
     first: Option<FirstProgress>,
@@ -1484,12 +1487,17 @@ impl Folder {
                 c.pending += 1;
             } else {
                 c.covered += 1;
+                c.latest_check_ms = c.latest_check_ms.max(self.completed_check(id, b));
                 if b.ready() && !b.result.as_ref().is_some_and(|r| r.complete && r.unchanged) {
                     c.changed += 1;
                     // Due: the quiet minutes after a save are over, or it
                     // was closed in Excel. Until then it's being edited.
-                    if b.displayed().is_none() && b.due <= now {
-                        c.awaiting_comparison += 1;
+                    if b.displayed().is_none() {
+                        if b.due <= now {
+                            c.awaiting_comparison += 1;
+                        } else {
+                            c.settling = true;
+                        }
                     }
                     if b.needs() {
                         c.needs += 1;
@@ -1977,6 +1985,17 @@ impl Folder {
             .map(|_| ())
             .ok_or_else(|| STALE.into())
     }
+    // A scan only discovers files. Only a completed check of this version
+    // can supply a workbook timestamp.
+    fn completed_check(&self, id: &str, b: &Book) -> u64 {
+        if b.ready() {
+            return if b.displayed().is_some_and(|r| r.complete) { b.checked_ms } else { 0 };
+        }
+        self.first.as_ref().and_then(|f| f.found.get(id))
+            .filter(|f| f.complete && f.copy == b.seen)
+            .map_or(0, |f| f.checked_ms)
+    }
+
     fn view(&self, paused: bool) -> View {
         self.view_with(paused, |_| false)
     }
@@ -1987,6 +2006,10 @@ impl Folder {
             supported: true,
             name: Some(crate::active::name_of(&self.root)),
             rows: self.rows(),
+            watched: self.books.iter()
+                .filter(|(_, b)| b.issue.is_empty() && !b.seen.is_empty())
+                .map(|(id, b)| (b.relative.display().to_string(), self.completed_check(id, b)))
+                .collect(),
             choices: self
                 .books
                 .iter()
@@ -2317,6 +2340,7 @@ pub async fn folder_action(
                 supported: true,
                 name: broken.then(|| "Unavailable".into()),
                 rows: vec![],
+                watched: vec![],
                 choices: vec![],
                 notice: if broken {
                     "Local index unavailable. Stop watching to remove its copies.".into()

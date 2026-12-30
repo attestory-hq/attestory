@@ -1,5 +1,5 @@
 """What the desktop window and tray say about a watched folder must be true:
-never "Nothing to check" while the first look still runs, a large file only
+never "You’re up to date" while the first look still runs, a large file only
 "changed" once it did, files over the 500 limit can be read, and a damaged
 saved list doesn't blame the folder. Display and scheduling only: findings,
 severities, codes, JSON and alert rules don't change."""
@@ -62,13 +62,13 @@ s = await screenOf({covered:500, total:500, needs:1, first},
   [{comparable:true, needs:true, message:"A formula was deleted"}]);
 assert.equal(s.heading, "1 spreadsheet to check");
 assert.equal(s.notice, "Still checking: 320 of 500 left.");
-// Paused: still not done, and not "Nothing to check".
+// Paused: still not done, and not "You’re up to date".
 s = await screenOf({covered:500, total:500, first}, [], null, "Checking paused");
 assert.equal(s.heading, "Checking paused");
 assert.equal(s.notice, ""); // Heading already says monitoring is paused.
 // Done.
 s = await screenOf({covered:500, total:500});
-assert.equal(s.heading, "Nothing to check");
+assert.equal(s.heading, "You’re up to date");
 assert.equal(s.notice, "Watching 500 spreadsheets in Clients.");
 // The tray says the same.
 assert.equal(folderHeading({scanning:true, progress:[3, 500]}), "Checking 500 spreadsheets");
@@ -79,7 +79,7 @@ assert.equal(folderHeading({covered:500, first}, {paused:true}), "Checking pause
 assert.equal(folderHeading({covered:500, first}, {partial:true}), "Checking 500 spreadsheets");
 assert.equal(folderHeading({covered:500}, {partial:true}), "Some checks couldn’t finish");
 assert.equal(folderHeading({covered:500}, {busy:true}), "Checking spreadsheets…");
-assert.equal(folderHeading({covered:500}), "Nothing to check");
+assert.equal(folderHeading({covered:500}), "You’re up to date");
 assert.equal(folderLead({name:"Clients", covered:500, first}, false), "320 left.");
 assert.equal(folderLead({name:"Clients", covered:500}, false), "Watching 500 spreadsheets in Clients.");
 """)
@@ -89,7 +89,7 @@ assert.equal(folderLead({name:"Clients", covered:500}, false), "Watching 500 spr
 def test_the_popover_uses_the_same_heading():
     source = (DESKTOP / "ui" / "popover.js").read_text(encoding="utf-8")
     assert "folderHeading(" in source and "folderLead(" in source
-    assert '"Nothing to check"' not in source
+    assert '"You’re up to date"' not in source
 
 
 @needs_node
@@ -139,7 +139,7 @@ def test_a_large_file_isnt_checked_and_isnt_unreadable():
 import {coverage} from './ui/coverage.js';
 const rows = [{large:true, message:"Too large to check"}, {large:true, message:"Changed, but too large to compare"},
   {message:"Couldn’t read this spreadsheet"}];
-// Not checked, so not "Nothing to check".
+// Not checked, so not "You’re up to date".
 const s = await screenOf({covered:4, total:7, large:2, unavailable:1}, rows);
 assert.equal(s.heading, "Some checks couldn’t finish");
 const fold = get("folder-rows").children.find(r => text(r).startsWith("3 spreadsheets weren’t checked"));
@@ -190,4 +190,36 @@ assert.equal(s.notice, "We can’t open the saved list. In Settings, stop watchi
 // A folder that really is gone still says so.
 const gone = await screenOf({offline:true});
 assert.equal(gone.notice, "We can’t reach Clients. If you moved or renamed it, choose it again with Change in Settings. We’ll keep trying.");
+""")
+
+
+@needs_node
+def test_home_separates_scans_from_checks_and_clears_old_files():
+    _node(STUB + r"""
+let view = {name:"Reports", supported:true, choices:[], rows:[], count:4, bytes:1,
+  coverage:{name:"Reports",covered:4,total:4,checked:Date.now()},
+  watched:[["A.xlsx",0],["East/B.xlsx",0],["West/B.xlsx",0],["D.xlsx",0]]};
+const ui = createFolder(async()=>view, async()=>{}, ()=>{}, ()=>{});
+await ui.start();
+assert.match(text(get("home-time")), /Folder scanned/);
+assert(get("recent").hidden);
+get("watched").open=true;
+get("watched").ontoggle();
+assert.equal(get("watched-files").children.length,4);
+assert.match(text(get("watched-files")), /East\/B.xlsx.*West\/B.xlsx/);
+view.watched.forEach((entry,i)=>entry[1]=Date.now()-5000+i);
+view.coverage.latest_check_ms=view.watched[3][1];
+await ui.refresh();
+assert.match(text(get("home-time")), /Latest completed check/);
+assert.equal(get("recent-files").children.length,3);
+assert.match(text(get("recent-files").children[0]), /D.xlsx/);
+view={supported:true,switched:true,rows:[],choices:[],watched:[],count:0,bytes:0};
+await ui.refresh();
+assert(get("watched").hidden && get("recent").hidden && get("home-time").hidden);
+assert.equal(get("watched-files").children.length,0);
+assert.equal(get("recent-files").children.length,0);
+assert(!get("home-choose").hidden);
+await ui.refresh();
+assert.match(text(get("folder-notice")), /Save a spreadsheet in Excel/);
+assert(get("home-art").hidden);
 """)

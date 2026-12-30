@@ -20,6 +20,7 @@
     <p id="active-status" role="status"></p>
     <section id="preferences" hidden>
       <h1 tabindex="-1">Settings</h1>
+      <h2>Monitoring</h2>
       <div class="rows">
         <div id="folder-settings" class="row" hidden>
           <span class="copy"><b id="folder-row-name">No folder</b><small id="folder-health" role="status"></small></span>
@@ -27,20 +28,20 @@
           <button id="change-folder" class="plain" hidden>Change</button>
           <button id="watch-folder" class="plain">Choose folder…</button>
         </div>
+      </div>
+      <div class="actions links"><button id="pause" class="link">Pause</button></div>
+      <progress id="settings-progress" aria-label="Preparing folder" hidden></progress>
+      <p id="switch-progress" class="lead" role="status" hidden></p>
+      <p id="folder-error" role="status"></p>
+      <h2>Preferences</h2>
+      <div class="rows">
         <label class="row">Alerts<input id="alerts" type="checkbox" role="switch"></label>
         <label class="row">Hide details in alerts<input id="private" type="checkbox" role="switch"></label>
         <label id="login-row" class="row" hidden>Start when I sign in<input id="login" type="checkbox" role="switch"></label>
       </div>
-      <progress id="settings-progress" aria-label="Preparing folder" hidden></progress>
-      <p id="switch-progress" class="lead" role="status" hidden></p>
-      <p id="folder-error" role="status"></p>
-      <div id="stop-confirm" class="confirm" hidden>
-        <p id="stop-confirm-text">Stop watching? This deletes the saved copies.</p>
-        <button id="stop-yes" class="dark">Stop watching</button>
-        <button id="stop-keep" class="plain">Cancel</button>
-      </div>
-      <div class="actions links"><button id="pause" class="link">Pause</button><button id="stop-folder" class="link" hidden>Stop watching</button><button type="button" class="link" data-link="feedback">Feedback</button><button type="button" class="link" data-link="downloads">Check for updates</button><button id="about-data-link" type="button" class="link" aria-expanded="false" aria-controls="about-data">About your data</button><button id="quit" class="link">Quit</button></div>
+      <h2>About Attestory</h2>
       <p class="lead">Attestory <span id="version"></span><span id="version-age"></span></p>
+      <div class="actions links"><button type="button" class="link" data-link="feedback">Feedback</button><button type="button" class="link" data-link="downloads">Check for updates</button><button id="about-data-link" type="button" class="link" aria-expanded="false" aria-controls="about-data">About your data</button></div>
       <section id="about-data" class="about" aria-label="About your data" hidden>
         <p>Attestory checks saved files on this computer. Nothing is uploaded. Unsaved edits aren’t checked. Checking stops when you close the spreadsheet, unless it’s in a watched folder. A final check can finish after you close it.</p>
         <p>If a change still needs review when you close a spreadsheet, Attestory may keep its cell values and formulas in memory to compare when you reopen it. Quitting Attestory clears this history.</p>
@@ -50,38 +51,63 @@
         <p>Changing folders or stopping deletes the saved copies and change list for this folder. Your original spreadsheets stay where they are.</p>
         <div class="actions"><button type="button" class="link" data-link="whats-new">What’s new</button><button type="button" class="link" data-link="website">Visit website</button></div>
       </section>
+      <div class="actions links exit-actions"><button id="stop-folder" class="link" hidden>Stop watching</button><button id="quit" class="link">Quit</button></div>
+      <div id="stop-confirm" class="confirm" hidden>
+        <p id="stop-confirm-text">Stop watching? This deletes the saved copies.</p>
+        <button id="stop-yes" class="dark">Stop watching</button>
+        <button id="stop-keep" class="plain">Cancel</button>
+      </div>
     </section>
     <section id="welcome" hidden aria-labelledby="setup-title">
-      <h1 id="setup-title" tabindex="-1">Know when a spreadsheet you rely on changes</h1>
-      <p id="setup-intro" class="lead" hidden></p>
-      <div id="setup-folder" hidden>
-        <p class="lead">Choose the folder where finished spreadsheets land. Attestory keeps a copy of each on this computer. Nothing is uploaded.</p>
+      <div class="setup-copy">
+        <img src="attestory.svg" width="132" height="24" alt="Attestory">
+        <h1 id="setup-title" tabindex="-1">Trust the numbers you work with.</h1>
+        <p id="setup-intro" class="lead" hidden></p>
+        <div id="setup-folder" hidden>
+          <p class="lead">Choose a folder of finished spreadsheets to see what changes when a new version arrives.</p>
+          <div class="actions">
+            <button id="setup-choose" class="dark">Choose a folder…</button>
+            <button id="setup-skip" class="plain">Skip for now</button>
+          </div>
+          <div class="privacy">Attestory keeps a copy of each spreadsheet on this computer. Nothing is uploaded.
+          </div>
+        </div>
+        <div id="setup-result" hidden>
+          <h2 id="setup-name"></h2>
+          <p id="setup-coverage" class="lead" role="status"></p>
+          <p id="setup-online" class="lead" hidden></p>
+          <p id="setup-baseline" class="lead" hidden>These copies are your starting point. You can review the first check without getting alerts.</p>
+          <progress id="setup-progress" aria-label="Preparing folder" hidden></progress>
+          <div class="actions">
+            <button id="setup-retry" class="plain" hidden>Try again</button>
+            <button id="setup-change" class="plain" hidden>Choose another folder…</button>
+          </div>
+          <p id="where-to-find" class="lead"></p>
+        </div>
+        <div class="rows"><label id="setup-login-row" class="row" hidden>Start Attestory when I sign in<input id="setup-login" type="checkbox" checked></label></div>
+        <p id="setup-error" role="alert"></p>
         <div class="actions">
-          <button id="setup-choose" class="dark">Choose folder…</button>
-          <button id="setup-skip" class="plain">Skip</button>
+          <button id="setup-background" class="dark" hidden>Continue in background</button>
+          <button id="dismiss-welcome" class="dark" hidden>Done</button>
+          <button id="setup-review" class="plain" hidden>Finish and view details</button>
         </div>
       </div>
-      <div id="setup-result" hidden>
-        <h2 id="setup-name"></h2>
-        <p id="setup-coverage" class="lead" role="status"></p>
-        <p id="setup-online" class="lead" hidden></p>
-        <p id="setup-baseline" class="lead" hidden>These copies are your starting point. Attestory will check future changes. It’s also looking for earlier versions and possible mistakes in these copies. You’ll find what it finds in the list, without alerts.</p>
-        <progress id="setup-progress" aria-label="Preparing folder" hidden></progress>
-        <div class="actions"><button id="setup-retry" class="plain" hidden>Try again</button></div>
-        <p id="where-to-find" class="lead"></p>
-      </div>
-      <div class="rows"><label id="setup-login-row" class="row" hidden>Start Attestory when I sign in<input id="setup-login" type="checkbox" checked></label></div>
-      <p id="setup-error" role="alert"></p>
-      <div class="actions">
-        <button id="dismiss-welcome" class="dark" hidden>Done</button>
-        <button id="setup-review" class="plain" hidden>Finish and view details</button>
+      <div class="setup-art" aria-hidden="true">
+        <img src="setup.svg" alt="">
       </div>
     </section>
     <div id="workspace" hidden>
     <section id="workbooks-section">
       <section id="folder-list">
+        <img id="skip-art" src="setup.svg" width="106" height="118" alt="" hidden>
+        <img id="home-art" src="caught-up.svg" width="120" height="96" alt="" hidden>
         <h1 id="folder-heading" tabindex="-1"></h1>
         <p id="folder-notice" class="lead" role="status"></p>
+        <p id="home-time" class="fresh" hidden></p>
+        <div id="home-choose" hidden>
+          <button class="dark" id="choose-home">Choose a folder…</button>
+          <p class="lead">Optional. Keep track of new versions with a copy of each spreadsheet on this computer.</p>
+        </div>
         <progress id="list-progress" aria-label="Preparing folder" hidden></progress>
         <section id="first-look" class="first-look" aria-label="What the first scan found" hidden>
           <div id="first-lines"></div>
@@ -90,6 +116,14 @@
           <div class="actions"><button id="first-done" class="dark">Done</button></div>
         </section>
         <div class="rows" id="folder-rows"></div>
+        <details id="watched" hidden>
+          <summary id="watched-label"></summary>
+          <div id="watched-files"></div>
+        </details>
+        <section id="recent" hidden>
+          <h2>Recent activity</h2>
+          <div id="recent-files"></div>
+        </section>
         <div hidden>
           <button id="folder-all" class="plain">Mark all as seen</button>
           <p id="folder-online"></p>

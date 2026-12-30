@@ -396,6 +396,12 @@ pub fn run() {
             if let Err(e) = prepare(app.handle()) {
                 eprintln!("Attestory: start-up housekeeping failed: {e}");
             }
+            if settings_path(app.handle()).is_ok_and(|path| !load_settings(&path).welcomed) {
+                if let Some(main) = app.get_webview_window("main") {
+                    let _ = main.set_size(tauri::LogicalSize::new(820, 540));
+                    let _ = main.center();
+                }
+            }
             app.manage(checker::PopoverLayout::default());
             app.manage(Checker::new(app.handle())?);
             folder::start(app.handle());

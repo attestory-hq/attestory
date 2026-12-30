@@ -1,7 +1,7 @@
 import {relayInflate} from "./inflate.js";
 import {compareFolder, lintFolder} from "./folder-report.js";
-import {reviewRows, coverage, folderHeading, folderLead, onlineOnly, progress, savedCopies} from "./coverage.js";
-import {showTime, capped, cellLabel, el, linkRow, textButton, tile} from "./screens.js";
+import {currentHeading, reviewRows, coverage, folderHeading, folderLead, onlineOnly, progress, savedCopies} from "./coverage.js";
+import {freshness, showTime, capped, cellLabel, el, linkRow, textButton, tile} from "./screens.js";
 import {count as plural, fileTitle} from "./words.js";
 import {changeCount, relatedFindings, where} from "./changes.js";
 // Only Rust knows paths. Keep the job that produced a displayed receipt,
@@ -543,7 +543,7 @@ export function createFolder(invoke, listen, back, notify) {
     // "320 left.". What wasn't checked has its own line.
     // A spreadsheet flagged by the folder and by Excel counts once.
     const mistakes = (c?.needs ?? 0) + openRows.filter(r => r.mistake && !r.folderNeeds).length;
-    $("folder-notice").textContent = folderLead(c, paused, mistakes);
+    if (c) $("folder-notice").textContent = folderLead(c, paused, mistakes);
     $("folder-notice").classList.toggle("limited", state.limited);
     $("folder-health").textContent = state.text;
     if (!c || !state.limited) $("folder-error").textContent = "";
@@ -616,6 +616,69 @@ export function createFolder(invoke, listen, back, notify) {
     if (r.onCheck) node.append(textButton("Check now", r.onCheck));
     return node;
   }
+  let watched = [], rosterKey, supported = false;
+  function watchedFiles() {
+    if (!$("watched").open) return;
+    const files = watched.map(([name, checked]) => {
+      const file = el("div", "file-line");
+      file.append(el("span", "", name));
+      showTime(file, {checked, monitoring: !paused});
+      return file;
+    });
+    $("watched-files").replaceChildren(...files);
+  }
+
+  // No persistent activity log. Derive recent results from the same
+  // current versions as the review list and discard them on folder changes.
+  function overview(c, rows, heading) {
+    const available = !c?.offline && !c?.index_unavailable && !c?.scanning;
+    const ready = heading === currentHeading;
+    $("home-art").hidden = !ready;
+    $("home-choose").hidden = !!c || !supported || paused || discovering || disconnected || !!openRows.length;
+    $("skip-art").hidden = $("home-choose").hidden;
+    freshness($("home-time"), c, openRows, paused);
+    const list = $("watched");
+    list.hidden = !available || !watched.length;
+    if (list.hidden) list.open = false;
+    $("watched-label").textContent = plural(watched.length, "watched spreadsheet", "watched spreadsheets");
+    if (list.open) watchedFiles();
+    else $("watched-files").replaceChildren();
+
+    const recent = [];
+    const add = (name, checked, message) => {
+      if (checked > 0) recent.push({name, checked, message});
+    };
+    const changes = new Map();
+    for (const r of rows) {
+      if (r.checked_ms && !r.needs && !r.incomplete) {
+        changes.set([r.parent, r.name].filter(Boolean).join("/"), r.message);
+      }
+    }
+    const names = new Set();
+    for (const r of openRows) {
+      if (!r.checked || r.mistake || r.incomplete || r.checking) continue;
+      const name = [r.place, r.title].filter(Boolean).join("/");
+      names.add(name);
+      add(name, r.checked, r.sentence);
+    }
+    if (available) for (const [path, checked] of watched) {
+      const key = path.replaceAll("\\", "/");
+      const name = fileTitle(key);
+      if (!names.has(name)) add(key, checked, changes.get(key) || "Checked");
+    }
+    recent.sort((a, b) => b.checked - a.checked);
+    $("recent").hidden = paused || !recent.length;
+    const lines = recent.slice(0, 3).map(({name, checked, message}) => {
+      const line = el("div", "file-line");
+      const label = el("span", "", name);
+      if (message && message !== "Checked") label.append(el("small", "", message));
+      line.append(label);
+      showTime(line, {checked}, "");
+      return line;
+    });
+    $("recent-files").replaceChildren(...lines);
+  }
+
   function drawHome(rows, labels, c, first) {
     homeArgs = [rows, labels, c, first];
     // One spreadsheet, one row: open in Excel and flagged by the folder, it
@@ -642,10 +705,11 @@ export function createFolder(invoke, listen, back, notify) {
     // large or over the limits, and Excel not answering, are normal.
     const partial = issues.some(r => !r.large) || rows.some(r => r.incomplete) || openRows.some(r => r.incomplete);
     const busy = first?.waiting || openRows.some(r => r.checking);
-    headingState = {mistakes: total, paused, partial, busy, disconnected, discovering,
+    headingState = {checked: openRows.some(r => r.checked), mistakes: total, paused, partial, busy, disconnected, discovering,
       closed: openOthers.some(r => r.closed && !r.incomplete),
       unavailable: openOthers.some(r => r.unavailable), waiting: openOthers.some(r => r.waiting)};
     $("folder-heading").textContent = folderHeading(c, headingState);
+    overview(c, rows, $("folder-heading").textContent);
     $("folder-notice").textContent = c ? folderLead(c, paused, total) :
       paused || discovering || openRows.length || openNotes.length ? "" : "Save a spreadsheet in " + appName + " to check it.";
     const folderRow = r => {
@@ -737,6 +801,14 @@ export function createFolder(invoke, listen, back, notify) {
     const c = view.coverage;
     $("folder-online").textContent = c?.scanning ? "" : onlineOnly(c);
     $("folder-online").hidden = !$("folder-online").textContent;
+    supported = !!view.supported;
+    if (view.switched) $("watched").open = false;
+    const nextKey = JSON.stringify([supported, view.watched]);
+    if (nextKey !== rosterKey) {
+      rosterKey = nextKey;
+      watched = (view.watched || []).slice().sort(([a], [b]) => a.localeCompare(b));
+      homeKey = null;
+    }
     drawHome(rows, new Map(choices), c, view.first);
     firstLook(view.first);
     if (view.next && !task) compare(view.next, false);
@@ -781,6 +853,12 @@ export function createFolder(invoke, listen, back, notify) {
     await refresh("retry");
   }
   async function start() {
+    $("watched").ontoggle = watchedFiles;
+    $("choose-home").onclick = async () => {
+      $("choose-home").disabled = true;
+      try { await choose(); }
+      finally { $("choose-home").disabled = false; }
+    };
     $("watch-folder").onclick = choose;
     const switching = $("switch-progress");
     let changing = false;
@@ -804,6 +882,8 @@ export function createFolder(invoke, listen, back, notify) {
     await listen("folder-progress", ({payload}) => {
       health(payload);
       $("folder-heading").textContent = folderHeading(payload, headingState);
+      overview(payload, [], $("folder-heading").textContent);
+      homeKey = null;
     });
     // Stopping deletes the saved copies: ask first, in place.
     $("stop-folder").onclick = () => {

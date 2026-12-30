@@ -1126,6 +1126,10 @@ fn incomplete_checks_and_online_files_are_counted_as_not_checked() {
     assert!(f.saved(&client).is_err());
     f.first_found(&choice_of(&f, "Large.xlsx"), found(0, false, ""))
         .unwrap();
+    let view = f.view(false);
+    assert_eq!(view.watched.len(), 2);
+    assert!(view.watched.iter().all(|(name, ms)| name != "Client.xlsx" && *ms == 0));
+    assert_eq!(f.coverage().latest_check_ms, 0);
     let l = look(&f);
     assert_eq!(l.unchecked, 2);
     assert_eq!(l.waiting, 1);
@@ -1519,9 +1523,15 @@ fn the_first_look_is_counted_until_it_is_done() {
     f.scan(1, true).unwrap();
     let progress = |f: &Folder| f.coverage().first.map(|p| (p.total, p.left, p.compares));
     assert_eq!(progress(&f), Some((3, 3, 0)));
+    assert_eq!(f.coverage().latest_check_ms, 0);
     let token = choice_of(&f, "0.xlsx");
     f.first_found(&token, found(0, true, "")).unwrap();
     assert_eq!(progress(&f), Some((3, 2, 0)));
+    let checked = f.coverage().latest_check_ms;
+    assert!(checked > 0);
+    let files = f.view(false).watched;
+    assert!(files.contains(&("0.xlsx".into(), checked)));
+    assert!(files.contains(&("1.xlsx".into(), 0)));
     // A restart in the middle: still checking, the same two left.
     let mut f = Folder::load(f.dir.clone()).unwrap();
     assert!(f.coverage().scanning);
