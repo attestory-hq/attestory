@@ -1,6 +1,6 @@
 // Retain only the fields needed by audit and combine. The encoded byte count
 // is the cache budget, not an estimate of peak memory during a check.
-export function pack(snapshot, lint, current = lint, sheetIndex) {
+export function pack(snapshot, lint, current = lint, sheetIndex, hiddenSheets) {
   const {cells, ...metadata} = snapshot;
   const rows = [];
   for (const address in cells) {
@@ -10,17 +10,17 @@ export function pack(snapshot, lint, current = lint, sheetIndex) {
   const findings = lint.findings.map(({code, kind, location, severity, title}) => ({code, kind, location, severity, title}));
   const errors = current.findings.filter(f => f.kind === "error_shown")
     .map(({code, kind, location, severity, title}) => ({code, kind, location, severity, title}));
-  return new TextEncoder().encode(JSON.stringify({metadata, rows, findings, errors, sheetIndex, checks: lint.checks}));
+  return new TextEncoder().encode(JSON.stringify({metadata, rows, findings, errors, sheetIndex, hiddenSheets, checks: lint.checks}));
 }
 
 export function unpack(bytes) {
-  const {metadata, rows, findings, errors, sheetIndex, checks} = JSON.parse(new TextDecoder().decode(bytes));
+  const {metadata, rows, findings, errors, sheetIndex, hiddenSheets, checks} = JSON.parse(new TextDecoder().decode(bytes));
   const cells = {};
   for (const [address, formula, formula_kind, normalized_formula, value, value_type] of rows) {
     cells[address] = {formula, formula_kind, normalized_formula, value, value_type};
   }
   const reviewLint = errors && {checks, findings: findings.filter(f => f.kind !== "error_shown").concat(errors)};
-  return {snapshot: {...metadata, cells}, lint: {findings, checks}, reviewLint, sheetIndex};
+  return {snapshot: {...metadata, cells}, lint: {findings, checks}, reviewLint, sheetIndex, hiddenSheets};
 }
 
 export class Cache {

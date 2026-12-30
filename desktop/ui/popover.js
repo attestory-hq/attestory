@@ -1,63 +1,86 @@
-import {coverage, folderHeading, folderLead, openFailed, waitingLine} from "./coverage.js";
-// The small window that opens when you click the tray icon: the spreadsheets
-// in use, each with its latest result and report. The figures come from the
-// app side.
+import {coverage, folderHeading, folderLead, reviewRows} from "./coverage.js";
 import {coalesced} from "./redraw.js";
-
-import {savePhase, canCheck, stableRows} from "./freshness.js";
-let order = [];
+import {openRows, stableRows, startClock} from "./freshness.js";
+import {el, linkRow, showTime, tile} from "./screens.js";
+import {fileTitle} from "./words.js";
 
 const {invoke} = window.__TAURI__.core;
 const {listen} = window.__TAURI__.event;
-const $ = (id) => document.getElementById(id);
-const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) =>
-  ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const $ = id => document.getElementById(id);
+const act = (action, path = null) => invoke("tray_action", {action, path}).catch(fail);
+const limit = 4;
+let order = [];
 
-// The window's words: its heading, its lead and, for each spreadsheet open
-// in Excel, its title and sentence, with the orange tile for a possible
-// mistake. Text from a spreadsheet is escaped.
-const title = name => String(name ?? "").replace(/\.(xlsx|xlsm)$/i, "");
-const plural = (n, one, many) => n + " " + (n === 1 ? one : many);
-function row(w, monitoring, paused) {
-  const phase = savePhase(w);
-  const last = !phase && !w.unavailable && w.last;
-  const sentence = w.unavailable || phase || last?.headline || waitingLine(paused);
-  const mistake = last?.outcome === "FAIL"
-    ? '<span class="tile" role="img" aria-label="Possible mistake"></span>' : "";
-  const copy = `<span class="copy"><b title="${esc(w.path)}">${esc(title(w.name))}</b><small>${esc(sentence)}</small></span>`;
-  if (last?.report) {
-    return `<button class="row" data-action="report" data-path="${esc(w.path)}">${mistake}${copy}<span class="chevron" aria-hidden="true">›</span></button>`;
+function row(r) {
+  const box = el("div", "row");
+  const action = r.job ? "review-folder" : r.report ? "report" : null;
+  if (action) {
+    const target = r.job ? JSON.stringify({job:r.job, first:r.first}) : r.path;
+    const button = linkRow({...r, onClick: () => act(action, target)});
+    button.dataset.key = action + target;
+    box.append(button);
+  } else {
+    if (r.mistake) box.append(tile());
+    const copy = el("span", "copy");
+    const name = el("b", "", r.title);
+    name.title = r.hover;
+    copy.append(name);
+    if (r.place) copy.append(el("small", "", r.place));
+    copy.append(el("small", "", r.sentence));
+    showTime(copy, r);
+    box.append(copy);
   }
-  const check = canCheck(w, monitoring)
-    ? `<button class="plain" data-action="check" data-path="${esc(w.path)}">Check now</button>` : "";
-  return `<div class="row">${mistake}${copy}${check}</div>`;
+  // As in the window: a row with a result opens it, so it has no "Check now".
+  if (r.canCheck && !action) {
+    const check = el("button", "plain", "Check now");
+    check.setAttribute("aria-label", "Check now · " + r.title);
+    check.dataset.key = "check" + r.path;
+    check.onclick = () => act("check", r.path);
+    box.append(check);
+  }
+  return box;
 }
 
 async function render() {
   const s = await invoke("tray_summary");
-  $("pill").textContent = s.label === "Up to date" ? "Watching" : s.label;
   const c = s.folder;
-  const monitoring = !s.paused && !s.excel_message;
-  // A spreadsheet flagged by the folder and by Excel counts once.
-  const mistakes = (c?.needs ?? 0) + s.workbooks.filter(w => !savePhase(w) && !w.unavailable && w.last?.outcome === "FAIL"
-    && !w.folder_needs).length;
-  // The window's heading. Excel not answering leaves it as it is: the
-  // folder is still checked, and the line below says so.
-  $("tray-title").textContent = folderHeading(c, {mistakes, paused: s.paused, partial: s.workbooks.some(openFailed),
-    busy: s.workbooks.some(w => savePhase(w))});
-  const state = coverage(c, s.paused);
-  $("tray-lead").textContent = !c ? (s.workbooks.length ? "" : "Save a spreadsheet in Excel to check it.")
-    : state.limited && !s.paused && !c.first ? state.text : folderLead(c, s.paused, mistakes);
   order = stableRows(s.workbooks, order);
-  const focus = document.activeElement?.dataset;
-  const notes = [s.excel_message, ...(s.notices ?? [])].filter(Boolean)
-    .map(n => `<div class="row" role="status"><small>${esc(n)}</small></div>`).join("");
-  $("books").innerHTML = notes + s.workbooks.map(w => row(w, monitoring, s.paused)).join("");
+  const open = openRows(s);
+  const findings = s.findings.map(f => ({
+    ...f, title: fileTitle(f.path.split(/[\\/]/).pop()), hover: f.path,
+    mistake: true, needs: true, sentence: f.message, checked: f.checked_ms, monitoring: !s.paused,
+  }));
+  const {rows, ordinary} = reviewRows(open, findings);
+  const mistakes = rows.length - ordinary.length;
+  const state = coverage(c, s.paused);
+  const disconnected = !!s.excel_message;
+  $("pill").textContent = s.paused ? "Paused" : disconnected ? "Waiting" :
+    c?.offline || c?.index_unavailable ? "Interrupted" :
+    c?.scanning || c?.first || open.some(w => w.checking) ? "Checking…" : "Watching";
+  $("tray-title").textContent = folderHeading(c, {mistakes, paused: s.paused, disconnected,
+    partial: open.some(w => w.incomplete), waiting: ordinary.some(w => w.waiting),
+    busy: open.some(w => w.checking)});
+  $("tray-lead").textContent = !c ? (open.length || s.paused || disconnected ? "" : "Save a spreadsheet in Excel to check it.")
+    : state.limited && !s.paused && !c.first ? state.text : folderLead(c, s.paused, mistakes);
+  const focus = document.activeElement?.dataset?.key;
+  const notes = [s.excel_message, ...(s.notices ?? [])].filter(Boolean).map(text => {
+    const note = el("div", "row");
+    note.setAttribute("role", "status");
+    note.append(el("small", "", text));
+    return note;
+  });
+  // Keep complete rows above the footer even with long findings or
+  // duplicate filenames. A single very tall item can still scroll.
+  const visible = rows.slice(0, limit).map(row);
   $("empty").hidden = true;
-  for (const button of document.querySelectorAll("[data-action]")) {
-    const {action, path} = button.dataset;
-    if (focus?.action === action && focus.path === path) button.focus({preventScroll: true});
-    button.onclick = () => invoke("tray_action", {action, path: path ?? null}).catch(fail);
+  $("books").replaceChildren(...notes, ...visible);
+  const list = $("lists");
+  while (visible.length > 1 && list.scrollHeight > list.clientHeight + 1) visible.pop().remove();
+  $("open").textContent = rows.length > visible.length ? "View all (" + rows.length + ")" : "Open Attestory";
+  if (focus) {
+    for (const button of document.querySelectorAll("[data-key]")) {
+      if (button.dataset.key === focus) button.focus({preventScroll:true});
+    }
   }
 }
 
@@ -75,11 +98,12 @@ function fit() {
   observer.observe(card);
 }
 fit();
+startClock();
 document.addEventListener("keydown", event => {
   if (event.key === "Escape") invoke("tray_action", {action: "dismiss", path: null}).catch(fail);
 });
 for (const action of ["open", "settings"]) {
-  $(action).addEventListener("click", () => invoke("tray_action", {action, path: null}).catch(fail));
+  $(action).addEventListener("click", () => act(action === "open" ? "folder" : action));
 }
 // Drawn at most four times a second, however many saves come in (redraw.js).
 const refresh = coalesced(() => {

@@ -1,3 +1,5 @@
+import {Cache} from "./session.js";
+
 // Older WebKit cannot inflate the raw DEFLATE streams inside Excel files.
 // Both desktop readers use the same local Rust command in that case.
 export function workbookInflater(fallback, timings) {
@@ -36,9 +38,28 @@ export function wakeWorker(worker, timeout = 100) {
 // to the main window, which owns the Tauri IPC connection.
 export function workerReader(check) {
   let pending;
-  function inflate(data) {
+  // Avoid serial IPC round trips for repeated ZIP parts on older WebKit.
+  // Keep at most 32 small parts in this worker. Length only selects a
+  // candidate; every compressed byte must match before we reuse it.
+  const parts = new Cache(2 * 1024 * 1024);
+  const maxPart = 256 * 1024;
+  async function inflate(data) {
+    const key = data.byteLength;
+    if (key > maxPart) return request(data);
+    const hit = parts.get(key);
+    if (hit && hit.bytes.every((byte, i) => byte === data[i])) return hit.value.slice();
+    const value = await request(data);
+    const size = key + value.byteLength;
+    if (size <= maxPart) {
+      parts.set(key, {
+        bytes: new Uint8Array(data), value: value.slice(), byteLength: Math.max(65536, size),
+      });
+    }
+    return value;
+  }
+  function request(data) {
     return new Promise((resolve, reject) => {
-      const bytes = data.slice().buffer;
+      const bytes = new Uint8Array(data).buffer;
       pending = {resolve, reject};
       self.postMessage({inflate: bytes}, [bytes]);
     });

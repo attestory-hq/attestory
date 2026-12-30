@@ -91,7 +91,8 @@ await self.onmessage({data: {original: read("original"), edited: read("typed"), 
 const reply = messages.shift();
 assert.deepEqual(reply.summary, fallback.summary);
 assert.equal(reply.html, fallback.html);
-assert.equal(calls, 2 * first);
+// The worker reuses identical ZIP parts across the two workbook reads.
+assert(calls > first && calls < 2 * first);
 process.stdout.write(JSON.stringify(results));
 """
     out = subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(cases)],

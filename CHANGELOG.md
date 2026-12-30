@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Desktop, review status:
+  - **Tray and window agree:** the tray lists the window's spreadsheets, one row each, with the same heading: possible mistakes in spreadsheets open in Excel, then those the folder found, now including the first look's, then the other open spreadsheets. The tray icon is red while the first look lists a possible mistake. The folder's rows come in the window's order: the latest changes first, then the first look's, hidden mistakes first. At most four rows show, then **View all (8)**. A row with a result opens it; only a row without one offers **Check now**.
+  - **Straight to the review:** a folder's spreadsheet in the tray opens its review in the window, only for the same version; otherwise the window says the review has changed. A first-look row is shown in the first look's list.
+  - **When it was checked:** rows say "Checked 8s ago", or "Last checked" while checking is paused.
+  - **Waiting, said:** "2 spreadsheets waiting to be checked" for saved changes in the folder due to be compared and not compared yet: once the quiet minutes after a save are over, or once the spreadsheet is closed in Excel, so not while someone is still editing; "Waiting for Excel" when Excel isn't answering and nothing else needs saying, where the heading used to stay as it was; "Waiting for a save" for a spreadsheet open in Excel not saved yet. The tray icon is grey, not green, while saved changes wait to be compared.
+  - **Same names:** two spreadsheets with one name show their folder.
+  - **Hidden sheets:** a group of cells on a hidden sheet says so too, and a check of an unchanged save keeps saying it.
+  - **Faster on older macOS:** where WebKit can't unpack Excel files itself, the check reuses parts it already unpacked when every byte matches, instead of asking the app again.
+  - Findings, severities, codes, JSON and alert rules are unchanged. The shared core is unchanged.
+
 - Desktop, clear words:
   - **Hidden sheets:** a possible mistake on a hidden sheet says "on a hidden sheet" in the first look and on the file's screen, since Show in Excel can't select a cell there. Show in Excel then says how to unhide the sheet (right-click a sheet tab, Unhide), or that Excel's Unhide doesn't list a sheet set to "very hidden". Attestory still never unhides anything.
   - **Folder out of reach:** what the first look found stays listed and counted while the folder can't be reached; the files didn't change. Nothing is checked until it is back.

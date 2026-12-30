@@ -2,7 +2,7 @@
 comparison or first look that failed or stopped halfway, a file that can't
 be read, or a saved list that can't be opened. Files only online,
 password-protected or too large, and Excel not answering for a moment, are
-normal and leave the heading as it is. Display only: findings, severities,
+expected. A disconnected Excel session still leaves folder progress visible. Display only: findings, severities,
 codes, JSON and alert rules don't change."""
 
 from __future__ import annotations
@@ -45,6 +45,12 @@ def test_the_heading_in_every_case_and_combination():
 import assert from 'node:assert/strict';
 import {folderHeading as h} from './ui/coverage.js';
 const c = {name:"Clients", covered:10, total:10};
+const waiting = {...c, awaiting_comparison:1};
+assert.equal(h(waiting), "1 spreadsheet waiting to be checked");
+assert.equal(h({...c, awaiting_comparison:2}), "2 spreadsheets waiting to be checked");
+assert.equal(h(waiting,{paused:true}), "Checking paused");
+assert.equal(h(waiting,{mistakes:1}), "1 spreadsheet to check");
+assert.equal(h({...c, changed:1, awaiting_comparison:0}), "Nothing to check");
 const first = {total:500, left:3, compares:0};
 // Normal, and it doesn't go away: "Nothing to check".
 for (const calm of [{online:1}, {protected:1}, {large:1}, {online:30, protected:2, large:1}, {unwatched:30}])
@@ -94,15 +100,15 @@ assert.equal(s.notice, "We can’t reach Clients. If you moved or renamed it, ch
 
 
 @needs_node
-def test_excel_not_answering_leaves_the_folder_heading_alone():
+def test_excel_not_answering_keeps_folder_progress_visible():
     _node(SCREEN + f"""
 import {{openFailed, waitingLine}} from './ui/coverage.js';
 const quiet = "{QUIET}";
 const open = [{{id:"a", title:"Plan", hover:"C:/Plan.xlsx", sentence:"No changes", mistake:false, incomplete:false}}];
-let s = await screenOf({{covered:6, total:6}}, [], null, [open, [quiet]]);
-assert.equal(s.heading, "Nothing to check");
+let s = await screenOf({{covered:6, total:6}}, [], null, [open, [quiet], true]);
+assert.equal(s.heading, "Waiting for Excel");
 assert.equal(s.lines.filter(t => t === quiet).length, 1, JSON.stringify(s.lines));
-s = await screenOf({{covered:6, total:6, first:{{total:6, left:2, compares:0}}}}, [], null, [open, [quiet]]);
+s = await screenOf({{covered:6, total:6, first:{{total:6, left:2, compares:0}}}}, [], null, [open, [quiet], true]);
 assert.equal(s.heading, "Checking 6 spreadsheets");
 // A spreadsheet open in Excel: only a check that failed or stopped halfway.
 assert(openFailed({{last:{{outcome:"ERROR"}}}}) && openFailed({{last:{{outcome:"INCOMPLETE"}}}}));
@@ -115,19 +121,73 @@ assert.equal(waitingLine(true), "Not checked while paused.");
 """)
 
 
+@needs_node
 def test_the_tray_and_the_window_decide_the_same_way():
-    ui = DESKTOP / "ui"
-    popover = (ui / "popover.js").read_text(encoding="utf-8")
-    app = (ui / "app.js").read_text(encoding="utf-8")
-    for source in (popover, app):
-        assert source.count("openFailed") >= 2 and "waitingLine(" in source
-        assert "Not checked while paused" not in source
-    # The tray's heading takes only open spreadsheets' failures: the folder's
-    # come from its counts, in folderHeading, as for the window.
-    call = re.search(r"folderHeading\(c, \{(.*?)\}\)", popover, re.DOTALL)
-    assert call, popover
-    assert "excel_message" not in call.group(1)
-    assert not re.search(r"c\?\.(online|protected|large|offline|gaps|unavailable)", popover)
+    _node(SCREEN + """
+import {openRows} from "./ui/freshness.js";
+document.querySelector = () => ({classList:{add(){}}});
+document.querySelectorAll = () => [];
+document.addEventListener = () => {};
+globalThis.ResizeObserver = class {observe(){}};
+globalThis.setInterval = () => {};
+for (const id of ["open","settings"]) get(id).addEventListener = (_,fn) => get(id).onclick = fn;
+let current, count = 0;
+window.__TAURI__ = {core:{invoke:async (cmd,args) => {
+  if (cmd === "tray_summary") return current;
+  actions.push(args);
+}}, event:{listen:async()=>{}}};
+const plan = {path:"/East/Plan.xlsx", name:"Plan.xlsx", subfolder:"East",
+  last:{outcome:"PASS", headline:"No mistakes found", checked_ms:Date.now()-8000, report:true}};
+const job = {id:"p", hash:"h", base:"b"};
+const finding = {path:plan.path, message:"A formula was deleted", job, first:false};
+const tray = async (workbooks, findings=[], extra={}) => {
+  const folder = findings.length ? {name:"Clients", covered:4, total:4, needs:findings.length} : null;
+  current = {workbooks, findings, folder, ...extra};
+  await import("./ui/popover.js?case=" + count++);
+  await tick();
+  const app = await screenOf(folder, findings.map(f => ({...f, needs:true, comparable:true, name:"Plan.xlsx"})), null,
+    [openRows(current), [], !!extra.excel_message, !!extra.paused], extra.paused ? "Checking paused" : "");
+  assert.equal(get("tray-title").textContent,app.heading);
+  return text(get("books"));
+};
+assert.match(await tray([], [finding]), /Plan A formula was deleted/);
+assert.doesNotMatch(await tray([plan], [finding]), /No mistakes/);
+assert.equal(get("books").children.length,1);
+await all(get("books")).find(n => n.tag === "button").onclick();
+assert.equal(actions.at(-1).action, "review-folder");
+assert.deepEqual(JSON.parse(actions.at(-1).path),{job,first:false});
+// A row with a result opens it: no "Check now", as in the window.
+const shown = await tray([plan]);
+assert.match(shown,/Checked [89]s ago/);
+assert.doesNotMatch(shown,/Check now/);
+// Without one, "Check now" starts a check.
+await tray([{...plan,last:{...plan.last,report:false}}]);
+await find("books","Check now").onclick();
+assert.deepEqual(actions.at(-1),{action:"check",path:plan.path});
+await tray([plan]);
+await all(get("books")).find(n=>n.dataset.key?.startsWith("report")).onclick();
+assert.deepEqual(actions.at(-1),{action:"report",path:plan.path});
+assert.match(await tray([plan,{...plan,subfolder:"",path:"/West/Plan.xlsx"}]),/East.*West/);
+const many = Array.from({length:7},(_,i)=>({...plan,name:i+".xlsx",path:i+".xlsx"}));
+await tray(many,[finding]);
+assert.equal(get("books").children.length,4);
+assert.match(text(get("books").children[0]), /deleted/);
+assert.equal(get("open").textContent,"View all (8)");
+await get("open").onclick();
+assert.equal(actions.at(-1).action,"folder");
+await tray([],[],{paused:true});
+assert.equal(get("tray-title").textContent,"Checking paused");
+assert.equal(get("tray-lead").textContent,"");
+await tray([],[],{excel_message:"Excel isn’t answering"});
+assert.equal(get("tray-title").textContent,"Waiting for Excel");
+assert.equal(get("tray-lead").textContent,"");
+await tray([{...plan,last:null,unavailable:"Waiting for first save"}]);
+assert.equal(get("tray-title").textContent,"Waiting for a save");
+await tray([{...plan,last:null}]);
+assert.equal(get("tray-title").textContent,"Waiting for a save");
+assert.doesNotMatch(await tray([{...plan,checking:true}]),/Checked|Check now|No mistakes/);
+assert.doesNotMatch(await tray([plan],[],{paused:true}), /Check now/);
+""")
 
 
 def test_nothing_shows_until_the_app_knows_its_screen():

@@ -1,7 +1,7 @@
 import {relayInflate} from "./inflate.js";
 import {compareFolder, lintFolder} from "./folder-report.js";
-import {coverage, folderHeading, folderLead, onlineOnly, progress, savedCopies} from "./coverage.js";
-import {capped, cellLabel, el, linkRow, textButton, tile} from "./screens.js";
+import {reviewRows, coverage, folderHeading, folderLead, onlineOnly, progress, savedCopies} from "./coverage.js";
+import {showTime, capped, cellLabel, el, linkRow, textButton, tile} from "./screens.js";
 import {count as plural, fileTitle} from "./words.js";
 import {changeCount, relatedFindings, where} from "./changes.js";
 // Only Rust knows paths. Keep the job that produced a displayed receipt,
@@ -236,10 +236,11 @@ export function createFolder(invoke, listen, back, notify) {
     // Changes counted by cell: "Volume growth, 4 years" is 4 changes, and
     // "12 text changes" 12. Unfolded, the screen shows each of them.
     const edits = changeCount(changes);
+    const hiddenNote = m => m.hiddenSheet ? " · on a hidden sheet" : "";
     const mistakeRow = m => {
       const row = el("div", "row mistake");
       const copy = el("div", "copy");
-      copy.append(cellLabel(m), el("small", "", m.sentence + (m.hiddenSheet ? " · on a hidden sheet" : "")));
+      copy.append(cellLabel(m), el("small", "", m.sentence + hiddenNote(m)));
       const actions = el("div", "actions");
       if (canShow && where(m.location)) actions.append(textButton("Show in " + appName, () => showCell(m), "go"));
       if (m.oldFormula) {
@@ -271,7 +272,7 @@ export function createFolder(invoke, listen, back, notify) {
       const row = el("div", "row mistake");
       const copy = el("div", "copy");
       copy.append(el("b", "name", group.sheet + " · " + range),
-        el("small", "", group.sentence + " · " + n + " cells"));
+        el("small", "", group.sentence + " · " + n + " cells" + hiddenNote(group.items[0])));
       const actions = el("div", "actions");
       if (canShow) actions.append(textButton("Show in " + appName, () => showCell(group.items[0]), "go"));
       const label = n <= pageSize ? "Show all " + n : "Review cells";
@@ -398,6 +399,7 @@ export function createFolder(invoke, listen, back, notify) {
   // Rows are added in the order results arrive, so nothing jumps.
   let earlierOpen = false, earlierAll = false, mistakesAll = false, firstShown;
   const tried = new Set();
+  const firstRows = new Map();
   function firstLook(first) {
     const show = !!first && (first.earlier.length > 0 || first.mistakes.length > 0);
     $("first-look").hidden = !show;
@@ -406,9 +408,10 @@ export function createFolder(invoke, listen, back, notify) {
     if (first.waiting) status.push("Still checking " + spreadsheets(first.waiting, "", "").trim() + ".");
     if (first.unchecked) status.push(spreadsheets(first.unchecked, "couldn’t be checked.", "couldn’t be checked."));
     $("first-status").textContent = paused && first.waiting ? "Checking paused." : status.join(" ");
-    const data = JSON.stringify([first.earlier, first.mistakes, earlierOpen, earlierAll, mistakesAll]);
+    const data = JSON.stringify([first.earlier, first.mistakes, earlierOpen, earlierAll, mistakesAll, paused]);
     if (firstShown === data) return;
     firstShown = data;
+    firstRows.clear();
     const more = (rows, all, expand) => {
       if (all || rows.length <= 5) return [];
       const button = element("button", (rows.length - 5) + " more", "row quiet");
@@ -457,12 +460,14 @@ export function createFolder(invoke, listen, back, notify) {
           li.title = "Show " + m.location + " in " + appName;
           li.onclick = () => showCell(m, {source: "folder", id: m.id, hash: m.hash}, $("first-shown"));
         }
+        firstRows.set(m.id, li);
         li.append(tile());
         const copy = element("div", "", "folder-copy");
         copy.append(element("strong", fileTitle(m.name)));
         if (m.parent) copy.append(element("small", m.parent, "muted"));
         if (m.location && !m.text.includes(m.location)) copy.append(element("small", m.location, "address"));
         copy.append(element("div", m.text));
+        showTime(copy, {checked: m.checked_ms, monitoring: !paused});
         li.append(copy);
         if (show) {
           const chevron = el("span", "chevron", "›");
@@ -579,15 +584,17 @@ export function createFolder(invoke, listen, back, notify) {
   }
   // Spreadsheets open in Excel join the same list: those with a possible
   // mistake among the folder's, the others right after, one line each.
-  let openRows = [], openNotes = [], homeArgs = [[], new Map(), null], homeKey, headingState = {};
-  function setOpen(rows, notes = []) {
+  let disconnected = false, openRows = [], openNotes = [], homeArgs = [[], new Map(), null], homeKey, headingState = {};
+  function setOpen(rows, notes = [], offlineExcel = false, stopped = paused) {
+    paused = stopped;
+    disconnected = offlineExcel;
     openRows = rows;
     openNotes = notes;
     drawHome(...homeArgs);
   }
   function openNode(r) {
     if (r.onClick) {
-      const node = linkRow({title: r.title, hover: r.hover, place: r.place, sentence: r.sentence, mistake: r.mistake, onClick: r.onClick});
+      const node = linkRow({checked: r.checked, monitoring: r.monitoring, title: r.title, hover: r.hover, place: r.place, sentence: r.sentence, mistake: r.mistake, onClick: r.onClick});
       node.dataset.key = "open " + r.id;
       return node;
     }
@@ -599,6 +606,7 @@ export function createFolder(invoke, listen, back, notify) {
     copy.append(name);
     if (r.place) copy.append(el("small", "muted", r.place));
     copy.append(el("small", "", r.sentence));
+    showTime(copy, r);
     node.append(copy);
     if (r.onCheck) node.append(textButton("Check now", r.onCheck));
     return node;
@@ -608,15 +616,13 @@ export function createFolder(invoke, listen, back, notify) {
     // One spreadsheet, one row: open in Excel and flagged by the folder, it
     // is Excel's row when Excel's own check found a possible mistake, and
     // the folder's otherwise. The tray counts it the same way.
-    const same = p => String(p ?? "").replace(/^\\\\\?\\/, "").toLowerCase();
-    const openFlagged = new Set(openRows.filter(r => r.mistake).map(r => same(r.path ?? r.hover)));
-    const folderFlagged = new Set(rows.filter(r => r.needs && r.path).map(r => same(r.path)));
-    const needs = rows.filter(r => r.needs && !openFlagged.has(same(r.path)));
+    const {needs, ordinary} = reviewRows(openRows, rows.filter(r => r.needs)
+      .map(r => ({...r, title: fileTitle(r.name), place: r.parent})));
     const issues = rows.filter(r => !r.needs && !r.comparable && !r.new_file && !r.missing && !r.suggested);
     const others = rows.filter(r => !r.needs && !issues.includes(r));
     const openMistakes = openRows.filter(r => r.mistake);
-    const openOthers = openRows.filter(r => !r.mistake && !folderFlagged.has(same(r.path ?? r.hover)));
-    const key = JSON.stringify([rows, c, home, openRows, openNotes, paused, first?.mistakes.length, first?.waiting, first?.unchecked]);
+    const openOthers = first ? ordinary.filter(r => !r.firstNeeds) : ordinary;
+    const key = JSON.stringify([rows, c, home, openRows, openNotes, paused, disconnected, first?.mistakes.length, first?.waiting, first?.unchecked]);
     if (key === homeKey) return;
     homeKey = key;
     const focused = document.activeElement?.dataset?.key;
@@ -631,13 +637,13 @@ export function createFolder(invoke, listen, back, notify) {
     // large or over the limits, and Excel not answering, are normal.
     const partial = issues.some(r => !r.large) || rows.some(r => r.incomplete) || openRows.some(r => r.incomplete);
     const busy = first?.waiting || openRows.some(r => r.checking);
-    headingState = {mistakes: total, paused, partial, busy};
+    headingState = {mistakes: total, paused, partial, busy, disconnected, waiting: openOthers.some(r => r.waiting)};
     $("folder-heading").textContent = folderHeading(c, headingState);
     if (!c) {
-      $("folder-notice").textContent = openRows.length || openNotes.length ? "" : "Save a spreadsheet in " + appName + " to check it.";
+      $("folder-notice").textContent = paused || openRows.length || openNotes.length ? "" : "Save a spreadsheet in " + appName + " to check it.";
     }
     const folderRow = r => {
-      const node = linkRow({title: fileTitle(r.name), hover: r.name, place: r.parent, sentence: r.message, mistake: true, onClick: () => open(r)});
+      const node = linkRow({title: r.title, hover: r.name, place: r.place, checked: r.checked_ms, monitoring: !paused, sentence: r.message, mistake: true, onClick: () => open(r)});
       node.dataset.key = "folder " + r.job.id;
       return node;
     };
@@ -720,7 +726,7 @@ export function createFolder(invoke, listen, back, notify) {
     // Nobody opened these: they are seen, not reviewed.
     $("folder-all").textContent = batch.length === rows.length ? "Mark all as seen" : "Mark " + batch.length + " as seen";
     $("folder-all").onclick = () => refresh("all", {batch});
-    paused = notice === "Checking paused";
+    if (view.coverage || notice) paused = notice === "Checking paused";
     health(view.coverage, view.coverage?.scanning ? "" : notice);
     const c = view.coverage;
     $("folder-online").textContent = c?.scanning ? "" : onlineOnly(c);
@@ -751,7 +757,7 @@ export function createFolder(invoke, listen, back, notify) {
       const view = await action(kind, args);
       if (view.switched) interrupt();
       if (((kind === "seen" || kind === "intentional") && review === args.job) || ((kind === "stop" || view.switched) && review)) back();
-      if (ticket === revision) render(view);
+      if (ticket === revision) { render(view); return true; }
       else if (kind !== "status") refresh();
     } catch (e) {
       const id = !$("welcome").hidden ? "setup-error" : !$("preferences").hidden ? "folder-error" : review ? "folder-progress" : "folder-notice";
@@ -845,6 +851,29 @@ export function createFolder(invoke, listen, back, notify) {
     homeKey = null;
     drawHome(...homeArgs);
   }
-  return {start, interrupt, close, choose, retry, refresh, setOpen, showOpen, setPlatform, openId,
+  // Only open a target still present in the current folder view. A
+  // filename alone cannot identify a version after another save.
+  function reviewTarget({job, first}) {
+    const [rows, , , look] = homeArgs;
+    if (first) {
+      const match = look?.mistakes.find(m => m.id === job.id && m.hash === job.base);
+      if (match) {
+        mistakesAll = true;
+        firstLook(look);
+        const node = firstRows.get(job.id);
+        node.tabIndex = -1;
+        node.focus();
+        node.scrollIntoView({block: "center"});
+        return;
+      }
+    } else {
+      const row = rows.find(r => r.comparable && r.needs && r.job.id === job.id &&
+        r.job.hash === job.hash && r.job.base === job.base);
+      if (row) return open(row);
+    }
+    $("folder-heading").focus();
+    $("folder-notice").textContent = "That review has changed. Check the latest list below.";
+  }
+  return {reviewTarget, start, interrupt, close, choose, retry, refresh, setOpen, showOpen, setPlatform, openId,
     get status() { return coverage(current, paused); }};
 }

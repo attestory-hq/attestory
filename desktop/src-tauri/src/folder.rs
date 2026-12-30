@@ -76,6 +76,8 @@ struct Book {
     issue: String,
     #[serde(skip)]
     result: Option<Summary>,
+    #[serde(skip)]
+    checked_ms: u64,
     // Manual reviews update the list without consuming the scheduled check.
     #[serde(skip)]
     preview: Option<(Job, Summary)>,
@@ -157,6 +159,7 @@ pub struct Row {
     /// Where it is, to tell it's the same file as a workbook open in Excel.
     path: String,
     changed: u64,
+    checked_ms: Option<u64>,
     message: String,
     needs: bool,
     incomplete: bool,
@@ -208,6 +211,8 @@ struct First {
 #[derive(Serialize, Deserialize, Clone, Default, Debug)]
 pub struct Found {
     #[serde(default)]
+    checked_ms: u64,
+    #[serde(default)]
     copy: String,
     complete: bool,
     blocking: usize,
@@ -234,6 +239,7 @@ pub struct Earlier {
 }
 #[derive(Serialize)]
 pub struct Mistake {
+    checked_ms: u64,
     name: String,
     parent: String,
     text: String,
@@ -1134,6 +1140,7 @@ impl Folder {
                     .to_string(),
                 path: self.root.join(&b.relative).to_string_lossy().into_owned(),
                 changed: b.changed,
+                checked_ms: b.displayed().filter(|r| r.complete).map(|_| b.checked_ms),
                 message,
                 needs: b.needs(),
                 incomplete: b.displayed().is_some_and(|s| !s.complete),
@@ -1333,6 +1340,7 @@ impl Folder {
             }
             b.new_file = false;
         }
+        b.checked_ms = now;
         b.result = Some(summary);
         self.save()
     }
@@ -1347,9 +1355,22 @@ use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_notification::NotificationExt;
 
+// Only flagged files need a destination in the popover. Never request a
+// full folder view (or wait for a scanner) just to redraw the tray.
+#[derive(Clone, Serialize, PartialEq)]
+pub(crate) struct TrayFinding {
+    path: String,
+    job: Job,
+    message: String,
+    first: bool,
+    checked_ms: u64,
+}
+
 // A separate snapshot keeps the tray responsive while the scanner owns the index.
 #[derive(Clone, Serialize, Default, PartialEq)]
 pub(crate) struct Coverage {
+    #[serde(skip)]
+    pub(crate) findings: Vec<TrayFinding>,
     name: String,
     covered: usize,
     unavailable: usize,
@@ -1363,6 +1384,7 @@ pub(crate) struct Coverage {
     #[serde(skip)]
     pub(crate) first_flagged: BTreeSet<String>,
     changed: usize,
+    pub(crate) awaiting_comparison: usize,
     /// Neither is a failed check: deleted or moved files, files only online
     /// and password-protected files are counted on their own.
     missing: usize,
@@ -1434,7 +1456,12 @@ impl Folder {
             return c;
         }
         c.total = self.books.len();
-        for b in self.books.values() {
+        let now = clock();
+        // The tray lists them as the window does: the folder's possible
+        // mistakes, most recently changed first, then the first look's,
+        // hidden ones first, in the order they were found.
+        let (mut saved, mut looked) = (vec![], vec![]);
+        for (id, b) in &self.books {
             if b.issue == MISSING {
                 c.missing += 1;
                 c.total -= 1;
@@ -1456,8 +1483,21 @@ impl Folder {
                 c.covered += 1;
                 if b.ready() && !b.result.as_ref().is_some_and(|r| r.complete && r.unchanged) {
                     c.changed += 1;
+                    // Due: the quiet minutes after a save are over, or it
+                    // was closed in Excel. Until then it's being edited.
+                    if b.displayed().is_none() && b.due <= now {
+                        c.awaiting_comparison += 1;
+                    }
                     if b.needs() {
                         c.needs += 1;
+                        let result = b.displayed().unwrap();
+                        saved.push((std::cmp::Reverse(b.changed), TrayFinding {
+                            path: self.root.join(&b.relative).to_string_lossy().into_owned(),
+                            job: b.job(id),
+                            message: result.text.clone(),
+                            first: false,
+                            checked_ms: if result.complete { b.checked_ms } else { 0 },
+                        }));
                         c.flagged.insert(key(&self.root.join(&b.relative)));
                     }
                     if b.displayed().is_some_and(|r| !r.complete) {
@@ -1469,10 +1509,24 @@ impl Folder {
         if let Some(first) = &self.first {
             for (id, b) in &self.books {
                 if b.issue != MISSING && first.found.get(id).is_some_and(|f| f.copy == b.seen && f.blocking > 0) {
-                    c.first_flagged.insert(key(&self.root.join(&b.relative)));
+                    let path = self.root.join(&b.relative);
+                    c.first_flagged.insert(key(&path));
+                    if !c.flagged.contains(&key(&path)) {
+                        let found = &first.found[id];
+                        looked.push(((found.visible, found.seq), TrayFinding {
+                            path: path.to_string_lossy().into_owned(),
+                            job: b.job(id),
+                            message: found.text.clone(),
+                            first: true,
+                            checked_ms: if found.complete { found.checked_ms } else { 0 },
+                        }));
+                    }
                 }
             }
         }
+        saved.sort_by_key(|(order, _)| *order);
+        looked.sort_by_key(|(order, _)| *order);
+        c.findings = saved.into_iter().map(|(_, f)| f).chain(looked.into_iter().map(|(_, f)| f)).collect();
         c.first = self.first_progress();
         c.stopped = self.first_stopped();
         c
@@ -1811,6 +1865,7 @@ impl Folder {
                         mistakes.push((
                             (found.visible, found.seq),
                             Mistake {
+                                checked_ms: if found.complete { found.checked_ms } else { 0 },
                                 name: file_name(&b.relative),
                                 parent: parent_name(&b.relative),
                                 text: found.text.clone(),
@@ -1864,6 +1919,7 @@ impl Folder {
         let (id, hash) = token.split_once('.').unwrap();
         let first = self.first_mut()?;
         first.seq += 1;
+        found.checked_ms = clock();
         found.seq = first.seq;
         found.copy = hash.into();
         found.text = found.text.chars().take(200).collect();
@@ -2304,6 +2360,9 @@ pub async fn folder_action(
                     "pair" => f.pair(&job, earlier.as_deref())?,
                     "preview" => {
                         let b = f.books.get_mut(&job.id).ok_or(STALE)?;
+                        if b.result.is_none() && b.job(&job.id) == job {
+                            b.checked_ms = clock();
+                        }
                         b.preview = Some((job, summary.ok_or(STALE)?));
                     }
                     "finish" => {

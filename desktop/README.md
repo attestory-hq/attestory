@@ -56,8 +56,9 @@ open. A short silence changes nothing on screen: the list stays as Excel last
 gave it. After 30 seconds without an answer, one line says “Excel isn’t
 answering. Attestory will try again.” and the tray icon is no longer green,
 because saves of open workbooks aren't seen until Excel answers. On the Mac
-the line also points to Automation access. The heading about the folder stays
-as it is: the folder is still checked.
+the line also points to Automation access. With nothing else to say, the
+heading says "Waiting for Excel"; the folder's own progress and problems
+still come first, since the folder is still checked.
 
 The heading says what needs you, in this order: possible mistakes ("2
 spreadsheets to check"), "Checking paused", "Checking 500 spreadsheets"
@@ -65,7 +66,12 @@ during the first look, "Can’t reach Clients" when the folder can't be
 reached (the line below says to choose it again with Change in Settings if
 it was moved or renamed), then "Some checks couldn’t finish" only for a real failure: a
 comparison or first-look check that failed or stopped halfway, a file that
-can't be read, or a saved list that can't be opened. Files only online,
+can't be read, or a saved list that can't be opened. After those come "2
+spreadsheets waiting to be checked" for saved changes in the folder due to
+be compared (the quiet minutes after a save are over, or the spreadsheet was
+closed in Excel) and not compared yet, "Waiting for Excel",
+and "Waiting for a save" for a spreadsheet open in Excel not saved since it
+was opened. Files only online,
 password-protected or too large are normal with OneDrive and don't go away:
 the heading stays "Nothing to check" and the list says "4 spreadsheets
 weren’t checked". Files over the 500-file limit have their own line, "30
@@ -144,8 +150,17 @@ same titles and sentences as the window (`ui/words.js`), and none of them
 says a spreadsheet is correct. Colours, text sizes, spacing and corners all
 come from `ui/brand.css`.
 
-In the tray, click a spreadsheet to open it in the window, or **Check now**
-while a save is waiting. Press Escape to dismiss the tray or go back.
+The tray lists the same spreadsheets as the window, one row each, with the
+same heading: possible mistakes in spreadsheets open in Excel, then those the
+folder found, first look included, then the other open spreadsheets, each
+with when it was checked ("Checked 8s ago"). The folder's rows come in the
+window's order: the latest changes first, then the first look's, hidden
+mistakes first. It shows at most four rows, and
+only as many as fit; **View all (8)** opens the window. Two spreadsheets with
+one name show their folder. In the tray, click a spreadsheet to open its
+review in the window: a folder's review opens only for the same version, else
+the window says the review has changed. **Check now** shows only on a row without a
+result, while a save is waiting. Press Escape to dismiss the tray or go back.
 Open **Settings** from the tray or main window: one row for the watched folder
 with **Change**, switches for alerts, hiding details in alerts and starting
 when you sign in, then quiet links to pause, stop watching (which asks first,

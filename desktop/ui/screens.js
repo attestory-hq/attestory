@@ -1,6 +1,7 @@
 // The pieces every screen is made of: rows on one background, thin lines
 // between them, the orange tile for a possible mistake, and text actions.
 // Everything from a spreadsheet is set with textContent, never as HTML.
+import {age} from "./freshness.js";
 import {count} from "./words.js";
 
 export function el(tag, className = "", text = null) {
@@ -36,7 +37,17 @@ export function cellLabel(item, className = "name") {
 
 // A row that opens something: the whole row is one button.
 // `place`: the subfolder, under the name, as in the first look's rows.
-export function linkRow({title, sentence = null, mistake = false, quiet = false, hover = null, place = "", onClick}) {
+export function showTime(copy, {checked, monitoring = true}) {
+  if (!(checked > 0)) return;
+  const line = el("small", "muted", monitoring ? "Checked " : "Last checked ");
+  const time = el("time", "", age(checked));
+  time.dataset.ms = String(checked);
+  time.title = new Date(checked).toLocaleString();
+  line.append(time);
+  copy.append(line);
+}
+
+export function linkRow({title, checked, monitoring, sentence = null, mistake = false, quiet = false, hover = null, place = "", onClick}) {
   const row = el("button", "row" + (quiet ? " quiet" : ""));
   row.type = "button";
   if (mistake) row.append(tile());
@@ -46,6 +57,7 @@ export function linkRow({title, sentence = null, mistake = false, quiet = false,
   copy.append(name);
   if (place) copy.append(el("small", "muted", place));
   if (sentence) copy.append(el("small", "", sentence));
+  showTime(copy, {checked, monitoring});
   const chevron = el("span", "chevron", "›");
   chevron.setAttribute("aria-hidden", "true");
   row.append(copy, chevron);
