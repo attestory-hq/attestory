@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 - 2026-12-30
+
+The Python package 0.7.0 and the desktop preview 0.4.0 check workbooks with the same rules.
 
 - Desktop, continuous review:
   - **Closed with a possible mistake:** a spreadsheet closed after a check found a possible mistake keeps its "(closed)" row, with **Show in folder**, even when that check finished before Excel closed it. Before, it left the list straight away. The row says the check's sentence, such as "A formula was replaced by a number", without the report's counts.
