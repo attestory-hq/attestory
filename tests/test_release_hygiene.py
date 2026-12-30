@@ -65,7 +65,10 @@ def test_docs_mention_no_removed_command_or_history():
 
 def test_readme_has_no_install_warning():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    assert "0.4.0" not in readme
+    # The old warning about the Python package 0.4.0, not the desktop
+    # preview 0.4.0, whose download links name it in their tags.
+    python_only = re.sub(r"desktop-(?:windows|macos)-v0\.4\.0", "", readme)
+    assert "0.4.0" not in python_only
     assert "attestory==0.3.2" not in readme
 
 
@@ -317,4 +320,6 @@ def test_the_consistency_check_serves_every_desktop_module_it_loads():
         code = (ui / name).read_text(encoding="utf-8")
         for dependency in re.findall(r'from\s+"\./([\w./-]+)"', code):
             assert dependency in served, f"{name} imports {dependency}, not served by scripts/consistency/runner.py"
-            todo.append(dependency)
+            # The vendored core exists only after scripts/sync-core.mjs.
+            if (ui / dependency).exists():
+                todo.append(dependency)

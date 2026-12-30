@@ -30,7 +30,7 @@ new lint rules are a good first change ([Writing a lint rule](WRITING_A_RULE.md)
 - **Docs that start with checking one workbook** (lint), then comparing.
 - **The website and browser checker** at
   [getattestory.com](https://getattestory.com/).
-- **0.6.0 on PyPI** and the desktop preview 0.3.0 ([changelog](../CHANGELOG.md)).
+- **0.7.0 on PyPI** and the desktop preview 0.4.0 ([changelog](../CHANGELOG.md)).
 
 ## Next: the desktop app
 
