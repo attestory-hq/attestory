@@ -750,15 +750,18 @@ fn redraw(app: &AppHandle) {
         }
         _ if state == Light::Fail => (state, tooltip),
         Some(c) if c.checking() => (Light::Busy, "Attestory — Checking folder".into()),
-        Some(c) if c.limited() => (Light::Idle, "Attestory — Some files couldn’t be checked".into()),
+        Some(c) if c.limited() => (Light::Idle, format!("Attestory — {}", c.limited_words())),
         Some(c) if c.awaiting_comparison > 0 && state != Light::Busy =>
             (Light::Idle, format!("Attestory — {}", waiting_to_be_checked(c.awaiting_comparison))),
         Some(c) if c.no_coverage() && state != Light::Busy =>
             (Light::Idle, "Attestory — No spreadsheets checked in this folder".into()),
         _ if settings.watching() && message.is_none() && checker.discovering.load(Ordering::Relaxed) =>
             (Light::Busy, "Attestory — Looking for open spreadsheets…".into()),
-        Some(c) if state != Light::Busy && c.quiet_words().is_some() =>
-            (Light::Idle, format!("Attestory — {}", c.quiet_words().unwrap_or_default())),
+        // Only while the open spreadsheets, if any, are checked and fine.
+        Some(c) if message.is_none() && (books.is_empty() || state == Light::Pass) && c.quiet_words().is_some() => {
+            let light = if state == Light::Pass { Light::Pass } else { Light::Idle };
+            (light, format!("Attestory — {}", c.quiet_words().unwrap_or_default()))
+        }
         Some(_) if books.is_empty() && message.is_none() => (Light::Idle, "Attestory — Watching folder".into()),
         _ => (state, tooltip),
     };

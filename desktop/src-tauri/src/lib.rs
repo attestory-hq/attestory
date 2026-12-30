@@ -385,6 +385,8 @@ pub fn run() {
             checker::review_status,
             #[cfg(any(windows, target_os = "macos"))]
             desktop_actions::launch_at_login,
+            #[cfg(any(windows, target_os = "macos"))]
+            desktop_actions::can_launch_at_login,
             show::show_cell,
             checker::open_report,
             checker::tray_summary,

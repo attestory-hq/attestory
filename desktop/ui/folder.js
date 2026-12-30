@@ -407,7 +407,6 @@ export function createFolder(invoke, listen, back, notify) {
     $("first-look").hidden = !show;
     if (!show) return;
     const status = [];
-    if (first.waiting) status.push("Still checking " + spreadsheets(first.waiting, "", "").trim() + ".");
     if (first.unchecked) status.push(spreadsheets(first.unchecked, "couldn’t be checked.", "couldn’t be checked."));
     $("first-status").textContent = paused && first.waiting ? "Checking paused." : status.join(" ");
     const data = JSON.stringify([first.earlier, first.mistakes, earlierOpen, earlierAll, mistakesAll, paused]);
@@ -630,7 +629,7 @@ export function createFolder(invoke, listen, back, notify) {
 
   // No persistent activity log. Derive recent results from the same
   // current versions as the review list and discard them on folder changes.
-  function overview(c, rows, heading) {
+  function overview(c, rows, heading, first) {
     const available = !c?.offline && !c?.index_unavailable && !c?.scanning;
     const ready = heading === currentHeading;
     $("home-art").hidden = !ready;
@@ -648,16 +647,19 @@ export function createFolder(invoke, listen, back, notify) {
     const add = (name, checked, message) => {
       if (checked > 0) recent.push({name, checked, message});
     };
-    const changes = new Map();
+    // What needs a look is listed above, with its own words: never here
+    // as if it had simply been checked. Names as the window shows them.
+    const title = (...parts) => fileTitle(parts.filter(Boolean).join("/").replaceAll("\\", "/"));
+    const changes = new Map(), names = new Set();
     for (const r of rows) {
-      if (r.checked_ms && !r.needs && !r.incomplete) {
-        changes.set([r.parent, r.name].filter(Boolean).join("/"), r.message);
-      }
+      if (r.needs || r.incomplete) names.add(title(r.parent, r.name));
+      else if (r.checked_ms) changes.set([r.parent, r.name].filter(Boolean).join("/"), r.message);
     }
-    const names = new Set();
+    for (const m of first?.mistakes ?? []) names.add(title(m.parent, m.name));
     for (const r of openRows) {
-      if (!r.checked || r.mistake || r.incomplete || r.checking) continue;
       const name = [r.place, r.title].filter(Boolean).join("/");
+      if (r.mistake || r.incomplete) names.add(name);
+      if (!r.checked || r.mistake || r.incomplete || r.checking || names.has(name)) continue;
       names.add(name);
       add(name, r.checked, r.sentence);
     }
@@ -711,7 +713,7 @@ export function createFolder(invoke, listen, back, notify) {
       closed: openOthers.some(r => r.closed && !r.incomplete),
       unavailable: openOthers.some(r => r.unavailable), waiting: openOthers.some(r => r.waiting)};
     $("folder-heading").textContent = folderHeading(c, headingState);
-    overview(c, rows, $("folder-heading").textContent);
+    overview(c, rows, $("folder-heading").textContent, first);
     $("folder-notice").textContent = c ? folderLead(c, paused, total) :
       paused || discovering || openRows.length || openNotes.length ? "" : "Save a spreadsheet in " + appName + " to check it.";
     const folderRow = r => {
@@ -884,7 +886,7 @@ export function createFolder(invoke, listen, back, notify) {
     await listen("folder-progress", ({payload}) => {
       health(payload);
       $("folder-heading").textContent = folderHeading(payload, headingState);
-      overview(payload, [], $("folder-heading").textContent);
+      overview(payload, homeArgs?.[0] ?? [], $("folder-heading").textContent, homeArgs?.[3]);
       homeKey = null;
     });
     // Stopping deletes the saved copies: ask first, in place.

@@ -5,11 +5,7 @@ export function coverage(c, paused = false) {
   if (c.index_unavailable) return {text: "We can’t open the saved list. In Settings, stop watching to delete the saved copies, then choose the folder again.",
     label: "Interrupted", limited: true};
   if (paused) return {text: "Checking paused. Resume in Settings.", label: "Paused", limited: true};
-  if (c.scanning) {
-    const text = c.progress ? "Getting started · " + c.progress[0] + " of " + c.progress[1] +
-      (c.progress[1] === 1 ? " spreadsheet" : " spreadsheets") : "Finding spreadsheets…";
-    return {text, label: "Setting up", limited: false};
-  }
+  if (c.scanning) return {text: checkingLine(c), label: "Setting up", limited: false};
   if (c.offline) return {text: unreachable(c), label: "Interrupted", limited: true};
   const limited = !!(c.gaps || c.unavailable);
   const text = noCoverage(c) ? [] : ["Watching " + c.covered + (c.covered === 1 ? " spreadsheet" : " spreadsheets")];
@@ -102,11 +98,8 @@ export function folderLead(c, paused = false, mistakes = 0) {
     if (c.pending === c.total) return "Choose earlier versions to compare in " + c.name + ".";
     return coverage(c).text;
   }
-  const first = c.first;
-  if (first && mistakes) {
-    return first.left ? "Still checking: " + first.left + " of " + first.total + " left." : "Still comparing earlier versions.";
-  }
-  if (first) return first.left ? first.left + " left." : "Comparing earlier versions.";
+  // The same line with or without a possible mistake in the heading.
+  if (c.first) return checkingLine(c);
   if (!c.covered && c.total === 0 && !mistakes) return "Add .xlsx or .xlsm files to " + c.name + ".";
   if (exclusions(c) && !c.pending && !mistakes && !c.awaiting_comparison) {
     const n = exclusions(c);
@@ -134,10 +127,32 @@ export function onlineOnly(c) {
     ", right-click the folder in " + (c.mac ? "Finder" : "File Explorer") + " and choose ‘Always keep on this device’.";
 }
 
+// The scan, from the first file read to the last check, as one line that
+// counts up: "Reading the folder · 56 of 136", then "44 of 134 checked ·
+// about 2 min left". The window, the tray and setup all say it this way.
+export function checkingLine(c) {
+  if (c?.scanning) return c.progress?.[1] ? "Reading the folder · " + c.progress[0] + " of " + c.progress[1] : "Finding spreadsheets…";
+  const f = c?.first;
+  if (!f) return "";
+  const done = f.left ? (f.total - f.left) + " of " + f.total + " checked" : "Comparing earlier versions";
+  return [done, timeLeft(f.eta_ms)].filter(Boolean).join(" · ");
+}
+
+// Rust estimates from the pace of the latest checks; rounded, never exact.
+export function timeLeft(ms) {
+  if (!(ms > 0)) return "";
+  if (ms < 60000) return "less than a minute left";
+  const minutes = Math.round(ms / 60000);
+  return minutes < 90 ? "about " + minutes + " min left" : "about " + Math.round(minutes / 60) + " h left";
+}
+
+// One bar for the whole scan: moving while the folder is read and while
+// earlier versions are compared, then filling as each spreadsheet is checked.
 export function progress(bar, c, paused) {
-  bar.hidden = !c?.scanning || paused;
-  if (!c?.progress?.[1]) bar.removeAttribute("value");
-  else { bar.max = c.progress[1]; bar.value = c.progress[0]; }
+  bar.hidden = paused || !c || c.offline || c.index_unavailable || !(c.scanning || c.first);
+  const f = !c?.scanning && c?.first;
+  if (!f?.left || !f.total) bar.removeAttribute("value");
+  else { bar.max = f.total; bar.value = f.total - f.left; }
 }
 
 export function savedCopies(count, bytes) {

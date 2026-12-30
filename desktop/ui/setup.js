@@ -1,11 +1,11 @@
-import {coverage, exclusions, onlineOnly, progress} from "./coverage.js";
+import {checkingLine, coverage, exclusions, onlineOnly, progress} from "./coverage.js";
 
 const $ = id => document.getElementById(id);
 
 export function createSetup(invoke, folders, showDetails) {
   let active = false, desktop = false, skipped = false;
   let mac = false;
-  let latest = null, paused = false, failedLogin = false;
+  let latest = null, paused = false, failedLogin = false, loginBlocked = false;
 
   function update(c, stopped) {
     latest = c;
@@ -16,14 +16,16 @@ export function createSetup(invoke, folders, showDetails) {
     const health = coverage(c, paused);
     $("setup-folder").hidden = !choosing;
     $("setup-result").hidden = choosing;
-    $("setup-login-row").hidden = choosing || !desktop;
+    // Where sign-in can't work, one line says what to do instead of a box.
+    $("setup-login-row").hidden = choosing || !desktop || loginBlocked;
+    $("setup-login-hint").hidden = choosing || !loginBlocked;
     $("dismiss-welcome").hidden = choosing || !!busy;
     const limited = health.limited || !!(c && exclusions(c));
     const empty = c && !c.covered && !c.pending && !c.total;
     $("setup-background").hidden = !busy;
     $("welcome").setAttribute?.("data-step", choosing ? "choose" : busy ? "scan" : "finish");
     $("setup-title").textContent = choosing ? "Trust the numbers you work with."
-      : busy ? (c.first ? "Checking spreadsheets…" : "Preparing your folder…") : limited ? "Check your folder setup"
+      : busy ? "Checking your spreadsheets…" : limited ? "Check your folder setup"
       : empty ? "Waiting for spreadsheets" : c?.pending || c?.needs ? "Ready for review"
       : c ? "Your folder is connected." : "You’re all set.";
     $("setup-baseline").hidden = !c?.covered || busy || limited;
@@ -32,10 +34,11 @@ export function createSetup(invoke, folders, showDetails) {
     const summary = c?.online ? coverage({...c, online: 0}, paused).text : health.text;
     const skipMessage = "Save a spreadsheet in Excel to start checking. You can add a folder later in Settings.";
     $("setup-coverage").textContent = c ? summary : desktop ? skipMessage : "";
-    if (busy && c.first) {
-      const {total, left} = c.first;
-      $("setup-coverage").textContent = left ? (total - left) + " of " + total + " checked" : "Comparing earlier versions…";
-    }
+    // One line for the whole scan, as in the window and the tray.
+    if (busy) $("setup-coverage").textContent = checkingLine(c);
+    const found = busy ? c.first?.mistakes ?? 0 : 0;
+    $("setup-found").textContent = found ? found + (found === 1 ? " spreadsheet" : " spreadsheets") + " with a possible mistake so far." : "";
+    $("setup-found").hidden = !found;
     $("setup-online").textContent = busy || paused || c?.offline || c?.index_unavailable ? "" : onlineOnly(c);
     $("setup-online").hidden = !$("setup-online").textContent;
     $("setup-retry").hidden = busy || !health.limited || paused || c?.index_unavailable;
@@ -58,7 +61,7 @@ export function createSetup(invoke, folders, showDetails) {
     done.disabled = $("setup-background").disabled = $("setup-login").disabled = $("setup-review").disabled = true;
     $("setup-error").textContent = "";
     try {
-      if (desktop && !failedLogin) {
+      if (desktop && !failedLogin && !loginBlocked) {
         const enabled = $("setup-login").checked;
         try {
           const current = await invoke("launch_at_login", {enabled: null});
@@ -79,7 +82,7 @@ export function createSetup(invoke, folders, showDetails) {
     } catch (e) {
       $(active ? "setup-error" : "active-status").textContent = String(e);
     } finally {
-      $("setup-login").disabled = failedLogin;
+      $("setup-login").disabled = failedLogin || loginBlocked;
       done.disabled = $("setup-background").disabled = $("setup-review").disabled = false;
     }
   }
@@ -97,6 +100,16 @@ export function createSetup(invoke, folders, showDetails) {
     }
     $("where-to-find").textContent = "Closing this window keeps Attestory running. " +
       (platform === "macos" ? "You’ll find it in the menu bar." : "Find it near the clock. You may need to show hidden icons.");
+    // On a Mac, only an app in Applications can start at sign-in: say so
+    // before Done instead of failing on it.
+    if (desktop) invoke("can_launch_at_login").then(ok => {
+      if (ok !== false || failedLogin) return;
+      loginBlocked = true;
+      $("setup-login").checked = false;
+      $("setup-login").disabled = true;
+      $("setup-login-hint").textContent = "To start Attestory when you sign in, move it to Applications first.";
+      update(latest, paused);
+    }).catch(() => {});
     $("setup-choose").onclick = () => folders.choose();
     $("setup-skip").onclick = () => {
       skipped = true;

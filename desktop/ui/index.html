@@ -30,7 +30,7 @@
         </div>
       </div>
       <div class="actions links"><button id="pause" class="link">Pause</button></div>
-      <progress id="settings-progress" aria-label="Preparing folder" hidden></progress>
+      <progress id="settings-progress" aria-label="Checking spreadsheets" hidden></progress>
       <p id="switch-progress" class="lead" role="status" hidden></p>
       <p id="folder-error" role="status"></p>
       <h2>Preferences</h2>
@@ -77,7 +77,8 @@
           <p id="setup-coverage" class="lead" role="status"></p>
           <p id="setup-online" class="lead" hidden></p>
           <p id="setup-baseline" class="lead" hidden>These copies are your starting point. You can review the first check without getting alerts.</p>
-          <progress id="setup-progress" aria-label="Preparing folder" hidden></progress>
+          <progress id="setup-progress" aria-label="Checking spreadsheets" hidden></progress>
+          <p id="setup-found" class="lead" hidden></p>
           <div class="actions">
             <button id="setup-retry" class="plain" hidden>Try again</button>
             <button id="setup-change" class="plain" hidden>Choose another folder…</button>
@@ -85,6 +86,7 @@
           <p id="where-to-find" class="lead"></p>
         </div>
         <div class="rows"><label id="setup-login-row" class="row" hidden>Start Attestory when I sign in<input id="setup-login" type="checkbox" checked></label></div>
+        <p id="setup-login-hint" class="lead" hidden></p>
         <p id="setup-error" role="alert"></p>
         <div class="actions">
           <button id="setup-background" class="dark" hidden>Continue in background</button>
@@ -103,12 +105,12 @@
         <img id="home-art" src="caught-up.svg" width="120" height="96" alt="" hidden>
         <h1 id="folder-heading" tabindex="-1"></h1>
         <p id="folder-notice" class="lead" role="status"></p>
+        <progress id="list-progress" aria-label="Checking spreadsheets" hidden></progress>
         <p id="home-time" class="fresh" hidden></p>
         <div id="home-choose" hidden>
           <button class="dark" id="choose-home">Choose a folder…</button>
           <p class="lead">Optional. Keep track of new versions with a copy of each spreadsheet on this computer.</p>
         </div>
-        <progress id="list-progress" aria-label="Preparing folder" hidden></progress>
         <section id="first-look" class="first-look" aria-label="What the first scan found" hidden>
           <div id="first-lines"></div>
           <p id="first-status" class="lead" role="status"></p>

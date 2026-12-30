@@ -1,4 +1,4 @@
-import {noCoverage, coverage, folderHeading, folderLead, reviewRows} from "./coverage.js";
+import {noCoverage, coverage, folderHeading, folderLead, progress, reviewRows} from "./coverage.js";
 import {coalesced} from "./redraw.js";
 import {openRows, stableRows, startClock} from "./freshness.js";
 import {freshness, el, linkRow, showTime, tile} from "./screens.js";
@@ -71,6 +71,7 @@ async function render() {
   $("tray-lead").textContent = !c ? (s.discovering || open.length || s.paused || disconnected ? "" : "Save a spreadsheet in Excel to check it.")
     : state.limited && !noCoverage(c) && !s.paused && !c.first ? state.text : folderLead(c, s.paused, mistakes);
   freshness($("tray-time"), c, open, s.paused);
+  progress($("tray-progress"), c, s.paused);
   const focus = document.activeElement?.dataset?.key;
   $("resume").hidden = !s.paused;
   const notes = [s.excel_message].filter(Boolean).map(text => {

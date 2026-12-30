@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import {createSetup} from './ui/setup.js';
 import {coverage, savedCopies} from './ui/coverage.js';
 
-function fixture(platform, denied = false) {
+function fixture(platform, denied = false, installed = true) {
   const nodes = new Map();
   function get(id) {
     if (!nodes.has(id)) nodes.set(id, {checked: id === "setup-login", focus(){}, removeAttribute(){}});
@@ -22,6 +22,8 @@ function fixture(platform, denied = false) {
   globalThis.document = {getElementById:get};
   const calls = [];
   const invoke = async (name, args) => {
+    // Read-only: whether sign-in can work from where the app runs.
+    if (name === 'can_launch_at_login') return installed;
     calls.push([name,args]);
     if (name === 'launch_at_login') {
       if (denied && args.enabled) throw Error('denied');
@@ -36,7 +38,12 @@ const folder = {name:'Reports', covered:47, pending:0, unavailable:0};
 const {setup,get,calls} = fixture('windows');
 assert(!get('setup-folder').hidden);
 setup.update({...folder,scanning:true,progress:[8,47]},false);
-assert.equal(get('setup-progress').value,8);
+// One bar for the whole scan: moving while the folder is read, without a
+// value, then filling as each spreadsheet is checked.
+assert(!get('setup-progress').hidden);
+assert.equal(get('setup-progress').value,undefined);
+assert.equal(get('setup-title').textContent,'Checking your spreadsheets…');
+assert.equal(get('setup-coverage').textContent,'Reading the folder · 8 of 47');
 assert(get('setup-baseline').hidden);
 assert(get('dismiss-welcome').hidden);
 setup.update(folder,false);
@@ -53,6 +60,14 @@ scan.setup.update({name:'Reports',total:0,covered:0},false);
 assert(!scan.get('setup-change').hidden);
 scan.setup.update({...folder,first:{total:47,left:20}},false);
 assert.equal(scan.get('setup-coverage').textContent,'27 of 47 checked');
+assert.equal(scan.get('setup-title').textContent,'Checking your spreadsheets…');
+assert.equal([scan.get('setup-progress').value,scan.get('setup-progress').max].join(),'27,47');
+assert(scan.get('setup-found').hidden);
+// About how long is left, and what was found so far.
+scan.setup.update({...folder,first:{total:47,left:20,mistakes:2,eta_ms:125000}},false);
+assert.equal(scan.get('setup-coverage').textContent,'27 of 47 checked · about 2 min left');
+assert.equal(scan.get('setup-found').textContent,'2 spreadsheets with a possible mistake so far.');
+assert(!scan.get('setup-found').hidden);
 assert(!scan.get('setup-background').hidden);
 await Promise.all([scan.get('setup-background').onclick(),scan.get('setup-background').onclick()]);
 assert.equal(scan.calls.filter(([cmd])=>cmd==='set_preferences').length,1);
@@ -61,6 +76,21 @@ partial.setup.update({...folder,online:2,total:49},false);
 assert(!partial.get('setup-review').hidden);
 assert(partial.get('setup-baseline').hidden);
 assert(partial.get('setup-online').textContent.includes("only online"));
+// A Mac app outside Applications can't start at sign-in: the box is
+// cleared with the reason before Done, and Done works the first time.
+const moved = fixture('macos', false, false);
+await new Promise(r => setTimeout(r));
+assert.equal(moved.get('setup-login').checked,false);
+assert(moved.get('setup-login').disabled);
+assert.equal(moved.get('setup-login-hint').textContent,'To start Attestory when you sign in, move it to Applications first.');
+// Not on the first screen, which doesn't ask about sign-in yet.
+assert(moved.get('setup-login-hint').hidden && moved.get('setup-login-row').hidden);
+moved.get('setup-skip').onclick();
+assert(!moved.get('setup-login-hint').hidden && moved.get('setup-login-row').hidden);
+await moved.get('dismiss-welcome').onclick();
+assert(!moved.setup.active);
+assert(!moved.get('setup-error').textContent);
+assert(!moved.calls.some(([cmd])=>cmd==='launch_at_login'));
 const skip=fixture('windows');
 skip.get('setup-skip').onclick();
 skip.get('setup-login').checked=false;
@@ -84,7 +114,7 @@ assert(coverage({...folder,index_unavailable:true}).text.includes("Settings"));
 assert.equal(coverage(folder).label,"Watching");
 assert.equal(coverage({...folder,covered:1,pending:1}).text,"Watching 1 spreadsheet · 1 new file to review");
 assert.equal(coverage({...folder,pending:2}).text,"Watching 47 spreadsheets · 2 new files to review");
-assert.equal(coverage({...folder,scanning:true,progress:[12,47]}).text,"Getting started · 12 of 47 spreadsheets");
+assert.equal(coverage({...folder,scanning:true,progress:[12,47]}).text,"Reading the folder · 12 of 47");
 assert.equal(savedCopies(47,12400000),"47 saved copies · 12.4 MB");
 assert.equal(savedCopies(1,5000),"1 saved copy · <0.1 MB");
 assert.equal(coverage(folder,true).label,'Paused');
@@ -460,7 +490,8 @@ first = {earlier:[], mistakes:mistakes.slice(0, 1), unchecked:0, waiting:3, next
 await ui.refresh();
 assert.equal(get("first-lines").children.length, 1);
 assert.match(text(get("first-lines")), /^1 spreadsheet has a possible mistake Forecast/);
-assert.equal(get("first-status").textContent, "Still checking 3 spreadsheets.");
+// The line under the heading says how far the check is; not again here.
+assert.equal(get("first-status").textContent, "");
 assert.notEqual(get("folder-heading").textContent, "You’re up to date");
 // None: the screen stays as it was.
 first = {earlier:[], mistakes:[], unchecked:1, waiting:0, next:null};

@@ -1525,8 +1525,11 @@ fn the_first_look_is_counted_until_it_is_done() {
     assert_eq!(progress(&f), Some((3, 3, 0)));
     assert_eq!(f.coverage().latest_check_ms, 0);
     let token = choice_of(&f, "0.xlsx");
-    f.first_found(&token, found(0, true, "")).unwrap();
+    f.first_found(&token, found(2, true, "2 cells show #REF!")).unwrap();
     assert_eq!(progress(&f), Some((3, 2, 0)));
+    // Found so far, for setup; too few checks yet to tell the pace.
+    let first = f.coverage().first.unwrap();
+    assert_eq!((first.mistakes, first.eta_ms), (1, None));
     let checked = f.coverage().latest_check_ms;
     assert!(checked > 0);
     let files = f.view(false).watched;
@@ -1791,15 +1794,48 @@ fn the_tray_lists_the_first_looks_mistakes_in_the_windows_order() {
 
 #[test]
 fn the_tray_says_the_quiet_headings_in_the_window_s_words() {
-    let mut c = Coverage::default();
-    assert_eq!(c.quiet_words(), None);
+    let words = |c: &Coverage| c.quiet_words();
+    let mut c = Coverage { name: "Clients".into(), ..Default::default() };
+    assert_eq!(words(&c).as_deref(), Some("Waiting for spreadsheets"));
+    c.total = 10;
+    assert_eq!(words(&c), None);
+    c.covered = 10;
+    assert_eq!(words(&c).as_deref(), Some("You’re up to date"));
     c.missing = 1;
-    assert_eq!(c.quiet_words(), Some("Some spreadsheets are missing"));
+    assert_eq!(words(&c).as_deref(), Some("Some spreadsheets are missing"));
     // Saves still settling come first, as in the window.
     c.settling = true;
-    assert_eq!(c.quiet_words(), Some("Waiting for saves to finish"));
+    assert_eq!(words(&c).as_deref(), Some("Waiting for saves to finish"));
+    c.online = 2;
+    assert_eq!(words(&c).as_deref(), Some("Watching 10 spreadsheets"));
+    c.covered = 1;
+    assert_eq!(words(&c).as_deref(), Some("Watching 1 spreadsheet"));
+    assert_eq!(c.limited_words(), "Some checks couldn’t finish");
+    c.offline = true;
+    assert_eq!(c.limited_words(), "Can’t reach Clients");
     let heading = include_str!("../../../ui/coverage.js");
-    for words in ["Waiting for saves to finish", "Some spreadsheets are missing"] {
-        assert!(heading.contains(&format!("\"{words}\"")), "{words}");
+    for words in ["Waiting for spreadsheets", "Waiting for saves to finish", "Some spreadsheets are missing",
+        "You’re up to date", "Some checks couldn’t finish", "\"Can’t reach \"", "\"Watching \""] {
+        assert!(heading.contains(words), "{words}");
     }
+}
+
+#[test]
+fn the_time_left_follows_the_pace_of_the_latest_checks_in_this_run() {
+    let started = 1_000_000;
+    // Four checks aren't enough to tell; five are.
+    let every = |n: u64, gap: u64| (0..n).map(|i| started + i * gap).collect::<Vec<_>>();
+    assert_eq!(eta(every(4, 3000), started, 10), None);
+    assert_eq!(eta(every(5, 3000), started, 10), Some(30_000));
+    // Nothing left: no estimate.
+    assert_eq!(eta(every(5, 3000), started, 0), None);
+    // Only the latest 20: slow checks long ago don't count.
+    let mut times = every(10, 60_000);
+    let last = times[9];
+    times.extend((1..=20).map(|i| last + i * 2000));
+    assert_eq!(eta(times, started, 5), Some(10_000));
+    // Checks before this run started, such as before a restart, don't count.
+    let mut times = vec![1, 2, 3, 4, 5, 6];
+    times.extend(every(3, 1000));
+    assert_eq!(eta(times, started, 5), None);
 }

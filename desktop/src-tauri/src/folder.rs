@@ -1422,6 +1422,27 @@ pub(crate) struct FirstProgress {
     total: usize,
     left: usize,
     compares: usize,
+    /// Spreadsheets with a possible mistake so far.
+    mistakes: usize,
+    /// About how long the rest takes, at the pace of the latest checks.
+    eta_ms: Option<u64>,
+}
+
+/// When this run of the app started: a pace measured across a restart
+/// would count the time the app wasn't running.
+static STARTED: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+
+/// The pace of the latest checks in this run, at most 20, from at least 5:
+/// the time each took, rests included, times what is left.
+fn eta(mut times: Vec<u64>, started: u64, left: usize) -> Option<u64> {
+    times.retain(|t| *t >= started);
+    times.sort_unstable();
+    let recent = &times[times.len().saturating_sub(20)..];
+    if recent.len() < 5 || left == 0 {
+        return None;
+    }
+    let each = (recent[recent.len() - 1] - recent[0]) / (recent.len() as u64 - 1);
+    Some(each.saturating_mul(left as u64))
 }
 
 impl Coverage {
@@ -1435,13 +1456,26 @@ impl Coverage {
     pub(crate) fn limited(&self) -> bool {
         self.offline || self.gaps || self.unavailable > 0 || self.stopped > 0
     }
-    /// The window's heading when nothing needs a look (coverage.js,
-    /// folderHeading): saves still settling, then files gone from the folder.
-    pub(crate) fn quiet_words(&self) -> Option<&'static str> {
-        if self.settling {
-            Some("Waiting for saves to finish")
+    /// The window's heading for `limited`: the folder out of reach, else a
+    /// check that failed or stopped halfway.
+    pub(crate) fn limited_words(&self) -> String {
+        if self.offline { format!("Can’t reach {}", self.name) } else { "Some checks couldn’t finish".into() }
+    }
+    /// The window's heading when nothing needs a look, in its order
+    /// (coverage.js, folderHeading): an empty folder, files that aren't
+    /// checked, saves still settling, files gone, else up to date.
+    pub(crate) fn quiet_words(&self) -> Option<String> {
+        let excluded = self.online + self.protected + self.large + self.unwatched + self.full;
+        if self.covered == 0 && self.total == 0 {
+            Some("Waiting for spreadsheets".into())
+        } else if self.covered > 0 && excluded > 0 {
+            Some(format!("Watching {} spreadsheet{}", self.covered, if self.covered == 1 { "" } else { "s" }))
+        } else if self.settling {
+            Some("Waiting for saves to finish".into())
         } else if self.missing > 0 {
-            Some("Some spreadsheets are missing")
+            Some("Some spreadsheets are missing".into())
+        } else if self.covered > 0 {
+            Some("You’re up to date".into())
         } else {
             None
         }
@@ -1585,6 +1619,7 @@ impl Folder {
     }
     // The same counts as the first look's summary, without building it.
     fn first_progress(&self) -> Option<FirstProgress> {
+        let started = *STARTED.get_or_init(clock);
         let first = self.first.as_ref()?;
         let (mut total, mut left) = (0, 0);
         for (id, b) in &self.books {
@@ -1607,10 +1642,18 @@ impl Folder {
                         .contains_key(&format!("{} {}", nb.choice(n), ob.choice(o)))
             })
             .count();
-        (left + compares > 0).then_some(FirstProgress {
+        let mistakes = self
+            .books
+            .iter()
+            .filter(|(id, b)| b.issue != MISSING && first.found.get(*id).is_some_and(|f| f.copy == b.seen && f.blocking > 0))
+            .count();
+        let times = first.found.values().map(|f| f.checked_ms).collect();
+        (left + compares > 0).then(|| FirstProgress {
             total,
             left,
             compares,
+            mistakes,
+            eta_ms: eta(times, started, left + compares),
         })
     }
 }

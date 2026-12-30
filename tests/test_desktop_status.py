@@ -46,22 +46,22 @@ assert.equal(s.heading, "Checking spreadsheets…");
 assert.equal(s.notice, "Finding spreadsheets…");
 s = await screenOf({scanning:true, progress:[12, 500]});
 assert.equal(s.heading, "Checking 500 spreadsheets");
-assert.equal(s.notice, "Getting started · 12 of 500 spreadsheets");
-// The first look: how many are left, until it is done.
+assert.equal(s.notice, "Reading the folder · 12 of 500");
+// The first look: how many are checked, until it is done.
 const first = {total:500, left:320, compares:4};
 s = await screenOf({covered:500, total:500, first});
 assert.equal(s.heading, "Checking 500 spreadsheets");
-assert.equal(s.notice, "320 left.");
+assert.equal(s.notice, "180 of 500 checked");
 s = await screenOf({covered:500, total:500, first:{total:500, left:0, compares:4}});
 assert.equal(s.heading, "Checking 500 spreadsheets");
-assert.equal(s.notice, "Comparing earlier versions.");
+assert.equal(s.notice, "Comparing earlier versions");
 s = await screenOf({covered:1, total:1, first:{total:1, left:1, compares:0}});
 assert.equal(s.heading, "Checking 1 spreadsheet");
-// A possible mistake found meanwhile comes first; the count stays.
+// A possible mistake found meanwhile comes first; the line stays the same.
 s = await screenOf({covered:500, total:500, needs:1, first},
   [{comparable:true, needs:true, message:"A formula was deleted"}]);
 assert.equal(s.heading, "1 spreadsheet to check");
-assert.equal(s.notice, "Still checking: 320 of 500 left.");
+assert.equal(s.notice, "180 of 500 checked");
 // Paused: still not done, and not "You’re up to date".
 s = await screenOf({covered:500, total:500, first}, [], null, "Checking paused");
 assert.equal(s.heading, "Checking paused");
@@ -80,7 +80,15 @@ assert.equal(folderHeading({covered:500, first}, {partial:true}), "Checking 500 
 assert.equal(folderHeading({covered:500}, {partial:true}), "Some checks couldn’t finish");
 assert.equal(folderHeading({covered:500}, {busy:true}), "Checking spreadsheets…");
 assert.equal(folderHeading({covered:500}), "You’re up to date");
-assert.equal(folderLead({name:"Clients", covered:500, first}, false), "320 left.");
+assert.equal(folderLead({name:"Clients", covered:500, first}, false), "180 of 500 checked");
+// Never two lines that alternate: the same with or without a possible mistake.
+assert.equal(folderLead({name:"Clients", covered:500, first}, false, 3), "180 of 500 checked");
+// About how long is left, rounded, once Rust can tell the pace.
+const lead = eta_ms => folderLead({name:"Clients", covered:500, first:{...first, eta_ms}}, false);
+assert.equal(lead(null), "180 of 500 checked");
+assert.equal(lead(45000), "180 of 500 checked · less than a minute left");
+assert.equal(lead(125000), "180 of 500 checked · about 2 min left");
+assert.equal(lead(3 * 3600000), "180 of 500 checked · about 3 h left");
 assert.equal(folderLead({name:"Clients", covered:500}, false), "Watching 500 spreadsheets in Clients.");
 """)
 
@@ -223,6 +231,22 @@ const listed = get("recent-files").children.map(text);
 assert.equal(listed.filter(line => /^D\b/.test(line)).length, 1, listed.join(" | "));
 assert.match(listed[0], /^D No problems found/);
 ui.setOpen([]);
+// What needs a look is listed above with its own words, never here as if
+// it had simply been checked: a changed file and a first-look mistake.
+view.rows=[{name:"D.xlsx", parent:"", needs:true, comparable:true, message:"A formula was deleted",
+  checked_ms:Date.now(), job:{id:"d", hash:"h", base:"b"}}];
+view.first={earlier:[], mistakes:[{name:"B.xlsx", parent:"East", text:"2 cells show #REF!", id:"b", hash:"h",
+  checked_ms:Date.now()}], unchecked:0, waiting:0, next:null};
+await ui.refresh();
+const recent = get("recent-files").children.map(text);
+assert(!recent.some(line => /^D\b/.test(line) || /^East\/B/.test(line)), recent.join(" | "));
+assert(recent.some(line => /^West\/B/.test(line)) && recent.some(line => /^A\b/.test(line)), recent.join(" | "));
+// Open in Excel with a possible mistake: not here either.
+view.rows=[]; delete view.first;
+await ui.refresh();
+ui.setOpen([{id:"a", title:"A", place:"", checked:Date.now(), sentence:"A formula was deleted", mistake:true}]);
+assert(!get("recent-files").children.map(text).some(line => /^A\b/.test(line)));
+ui.setOpen([]);
 view={supported:true,switched:true,rows:[],choices:[],watched:[],count:0,bytes:0};
 await ui.refresh();
 assert(get("watched").hidden && get("recent").hidden && get("home-time").hidden);
@@ -232,4 +256,29 @@ assert(!get("home-choose").hidden);
 await ui.refresh();
 assert.match(text(get("folder-notice")), /Save a spreadsheet in Excel/);
 assert(get("home-art").hidden);
+""")
+
+
+@needs_node
+def test_one_bar_from_the_first_file_read_to_the_last_check():
+    _node(r"""
+import assert from 'node:assert/strict';
+import {progress} from './ui/coverage.js';
+const bar = {hidden: true, removeAttribute(name) { delete this[name]; }};
+const first = {total:500, left:320, compares:4};
+// Reading the folder: it moves, without a value.
+progress(bar, {scanning:true, progress:[3, 500]});
+assert(!bar.hidden);
+assert.equal(bar.value, undefined);
+// Checking: it fills, and doesn't start over at the count of the folder.
+progress(bar, {covered:500, first});
+assert.deepEqual([bar.value, bar.max], [180, 500]);
+// Comparing earlier versions after the last check: it moves again.
+progress(bar, {covered:500, first:{...first, left:0}});
+assert.equal(bar.value, undefined);
+// Paused, out of reach or done: no bar.
+for (const [c, paused] of [[{covered:500, first}, true], [{covered:500, first, offline:true}, false], [{covered:500}, false], [null, false]]) {
+  progress(bar, c, paused);
+  assert(bar.hidden, JSON.stringify(c));
+}
 """)

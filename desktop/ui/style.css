@@ -10,7 +10,6 @@ h2 { font-size: var(--size-body); font-weight: 600; margin: var(--space-5) 0 0; 
 h1[tabindex]:focus, h2[tabindex]:focus, h1:focus, h2:focus { outline: none; }
 p { margin: var(--space-2) 0 0; }
 .rows { margin-top: var(--space-5); }
-progress { display: block; width: 100%; height: var(--space-2); margin: var(--space-3) 0; accent-color: var(--text); }
 #active-status { margin: 0 0 var(--space-3); color: var(--text); font-weight: 600; }
 #active-status:empty { display: none; }
 
@@ -128,7 +127,7 @@ details p { color: var(--quiet); }
 #setup-title { margin: var(--space-5) 0 var(--space-3); line-height: 1.1; letter-spacing: -.035em; }
 #setup-title:focus { outline: none; }
 #welcome #setup-name { margin: 0; overflow-wrap: anywhere; }
-#welcome .privacy, #where-to-find, #setup-baseline { color: var(--quiet); font-size: var(--size-small); margin-top: var(--space-3); }
+#welcome .privacy, #where-to-find, #setup-baseline, #setup-login-hint { color: var(--quiet); font-size: var(--size-small); margin-top: var(--space-3); }
 #welcome .privacy { margin-top: var(--space-5); padding-top: var(--space-3); border-top: 1px solid var(--rule); }
 #welcome label.row { flex-direction: row-reverse; justify-content: flex-end; font-size: var(--size-small); }
 #welcome input { margin: 0; }
