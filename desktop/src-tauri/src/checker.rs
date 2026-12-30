@@ -598,18 +598,20 @@ pub fn light(books: &[BookStatus], paused: bool, pinned_only: bool) -> (Light, S
         return (Light::Busy, format!("Attestory — Save detected • {}", book.name));
     }
     let checked: Vec<(&BookStatus, &Check)> = books.iter().filter_map(|b| worst(b).map(|c| (b, c))).collect();
-    if let Some((book, check)) = checked.iter().find(|(_, c)| c.needs_attention()) {
-        let more = checked.iter().filter(|(_, c)| c.needs_attention()).count() - 1;
-        let more = if more > 0 { format!(" (+{more} more)") } else { String::new() };
-        return (Light::Fail, format!("Attestory — {} • {}{more} • {}", outcome_label(check), book.name, check.checked_label));
+    // The words of the window's heading: possible mistakes first, then checks
+    // that failed or stopped halfway.
+    if checked.iter().any(|(_, c)| c.needs_attention()) {
+        let mistakes = checked.iter().filter(|(_, c)| c.outcome == "FAIL").count();
+        let words = if mistakes > 0 { crate::active::to_check(mistakes) } else { "Some checks couldn’t finish".into() };
+        return (Light::Fail, format!("Attestory — {words}"));
     }
     if books.iter().any(|b| b.unavailable.is_some() || worst(b).is_none()) {
         return (Light::Idle, if books.len() == 1 && books[0].unavailable.is_none() {
             "Attestory — 1 spreadsheet open".into()
         } else { "Attestory — Some spreadsheets haven’t been checked".into() });
     }
-    if let Some((book, check)) = checked.first() {
-        return (Light::Pass, format!("Attestory — {} • {} • {}", outcome_label(check), book.name, check.checked_label));
+    if !checked.is_empty() {
+        return (Light::Pass, "Attestory — Nothing to check".into());
     }
     let what = match (books.len(), pinned_only) {
         (0, true) => "no pinned workbook".to_string(),
@@ -620,7 +622,22 @@ pub fn light(books: &[BookStatus], paused: bool, pinned_only: bool) -> (Light, S
     (Light::Idle, format!("Attestory — {what}"))
 }
 
-/// "PASS", "PASS (1 to review)", "FAIL (2 issues)"…
+/// Spreadsheets open in Excel whose last check found a possible mistake and
+/// that the folder doesn't list already: each spreadsheet counts once.
+fn open_mistakes(books: &[BookStatus]) -> usize {
+    books.iter()
+        .filter(|b| !b.folder_needs && !b.first_needs && !b.checking && !b.settling && b.unavailable.is_none())
+        .filter(|b| b.last.as_ref().is_some_and(|c| c.outcome == "FAIL"))
+        .count()
+}
+
+/// "2 spreadsheets waiting to be checked", as the heading says it.
+fn waiting_to_be_checked(n: usize) -> String {
+    format!("{n} {} waiting to be checked", if n == 1 { "spreadsheet" } else { "spreadsheets" })
+}
+
+/// "PASS", "PASS (1 to review)", "FAIL (2 issues)"…: Linux's tray menu.
+#[cfg(any(target_os = "linux", test))]
 pub fn outcome_label(check: &Check) -> String {
     let issues = |n: u32| format!("{n} {}", if n == 1 { "issue" } else { "issues" });
     match check.outcome.as_str() {
@@ -696,12 +713,18 @@ fn redraw(app: &AppHandle) {
     let state = overall(&books, !settings.watching(), !checker.notices.lock().unwrap().is_empty());
     let (state, tooltip) = with_excel(state, message, settings.watching());
     let folder = crate::folder::tray_coverage(app);
-    let (state, tooltip) = match folder.filter(|_| settings.watching() && state != Light::Fail) {
-        Some(c) if !c.findings.is_empty() => (Light::Fail, format!("Attestory — {}", crate::active::to_check(c.findings.len()))),
+    let (state, tooltip) = match folder.filter(|_| settings.watching()) {
+        // The tray's heading counts: the folder's spreadsheets to check, and
+        // those open in Excel with a possible mistake the folder doesn't list.
+        Some(c) if !c.findings.is_empty() => {
+            let n = c.findings.len() + open_mistakes(&books);
+            (Light::Fail, format!("Attestory — {}", crate::active::to_check(n)))
+        }
+        _ if state == Light::Fail => (state, tooltip),
         Some(c) if c.checking() => (Light::Busy, "Attestory — Checking folder".into()),
         Some(c) if c.limited() => (Light::Idle, "Attestory — Some files couldn’t be checked".into()),
         Some(c) if c.awaiting_comparison > 0 && state == Light::Pass =>
-            (Light::Idle, "Attestory — Waiting to compare saved changes".into()),
+            (Light::Idle, format!("Attestory — {}", waiting_to_be_checked(c.awaiting_comparison))),
         Some(_) if books.is_empty() && message.is_none() => (Light::Idle, "Attestory — Watching folder".into()),
         _ => (state, tooltip),
     };
@@ -1154,6 +1177,19 @@ mod tests {
     }
 
     #[test]
+    fn the_tray_counts_each_open_mistake_once_with_the_folders() {
+        let fail = |name| book(name, false, Some(("FAIL", 1, 3)));
+        let listed = BookStatus { folder_needs: true, ..fail("Listed.xlsx") };
+        let first = BookStatus { first_needs: true, ..fail("First.xlsx") };
+        let checking = BookStatus { checking: true, ..fail("Again.xlsx") };
+        let away = BookStatus { unavailable: Some("Offline".into()), ..fail("Away.xlsx") };
+        let pass = book("Fine.xlsx", false, Some(("PASS", 0, 3)));
+        assert_eq!(open_mistakes(&[fail("Open.xlsx"), listed, first, checking, away, pass]), 1);
+        assert_eq!(waiting_to_be_checked(1), "1 spreadsheet waiting to be checked");
+        assert_eq!(waiting_to_be_checked(2), "2 spreadsheets waiting to be checked");
+    }
+
+    #[test]
     fn pending_save_supersedes_previous_pass() {
         let mut row = book("A.xlsx", false, Some(("PASS", 0, 1)));
         row.settling = true;
@@ -1195,13 +1231,17 @@ mod tests {
         assert_eq!(light(&[book("A.xlsx", false, None)], false, false).1, "Attestory — 1 spreadsheet open");
         assert_eq!(light(&[book("A.xlsx", true, None)], true, false).0, Light::Idle, "paused");
         let pass = book("Q4.xlsx", false, Some(("PASS", 0, 5)));
-        assert_eq!(light(std::slice::from_ref(&pass), false, false), (Light::Pass, "Attestory — PASS • Q4.xlsx • t5".into()));
+        assert_eq!(light(std::slice::from_ref(&pass), false, false), (Light::Pass, "Attestory — Nothing to check".into()));
         let fail = book("Budget.xlsx", false, Some(("FAIL", 2, 3)));
         let error = book("Other.xlsx", false, Some(("ERROR", 0, 2)));
         assert_eq!(
-            light(&[pass.clone(), fail, error], false, false),
-            (Light::Fail, "Attestory — FAIL (2 issues) • Budget.xlsx (+1 more) • t3".into())
+            light(&[pass.clone(), fail.clone(), error.clone()], false, false),
+            (Light::Fail, "Attestory — 1 spreadsheet to check".into())
         );
+        let other = book("Plan.xlsx", false, Some(("FAIL", 1, 4)));
+        assert_eq!(light(&[fail, other], false, false).1, "Attestory — 2 spreadsheets to check");
+        // No possible mistake, only a check that failed: as the heading says it.
+        assert_eq!(light(&[pass.clone(), error], false, false), (Light::Fail, "Attestory — Some checks couldn’t finish".into()));
         assert_eq!(light(&[pass, book("B.xlsx", true, None)], false, false).0, Light::Busy);
     }
 
@@ -1211,7 +1251,7 @@ mod tests {
         let other_fail = book("Other.xlsx", false, Some(("FAIL", 1, 6)));
         let both = [pinned_pass.clone(), other_fail.clone()];
         assert_eq!(light(&both, false, false).0, Light::Fail);
-        assert_eq!(light(&both, false, true), (Light::Pass, "Attestory — PASS • Pinned.xlsx • t5".into()));
+        assert_eq!(light(&both, false, true), (Light::Pass, "Attestory — Nothing to check".into()));
         assert_eq!(light(std::slice::from_ref(&other_fail), false, true), (Light::Idle, "Attestory — no pinned workbook".into()));
         // A pinned workbook whose comparison with its baseline failed is red,
         // even when the comparison with the version as opened passed.

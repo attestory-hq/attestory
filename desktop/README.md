@@ -161,6 +161,9 @@ one name show their folder. In the tray, click a spreadsheet to open its
 review in the window: a folder's review opens only for the same version, else
 the window says the review has changed. **Check now** shows only on a row without a
 result, while a save is waiting. Press Escape to dismiss the tray or go back.
+Hovering over the tray icon says what the heading says: "2 spreadsheets to
+check", "Some checks couldn’t finish", "Nothing to check" or "2 spreadsheets
+waiting to be checked", or what is being checked.
 Open **Settings** from the tray or main window: one row for the watched folder
 with **Change**, switches for alerts, hiding details in alerts and starting
 when you sign in, then quiet links to pause, stop watching (which asks first,

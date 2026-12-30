@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Desktop, tray tooltip: hovering over the tray icon now says what the heading says, instead of "FAIL (1 issue) • Budget.xlsx • 10:42". "2 spreadsheets to check" counts each spreadsheet once, open in Excel or found by the folder, as the tray's heading does; "Some checks couldn’t finish" when a check failed or stopped halfway and nothing else needs a look; "Nothing to check" when every open spreadsheet's last check found nothing; "2 spreadsheets waiting to be checked" for saved changes in the folder not compared yet. The icon's colours don't change. Linux's tray menu keeps its labels.
 - Desktop, review status:
   - **Tray and window agree:** the tray lists the window's spreadsheets, one row each, with the same heading: possible mistakes in spreadsheets open in Excel, then those the folder found, now including the first look's, then the other open spreadsheets. The tray icon is red while the first look lists a possible mistake. The folder's rows come in the window's order: the latest changes first, then the first look's, hidden mistakes first. At most four rows show, then **View all (8)**. A row with a result opens it; only a row without one offers **Check now**.
   - **Straight to the review:** a folder's spreadsheet in the tray opens its review in the window, only for the same version; otherwise the window says the review has changed. A first-look row is shown in the first look's list.
