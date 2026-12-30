@@ -65,7 +65,7 @@ assert.equal(s.notice, "Still checking: 320 of 500 left.");
 // Paused: still not done, and not "Nothing to check".
 s = await screenOf({covered:500, total:500, first}, [], null, "Checking paused");
 assert.equal(s.heading, "Checking paused");
-assert.equal(s.notice, "Checking is paused.");
+assert.equal(s.notice, ""); // Heading already says monitoring is paused.
 // Done.
 s = await screenOf({covered:500, total:500});
 assert.equal(s.heading, "Nothing to check");

@@ -71,10 +71,11 @@ spreadsheets waiting to be checked" for saved changes in the folder due to
 be compared (the quiet minutes after a save are over, or the spreadsheet was
 closed in Excel) and not compared yet, "Waiting for Excel",
 and "Waiting for a save" for a spreadsheet open in Excel not saved since it
-was opened. Files only online,
-password-protected or too large are normal with OneDrive and don't go away:
-the heading stays "Nothing to check" and the list says "4 spreadsheets
-weren’t checked". Files over the 500-file limit have their own line, "30
+was opened. While the first inventory is pending, the app says "Looking for
+open spreadsheets…". A spreadsheet without a supported local copy is marked
+as unchecked. When no file in a nonempty folder can be checked, both windows
+say so and explain why. With partial coverage, the list identifies files
+that are only online, password-protected or too large. Files over the 500-file limit have their own line, "30
 spreadsheets aren’t watched", apart from the files that weren't checked. The
 heading and the line under it always read the same counts. A spreadsheet
 open in Excel that the folder also flags has one row and counts once: Excel's
@@ -157,7 +158,8 @@ with when it was checked ("Checked 8s ago"). The folder's rows come in the
 window's order: the latest changes first, then the first look's, hidden
 mistakes first. It shows at most four rows, and
 only as many as fit; **View all (8)** opens the window. Two spreadsheets with
-one name show their folder. In the tray, click a spreadsheet to open its
+one name show enough of their folder paths to tell them apart. Use **Resume
+checking** in the tray after pausing. Click a spreadsheet to open its
 review in the window: a folder's review opens only for the same version, else
 the window says the review has changed. **Check now** shows only on a row without a
 result, while a save is waiting. Press Escape to dismiss the tray or go back.
@@ -387,7 +389,9 @@ The desktop app queues paths and checks one workbook at a time. New reports
 and comparison data stay in memory. Closing a workbook drops its session after any final check.
 If that check finds issues or cannot finish, the app keeps a notice with
 the file path and result summary in memory for up to five minutes or until
-the workbook reopens. It does not retain the closed workbook report.
+the workbook reopens. The heading includes the final result even when Excel
+is closed. **Show in folder** locates the file without launching Excel. The
+action expires with the notice. No closed workbook report is retained.
 Clicking a live notification opens its finding if still available. Windows
 only reports clicks on the visible toast with the current notification plugin.
 Older builds may have left reports on disk. A restart, window reload or
@@ -484,6 +488,13 @@ edited reports against standalone checks and prints median checker times.
 CI runs the smaller cases. These times exclude Excel, discovery, IPC and
 the settling period. The large synthetic cases exercise the full engine,
 even when the app would choose its limited streaming check.
+
+For the native scanner run `python scripts/benchmark_desktop.py --native-release --runs 5`.
+This uses the locked Rust release build and synthetic fixtures. It times the
+500-file scan and summary separately, then the first and repeated scans of
+a 500,000-cell workbook. The timings exclude compilation, Excel discovery,
+IPC and window rendering. Compare runs on the same machine under similar
+load. With fewer than 20 runs the reported p95 is the slowest sample.
 
 For a local timing breakdown inspect `review.timings` in the desktop
 window debugger. File reads, queueing and bridge overhead are separate

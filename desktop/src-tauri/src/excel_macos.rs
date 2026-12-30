@@ -78,6 +78,7 @@ pub fn start(send: impl Fn(Snapshot) -> bool + Send + 'static) {
     std::thread::spawn(move || {
         let mut discovery = Discovery::default();
         let mut snapshot = Snapshot::default();
+        let mut first_poll = true;
         loop {
             let started = std::time::Instant::now();
             let result = Command::new("/usr/bin/osascript")
@@ -95,7 +96,13 @@ pub fn start(send: impl Fn(Snapshot) -> bool + Send + 'static) {
             }
             // Slow or busy Excel instances need breathing room between queries.
             let base = Duration::from_millis(850);
+            // Excel may still be opening the first workbook at launch.
+            // Retry one fast, empty inventory early; keep the usual backoff
+            // for slow calls, disconnected instances and steady-state polls.
+            let retry_open = first_poll && snapshot.books.is_empty() && started.elapsed() < base;
+            first_poll = false;
             let delay = if snapshot.disconnected { Duration::from_secs(2) }
+                else if retry_open { Duration::from_millis(250) }
                 else { started.elapsed().saturating_mul(2).clamp(base, Duration::from_secs(3)) };
             std::thread::sleep(delay);
         }

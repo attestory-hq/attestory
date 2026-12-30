@@ -287,7 +287,7 @@ const ui = createFolder(invoke, async()=>{}, ()=>{}, ()=>{});
 await ui.start();
 // Nothing with a possible mistake: everything else is folded into one line.
 // Files only online or password-protected are normal: no check failed.
-assert.equal(get("folder-heading").textContent, "Nothing to check");
+assert.equal(get("folder-heading").textContent, "1 spreadsheet to review");
 assert.equal(get("folder-notice").textContent, "Watching 4 spreadsheets in Clients.");
 let rows = get("folder-rows").children;
 assert.equal(rows.length, 2);

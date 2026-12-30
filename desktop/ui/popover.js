@@ -1,4 +1,4 @@
-import {coverage, folderHeading, folderLead, reviewRows} from "./coverage.js";
+import {noCoverage, coverage, folderHeading, folderLead, reviewRows} from "./coverage.js";
 import {coalesced} from "./redraw.js";
 import {openRows, stableRows, startClock} from "./freshness.js";
 import {el, linkRow, showTime, tile} from "./screens.js";
@@ -23,12 +23,18 @@ function row(r) {
     if (r.mistake) box.append(tile());
     const copy = el("span", "copy");
     const name = el("b", "", r.title);
-    name.title = r.hover;
+    name.title = r.hover || r.title;
     copy.append(name);
     if (r.place) copy.append(el("small", "", r.place));
     copy.append(el("small", "", r.sentence));
     showTime(copy, r);
     box.append(copy);
+  }
+  if (r.reveal) {
+    const reveal = el("button", "plain", "Show in folder");
+    reveal.dataset.key = "reveal" + r.reveal;
+    reveal.onclick = () => act("reveal-closed", r.reveal);
+    box.append(reveal);
   }
   // As in the window: a row with a result opens it, so it has no "Check now".
   if (r.canCheck && !action) {
@@ -54,16 +60,19 @@ async function render() {
   const mistakes = rows.length - ordinary.length;
   const state = coverage(c, s.paused);
   const disconnected = !!s.excel_message;
-  $("pill").textContent = s.paused ? "Paused" : disconnected ? "Waiting" :
+  $("pill").textContent = s.paused ? (mistakes ? "Paused" : "") : disconnected ? "Waiting" :
     c?.offline || c?.index_unavailable ? "Interrupted" :
-    c?.scanning || c?.first || open.some(w => w.checking) ? "Checking…" : "Watching";
+    s.discovering || c?.scanning || c?.first || open.some(w => w.checking) ? "Checking…" :
+    noCoverage(c) || open.some(w => w.unavailable || w.incomplete) ? "" : "Watching";
   $("tray-title").textContent = folderHeading(c, {mistakes, paused: s.paused, disconnected,
-    partial: open.some(w => w.incomplete), waiting: ordinary.some(w => w.waiting),
+    closed: ordinary.some(r => r.closed && !r.incomplete), discovering: s.discovering,
+    unavailable: ordinary.some(r => r.unavailable), partial: open.some(w => w.incomplete), waiting: ordinary.some(w => w.waiting),
     busy: open.some(w => w.checking)});
-  $("tray-lead").textContent = !c ? (open.length || s.paused || disconnected ? "" : "Save a spreadsheet in Excel to check it.")
-    : state.limited && !s.paused && !c.first ? state.text : folderLead(c, s.paused, mistakes);
+  $("tray-lead").textContent = !c ? (s.discovering || open.length || s.paused || disconnected ? "" : "Save a spreadsheet in Excel to check it.")
+    : state.limited && !noCoverage(c) && !s.paused && !c.first ? state.text : folderLead(c, s.paused, mistakes);
   const focus = document.activeElement?.dataset?.key;
-  const notes = [s.excel_message, ...(s.notices ?? [])].filter(Boolean).map(text => {
+  $("resume").hidden = !s.paused;
+  const notes = [s.excel_message].filter(Boolean).map(text => {
     const note = el("div", "row");
     note.setAttribute("role", "status");
     note.append(el("small", "", text));
@@ -102,6 +111,14 @@ startClock();
 document.addEventListener("keydown", event => {
   if (event.key === "Escape") invoke("tray_action", {action: "dismiss", path: null}).catch(fail);
 });
+$("resume").onclick = async () => {
+  $("resume").disabled = true;
+  try {
+    await invoke("set_paused", {paused: false});
+    refresh();
+  } catch (error) { fail(error); }
+  finally { $("resume").disabled = false; }
+};
 for (const action of ["open", "settings"]) {
   $(action).addEventListener("click", () => act(action === "open" ? "folder" : action));
 }

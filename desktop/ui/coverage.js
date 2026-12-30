@@ -12,7 +12,7 @@ export function coverage(c, paused = false) {
   }
   if (c.offline) return {text: unreachable(c), label: "Interrupted", limited: true};
   const limited = !!(c.gaps || c.unavailable);
-  const text = ["Watching " + c.covered + (c.covered === 1 ? " spreadsheet" : " spreadsheets")];
+  const text = noCoverage(c) ? [] : ["Watching " + c.covered + (c.covered === 1 ? " spreadsheet" : " spreadsheets")];
   if (c.pending) text.push(c.pending + (c.pending === 1 ? " new file to review" : " new files to review"));
   // The list's words: "38 spreadsheets are only online".
   const some = (n, one, many) => n + (n === 1 ? " spreadsheet " + one : " spreadsheets " + many);
@@ -22,8 +22,8 @@ export function coverage(c, paused = false) {
   if (c.unwatched || c.full) text.push(some((c.unwatched ?? 0) + (c.full ?? 0), "isn’t watched", "aren’t watched"));
   if (c.unavailable) text.push(some(c.unavailable, "couldn’t be read", "couldn’t be read"));
   if (c.gaps) text.push("Some checks couldn’t finish");
-  if (!c.covered && !c.pending && !limited) text.push("Waiting for .xlsx or .xlsm files");
-  return {text: text.join(" · "), label: c.needs ? "Needs a look" : limited ? "Some files couldn’t be checked" : "Watching", limited};
+  if (!c.covered && !c.pending && !limited && !c.total) text.push("Waiting for .xlsx or .xlsm files");
+  return {text: text.join(" · "), label: noCoverage(c) ? "Waiting" : c.needs ? "Needs a look" : limited ? "Some files couldn’t be checked" : "Watching", limited};
 }
 
 // The folder by name, and what to do if it was moved: "Change" is the
@@ -50,9 +50,10 @@ function checking(c) {
 // online, password-protected or too large are normal with OneDrive and
 // don't go away: the list says they weren't checked. `partial`: a check of
 // a spreadsheet open in Excel failed (openFailed).
-export function folderHeading(c, {mistakes = 0, paused = false, partial = false, busy = false, waiting = false, disconnected = false} = {}) {
+export function folderHeading(c, {mistakes = 0, paused = false, partial = false, busy = false, waiting = false, disconnected = false, unavailable = false, closed = false, discovering = false} = {}) {
   if (mistakes) return spreadsheets(mistakes) + " to check";
   if (paused) return "Checking paused";
+  if (closed) return "Review a closed spreadsheet";
   const n = checking(c);
   if (n) return "Checking " + spreadsheets(n);
   if (n === 0) return "Checking spreadsheets…";
@@ -62,12 +63,21 @@ export function folderHeading(c, {mistakes = 0, paused = false, partial = false,
   if (c?.awaiting_comparison) return spreadsheets(c.awaiting_comparison) + " waiting to be checked";
   if (disconnected) return "Waiting for Excel";
   if (waiting && !busy) return "Waiting for a save";
-  return busy ? "Checking spreadsheets…" : "Nothing to check";
+  if (busy) return "Checking spreadsheets…";
+  if (discovering) return "Looking for open spreadsheets…";
+  if (unavailable) return "Some spreadsheets couldn’t be checked";
+  if (c?.pending) return spreadsheets(c.pending) + " to review";
+  if (noCoverage(c)) return "No spreadsheets checked in this folder";
+  return "Nothing to check";
 }
 
 // A spreadsheet open in Excel whose check failed or stopped halfway. One
 // not saved yet, or not .xlsx or .xlsm, isn't a failed check.
 export const openFailed = w => ["INCOMPLETE", "ERROR"].includes(w?.last?.outcome);
+
+export function noCoverage(c) {
+  return c?.covered === 0 && c.total > 0 && !c.scanning && !c.first && !c.offline && !c.index_unavailable;
+}
 
 // A spreadsheet open in Excel with no check yet.
 export const waitingLine = paused => paused ? "Not checked while paused." : "Save it to check it.";
@@ -75,9 +85,14 @@ export const waitingLine = paused => paused ? "Not checked while paused." : "Sav
 // The line under it: how many are left, else what is watched.
 export function folderLead(c, paused = false, mistakes = 0) {
   if (!c) return "";
-  if (paused) return "Checking is paused.";
+  if (paused) return "";
   if (c.index_unavailable || c.scanning) return coverage(c).text;
   if (c.offline) return unreachable(c);
+  if (noCoverage(c)) {
+    if (c.online === c.total) return c.online === 1 ? "The spreadsheet is only online." : "All " + c.online + " spreadsheets are only online.";
+    if (c.pending === c.total) return "Choose earlier versions to compare in " + c.name + ".";
+    return coverage(c).text;
+  }
   const first = c.first;
   if (first && mistakes) {
     return first.left ? "Still checking: " + first.left + " of " + first.total + " left." : "Still comparing earlier versions.";
@@ -118,16 +133,37 @@ export function reviewRows(open, folder) {
   const paths = new Set(needs.filter(r => r.path).map(r => same(r.path)));
   const ordinary = open.filter(r => !r.mistake && !paths.has(same(r.path ?? r.hover)));
   const rows = [...open.filter(r => r.mistake), ...needs, ...ordinary];
-  const titles = new Set(), duplicates = new Set();
+  // Compare suffixes within each name group, including the parent
+  // folders above identically named directories (North/Reports, etc.).
+  const groups = new Map();
   for (const row of rows) {
-    const title = row.title?.toLowerCase();
-    if (titles.has(title)) duplicates.add(title);
-    titles.add(title);
+    if (!row.title || !row.path) continue;
+    const key = row.title.toLowerCase();
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(row);
   }
-  for (const r of rows) {
-    if (!r.place && r.title && duplicates.has(r.title.toLowerCase())) {
-      r.place = r.path?.split(/[\\/]/).at(-2);
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const parents = group.map(r => r.path.split(/[\\/]/).filter(Boolean).slice(0, -1));
+    const counts = new Map();
+    for (const parts of parents) {
+      let suffix = "";
+      for (let i = parts.length - 1; i >= 0; i--) {
+        suffix = parts[i].toLowerCase() + "/" + suffix;
+        counts.set(suffix, (counts.get(suffix) ?? 0) + 1);
+      }
     }
+    group.forEach((r, index) => {
+      const parts = parents[index];
+      for (let i = parts.length - 1; i >= 0; i--) {
+        const place = parts.slice(i).join("/");
+        if (counts.get(place.toLowerCase() + "/") === 1) {
+          r.place = place;
+          return;
+        }
+      }
+      r.place = r.path;
+    });
   }
   return {needs, ordinary, rows};
 }
