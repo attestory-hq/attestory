@@ -11,11 +11,9 @@ import {fullCheck} from "./report.js";
 import {esc, renderReview, jumpButton} from "./review-view.js";
 import {alertKey, describeReview, recognizeRestoration} from "./review.js";
 import {itemSentence, openModel, openSentence} from "./open-model.js";
-import {fileTitle} from "./words.js";
-import {openFailed, waitingLine} from "./coverage.js";
 import {feedbackEmail} from "./vendor/attestory-core.mjs";
 
-import {startClock, savePhase, canCheck, stableRows} from "./freshness.js";
+import {startClock, openRows, stableRows} from "./freshness.js";
 startClock();
 let order = [];
 
@@ -63,15 +61,17 @@ function updateMonitoring() {
   $("monitoring").textContent = activeLabel === "Paused" ? activeLabel :
     folder.limited || folder.label === "Setting up" || folder.label === "Needs a look" ? folder.label : activeLabel;
 }
-async function showFolder() {
+async function showFolder(target) {
   if (setup.active) return;
   closeSettings();
   closeReport();
-  await folders.refresh();
-  if (!$("folder-list").hidden) $("folder-heading").focus();
+  const refreshed = await folders.refresh();
+  if (target && refreshed) folders.reviewTarget(target);
+  else if (!$("folder-list").hidden) $("folder-heading").focus();
   else await openSettings();
 }
 $("folder-manage").onclick = () => openSettings().catch(showError);
+await listen("review-folder", ({payload}) => showFolder(JSON.parse(payload)).catch(showError));
 await listen("show-folder", () => showFolder().catch(showError));
 let queue = Promise.resolve();
 let running;
@@ -241,7 +241,7 @@ $("open-report").addEventListener("click", async event => {
   finally { button.disabled = false; }
 });
 
-await listen("show-report", ({payload: path}) => showReport(path));
+await listen("show-report", ({payload: path}) => { closeSettings(); showReport(path); });
 
 await listen("show-finding", ({payload}) => {
   const [path, key] = payload ?? [];
@@ -389,21 +389,13 @@ async function renderActive() {
   activeLabel = status.paused ? "Paused" : status.excel_message ? "Waiting" :
     list.some(w => w.unavailable) ? "Some files couldn’t be checked" : phases.size ? "Checking…" : "Watching";
   updateMonitoring();
-  const monitoring = !status.paused && !status.excel_message;
   for (const w of list) ids.set(w.path, w.id);
-  const rows = list.map(w => {
-    const phase = w.settling ? savePhase(w) : phases.get(w.path) || savePhase(w);
-    const last = w.last;
-    const sentence = w.unavailable || phase || last?.headline || waitingLine(status.paused);
-    const report = !!last?.report && !w.unavailable && !phase;
-    return {id: w.id || w.path, title: fileTitle(w.name), hover: w.path, path: w.path, place: w.subfolder, sentence,
-      mistake: last?.outcome === "FAIL", folderNeeds: w.folder_needs, firstNeeds: w.first_needs, incomplete: openFailed(w),
-      checking: !!phase,
-      onClick: report ? () => showReport(w.path) : null,
-      onCheck: !report && canCheck(w, monitoring) && !phases.has(w.path)
-        ? () => invoke("tray_action", {action: "check", path: w.path}).catch(showError) : null};
-  });
-  folders.setOpen(rows, [status.excel_message, ...status.notices].filter(Boolean));
+  const rows = openRows(status, phases);
+  for (const r of rows) {
+    if (r.report) r.onClick = () => showReport(r.path);
+    else if (r.canCheck) r.onCheck = () => invoke("tray_action", {action: "check", path: r.path}).catch(showError);
+  }
+  folders.setOpen(rows, [status.excel_message, ...status.notices].filter(Boolean), !!status.excel_message, status.paused);
   if (visible && !list.some(w => w.path === visible && w.last?.report)) {
     // Closed with no report left: back to the list.
     if (!reports.get(visible)) closeReport();

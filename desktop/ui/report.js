@@ -104,7 +104,10 @@ export async function checkSaved(opened, saved, {artifact = null, changeList = n
   if (retain && cached && reuseHash && reuseHash === before.sha256 && !changeList &&
       !cached.lint.checks.some(c => c.status === "incomplete") && sameWorkbook(before, after)) {
     timings.reusedReview = true;
-    return {unchanged: true, next: previous, facts: facts()};
+    // Sheet visibility can change without changing any checker inputs.
+    const hidden = after.sha256 === before.sha256 && cached.hiddenSheets
+      ? cached.hiddenSheets : [...await hiddenSheets(saved, inflate)];
+    return {unchanged: true, next: previous, facts: {...facts(), hiddenSheets: hidden}};
   }
   phase?.("Checking formulas…");
   if (before) phase?.("Comparing changes…");
@@ -127,7 +130,7 @@ export async function checkSaved(opened, saved, {artifact = null, changeList = n
   if (review) review.names = cellNames(review.items, after.cells);
   // To say "on a hidden sheet": Excel's Show can't select a cell there.
   if (review) review.hiddenSheets = [...await hiddenSheets(saved, inflate)];
-  const next = retain ? pack(after, linted, current, reuse.index) : null;
+  const next = retain ? pack(after, linted, current, reuse.index, review?.hiddenSheets) : null;
   timings.reviewMs = performance.now() - reviewStart;
   return {report, review, next, facts: {...facts(), formulas}};
 }

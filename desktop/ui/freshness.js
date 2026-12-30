@@ -1,3 +1,5 @@
+import {fileTitle} from "./words.js";
+import {openFailed, waitingLine} from "./coverage.js";
 export function age(ms, now = Date.now()) {
   const seconds = Math.max(0, Math.floor((now - ms) / 1000));
   if (seconds < 2) return "just now";
@@ -58,4 +60,22 @@ export function resultLabel(last) {
     return last.summary || "Needs review";
   }
   return "";
+}
+
+// Both windows use the same saved version, including during a new save.
+export function openRows(status, phases = new Map()) {
+  const monitoring = !status.paused && !status.excel_message;
+  return status.workbooks.map(w => {
+    const phase = w.settling ? savePhase(w) : phases.get(w.path) || savePhase(w);
+    const last = !phase && !w.unavailable && w.last;
+    const waiting = w.unavailable === "Waiting for first save" || (!w.unavailable && !phase && !last);
+    return {
+      id: w.id || w.path, title: fileTitle(w.name), hover: w.path, path: w.path, place: w.subfolder,
+      sentence: w.unavailable || phase || last?.headline || (status.excel_message ? "Waiting for Excel" : waitingLine(status.paused)),
+      mistake: last?.outcome === "FAIL", folderNeeds: w.folder_needs, firstNeeds: w.first_needs,
+      incomplete: !!last && openFailed(w), checking: !!phase, waiting,
+      checked: last && !openFailed(w) ? last.checked_ms : null,
+      monitoring, report: !!last?.report, canCheck: canCheck(w, monitoring) && !phases.has(w.path),
+    };
+  });
 }

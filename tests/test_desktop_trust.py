@@ -59,7 +59,7 @@ def test_range_navigation_and_visible_addresses():
     run(STUB + """
 import {relatedFindings, relative} from './ui/changes.js';
 assert.equal(relative("=SUM(A1:B2)+LOG10(C3)", "Plan!B2"), "=SUM(C[-1]R[-1]:C[0]R[0])+LOG10(C[1]R[1])");
-const mistakes = Array.from({length:2478}, (_,i) => ({name:"Price", location:"West!B"+(i+1),
+const mistakes = Array.from({length:2478}, (_,i) => ({name:"Price", hiddenSheet:true, location:"West!B"+(i+1),
   sentence:"A formula was deleted", signature:String(i)}));
 const groups = relatedFindings([...mistakes, {...mistakes[0],location:"East!B1"}]);
 assert.equal(groups.length, 2);
@@ -72,8 +72,10 @@ assert.equal(get("folder-name").textContent,"Forecast.xlsx");
 assert.match(get("folder-progress").textContent,/couldn’t finish/);
 assert.equal(list.children.length,1);
 assert.match(text(list),/West · B1:B2478/);
+assert.match(text(list),/2478 cells · on a hidden sheet/);
 find("folder-items","Review cells").onclick();
 assert.equal(list.children.length,12);
+assert.equal(text(list).split("on a hidden sheet").length - 1, 11);
 assert(find("folder-items","West!B1"));
 find("folder-items","Next").onclick();
 assert(find("folder-items","West!B11"));
@@ -218,4 +220,70 @@ const suspended = {postMessage() {}};
 assert.equal(await wakeWorker(suspended, 5), false);
 assert.equal(suspended.onmessage, null);
 assert.equal(await wakeWorker({postMessage(){ throw Error("closed"); }}), false);
+""")
+
+
+def test_reused_review_tracks_visibility_in_both_directions(tmp_path):
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "Plan"
+    book.create_sheet("Summary")
+    sheet["B1"] = 10
+    for row in range(2, 12):
+        sheet[f"B{row}"] = f"=B{row - 1}+1"
+    book.save(tmp_path / "base.xlsx")
+    sheet["B6"] = 15
+    for state in ("visible", "hidden", "veryHidden"):
+        sheet.sheet_state = state
+        book.save(tmp_path / f"{state}.xlsx")
+    run("""
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {fullCheck} from './ui/report.js';
+import {openModel} from './ui/open-model.js';
+let previous, review;
+for (const state of ["base", "visible", "hidden", "veryHidden", "visible"]) {
+  const bytes = new Uint8Array(readFileSync(process.argv[1] + "/" + state + ".xlsx"));
+  const checked = await fullCheck(bytes, previous, "Plan.xlsx", null, null, review?.sha256, null, true);
+  if (review?.items.length) assert(checked.unchanged);
+  review = checked.unchanged ? {...review, ...checked.facts} : checked.review;
+  previous = checked.next;
+  if (state === "base") continue;
+  const row = openModel(review).mistakes.find(m => m.location === "Plan!B6");
+  assert.equal(row.oldFormula, "=B5+1");
+  assert.equal(!!row.hiddenSheet, state !== "visible");
+}
+""", tmp_path)
+
+
+def test_worker_reuses_only_identical_small_successful_parts():
+    run("""
+import assert from 'node:assert/strict';
+import {workerReader} from './ui/inflate.js';
+let calls = 0, fail = false;
+const receive = workerReader((bytes, inflate) => inflate(bytes));
+globalThis.self = {postMessage({inflate}) {
+  calls++;
+  receive({data:fail ? {error:"failed"} : {inflated:inflate}});
+}};
+const read = data => receive({data});
+const part = new Uint8Array([0,1,2,3]).subarray(1);
+(await read(part))[0] = 9;
+assert.deepEqual(await read(part), part);
+assert.equal(calls, 1);
+part[1] = 7;
+assert.deepEqual(await read(part), part);
+assert.equal(calls, 2);
+fail = true;
+await assert.rejects(read(new Uint8Array(4)), /failed/);
+fail = false;
+await read(new Uint8Array(4));
+assert.equal(calls, 4);
+for (let i=5; i<=36; i++) await read(new Uint8Array(i));
+await read(part);
+assert.equal(calls, 37);
+const large = new Uint8Array(300000);
+await read(large);
+await read(large);
+assert.equal(calls, 39);
 """)

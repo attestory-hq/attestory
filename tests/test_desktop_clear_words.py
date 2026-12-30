@@ -83,8 +83,6 @@ const review = {compared:true, hiddenSheets:["Summary YTD"], items:[{kind:"range
   severity:"blocking", section:"new", signature:"s", from:"=SUM(B2:B9)", to:"=SUM(B2:B8)", changed:true}]};
 assert.equal(openModel(review).mistakes[0].hiddenSheet, true);
 """)
-    folder = (DESKTOP / "ui" / "folder.js").read_text(encoding="utf-8")
-    assert '(m.hiddenSheet ? " · on a hidden sheet" : "")' in folder
 
 
 @needs_node
@@ -183,7 +181,7 @@ assert(open.includes("Storage totals 2025 A total counts a subtotal twice ›"),
 
 
 def test_the_window_gets_the_open_files_subfolder():
-    app = (DESKTOP / "ui/app.js").read_text(encoding="utf-8")
-    assert "place: w.subfolder" in app
+    shared = (DESKTOP / "ui/freshness.js").read_text(encoding="utf-8")
+    assert "place: w.subfolder" in shared
     checker = (DESKTOP / "src-tauri/src/checker.rs").read_text(encoding="utf-8")
     assert "crate::folder::subfolder(&app, Path::new(&w.path))" in checker

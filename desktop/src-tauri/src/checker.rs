@@ -697,9 +697,11 @@ fn redraw(app: &AppHandle) {
     let (state, tooltip) = with_excel(state, message, settings.watching());
     let folder = crate::folder::tray_coverage(app);
     let (state, tooltip) = match folder.filter(|_| settings.watching() && state != Light::Fail) {
-        Some(c) if c.needs > 0 => (Light::Fail, format!("Attestory — {}", crate::active::to_check(c.needs as usize))),
+        Some(c) if !c.findings.is_empty() => (Light::Fail, format!("Attestory — {}", crate::active::to_check(c.findings.len()))),
         Some(c) if c.checking() => (Light::Busy, "Attestory — Checking folder".into()),
         Some(c) if c.limited() => (Light::Idle, "Attestory — Some files couldn’t be checked".into()),
+        Some(c) if c.awaiting_comparison > 0 && state == Light::Pass =>
+            (Light::Idle, "Attestory — Waiting to compare saved changes".into()),
         Some(_) if books.is_empty() && message.is_none() => (Light::Idle, "Attestory — Watching folder".into()),
         _ => (state, tooltip),
     };
@@ -980,52 +982,17 @@ pub fn open_report(app: AppHandle, path: String, pinned: Option<bool>) -> Result
 /// What the tray popover shows.
 #[derive(Serialize)]
 pub struct TraySummary {
+    findings: Vec<crate::folder::TrayFinding>,
     folder: Option<crate::folder::Coverage>,
-    notices: Vec<String>,
-    excel_message: Option<&'static str>,
-    /// idle, busy, pass or fail: the tray icon's state.
-    light: &'static str,
-    /// "PASS • 0 issues", "Checking…", "Paused"…
-    label: String,
-    paused: bool,
-    /// The other workbooks in use.
-    workbooks: Vec<BookStatus>,
+    #[serde(flatten)]
+    active: ActiveStatus,
 }
 
 #[tauri::command]
 pub fn tray_summary(app: AppHandle) -> TraySummary {
-    let settings = settings_path(&app).map(|p| load_settings(&p)).unwrap_or_default();
-    let (all, excel_message) = display(&app);
-    let notices = notices(&app);
-    let (state, _) = overall(&all, !settings.watching(), !notices.is_empty());
-    let headline = all.iter().filter_map(worst).find(|c| c.needs_attention()).or_else(|| all.iter().find_map(worst));
-    let label = match (state, headline) {
-        (Light::Busy, _) if !all.iter().any(|b| b.checking) => "Save detected".to_string(),
-        (Light::Busy, _) => "Checking…".to_string(),
-        (Light::Idle, _) if !settings.watching() => "Paused".to_string(),
-        (_, Some(check)) if check.outcome == "INCOMPLETE" => "Limited coverage".to_string(),
-        (_, Some(check)) if check.outcome == "ERROR" => "Check stopped".to_string(),
-        (Light::Fail, _) => "Needs review".to_string(),
-        (Light::Pass, _) if all.iter().any(|b| worst(b).is_some_and(|c| c.issues > 0)) => "Review available".to_string(),
-        (Light::Pass, _) => "Up to date".to_string(),
-        (Light::Idle, _) if all.iter().any(|b| b.unavailable.is_some()) => "Some files couldn’t be checked".to_string(),
-        (Light::Idle, _) if !all.is_empty() => "Waiting for check".to_string(),
-        _ => "Ready".to_string(),
-    };
-    TraySummary {
-        folder: crate::folder::tray_coverage(&app),
-        notices,
-        excel_message,
-        light: match state {
-            Light::Idle => "idle",
-            Light::Busy => "busy",
-            Light::Pass => "pass",
-            Light::Fail => "fail",
-        },
-        label,
-        paused: !settings.watching(),
-        workbooks: all,
-    }
+    let mut folder = crate::folder::tray_coverage(&app);
+    let findings = folder.as_mut().map(|c| std::mem::take(&mut c.findings)).unwrap_or_default();
+    TraySummary { findings, folder, active: active_status(app) }
 }
 
 type TrayRect = (f64, f64, f64, f64);
@@ -1097,6 +1064,10 @@ pub fn tray_action(app: AppHandle, action: String, path: Option<String>) -> Resu
                 }
             }
             Ok(())
+        }
+        ("review-folder", Some(target)) => {
+            crate::show_main_window(&app);
+            app.emit_to("main", "review-folder", target).map_err(|e| e.to_string())
         }
         ("folder", None) => {
             crate::show_main_window(&app);

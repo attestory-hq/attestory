@@ -14,3 +14,10 @@ body { overflow: hidden; user-select: none; }
 .buttons { padding: var(--space-3) var(--space-4); border-top: 1px solid var(--rule); }
 #settings { color: var(--quiet); font-weight: 400; }
 #empty { margin: 0; padding: var(--space-2) var(--space-4); max-height: 64px; overflow: auto; font-weight: 600; }
+#pill { color: var(--quiet); font-size: var(--size-small); }
+.row > button.row { flex: 1; min-width: 0; padding: 0; border: 0; }
+.row small { overflow-wrap: anywhere; }
+.row > .plain { font-size: var(--size-small); color: var(--quiet); }
+@media (hover: hover) {
+  .row:not(:hover):not(:focus-within) > button.row + .plain { opacity: 0; }
+}

@@ -1322,8 +1322,13 @@ fn manual_preview_keeps_background_check_and_expires_on_save() {
     f.scan(1, true).unwrap();
     book(&path, 1);
     f.scan(2, true).unwrap();
+    assert_eq!(f.coverage().awaiting_comparison, 1);
+    assert!(f.coverage().findings.is_empty());
     let job = f.rows()[0].job.clone();
     f.books.get_mut(&job.id).unwrap().preview = Some((job.clone(), blocking()));
+    assert_eq!(f.coverage().awaiting_comparison, 0);
+    assert_eq!(f.coverage().findings[0].job, job);
+    assert!(!f.coverage().findings[0].first);
     assert!(f.rows()[0].needs);
     assert_eq!(f.coverage().needs, 1);
     assert!(f.next(3).is_none());
@@ -1332,6 +1337,15 @@ fn manual_preview_keeps_background_check_and_expires_on_save() {
     f.scan(4, true).unwrap();
     assert!(!f.rows()[0].needs);
     assert_eq!(f.coverage().needs, 0);
+    assert_eq!(f.coverage().awaiting_comparison, 1);
+    assert!(f.coverage().findings.is_empty());
+    let latest = f.rows()[0].job.clone();
+    f.finish(&latest, blocking(), QUIET + 5, true).unwrap();
+    let c = f.coverage();
+    assert_eq!(c.findings.len(), 1);
+    assert_eq!(c.findings[0].job, latest);
+    assert_eq!(c.findings[0].checked_ms, QUIET + 5);
+    assert_eq!(f.coverage().awaiting_comparison, 0);
     fs::remove_dir_all(root.parent().unwrap()).unwrap();
 }
 
@@ -1654,9 +1668,14 @@ fn the_first_looks_files_are_known_for_counting_once() {
     let plan = f.root.join("Plan.xlsx").to_string_lossy().into_owned();
     let budget = f.root.join("Budget.xlsx").to_string_lossy().into_owned();
     assert!(first_flags(Some(&c), &plan) && !first_flags(Some(&c), &budget));
+    assert_eq!(c.findings.len(), 1);
+    assert!(c.findings[0].first);
+    assert_eq!(c.findings[0].path, plan);
+    assert!(c.findings[0].checked_ms > 0);
     // After "Done" the first look counts nothing.
     f.first_done().unwrap();
     assert!(!first_flags(Some(&f.coverage()), &plan));
+    assert!(f.coverage().findings.is_empty());
     f.stop().unwrap();
 }
 

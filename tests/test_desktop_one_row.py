@@ -6,7 +6,6 @@ and alert rules don't change."""
 
 from __future__ import annotations
 
-import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -49,13 +48,16 @@ assert.equal(s.heading, "3 spreadsheets to check");
 """)
 
 
+@needs_node
 def test_the_tray_counts_a_spreadsheet_flagged_twice_once():
-    popover = (DESKTOP / "ui" / "popover.js").read_text(encoding="utf-8")
-    count = re.search(r"const mistakes = (.*?);\n", popover, re.DOTALL)
-    assert count, popover
-    assert "folder_needs" in count.group(1)
-    checker = (DESKTOP / "src-tauri" / "src" / "checker.rs").read_text(encoding="utf-8")
-    assert "row.folder_needs = crate::folder::flags(" in checker
+    _node(SCREEN + r"""
+import {reviewRows} from "./ui/coverage.js";
+const folder = [{path:"C:/West/Plan.xlsx", needs:true, source:"folder"}];
+const open = [{path:"c:/west/PLAN.xlsx", mistake:true, source:"open"}];
+assert.deepEqual(reviewRows(open, folder).rows, open);
+open[0].mistake = false;
+assert.deepEqual(reviewRows(open, folder).rows, folder);
+""")
 
 
 @needs_node
@@ -130,4 +132,38 @@ assert(s.lines.some(t => t.startsWith("Plan A formula was replaced by a number")
 // Another spreadsheet: counted on its own.
 s = await screenOf({covered:3, total:3, needs:1}, [saved("o", "Other.xlsx")], first);
 assert.equal(s.heading, "3 spreadsheets to check");
+""")
+
+
+@needs_node
+def test_tray_routes_to_the_correct_version_and_initial_finding():
+    _node(SCREEN + """
+const job = {id:"p", hash:"h", base:"b"};
+const first = {earlier:[], mistakes:Array.from({length:7}, (_,i) => ({
+  id:String(i), hash:"b", name:"Plan"+i+".xlsx", text:"A total counts a subtotal twice"
+}))};
+const view = {name:"Board", coverage:{covered:9}, choices:[], first, rows:[
+  {name:"Other.xlsx",job:{...job,id:"other"},comparable:true,needs:true},
+  {name:"Plan.xlsx",job,comparable:true,needs:true}
+]};
+const ui = createFolder(async (cmd,args) => {
+  if (cmd === "folder_bytes") { actions.push(args); return new Uint8Array(1); }
+  return view;
+}, async()=>{}, ()=>ui.close(), ()=>{});
+await ui.start();
+ui.reviewTarget({job:{...job,hash:"older"}});
+ui.reviewTarget({job:{...job,base:"older"}});
+assert.match(text(get("folder-notice")), /review has changed/);
+assert.equal(actions.length,0);
+const original = document.createElement;
+let focused;
+document.createElement = tag => ({...original(tag),scrollIntoView(){focused=text(this)}});
+ui.reviewTarget({job:{...job,id:"6"},first:true});
+assert.match(focused,/Plan6/);
+ui.reviewTarget({job,first:false});
+await tick();
+assert.equal(get("folder-name").textContent,"Plan.xlsx");
+assert.equal(actions.length,2);
+for (const request of actions) assert.deepEqual(request.job, job);
+ui.close();
 """)

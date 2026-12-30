@@ -50,7 +50,7 @@ function checking(c) {
 // online, password-protected or too large are normal with OneDrive and
 // don't go away: the list says they weren't checked. `partial`: a check of
 // a spreadsheet open in Excel failed (openFailed).
-export function folderHeading(c, {mistakes = 0, paused = false, partial = false, busy = false} = {}) {
+export function folderHeading(c, {mistakes = 0, paused = false, partial = false, busy = false, waiting = false, disconnected = false} = {}) {
   if (mistakes) return spreadsheets(mistakes) + " to check";
   if (paused) return "Checking paused";
   const n = checking(c);
@@ -59,6 +59,9 @@ export function folderHeading(c, {mistakes = 0, paused = false, partial = false,
   if (c?.index_unavailable) return "Some checks couldn’t finish";
   if (c?.offline) return "Can’t reach " + c.name;
   if (partial || c?.gaps || c?.unavailable || c?.stopped) return "Some checks couldn’t finish";
+  if (c?.awaiting_comparison) return spreadsheets(c.awaiting_comparison) + " waiting to be checked";
+  if (disconnected) return "Waiting for Excel";
+  if (waiting && !busy) return "Waiting for a save";
   return busy ? "Checking spreadsheets…" : "Nothing to check";
 }
 
@@ -104,4 +107,27 @@ export function savedCopies(count, bytes) {
   const mb = bytes / 1_000_000;
   const size = bytes > 0 && mb < 0.1 ? "<0.1" : mb.toFixed(1);
   return count + (count === 1 ? " saved copy" : " saved copies") + " · " + size + " MB";
+}
+
+// An open spreadsheet with its own finding takes precedence. A clean
+// open check must never displace a comparison against an older copy.
+export function reviewRows(open, folder) {
+  const same = p => String(p ?? "").replace(/^\\\\\?\\/, "").toLowerCase();
+  const flagged = new Set(open.filter(r => r.mistake).map(r => same(r.path ?? r.hover)));
+  const needs = folder.filter(r => r.needs && !flagged.has(same(r.path)));
+  const paths = new Set(needs.filter(r => r.path).map(r => same(r.path)));
+  const ordinary = open.filter(r => !r.mistake && !paths.has(same(r.path ?? r.hover)));
+  const rows = [...open.filter(r => r.mistake), ...needs, ...ordinary];
+  const titles = new Set(), duplicates = new Set();
+  for (const row of rows) {
+    const title = row.title?.toLowerCase();
+    if (titles.has(title)) duplicates.add(title);
+    titles.add(title);
+  }
+  for (const r of rows) {
+    if (!r.place && r.title && duplicates.has(r.title.toLowerCase())) {
+      r.place = r.path?.split(/[\\/]/).at(-2);
+    }
+  }
+  return {needs, ordinary, rows};
 }
