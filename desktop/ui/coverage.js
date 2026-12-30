@@ -144,7 +144,7 @@ export function reviewRows(open, folder) {
   }
   for (const group of groups.values()) {
     if (group.length < 2) continue;
-    const parents = group.map(r => r.path.split(/[\/]/).filter(Boolean).slice(0, -1));
+    const parents = group.map(r => r.path.split(/[\\/]/).filter(Boolean).slice(0, -1));
     const counts = new Map();
     for (const parts of parents) {
       let suffix = "";

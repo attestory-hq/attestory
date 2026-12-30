@@ -583,12 +583,24 @@ fn worst(book: &BookStatus) -> Option<&Check> {
     }
 }
 
-fn overall(books: &[BookStatus], paused: bool, recent: bool) -> (Light, String) {
+/// With closed spreadsheets' notices (their outcomes), in the heading's
+/// words: a closed one with a possible mistake counts with the open ones,
+/// then "Review a closed spreadsheet", then "Some checks couldn’t finish".
+fn overall(books: &[BookStatus], paused: bool, closed: &[&str]) -> (Light, String) {
     let result = light(books, paused, false);
-    if !paused && recent && matches!(result.0, Light::Pass | Light::Idle) {
-        return (Light::Fail, "Attestory — Review a closed spreadsheet".into());
+    if paused || closed.is_empty() || result.0 == Light::Busy {
+        return result;
     }
-    result
+    let failed = closed.iter().filter(|o| **o == "FAIL").count();
+    if failed > 0 {
+        return (Light::Fail, format!("Attestory — {}", crate::active::to_check(failed + open_mistakes(books))));
+    }
+    let open_fail = books.iter().any(|b| worst(b).is_some_and(|c| c.outcome == "FAIL"));
+    if open_fail {
+        return result;
+    }
+    let words = if closed.contains(&"REVIEW") { "Review a closed spreadsheet" } else { "Some checks couldn’t finish" };
+    (Light::Fail, format!("Attestory — {words}"))
 }
 
 /// The tray icon and its hover text. With `pinned_only`, only pinned
@@ -718,14 +730,15 @@ fn redraw(app: &AppHandle) {
     let settings = settings_path(app).map(|p| load_settings(&p)).unwrap_or_default();
     let checker = app.state::<Checker>();
     let (books, message) = display(app);
-    let state = overall(&books, !settings.watching(), !checker.notices.lock().unwrap().is_empty());
+    let closed: Vec<&str> = checker.notices.lock().unwrap().values().map(|(_, n)| n.outcome).collect();
+    let state = overall(&books, !settings.watching(), &closed);
     let (state, tooltip) = with_excel(state, message, settings.watching());
     let folder = crate::folder::tray_coverage(app);
     let (state, tooltip) = match folder.filter(|_| settings.watching()) {
         // The tray's heading counts: the folder's spreadsheets to check, and
         // those open in Excel with a possible mistake the folder doesn't list.
         Some(c) if !c.findings.is_empty() => {
-            let n = c.findings.len() + open_mistakes(&books);
+            let n = c.findings.len() + open_mistakes(&books) + closed.iter().filter(|o| **o == "FAIL").count();
             (Light::Fail, format!("Attestory — {}", crate::active::to_check(n)))
         }
         _ if state == Light::Fail => (state, tooltip),
@@ -1199,6 +1212,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn closed_spreadsheets_say_what_the_heading_says() {
+        let pass = book("A.xlsx", false, Some(("PASS", 0, 1)));
+        let fail = book("B.xlsx", false, Some(("FAIL", 1, 2)));
+        let say = |books: &[BookStatus], closed: &[&str]| overall(books, false, closed);
+        assert_eq!(say(&[pass.clone()], &["REVIEW"]), (Light::Fail, "Attestory — Review a closed spreadsheet".into()));
+        assert_eq!(say(&[pass.clone()], &["INCOMPLETE"]), (Light::Fail, "Attestory — Some checks couldn’t finish".into()));
+        assert_eq!(say(&[pass.clone()], &["INCOMPLETE", "REVIEW"]).1, "Attestory — Review a closed spreadsheet");
+        assert_eq!(say(&[pass.clone()], &["FAIL"]), (Light::Fail, "Attestory — 1 spreadsheet to check".into()));
+        assert_eq!(say(&[pass.clone(), fail.clone()], &["FAIL", "REVIEW"]).1, "Attestory — 2 spreadsheets to check");
+        assert_eq!(say(std::slice::from_ref(&fail), &["REVIEW"]).1, "Attestory — 1 spreadsheet to check");
+        assert_eq!(say(std::slice::from_ref(&pass), &[]), (Light::Pass, "Attestory — Nothing to check".into()));
+        assert_eq!(overall(std::slice::from_ref(&pass), true, &["FAIL"]).1, "Attestory — Paused");
+        assert_eq!(say(&[book("C.xlsx", true, None)], &["FAIL"]).0, Light::Busy);
+    }
+
+    #[test]
     fn closed_notices_keep_the_verdict_and_only_reveal_a_present_file() {
         let path = Path::new("/Reports/Plan.xlsx");
         let mut last = Check::error("Stopped", 0);
@@ -1241,7 +1270,7 @@ mod tests {
         let mut missing = pass.clone();
         missing.unavailable = Some("Offline".into());
         assert_eq!(light(&[pass.clone(), missing], false, false).0, Light::Idle);
-        assert_eq!(overall(&[pass], false, true).0, Light::Fail);
+        assert_eq!(overall(&[pass], false, &["REVIEW"]).0, Light::Fail);
     }
 
     #[test]

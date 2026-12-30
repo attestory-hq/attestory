@@ -45,7 +45,7 @@ def native_release(runs: int) -> None:
             ["cargo", "test", "--locked", "--release", "--lib", "--",
              "--include-ignored", "--test-threads=1", "--nocapture",
              "the_first_look_at_500_files", "large_workbook_benchmark"],
-            cwd=ROOT / "desktop/src-tauri", capture_output=True, text=True, encoding="utf-8",
+            cwd=ROOT / "desktop/src-tauri", capture_output=True, text=True, encoding="utf-8", check=False,
         )
         if result.returncode:
             raise SystemExit(result.stdout + result.stderr)

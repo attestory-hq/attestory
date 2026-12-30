@@ -159,7 +159,7 @@ window's order: the latest changes first, then the first look's, hidden
 mistakes first. It shows at most four rows, and
 only as many as fit; **View all (8)** opens the window. Two spreadsheets with
 one name show enough of their folder paths to tell them apart. Use **Resume
-monitoring** in the tray after pausing. Click a spreadsheet to open its
+checking** in the tray after pausing. Click a spreadsheet to open its
 review in the window: a folder's review opens only for the same version, else
 the window says the review has changed. **Check now** shows only on a row without a
 result, while a save is waiting. Press Escape to dismiss the tray or go back.

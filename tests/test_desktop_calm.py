@@ -215,6 +215,11 @@ assert.match(await tray(copies),/North\\/Reports.*South\\/Reports/);
 assert.match(text(get("folder-rows")),/North\\/Reports.*South\\/Reports/);
 await tray([],copies.map((r,i)=>({...finding,path:r.path,job:{...job,id:String(i)}})));
 assert.match(text(get("books")),/North\\/Reports.*South\\/Reports/);
+// Windows paths: the folders, never the whole path.
+const windows = ["2024","2025"].map(year=>({...plan,path:"C:\\\\Clients\\\\"+year+"\\\\Plan.xlsx",subfolder:""}));
+const places = await tray(windows);
+assert.match(places,/2024.*2025/);
+assert.doesNotMatch(places,/Clients/);
 """)
 
 
