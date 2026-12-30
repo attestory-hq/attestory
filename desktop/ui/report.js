@@ -8,7 +8,7 @@ import {workbookInflater} from "./inflate.js";
 import {RECEIPT_CSS, analyzeSave, lint, readWorkbook, receiptBody, receiptPage} from "./vendor/attestory-core.mjs";
 
 import {errorReview} from "./error-review.js";
-import {buildReview, retainEdits} from "./review.js";
+import {buildReview, retainEdits, recognizeRestoration, verifiedLocations} from "./review.js";
 import {cellName} from "./names.js";
 import {hiddenSheets} from "./sheets.js";
 import {pack, unpack, sameWorkbook} from "./session.js";
@@ -93,7 +93,7 @@ export async function checkSaved(opened, saved, {artifact = null, changeList = n
   const timings = {inflateMs: 0, xmlMs: 0, rules: {}, inflateCalls: 0};
   const inflate = workbookInflater(fallback, timings);
   const cached = previous ? unpack(previous) : null;
-  const before = cached?.snapshot ?? (opened?.byteLength ? await readWorkbook(opened, {inflate}) : null);
+  let before = cached?.snapshot ?? (opened?.byteLength ? await readWorkbook(opened, {inflate}) : null);
   timings.unpackMs = performance.now() - started;
   const reuse = retain ? {previous: cached?.snapshot, previousIndex: cached?.sheetIndex} : null;
   const after = await readWorkbook(saved, {inflate, reuse, timings});
@@ -110,23 +110,42 @@ export async function checkSaved(opened, saved, {artifact = null, changeList = n
     return {unchanged: true, next: previous, facts: {...facts(), hiddenSheets: hidden}};
   }
   phase?.("Checking formulas…");
+  // A path is a lookup key, not proof that this is the same spreadsheet.
+  const reopening = !!pending[0]?.lastSeenHash;
+  const identical = reopening && pending[0].lastSeenHash === after.sha256;
+  if (reopening && (identical || before?.sha256 !== pending[0].lastSeenHash)) before = null;
   if (before) phase?.("Comparing changes…");
   let signalled = false;
   const {linted, compared, alignment} = analyzeSave(before, after, {artifact, changeList}, LINT_TIME_LIMIT, timings, kind => {
-    if (signalled) return;
+    if (reopening || signalled) return;
     signalled = true;
     timings.firstSignalMs = performance.now() - started;
     early?.(kind);
   });
   const reviewStart = performance.now();
+  const unverified = reopening && !identical && !verifiedLocations(before, after, pending, alignment);
+  if (unverified) before = null;
   const prior = cached?.lint ?? (before ? lint(before, null, null, LINT_TIME_LIMIT) : null);
   const report = before ? combine(compared, linted, prior) : linted;
   const formulas = Object.values(after.cells).filter(cell => cell.formula).length;
   const current = retain ? errorReview(after, linted) : null;
   const previousReview = retain && before ? cached?.reviewLint ?? errorReview(before, prior) : null;
-  const review = retain ? buildReview(report, current, previousReview, before, after, alignment) : null;
+  const review = retain ? buildReview(report, current, previousReview, before, after, before ? alignment : null) : null;
   // How the window names each cell: its row label and column heading.
-  if (review) retainEdits(review, pending, after, alignment);
+  if (review && unverified) {
+    review.unverified = true;
+    review.incomplete = true;
+  } else if (review) {
+    retainEdits(review, pending, after, before ? alignment : null);
+    if (reopening) {
+      recognizeRestoration(review, {items: pending});
+      // Opening an existing edit must never generate a fresh notification.
+      for (const item of review.items) {
+        delete item.lastSeenHash;
+        if (item.section === "new") item.section = "existing";
+      }
+    }
+  }
   if (review) review.names = cellNames(review.items, after.cells);
   // To say "on a hidden sheet": Excel's Show can't select a cell there.
   if (review) review.hiddenSheets = [...await hiddenSheets(saved, inflate)];

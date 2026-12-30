@@ -333,7 +333,9 @@ export function createFolder(invoke, listen, back, notify) {
     const lead = screen.allResolved ? "All issues resolved." : mistakes.length ? plural(mistakes.length, "possible mistake", "possible mistakes") + "."
       : changes.length ? plural(edits, "change", "changes") + (canShow ? ". Click one to see it in " + appName + "." : ".")
       : open && !screen.compared ? "Save it to see what changed." : "No changes to show.";
-    $("folder-progress").textContent = [lead, complete ? "" : "Some checks couldn’t finish."].filter(Boolean).join(" ");
+    $("folder-progress").textContent = screen.unverified
+      ? "Previous changes couldn’t be verified. This spreadsheet was checked on its own."
+      : [lead, complete ? "" : "Some checks couldn’t finish."].filter(Boolean).join(" ");
     $("folder-seen").textContent = "Mark as reviewed";
     $("folder-seen").hidden = $("folder-seen").disabled = open || !!pair || !!mistakes.length || !complete;
   }

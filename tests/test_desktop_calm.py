@@ -81,13 +81,13 @@ assert.equal(h(null, {partial:true}), "Some checks couldn’t finish");
 
 
 @needs_node
-def test_the_window_keeps_nothing_to_check_and_the_row_below():
+def test_the_window_shows_partial_coverage_and_the_row_below():
     _node(SCREEN + """
 // Files only online and password-protected have no row of their own.
 const rows = [{large:true, message:"Too large to check"}];
 const first = {earlier:[], mistakes:[], unchecked:3, waiting:0};
 let s = await screenOf({covered:6, total:10, online:2, protected:1, large:1}, rows, first);
-assert.equal(s.heading, "Nothing to check");
+assert.equal(s.heading, "Watching 6 spreadsheets");
 assert(s.lines.some(t => t.startsWith("4 spreadsheets weren’t checked")), JSON.stringify(s.lines));
 s = await screenOf({covered:6, total:7, unavailable:1}, [{message:"Couldn’t read this spreadsheet"}]);
 assert.equal(s.heading, "Some checks couldn’t finish");

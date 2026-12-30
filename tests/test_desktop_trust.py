@@ -286,4 +286,193 @@ const large = new Uint8Array(300000);
 await read(large);
 await read(large);
 assert.equal(calls, 39);
+await read({forget:true});
+await read(part);
+assert.equal(calls, 40);
 """)
+
+
+def test_reopening_and_prioritizing_incomplete_checks():
+    run("""
+import assert from "node:assert/strict";
+import {openRows} from "./ui/freshness.js";
+import {reviewRows, folderHeading, folderLead} from "./ui/coverage.js";
+const w = {id:"a", path:"/North/Plan.xlsx", name:"Plan.xlsx", checking:true};
+const warning = {name:w.name, outcome:"FAIL", reveal:w.id, message:"Shorter range"};
+const rows = openRows({workbooks:[w], notices:[warning]});
+assert.equal(rows.length, 1);
+assert.equal(rows[0].mistake, true);
+assert.match(rows[0].sentence, /Checking the latest version.*Shorter range/);
+assert(!rows[0].report);
+const clean = {...w, checking:false, last:{outcome:"PASS", headline:"No mistakes found"}};
+assert(!openRows({workbooks:[clean], notices:[warning]})[0].mistake);
+const open = Array.from({length:7}, (_, i) => ({...clean, id:String(i), path:i+".xlsx"}));
+const stopped = {...warning, outcome:"INCOMPLETE", place:"North/Reports"};
+const list = reviewRows(openRows({workbooks:[...open,w], notices:[{...stopped,reveal:"other"}]}), []);
+assert.equal(list.rows[0].place, "North/Reports");
+assert(list.rows[0].incomplete);
+assert(list.rows[1].checking);
+const c = {name:"Reports", covered:1, total:201, online:200};
+assert.equal(folderHeading(c), "Watching 1 spreadsheet");
+assert.match(folderLead(c), /200 spreadsheets are only online/);
+""")
+
+
+def test_reopen_rechecks_only_unresolved_edits_from_the_same_file(tmp_path):
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "Plan"
+    for row in range(1, 12):
+        sheet[f"A{row}"] = row
+        sheet[f"B{row}"] = f"=A{row}*2"
+    sheet["B12"] = "=SUM(B1:B11)"
+    book.save(tmp_path / "clean.xlsx")
+    sheet["B6"] = 12
+    sheet["B12"] = "=SUM(B1:B10)"
+    book.save(tmp_path / "broken.xlsx")
+    sheet["D1"] = "Note"
+    book.save(tmp_path / "edited.xlsx")
+    sheet["B12"] = "=SUM(B1:B11)"
+    book.save(tmp_path / "partial.xlsx")
+    run("""
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {PendingEdits} from './ui/session.js';
+import {fullCheck} from './ui/report.js';
+import {describeReview} from './ui/review.js';
+const path = "/North/Plan.xlsx";
+const edits = new PendingEdits();
+const check = (file, previous) => fullCheck(new Uint8Array(readFileSync(process.argv[1]+"/"+file+".xlsx")),
+  previous, "Plan.xlsx", null, null, null, null, true, edits.read(path));
+const original = await check("clean");
+const broken = await check("broken", original.next);
+edits.remember(path, broken.review, new Set());
+assert.deepEqual(edits.read("/South/Plan.xlsx"), []);
+const locations = r => r.items.filter(f=>f.pendingEdit).map(f=>f.location).sort();
+assert.deepEqual(locations(broken.review), ["Plan!B12","Plan!B6"]);
+for (const file of ["broken","edited"]) {
+  const {review} = await check(file, broken.next);
+  assert.deepEqual(locations(review), locations(broken.review));
+  const status = describeReview(review, new Set());
+  assert.equal(status.outcome,"FAIL");
+  assert.deepEqual(status.problems, []);
+}
+edits.remember(path, {incomplete:true}, new Set());
+assert.equal(edits.read(path).length, 2);
+const partial = await check("partial", broken.next);
+assert.deepEqual(locations(partial.review), ["Plan!B6"]);
+edits.remember(path, partial.review, new Set());
+const repeated = await check("partial",partial.next);
+assert.deepEqual(locations(repeated.review), ["Plan!B6"]);
+assert.deepEqual(describeReview(repeated.review,new Set()).problems, []);
+const repaired = await check("clean", repeated.next);
+assert.deepEqual(locations(repaired.review), []);
+edits.remember(path, repaired.review, new Set());
+assert.deepEqual(edits.read(path), []);
+const ignore = new Set(broken.review.items.filter(f=>f.pendingEdit).map(f=>f.signature));
+edits.remember(path, broken.review, ignore);
+assert.deepEqual(edits.read(path), []);
+""", tmp_path)
+
+
+def test_unavailable_warning_and_folder_coverage():
+    run("""
+import assert from "node:assert/strict";
+import {openRows} from "./ui/freshness.js";
+import {folderHeading, folderLead} from "./ui/coverage.js";
+const w = {name:"Forecast.xlsx", path:"/South/Forecast.xlsx", id:"south"};
+const n = {name:w.name, reveal:w.id, outcome:"FAIL", message:"Range narrowed"};
+for (const status of [{unavailable:"No local copy"}, {last:{outcome:"INCOMPLETE",headline:"Stopped"}}]) {
+  const rows = openRows({workbooks:[{...w,...status}], notices:[n]});
+  assert.equal(rows.length,1);
+  assert.match(rows[0].sentence,/Last check found: Range narrowed/);
+  assert(!rows[0].mistake);
+}
+const last = {outcome:"ERROR", headline:"Locked", previous_warning:n.message};
+assert.match(openRows({workbooks:[{...w,last}]})[0].sentence,/Locked.*Range narrowed/);
+for (const [field,text] of [["protected","password-protected"],["large","too large"],["online","only online"]]) {
+  const c = {name:"Reports", covered:1,total:201,[field]:200};
+  assert.equal(folderHeading(c),"Watching 1 spreadsheet");
+  assert(folderLead(c).includes(text));
+}
+assert.equal(folderHeading({covered:0,total:0}),"Waiting for spreadsheets");
+""")
+
+
+def test_reopen_alignment_identity_and_restoration(tmp_path):
+    for case in ("base", "broken", "row", "column", "rename", "hidden", "note",
+                 "different", "smaller", "changed_formula", "changed_value", "cleared"):
+        book = Workbook()
+        sheet = book.active
+        sheet.title = "Revised" if case == "rename" else "Plan"
+        support = book.create_sheet("Support")
+        support["A2"] = 4
+        if case == "hidden":
+            sheet.sheet_state = "veryHidden"
+        if case == "different":
+            sheet["A1"], sheet["C11"] = "Staff roster", "Manager"
+        else:
+            offset = 7 if case == "row" else 0
+            col = int(case == "column")
+            for i in range(2, 6 if case == "smaller" else 31):
+                row = i + offset
+                sheet.cell(row, 1 + col, f"Product {i}")
+                sheet.cell(row, 2 + col, i)
+                sheet.cell(row, 3 + col, f"={'C' if col else 'B'}{row}*Support!$A$2")
+            if case not in ("base", "smaller"):
+                sheet.cell(11 + offset, 3 + col).value = {
+                    "changed_formula": "=B11*1000", "changed_value": -55, "cleared": None,
+                }.get(case, 44)
+            if case == "note":
+                support["A4"] = "Comment"
+        book.save(tmp_path / f"{case}.xlsx")
+    run("""
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {fullCheck} from "./ui/report.js";
+import {PendingEdits} from "./ui/session.js";
+import {describeReview} from "./ui/review.js";
+import {openModel,openSentence} from "./ui/open-model.js";
+const path = "/North/Plan.xlsx";
+const cache = new PendingEdits();
+const bytes = name => new Uint8Array(readFileSync(process.argv[1]+"/"+name+".xlsx"));
+const check = (name, prev) => fullCheck(bytes(name),prev,"Plan.xlsx",null,null,null,null,true,cache.read(path));
+const base = await check("base");
+const broken = await check("broken",base.next);
+const save = r => cache.remember(path, r.review, new Set());
+const status = r => describeReview(r.review,new Set());
+save(broken);
+const fast = await cache.unchanged(path,bytes("broken"));
+assert(fast.timings.reusedReopen);
+assert.equal(describeReview(fast,new Set()).outcome,"FAIL");
+assert.deepEqual(describeReview(fast,new Set()).problems,[]);
+assert.equal(await cache.unchanged(path,bytes("note")),null);
+assert.equal(await cache.unchanged("/South/Plan.xlsx",bytes("broken")),null);
+for (const [name,cell] of Object.entries({row:"Plan!C18",column:"Plan!D11",rename:"Revised!C11",
+    note:"Plan!C11",hidden:"Plan!C11",changed_value:"Plan!C11",cleared:"Plan!C11",changed_formula:"Plan!C11"})) {
+  save(broken);
+  const result = await check(name,broken.next);
+  const model = openModel(result.review);
+  assert.deepEqual(model.mistakes.map(f => f.location),[cell],name);
+  assert.equal(status(result).outcome,"FAIL",name);
+  assert.equal(model.mistakes[0].hiddenSheet, name === "hidden");
+  assert.deepEqual(status(result).problems,[],name);
+  if (["note","hidden","changed_value"].includes(name)) {
+    save(result);
+    const restored = await check("base",result.next);
+    assert.equal(status(restored).outcome,"PASS",name);
+    assert(openModel(restored.review).allResolved,name);
+  }
+}
+for (const [name,snapshot] of [["different",broken.next],["smaller",broken.next],["note",undefined]]) {
+  save(broken);
+  const result = await check(name,snapshot);
+  assert.equal(status(result).outcome,"INCOMPLETE",name);
+  const model = openModel(result.review);
+  assert.match(openSentence(model),/couldn’t be verified/);
+  assert.deepEqual(model.mistakes,[]);
+  assert.deepEqual(status(result).problems,[]);
+  save(result);
+  assert(!cache.has(path));
+}
+""", tmp_path)

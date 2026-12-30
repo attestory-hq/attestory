@@ -300,3 +300,21 @@ def test_release_smoke_test_checks_what_the_demo_writes(tmp_path):
     assert CliRunner().invoke(app, ["demo", "--dir", str(tmp_path / "demo")]).exit_code == 0
     for name in expected:
         assert (tmp_path / "demo" / name).is_file(), name
+
+
+def test_the_consistency_check_serves_every_desktop_module_it_loads():
+    """CI's consistency check serves a fixed list of desktop modules. One
+    imported but not listed fails only there, on pull requests into main."""
+    runner = (ROOT / "scripts/consistency/runner.py").read_text(encoding="utf-8")
+    served = set(re.findall(r'"/([\w./-]+\.m?js)"', runner))
+    ui = ROOT / "desktop/ui"
+    todo, seen = [name for name in served if (ui / name).exists()], set()
+    while todo:
+        name = todo.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        code = (ui / name).read_text(encoding="utf-8")
+        for dependency in re.findall(r'from\s+"\./([\w./-]+)"', code):
+            assert dependency in served, f"{name} imports {dependency}, not served by scripts/consistency/runner.py"
+            todo.append(dependency)

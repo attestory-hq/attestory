@@ -65,13 +65,27 @@ export function resultLabel(last) {
 // Both windows use the same saved version, including during a new save.
 export function openRows(status, phases = new Map()) {
   const monitoring = !status.paused && !status.excel_message;
+  const notices = status.notices ?? [];
+  const reopened = new Map(notices.filter(n => n.reveal).map(n => [n.reveal, n]));
   const rows = status.workbooks.map(w => {
+    const prior = reopened.get(w.id);
+    const warning = w.last?.previous_warning || (prior?.outcome === "FAIL" && prior.message) ||
+      (w.unavailable && w.last?.outcome === "FAIL" && w.last.headline);
+    reopened.delete(w.id);
+    if (warning && !w.last && !w.unavailable) {
+      const progress = monitoring ? "Checking the latest version…" : "Last check";
+      return {id: w.id, path: w.path, title: fileTitle(w.name), place: w.subfolder,
+        sentence: progress + " · " + warning, mistake: true, checking: monitoring,
+        monitoring, folderNeeds: w.folder_needs, firstNeeds: w.first_needs};
+    }
     const phase = w.settling ? savePhase(w) : phases.get(w.path) || savePhase(w);
     const last = !phase && !w.unavailable && w.last;
     const waiting = w.unavailable === "Waiting for first save" || (!w.unavailable && !phase && !last);
+    const stopped = !phase && warning && (w.unavailable || openFailed(w));
     return {
       id: w.id || w.path, title: fileTitle(w.name), hover: w.path, path: w.path, place: w.subfolder,
-      sentence: w.unavailable || phase || last?.headline || (status.excel_message ? "Waiting for Excel" : waitingLine(status.paused)),
+      sentence: stopped ? (w.unavailable || last.headline || "Not fully checked") + " · Last check found: " + warning
+        : w.unavailable || phase || last?.headline || (status.excel_message ? "Waiting for Excel" : waitingLine(status.paused)),
       mistake: last?.outcome === "FAIL", folderNeeds: w.folder_needs, firstNeeds: w.first_needs,
       unavailable: !!w.unavailable && !waiting, incomplete: !!last && openFailed(w), checking: !!phase, waiting,
       checked: last && !openFailed(w) ? last.checked_ms : null,
@@ -80,8 +94,9 @@ export function openRows(status, phases = new Map()) {
   });
   // Closed notices carry no report or workbook bytes. Never treat a
   // stopped final check as a clean result after Excel releases the file.
-  for (const n of status.notices ?? []) {
-    rows.push({title: fileTitle(n.name) + " (closed)", sentence: n.message, closed: true,
+  for (const n of notices) {
+    if (n.reveal && !reopened.has(n.reveal)) continue;
+    rows.push({title: fileTitle(n.name) + " (closed)", sentence: n.message, place: n.place, closed: true,
       id: n.reveal || n.name, reveal: n.reveal, mistake: n.outcome === "FAIL",
       incomplete: n.outcome === "INCOMPLETE"});
   }

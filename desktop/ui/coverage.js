@@ -68,6 +68,8 @@ export function folderHeading(c, {mistakes = 0, paused = false, partial = false,
   if (unavailable) return "Some spreadsheets couldn’t be checked";
   if (c?.pending) return spreadsheets(c.pending) + " to review";
   if (noCoverage(c)) return "No spreadsheets checked in this folder";
+  if (c?.covered === 0 && c.total === 0) return "Waiting for spreadsheets";
+  if (c?.covered > 0 && c.total > c.covered && exclusions(c)) return "Watching " + spreadsheets(c.covered);
   return "Nothing to check";
 }
 
@@ -81,6 +83,10 @@ export function noCoverage(c) {
 
 // A spreadsheet open in Excel with no check yet.
 export const waitingLine = paused => paused ? "Not checked while paused." : "Save it to check it.";
+
+function exclusions(c) {
+  return (c.online || 0) + (c.protected || 0) + (c.large || 0) + (c.unwatched || 0) + (c.full || 0);
+}
 
 // The line under it: how many are left, else what is watched.
 export function folderLead(c, paused = false, mistakes = 0) {
@@ -98,6 +104,19 @@ export function folderLead(c, paused = false, mistakes = 0) {
     return first.left ? "Still checking: " + first.left + " of " + first.total + " left." : "Still comparing earlier versions.";
   }
   if (first) return first.left ? first.left + " left." : "Comparing earlier versions.";
+  if (!c.covered && c.total === 0 && !mistakes) return "Add .xlsx or .xlsm files to " + c.name + ".";
+  if (exclusions(c) && !c.pending && !mistakes && !c.awaiting_comparison) {
+    const n = exclusions(c);
+    const files = spreadsheets(n) + (n === 1 ? " is " : " are ");
+    if (c.online === n) return files + "only online.";
+    if (c.protected === n) return files + "password-protected.";
+    if (c.large === n) return files + "too large to check.";
+    if ((c.unwatched || 0) + (c.full || 0) === n) return files + "over Attestory’s limits.";
+    // A mix: why, in the list's words, without repeating its row.
+    const why = [c.online && "only online", c.protected && "password-protected", c.large && "too large",
+      (c.unwatched || c.full) && "over Attestory’s limits"].filter(Boolean);
+    return spreadsheets(n) + (n === 1 ? " wasn’t" : " weren’t") + " checked: " + why.join(", ") + ".";
+  }
   return "Watching " + spreadsheets(c.covered) + " in " + c.name + ".";
 }
 
@@ -132,6 +151,9 @@ export function reviewRows(open, folder) {
   const needs = folder.filter(r => r.needs && !flagged.has(same(r.path)));
   const paths = new Set(needs.filter(r => r.path).map(r => same(r.path)));
   const ordinary = open.filter(r => !r.mistake && !paths.has(same(r.path ?? r.hover)));
+  // Keep the reason for an incomplete check in the tray's visible rows.
+  const priority = r => r.incomplete || r.unavailable || r.closed ? 0 : r.checking ? 1 : 2;
+  ordinary.sort((a, b) => priority(a) - priority(b));
   const rows = [...open.filter(r => r.mistake), ...needs, ...ordinary];
   // Compare suffixes within each name group, including the parent
   // folders above identically named directories (North/Reports, etc.).

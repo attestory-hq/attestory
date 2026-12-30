@@ -1,4 +1,5 @@
 import {changedInputs} from "./vendor/attestory-core.mjs";
+import {relative} from "./changes.js";
 import {hiddenFirst} from "./words.js";
 // Separate findings about the current workbook from findings about a single edit.
 // Only a rerun of the same lint rule can establish that a finding was resolved.
@@ -30,6 +31,39 @@ function savedResults(old, current) {
   }
 }
 
+// Require corroboration on each affected sheet, independently of the edited
+// cells. Use the same row, column and sheet mappings as the folder comparison.
+// A matching filename or a matching value at the old address isn't evidence.
+export function verifiedLocations(before, after, pending, alignment) {
+  if (!before) return false;
+  const sheet = address => address.slice(0, address.lastIndexOf("!"));
+  const targets = new Set(pending.map(f => f.location));
+  const evidence = new Map();
+  const names = new Set(after.sheets);
+  for (const address of targets) {
+    const mapped = alignment ? alignment(address) : address;
+    if (!mapped || !names.has(sheet(mapped))) return false;
+    evidence.set(sheet(address), {total: 0, matches: 0, distinctive: false});
+  }
+  for (const address in before.cells) {
+    const score = evidence.get(sheet(address));
+    if (!score || targets.has(address)) continue;
+    const old = before.cells[address];
+    if (content(old) == null) continue;
+    score.total++;
+    const mapped = alignment ? alignment(address) : address;
+    const cell = mapped && after.cells[mapped];
+    if (!cell) continue;
+    if (old.formula ? cell.formula && (old.formula === cell.formula ||
+        relative(old.formula, address) === relative(cell.formula, mapped)) :
+        !cell.formula && old.value_type === cell.value_type && old.value === cell.value) {
+      score.matches++;
+      if (old.formula || typeof old.value === "string") score.distinctive = true;
+    }
+  }
+  return [...evidence.values()].every(s => s.distinctive && s.matches >= 2 && s.matches * 2 >= s.total);
+}
+
 // Only direct comparison findings survive across saves. Lint rechecks its
 // own findings. A changed cell must be assessed again, never blindly carried.
 export function retainEdits(review, pending, after, alignment) {
@@ -47,7 +81,12 @@ export function retainEdits(review, pending, after, alignment) {
       f.kind === "check_references";
     // Alignment maps cells, not the operands of the formula they used to
     // contain. References on another sheet can move even if this cell didn't.
-    const unsafe = f.layoutChanged || review.layoutChanged || !!alignment || !review.compared;
+    const reopened = !!f.lastSeenHash;
+    // An identical saved version still has the same cell coordinates.
+    // For an external edit, do not suggest copying a potentially stale formula.
+    const unsafe = f.layoutChanged || review.layoutChanged || !!alignment ||
+      (!review.compared && !(reopened && f.lastSeenHash === after.sha256));
+    if (reopened && !unsafe && replacement && current?.formula && current.formula === f.from && !review.compared) continue;
     if (replacement && unsafe && current?.formula && current.formula === f.from) {
       if (active.has(key({code: "check_references", location}))) continue;
       active.add(key({code: "check_references", location}));
@@ -263,7 +302,7 @@ export function describeReview(review, ignored) {
   const still = review.compared && !fresh.length && !broken && errors.length
     ? " · " + count(errors.length, "error") + " still open" : "";
   const inputs = review.items.filter(f => f.section === "inputs").length;
-  const headline = review.incomplete ? "Some checks could not finish"
+  const headline = review.unverified ? "Previous changes couldn’t be verified" : review.incomplete ? "Some checks could not finish"
     : review.formulas === 0 && !open.length && !resolved ? "No formulas to check"
     : review.compared && fresh.length ? count(fresh.length, "new issue")
     : broken ? "Broken reference detected"

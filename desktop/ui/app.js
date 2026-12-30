@@ -5,7 +5,7 @@ import {createFolder} from "./folder.js";
 // saved workbooks run here. The checks are web/attestory-core.mjs, copied in
 // unchanged at build time (scripts/sync-core.mjs): the same checks, and the
 // same report, as the browser checker.
-import {Cache} from "./session.js";
+import {Cache, PendingEdits} from "./session.js";
 import {coalesced} from "./redraw.js";
 import {fullCheck} from "./report.js";
 import {esc, renderReview, jumpButton} from "./review-view.js";
@@ -47,6 +47,7 @@ if (navigator.locks) navigator.locks.request("attestory-checks", () => new Promi
 
 const when = (ms) => new Date(ms).toLocaleString([], {dateStyle: "medium", timeStyle: "medium"});
 const snapshots = new Cache(24 * 1024 * 1024);
+const unresolved = new PendingEdits();
 const reports = new Cache(8 * 1024 * 1024);
 const current = new Map();
 let visible = null;
@@ -76,8 +77,9 @@ await listen("show-folder", () => showFolder().catch(showError));
 let queue = Promise.resolve();
 let running;
 
-// The queue is serial. Keep at most one warm worker for consecutive saves
-// of the same workbook, without retaining its message handlers or buffers.
+// The queue is serial. Keep at most one warm worker, for the next save of
+// any spreadsheet: before a different one, it forgets the ZIP parts it kept.
+// Its message handlers and buffers aren't retained.
 let idle;
 function discardIdle() {
   if (!idle) return;
@@ -92,7 +94,11 @@ async function analyze(path, bytes, previous, name, reuseHash, pending) {
       range_narrowed: "A formula’s range got shorter", reference_error: "A formula may point to deleted cells"}[kind];
     if (label) progress(path, label + ". Checking the other formulas…");
   };
-  if (idle && idle.path !== path) discardIdle();
+  const preparing = performance.now();
+  if (idle && idle.path !== path) {
+    try { idle.worker.postMessage({forget: true}); }
+    catch { discardIdle(); }
+  }
   let worker;
   if (idle) {
     const id = current.get(path);
@@ -119,7 +125,11 @@ async function analyze(path, bytes, previous, name, reuseHash, pending) {
     return await new Promise((resolve, reject) => {
       running = {path, cancel: () => reject(new Error("Check cancelled"))};
       let ready = warm;
-      const send = () => worker.postMessage({bytes, previous, name, reuseHash, pending, reviewOnly: true}, [bytes.buffer]);
+      let startupMs;
+      const send = () => {
+        startupMs = performance.now() - preparing;
+        worker.postMessage({bytes, previous, name, reuseHash, pending, reviewOnly: true}, [bytes.buffer]);
+      };
       worker.onerror = () => {
         if (ready) reject(new Error("The check stopped unexpectedly"));
         else resolve(fullCheck(bytes, previous, name, undefined, undefined, reuseHash, early, true, pending));
@@ -137,6 +147,8 @@ async function analyze(path, bytes, previous, name, reuseHash, pending) {
         } else if (data.error) reject(new Error(data.error));
         else {
           reusable = true;
+          const timings = data.result.review?.timings ?? data.result.facts?.timings;
+          if (timings) Object.assign(timings, {startupMs, warm});
           resolve(data.result);
         }
       };
@@ -159,13 +171,19 @@ function closeReport() {
   window.scrollTo(0, 0);
 }
 await listen("forget-workbook", ({payload: path}) => {
-  if (idle?.path === path) discardIdle();
+  // Keep only the loaded code for a quick reopen. Worker messages are
+  // ordered, so its workbook cache clears before the next wake or read.
+  if (idle?.path === path) {
+    try { idle.worker.postMessage({forget: true}); }
+    catch { discardIdle(); }
+  }
   current.delete(path);
   historyByPath.delete(path);
   exceptions.delete(path);
   phases.delete(path);
   if (running?.path === path) running.cancel();
-  snapshots.forget(path);
+  // Retain the bounded alignment data only while there is an unresolved edit.
+  if (!unresolved.has(path)) snapshots.forget(path);
   reports.forget(path);
   if (visible === path) closeReport();
 });
@@ -214,6 +232,7 @@ async function toggle(path, signature) {
   await invoke("review_status", {path, checkedLabel, outcome: status.outcome, headline, issues: status.issues, summary: status.summary});
   if (reports.get(path) !== data) return;
   exceptions.set(path, ignored);
+  unresolved.remember(path, review, ignored);
   if (visible === path) showReport(path, true);
   renderActive().catch(showError);
 }
@@ -300,12 +319,17 @@ async function checkSave({id, path, name}, queued) {
       result = limited(JSON.parse(new TextDecoder().decode(bytes)));
     } else {
       progress(path, "Reading spreadsheet…");
-      const previous = snapshots.get(path);
       const lastReport = reports.get(path);
       const last = lastReport ? JSON.parse(new TextDecoder().decode(lastReport)) : null;
+      const previous = last || unresolved.has(path) ? snapshots.get(path) : undefined;
       const reuseHash = previous && last?.review && !last.review.incomplete ? last.review.sha256 : null;
-      const pending = last?.review?.items.filter(f => f.pendingEdit && f.signature) ?? [];
-      const checked = await analyze(path, bytes, previous, name, reuseHash, pending);
+      const pending = last?.review && !last.review.incomplete
+        ? last.review.items.filter(f => f.pendingEdit && f.signature)
+        : unresolved.read(path);
+      const cached = !last && previous && pending.length ? await unresolved.unchanged(path, bytes) : null;
+      if (!live()) return;
+      const checked = cached ? {review: cached, next: previous}
+        : await analyze(path, bytes, previous, name, reuseHash, pending);
       next = checked.next;
       const review = checked.unchanged ? {...last.review, ...checked.facts} : checked.review;
       Object.assign(review.timings, {
@@ -345,12 +369,15 @@ async function checkSave({id, path, name}, queued) {
     const t = review?.timings;
     const profile = t && [t.queueMs, t.fileMs, t.bridgeMs, t.unpackMs, t.readMs, t.inflateMs,
       t.xmlMs, t.lintMs, t.compareMs, t.reviewMs, t.inflateCalls].map(ms => Math.max(0, Math.round(ms || 0)));
-    await invoke("finish_check", {...status, id, checkedLabel, profile, report: fits ? path : null});
+    await invoke("finish_check", {...status, id, checkedLabel, profile, report: fits ? path : null,
+      workerStartMs: t?.startupMs == null ? null : Math.round(t.startupMs),
+      reusedReopen: !!t?.reusedReopen, unverified: !!review?.unverified});
     if (!live()) return;
     exceptions.set(path, ignored);
+    unresolved.remember(path, review, ignored);
     remember(path, status, checkedLabel);
     if (next) snapshots.set(path, next);
-    else if (streamed) snapshots.forget(path);
+    else if (streamed || review?.unverified) snapshots.forget(path);
     reports.set(path, data);
     if (visible === path) showReport(path, true);
   } catch (error) {
