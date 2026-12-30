@@ -584,8 +584,9 @@ export function createFolder(invoke, listen, back, notify) {
   }
   // Spreadsheets open in Excel join the same list: those with a possible
   // mistake among the folder's, the others right after, one line each.
-  let disconnected = false, openRows = [], openNotes = [], homeArgs = [[], new Map(), null], homeKey, headingState = {};
-  function setOpen(rows, notes = [], offlineExcel = false, stopped = paused) {
+  let discovering = false, disconnected = false, openRows = [], openNotes = [], homeArgs = [[], new Map(), null], homeKey, headingState = {};
+  function setOpen(rows, notes = [], offlineExcel = false, stopped = paused, starting = false) {
+    discovering = starting;
     paused = stopped;
     disconnected = offlineExcel;
     openRows = rows;
@@ -602,12 +603,14 @@ export function createFolder(invoke, listen, back, notify) {
     node.dataset.key = "open " + r.id;
     const copy = el("span", "copy");
     const name = el("b", "", r.title);
-    name.title = r.hover;
+    name.title = r.hover || r.title;
     copy.append(name);
     if (r.place) copy.append(el("small", "muted", r.place));
     copy.append(el("small", "", r.sentence));
     showTime(copy, r);
+    if (r.mistake) node.append(tile());
     node.append(copy);
+    if (r.onReveal) node.append(textButton("Show in folder", r.onReveal));
     if (r.onCheck) node.append(textButton("Check now", r.onCheck));
     return node;
   }
@@ -622,7 +625,7 @@ export function createFolder(invoke, listen, back, notify) {
     const others = rows.filter(r => !r.needs && !issues.includes(r));
     const openMistakes = openRows.filter(r => r.mistake);
     const openOthers = first ? ordinary.filter(r => !r.firstNeeds) : ordinary;
-    const key = JSON.stringify([rows, c, home, openRows, openNotes, paused, disconnected, first?.mistakes.length, first?.waiting, first?.unchecked]);
+    const key = JSON.stringify([rows, c, home, openRows, openNotes, paused, disconnected, discovering, first?.mistakes.length, first?.waiting, first?.unchecked]);
     if (key === homeKey) return;
     homeKey = key;
     const focused = document.activeElement?.dataset?.key;
@@ -637,11 +640,12 @@ export function createFolder(invoke, listen, back, notify) {
     // large or over the limits, and Excel not answering, are normal.
     const partial = issues.some(r => !r.large) || rows.some(r => r.incomplete) || openRows.some(r => r.incomplete);
     const busy = first?.waiting || openRows.some(r => r.checking);
-    headingState = {mistakes: total, paused, partial, busy, disconnected, waiting: openOthers.some(r => r.waiting)};
+    headingState = {mistakes: total, paused, partial, busy, disconnected, discovering,
+      closed: openOthers.some(r => r.closed && !r.incomplete),
+      unavailable: openOthers.some(r => r.unavailable), waiting: openOthers.some(r => r.waiting)};
     $("folder-heading").textContent = folderHeading(c, headingState);
-    if (!c) {
-      $("folder-notice").textContent = paused || openRows.length || openNotes.length ? "" : "Save a spreadsheet in " + appName + " to check it.";
-    }
+    $("folder-notice").textContent = c ? folderLead(c, paused, total) :
+      paused || discovering || openRows.length || openNotes.length ? "" : "Save a spreadsheet in " + appName + " to check it.";
     const folderRow = r => {
       const node = linkRow({title: r.title, hover: r.name, place: r.place, checked: r.checked_ms, monitoring: !paused, sentence: r.message, mistake: true, onClick: () => open(r)});
       node.dataset.key = "folder " + r.job.id;

@@ -34,15 +34,17 @@ const mock = `
 // The page's own error, for the message below when it fails.
 addEventListener("error", event => document.body.dataset.error = event.message);
 addEventListener("unhandledrejection", event => document.body.dataset.error = String(event.reason));
+let paused = false, resumed = false, notices = [];
 let count = 1, folder = null, excel = null, findings = [];
 window.__TAURI__ = {
   event: {listen: async () => {}},
-  core: {invoke: async name => {
+  core: {invoke: async (name, args) => {
+    if (name === "set_paused") { resumed = args.paused === false; return; }
     if (name === "get_settings") return {platform: "windows"};
     if (name === "launch_at_login") return false;
     if (name === "fit_popover") return;
     if (name !== "tray_summary") throw Error(name);
-    return {findings, folder, excel_message: excel, notices: [], paused: false, workbooks: Array.from({length: count}, (_, i) => ({
+    return {findings, folder, excel_message: excel, notices, paused, workbooks: Array.from({length: count}, (_, i) => ({
       name: "Quarterly forecast for the whole financial year with a very long filename.xlsx", path: "C:/Forecast " + i + ".xlsx",
       label: "Active in Excel", last: {issues: 123, outcome: "FAIL", report: true, checked_ms: Date.now(),
         headline: "A formula was replaced by a number, and 1 more"}
@@ -68,7 +70,8 @@ for (count of [1, 6]) {
       $("open").textContent !== (count === 1 ? "Open Attestory" : "View all (6)") ||
       $("tray-title").textContent !== count + (count === 1 ? " spreadsheet" : " spreadsheets") + " to check")
     throw Error("Incorrect height, scrolling or controls");
-  for (const item of document.querySelectorAll("button, .row b, .row small")) {
+  if (!$("resume").hidden) throw Error("Resume visible while watching");
+  for (const item of document.querySelectorAll("button:not([hidden]), .row b, .row small")) {
     const rect = item.getBoundingClientRect();
     if (rect.left < 0 || rect.right > 380 || !rect.width) throw Error("Horizontal overflow");
   }
@@ -91,6 +94,8 @@ findings = [];
 count = 0;
 const quiet = "Excel isn’t answering. Attestory will try again.";
 for (const [cover, message, heading] of [
+  [{name: "Clients", covered: 0, total: 5, online: 5}, null, "No spreadsheets checked in this folder"],
+  [{name: "Clients", covered: 0, total: 1, protected: 1}, null, "No spreadsheets checked in this folder"],
   [{name: "Clients", covered: 6, total: 11, online: 3, protected: 1, large: 1}, null, "Nothing to check"],
   [{name: "Clients", covered: 6, total: 6}, quiet, "Waiting for Excel"],
   [{name: "Clients", covered: 6, total: 6, first: {total: 6, left: 2, compares: 0}}, quiet, "Checking 6 spreadsheets"],
@@ -126,6 +131,21 @@ report.innerHTML = renderReview({review: data, checkedLabel:"now", html:""}, new
 if (!revealFinding(report, data, JSON.stringify(["ERR001", "Sales!A2"])) ||
     document.activeElement.dataset.finding !== "1" || report.querySelector("details.group:not([open])") ||
     revealFinding(report, data, "stale")) throw Error("Notification target");
+folder = null;
+excel = null;
+paused = true;
+await render();
+const resume = $("resume").getBoundingClientRect();
+if (!resume.width || resume.left < 0 || resume.right > 380 || $("tray-lead").textContent ||
+    $("pill").textContent || $("tray-title").textContent !== "Checking paused") throw Error("Paused layout");
+await $("resume").onclick();
+if (!resumed) throw Error("Resume action");
+paused = false;
+notices = [{name:"Forecast.xlsx", outcome:"INCOMPLETE", message:"Final save could not be fully checked", reveal:"notice"}];
+await render();
+const locate = $("books").querySelector("button.plain")?.getBoundingClientRect();
+if (!locate?.width || locate.right > 380 || $("tray-title").textContent !== "Some checks couldn’t finish" ||
+    $("tray-lead").textContent) throw Error("Closed workbook layout");
 document.body.dataset.result = "passed";
 `;
 try {

@@ -392,10 +392,11 @@ async function renderActive() {
   for (const w of list) ids.set(w.path, w.id);
   const rows = openRows(status, phases);
   for (const r of rows) {
+    if (r.reveal) r.onReveal = () => invoke("tray_action", {action: "reveal-closed", path: r.reveal}).catch(showError);
     if (r.report) r.onClick = () => showReport(r.path);
     else if (r.canCheck) r.onCheck = () => invoke("tray_action", {action: "check", path: r.path}).catch(showError);
   }
-  folders.setOpen(rows, [status.excel_message, ...status.notices].filter(Boolean), !!status.excel_message, status.paused);
+  folders.setOpen(rows, [status.excel_message].filter(Boolean), !!status.excel_message, status.paused, status.discovering);
   if (visible && !list.some(w => w.path === visible && w.last?.report)) {
     // Closed with no report left: back to the list.
     if (!reports.get(visible)) closeReport();

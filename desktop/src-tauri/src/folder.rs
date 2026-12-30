@@ -1426,6 +1426,9 @@ impl Coverage {
     pub(crate) fn checking(&self) -> bool {
         self.scanning || self.first.is_some()
     }
+    pub(crate) fn no_coverage(&self) -> bool {
+        self.covered == 0 && self.total > 0 && !self.scanning && !self.offline
+    }
     pub(crate) fn limited(&self) -> bool {
         self.offline || self.gaps || self.unavailable > 0 || self.stopped > 0
     }

@@ -58,7 +58,7 @@ pub struct Checker {
     store: Store,
     // Short-lived notices only. No workbook contents or full reports.
     alerts: Mutex<BTreeMap<i32, (PathBuf, String)>>,
-    notices: Mutex<BTreeMap<PathBuf, (Instant, String)>>,
+    notices: Mutex<BTreeMap<PathBuf, (Instant, ClosedNotice)>>,
     snapshots: Mutex<BTreeMap<PathBuf, Arc<Snapshot>>>,
     pub(crate) active: Mutex<Active>,
     pub(crate) excel: std::sync::Arc<Mutex<crate::watch::excel::Snapshot>>,
@@ -68,6 +68,7 @@ pub struct Checker {
     /// Something shown changed: the tray and the windows are redrawn by the
     /// checker's loop, at most every [`REDRAW_EVERY`].
     refresh_due: AtomicBool,
+    discovering: AtomicBool,
 }
 
 /// The tray's menu items whose text or state changes.
@@ -100,6 +101,7 @@ impl Checker {
             tx: Mutex::new(None),
             silence: Default::default(),
             refresh_due: AtomicBool::new(false),
+            discovering: AtomicBool::new(true),
         })
     }
 
@@ -112,7 +114,18 @@ impl Checker {
 
 // ------------------------------------------------------------------ the watching thread
 
-pub fn start(app: &AppHandle, mut show_after_poll: bool) {
+// Ask Excel for the first inventory while the windows and tray are being
+// built. Discovery waits for acknowledgement before polling again. Checks
+// and UI events still start only after the desktop has finished setup.
+type Discovery = (Sender<Msg>, std::sync::mpsc::Receiver<Msg>);
+pub fn discover(send: Sender<Msg>) {
+    crate::excel::start(move |snapshot| {
+        let (ack, done) = channel();
+        send.send(Msg::Excel(snapshot, ack)).is_ok() && done.recv().is_ok()
+    });
+}
+
+pub fn start(app: &AppHandle, mut show_after_poll: bool, (tx, rx): Discovery) {
     let handle = app.clone();
     let _ = app.notification().on_action(move |action| {
         if action.action_id() != "tap" { return; }
@@ -121,8 +134,7 @@ pub fn start(app: &AppHandle, mut show_after_poll: bool) {
         crate::show_main_window(&handle);
         let _ = handle.emit_to("main", "show-finding", target);
     });
-    let (tx, rx) = channel::<Msg>();
-    *app.state::<Checker>().tx.lock().unwrap() = Some(tx.clone());
+    *app.state::<Checker>().tx.lock().unwrap() = Some(tx);
     let app = app.clone();
     std::thread::spawn(move || {
         let scope = Scope::default();
@@ -133,12 +145,6 @@ pub fn start(app: &AppHandle, mut show_after_poll: bool) {
         let mut sources = {
             let mut excel = crate::watch::excel::Excel::default();
             excel.snapshot = app.state::<Checker>().excel.clone();
-            // Backpressure discovery when a slow disk or network path stalls
-            // fingerprinting. Never build a backlog of redundant Excel calls.
-            crate::excel::start(move |snapshot| {
-                let (ack, done) = channel();
-                tx.send(Msg::Excel(snapshot, ack)).is_ok() && done.recv().is_ok()
-            });
             Sources::new(vec![Box::new(excel)])
         };
         // Scope the macOS activity to outstanding checks. Idle monitoring
@@ -185,7 +191,8 @@ pub fn start(app: &AppHandle, mut show_after_poll: bool) {
                     if changed { current.clone_from(&snapshot); }
                     drop(current);
                     checker.silence.lock().unwrap().update(!snapshot.disconnected, Instant::now());
-                    if changed { refresh(&app); }
+                    let first = !snapshot.disconnected && checker.discovering.swap(false, Ordering::Relaxed);
+                    if first || changed { refresh(&app); }
                     connected = !snapshot.disconnected && settings.watching();
                     if !settings.watching() && !snapshot.disconnected {
                         observed.take_closed(&snapshot);
@@ -322,7 +329,8 @@ pub fn start(app: &AppHandle, mut show_after_poll: bool) {
                     let gone = book.seen.is_none();
                     let watched = gone && crate::folder::watches(&app, path);
                     if let Some(result) = closed_result(book.last.as_ref(), gone, watched) {
-                        notices.insert(path.clone(), (now, format!("{} (closed) · {result}", name_of(path))));
+                        let notice = ClosedNotice::new(path, book.last.as_ref(), result, gone);
+                        notices.insert(path.clone(), (now, notice));
                     }
                 }
                 active.sweep(&checker.store, |p| pipeline.debouncer.contains(p))
@@ -723,8 +731,12 @@ fn redraw(app: &AppHandle) {
         _ if state == Light::Fail => (state, tooltip),
         Some(c) if c.checking() => (Light::Busy, "Attestory — Checking folder".into()),
         Some(c) if c.limited() => (Light::Idle, "Attestory — Some files couldn’t be checked".into()),
-        Some(c) if c.awaiting_comparison > 0 && state == Light::Pass =>
+        Some(c) if c.awaiting_comparison > 0 && state != Light::Busy =>
             (Light::Idle, format!("Attestory — {}", waiting_to_be_checked(c.awaiting_comparison))),
+        Some(c) if c.no_coverage() && state != Light::Busy =>
+            (Light::Idle, "Attestory — No spreadsheets checked in this folder".into()),
+        _ if settings.watching() && message.is_none() && checker.discovering.load(Ordering::Relaxed) =>
+            (Light::Busy, "Attestory — Looking for open spreadsheets…".into()),
         Some(_) if books.is_empty() && message.is_none() => (Light::Idle, "Attestory — Watching folder".into()),
         _ => (state, tooltip),
     };
@@ -966,13 +978,40 @@ pub fn review_status(app: AppHandle, path: String, checked_label: String, outcom
     Ok(())
 }
 
-fn notices(app: &AppHandle) -> Vec<String> {
-    app.state::<Checker>().notices.lock().unwrap().values().map(|(_, text)| text.clone()).collect()
+// Only the short result survives closing a workbook. Keep its path on
+// the native side and expire its reveal action with the notice.
+#[derive(Clone, Serialize)]
+struct ClosedNotice {
+    name: String,
+    message: String,
+    outcome: &'static str,
+    reveal: Option<String>,
+}
+
+impl ClosedNotice {
+    fn new(path: &std::path::Path, last: Option<&Check>, message: String, gone: bool) -> Self {
+        let outcome = match last.map(|c| c.outcome.as_str()) {
+            Some("FAIL") => "FAIL",
+            Some("PASS") => "REVIEW",
+            _ => "INCOMPLETE",
+        };
+        Self {
+            name: name_of(path),
+            message,
+            outcome,
+            reveal: (!gone).then(|| crate::show::file_id(path)),
+        }
+    }
+}
+
+fn notices(app: &AppHandle) -> Vec<ClosedNotice> {
+    app.state::<Checker>().notices.lock().unwrap().values().map(|(_, n)| n.clone()).collect()
 }
 
 #[derive(Serialize)]
 pub struct ActiveStatus {
-    notices: Vec<String>,
+    discovering: bool,
+    notices: Vec<ClosedNotice>,
     excel_message: Option<&'static str>,
     paused: bool,
     workbooks: Vec<BookStatus>,
@@ -985,7 +1024,8 @@ pub fn active_status(app: AppHandle) -> ActiveStatus {
     for w in &mut workbooks {
         w.subfolder = crate::folder::subfolder(&app, Path::new(&w.path)).unwrap_or_default();
     }
-    ActiveStatus { notices: notices(&app), excel_message, paused: !settings.watching(), workbooks }
+    let discovering = app.state::<Checker>().discovering.load(Ordering::Relaxed);
+    ActiveStatus { discovering, notices: notices(&app), excel_message, paused: !settings.watching(), workbooks }
 }
 
 /// A workbook's latest report; `pinned` for its comparison with the pinned baseline.
@@ -1061,6 +1101,16 @@ pub async fn fit_popover(window: tauri::WebviewWindow, height: u32) -> Result<()
 /// The popover's buttons.
 #[tauri::command]
 pub fn tray_action(app: AppHandle, action: String, path: Option<String>) -> Result<(), String> {
+    if action == "reveal-closed" {
+        let id = path.ok_or("Missing spreadsheet.")?;
+        let checker = app.state::<Checker>();
+        let file = checker.notices.lock().unwrap().iter()
+            .find(|(_, (since, n))| since.elapsed() < Duration::from_secs(300)
+                && n.reveal.as_ref() == Some(&id))
+            .map(|(p, _)| p.clone()).ok_or("This notice has expired. Check the latest list.")?;
+        return tauri_plugin_opener::reveal_item_in_dir(file)
+            .map_err(|_| "Couldn’t locate this spreadsheet. It may have moved.".into());
+    }
     if action == "check" {
         let checker = app.state::<Checker>();
         let snapshot = checker.excel.lock().unwrap();
@@ -1147,6 +1197,24 @@ pub fn popover_position(icon: (f64, f64, f64, f64), popover: (f64, f64), screen:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closed_notices_keep_the_verdict_and_only_reveal_a_present_file() {
+        let path = Path::new("/Reports/Plan.xlsx");
+        let mut last = Check::error("Stopped", 0);
+        for (outcome, expected) in [("FAIL", "FAIL"), ("ERROR", "INCOMPLETE"),
+            ("INCOMPLETE", "INCOMPLETE"), ("PASS", "REVIEW")] {
+            last.outcome = outcome.into();
+            let notice = ClosedNotice::new(path, Some(&last), "Final check".into(), false);
+            assert_eq!(notice.outcome, expected);
+            assert_eq!(notice.reveal, Some(crate::show::file_id(path)));
+            assert!(!serde_json::to_string(&notice).unwrap().contains("/Reports"));
+        }
+        let missing = ClosedNotice::new(path, None, "Moved".into(), true);
+        assert_eq!(missing.outcome, "INCOMPLETE");
+        assert!(missing.reveal.is_none());
+    }
+
 
     #[test]
     fn a_file_gone_at_close_says_so_or_leaves_it_to_the_folder() {

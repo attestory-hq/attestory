@@ -145,8 +145,8 @@ const tray = async (workbooks, findings=[], extra={}) => {
   current = {workbooks, findings, folder, ...extra};
   await import("./ui/popover.js?case=" + count++);
   await tick();
-  const app = await screenOf(folder, findings.map(f => ({...f, needs:true, comparable:true, name:"Plan.xlsx"})), null,
-    [openRows(current), [], !!extra.excel_message, !!extra.paused], extra.paused ? "Checking paused" : "");
+  const app = await screenOf(current.folder, findings.map(f => ({...f, needs:true, comparable:true, name:"Plan.xlsx"})), null,
+    [openRows(current), [], !!extra.excel_message, !!extra.paused, extra.discovering], extra.paused ? "Checking paused" : "");
   assert.equal(get("tray-title").textContent,app.heading);
   return text(get("books"));
 };
@@ -187,6 +187,34 @@ await tray([{...plan,last:null}]);
 assert.equal(get("tray-title").textContent,"Waiting for a save");
 assert.doesNotMatch(await tray([{...plan,checking:true}]),/Checked|Check now|No mistakes/);
 assert.doesNotMatch(await tray([plan],[],{paused:true}), /Check now/);
+assert.equal(get("resume").hidden,false);
+assert.equal(get("pill").textContent,"");
+await tray([],[],{discovering:true});
+assert.equal(get("tray-title").textContent,"Looking for open spreadsheets…");
+assert.equal(get("tray-lead").textContent,"");
+assert.equal(get("resume").hidden,true);
+const closed = {name:"Plan.xlsx", message:"Final save could not be fully checked", outcome:"INCOMPLETE", reveal:"ref"};
+assert.match(await tray([],[],{notices:[closed]}),/Plan .*closed.*Final save/);
+assert.equal(get("tray-title").textContent,"Some checks couldn’t finish");
+assert.equal(get("tray-lead").textContent,"");
+await find("books","Show in folder").onclick();
+assert.deepEqual(actions.at(-1),{action:"reveal-closed",path:"ref"});
+await tray([],[],{notices:[{...closed,outcome:"FAIL",message:"A formula was deleted"}]});
+assert.equal(get("tray-title").textContent,"1 spreadsheet to check");
+assert.doesNotMatch(await tray([],[],{notices:[{...closed,reveal:null}]}),/Show in folder/);
+for (const unavailable of ["No local copy","Only .xlsx and .xlsm files can be checked"]) {
+  await tray([{...plan,unavailable}]);
+  assert.equal(get("tray-title").textContent,"Some spreadsheets couldn’t be checked");
+  assert.doesNotMatch(text(get("books")), /Checked|No mistakes/);
+}
+await tray([],[],{folder:{name:"Clients",covered:0,total:5,online:5}});
+assert.equal(get("tray-title").textContent,"No spreadsheets checked in this folder");
+assert.match(get("tray-lead").textContent,/5 spreadsheets are only online/);
+const copies = ["North","South"].map(side=>({...plan,path:"/"+side+"/Reports/Plan.xlsx",subfolder:"Reports"}));
+assert.match(await tray(copies),/North\\/Reports.*South\\/Reports/);
+assert.match(text(get("folder-rows")),/North\\/Reports.*South\\/Reports/);
+await tray([],copies.map((r,i)=>({...finding,path:r.path,job:{...job,id:String(i)}})));
+assert.match(text(get("books")),/North\\/Reports.*South\\/Reports/);
 """)
 
 

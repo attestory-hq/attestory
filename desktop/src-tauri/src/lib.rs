@@ -355,9 +355,18 @@ fn prepare(app: &AppHandle) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let discovery = std::sync::mpsc::channel::<Msg>();
+    let sender = discovery.0.clone();
     tauri::Builder::default()
         // Launching Attestory again shows the running app instead of a second one.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show_main_window(app)))
+        // The single-instance check runs first. Start the read-only query
+        // before WebKit/WebView2 creates the main window.
+        .plugin(tauri::plugin::Builder::<_, ()>::new("workbook-discovery")
+            .setup(move |_, _| {
+                checker::discover(sender);
+                Ok(())
+            }).build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
@@ -383,7 +392,7 @@ pub fn run() {
             checker::tray_action,
             links::open_link
         ])
-        .setup(|app| {
+        .setup(move |app| {
             if let Err(e) = prepare(app.handle()) {
                 eprintln!("Attestory: start-up housekeeping failed: {e}");
             }
@@ -473,7 +482,7 @@ pub fn run() {
             if !cfg!(target_os = "linux") && !background {
                 show_main_window(app.handle());
             }
-            checker::start(app.handle(), cfg!(target_os = "linux"));
+            checker::start(app.handle(), cfg!(target_os = "linux"), discovery);
             Ok(())
         })
         // Closing the window keeps Attestory running in the tray / menu bar.
