@@ -641,7 +641,8 @@ pub fn light(books: &[BookStatus], paused: bool, pinned_only: bool) -> (Light, S
     }
     let what = match (books.len(), pinned_only) {
         (0, true) => "no pinned workbook".to_string(),
-        (0, false) => "no spreadsheets open".to_string(),
+        // The window's heading without a folder and before any check.
+        (0, false) => "Ready to check your next save".to_string(),
         (1, _) => "1 spreadsheet open".to_string(),
         (n, _) => format!("{n} spreadsheets open"),
     };
@@ -756,6 +757,8 @@ fn redraw(app: &AppHandle) {
             (Light::Idle, "Attestory — No spreadsheets checked in this folder".into()),
         _ if settings.watching() && message.is_none() && checker.discovering.load(Ordering::Relaxed) =>
             (Light::Busy, "Attestory — Looking for open spreadsheets…".into()),
+        Some(c) if state != Light::Busy && c.quiet_words().is_some() =>
+            (Light::Idle, format!("Attestory — {}", c.quiet_words().unwrap_or_default())),
         Some(_) if books.is_empty() && message.is_none() => (Light::Idle, "Attestory — Watching folder".into()),
         _ => (state, tooltip),
     };
@@ -1467,7 +1470,8 @@ mod tests {
 
     #[test]
     fn the_tray_shows_checking_then_problems_then_passes() {
-        assert_eq!(light(&[], false, false), (Light::Idle, "Attestory — no spreadsheets open".into()));
+        assert_eq!(light(&[], false, false), (Light::Idle, "Attestory — Ready to check your next save".into()));
+        assert!(include_str!("../../ui/coverage.js").contains("\"Ready to check your next save\""));
         assert_eq!(light(&[book("A.xlsx", false, None)], false, false).1, "Attestory — 1 spreadsheet open");
         assert_eq!(light(&[book("A.xlsx", true, None)], true, false).0, Light::Idle, "paused");
         let pass = book("Q4.xlsx", false, Some(("PASS", 0, 5)));

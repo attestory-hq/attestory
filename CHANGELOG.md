@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+- Desktop, first run:
+  - **Setup:** the first window says "Trust the numbers you work with." with **Choose a folder…** and **Skip for now**, and "Attestory keeps a copy of each spreadsheet on this computer. Nothing is uploaded." under them. It opens at 820 × 540. While a chosen folder is read and checked it says "Checking spreadsheets…" and "27 of 47 checked"; **Continue in background** goes back to work. An empty folder offers **Choose another folder…**. A folder with files not checked, or something to review, offers **Finish and view details**.
+  - **Done** opens the tray menu beside the icon once, on Windows and macOS. When the icon is hidden, such as among Windows' hidden icons, the window stays open instead. Setup says "Closing this window keeps Attestory running."
+  - **Start at sign-in on a Mac:** run from the disk image, or from a copy macOS moved aside, Attestory says "To start at sign-in, move Attestory to Applications, open it there and turn this on in Settings." instead of registering a path that goes away. Settings shows it off until it is registered from Applications.
+- Desktop, headings:
+  - "Nothing to check" is now "You’re up to date", in the window, the tray and the tray icon's tooltip. Without a folder and before any check: "Ready to check your next save".
+  - New: "Waiting for saves to finish" while saves in the folder are still within their quiet minutes, and "Some spreadsheets are missing" when files left the folder. The tray icon's tooltip says the same.
+  - A folder with files that aren't checked, such as ones only online, says "Watching 10 spreadsheets" also when every file it counts is checked, instead of "Nothing to check".
+- Desktop, home and settings:
+  - **When it was checked:** under the heading, "Latest completed check 2 min ago", or "Folder scanned" when the folder was read but nothing checked yet. The tray says the same.
+  - **Watched spreadsheets** opens to list each watched file with its last check. **Recent activity** shows up to three recent results from the current list, named as in the rest of the window. Attestory keeps no activity log.
+  - Without a folder, the home screen offers **Choose a folder…**.
+  - **Settings** comes in three groups: Monitoring (the folder and Pause), Preferences (alerts, hiding details, starting at sign-in) and About Attestory (feedback, updates, About your data). Stop watching and Quit come last.
+  - **Dark mode:** the window and the tray follow the system's dark appearance. The pictures sit on yellow so their outlines show.
+- Desktop, Mac installer: the disk image shows the app and the Applications folder side by side on a background. `desktop/scripts/verify-macos-release.sh` checks a signed image: it mounts it read-only and checks the Applications link, the signature, the notarization ticket and Gatekeeper.
+- Findings, severities, codes, JSON and alert rules are unchanged. The shared core is unchanged.
+
 ## 0.7.0 - 2026-12-30
 
 The Python package 0.7.0 and the desktop preview 0.4.0 check workbooks with the same rules.

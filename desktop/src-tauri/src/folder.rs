@@ -1435,6 +1435,17 @@ impl Coverage {
     pub(crate) fn limited(&self) -> bool {
         self.offline || self.gaps || self.unavailable > 0 || self.stopped > 0
     }
+    /// The window's heading when nothing needs a look (coverage.js,
+    /// folderHeading): saves still settling, then files gone from the folder.
+    pub(crate) fn quiet_words(&self) -> Option<&'static str> {
+        if self.settling {
+            Some("Waiting for saves to finish")
+        } else if self.missing > 0 {
+            Some("Some spreadsheets are missing")
+        } else {
+            None
+        }
+    }
 }
 
 impl Folder {

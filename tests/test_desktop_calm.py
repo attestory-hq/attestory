@@ -52,7 +52,8 @@ assert.equal(h(waiting,{paused:true}), "Checking paused");
 assert.equal(h(waiting,{mistakes:1}), "1 spreadsheet to check");
 assert.equal(h({...c, changed:1, awaiting_comparison:0}), "You’re up to date");
 const first = {total:500, left:3, compares:0};
-// Normal, and it doesn't go away: "You’re up to date".
+// Normal, and it doesn't go away: the heading counts what is watched,
+// and the line under it says why the rest isn't checked.
 for (const calm of [{online:1}, {protected:1}, {large:1}, {online:30, protected:2, large:1}, {unwatched:30}])
   assert.equal(h({...c, ...calm}), "Watching 10 spreadsheets", JSON.stringify(calm));
 // Real failures.

@@ -176,3 +176,8 @@ details p { color: var(--quiet); }
   #preferences .row { padding: var(--space-1) 0; }
   #preferences h2 { padding-top: 0; }
 }
+/* The pictures are drawn in ink for a light page. On the dark page they sit
+   on the setup screen's yellow, so their outlines and shadows still show. */
+@media (prefers-color-scheme: dark) {
+  #home-art, #skip-art { background: var(--go); border-radius: var(--space-3); padding: var(--space-2); }
+}

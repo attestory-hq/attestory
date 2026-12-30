@@ -60,6 +60,21 @@ def test_no_colour_or_text_size_comes_from_outside_brand_css():
                 assert value.strip().startswith("var(--size-"), f"{path.name}: {prop}: {value}"
 
 
+def test_every_picture_drawn_in_ink_shows_on_the_dark_page():
+    """A picture is an <img>, so the page's colours can't reach inside it.
+    One drawn in ink (#121410) on the page needs a dark-mode rule; the setup
+    screen's sits on its yellow panel and the logo is inverted."""
+    page = (UI / "index.html").read_text(encoding="utf-8")
+    style = _css(UI / "style.css")
+    dark = "\n".join(re.findall(r"@media \(prefers-color-scheme: dark\) \{(.*?)\n\}", style, re.DOTALL))
+    pictures = re.findall(r'<img id="([\w-]+)" src="([\w-]+\.svg)"', page)
+    assert {name for _, name in pictures} >= {"caught-up.svg", "setup.svg"}
+    for ident, name in pictures:
+        if "#121410" in (UI / name).read_text(encoding="utf-8"):
+            rule = re.search(r"([^{}]*#" + ident + r"\b[^{}]*)\{([^}]*)\}", dark)
+            assert rule and "background" in rule.group(2), f"#{ident} ({name}) vanishes on the dark page"
+
+
 @pytest.mark.skipif(not shutil.which("node"), reason="needs Node 22")
 def test_every_finding_can_be_reached_through_details(tmp_path):
     """The file screen folds and groups; Details is the full report, as before.

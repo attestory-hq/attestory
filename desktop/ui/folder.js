@@ -661,10 +661,12 @@ export function createFolder(invoke, listen, back, notify) {
       names.add(name);
       add(name, r.checked, r.sentence);
     }
+    // Named as open spreadsheets are, without ".xlsx", so one open in Excel
+    // and in the folder is listed once.
     if (available) for (const [path, checked] of watched) {
       const key = path.replaceAll("\\", "/");
       const name = fileTitle(key);
-      if (!names.has(name)) add(key, checked, changes.get(key) || "Checked");
+      if (!names.has(name)) add(name, checked, changes.get(key) || "Checked");
     }
     recent.sort((a, b) => b.checked - a.checked);
     $("recent").hidden = paused || !recent.length;

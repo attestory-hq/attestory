@@ -212,7 +212,17 @@ view.coverage.latest_check_ms=view.watched[3][1];
 await ui.refresh();
 assert.match(text(get("home-time")), /Latest completed check/);
 assert.equal(get("recent-files").children.length,3);
-assert.match(text(get("recent-files").children[0]), /D.xlsx/);
+// Named as open spreadsheets are, without ".xlsx".
+assert.match(text(get("recent-files").children[0]), /^D \d+s ago$/);
+// Newest first.
+assert.match(text(get("recent-files")), /West\/B.*East\/B/);
+assert.doesNotMatch(text(get("recent-files")), /\.xlsx/);
+// Open in Excel and in the folder: listed once, with the open check's words.
+ui.setOpen([{id:"d", title:"D", place:"", checked:Date.now(), sentence:"No problems found"}]);
+const listed = get("recent-files").children.map(text);
+assert.equal(listed.filter(line => /^D\b/.test(line)).length, 1, listed.join(" | "));
+assert.match(listed[0], /^D No problems found/);
+ui.setOpen([]);
 view={supported:true,switched:true,rows:[],choices:[],watched:[],count:0,bytes:0};
 await ui.refresh();
 assert(get("watched").hidden && get("recent").hidden && get("home-time").hidden);

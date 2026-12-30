@@ -1542,7 +1542,7 @@ fn the_first_look_is_counted_until_it_is_done() {
         let token = choice_of(&f, name);
         f.first_found(&token, found(0, true, "")).unwrap();
     }
-    // Done: nothing left, so "Nothing to check" is true now.
+    // Done: nothing left, so "You’re up to date" is true now.
     assert_eq!(progress(&f), None);
     assert!(!f.coverage().checking());
     f.stop().unwrap();
@@ -1787,4 +1787,19 @@ fn the_tray_lists_the_first_looks_mistakes_in_the_windows_order() {
     assert_eq!(tray, window);
     assert_eq!(tray, ["B.xlsx", "D.xlsx", "A.xlsx", "C.xlsx"]);
     f.stop().unwrap();
+}
+
+#[test]
+fn the_tray_says_the_quiet_headings_in_the_window_s_words() {
+    let mut c = Coverage::default();
+    assert_eq!(c.quiet_words(), None);
+    c.missing = 1;
+    assert_eq!(c.quiet_words(), Some("Some spreadsheets are missing"));
+    // Saves still settling come first, as in the window.
+    c.settling = true;
+    assert_eq!(c.quiet_words(), Some("Waiting for saves to finish"));
+    let heading = include_str!("../../../ui/coverage.js");
+    for words in ["Waiting for saves to finish", "Some spreadsheets are missing"] {
+        assert!(heading.contains(&format!("\"{words}\"")), "{words}");
+    }
 }

@@ -35,7 +35,7 @@ const spreadsheets = n => n + (n === 1 ? " spreadsheet" : " spreadsheets");
 
 // How many spreadsheets the first look checks while it runs, 0 while the
 // folder is still being read and the number isn't known; else null. Also
-// right after a restart: until then, "Nothing to check" wouldn't be true.
+// right after a restart: until then, "You’re up to date" wouldn't be true.
 function checking(c) {
   if (!c || c.index_unavailable) return null;
   if (c.scanning) return c.progress?.[1] ?? 0;
