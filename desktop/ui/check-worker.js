@@ -1,5 +1,6 @@
 import {workerReader} from "./inflate.js";
-// A worker processes successive saves of one workbook, one request at a time.
+// A worker checks one save at a time, of any spreadsheet. Between
+// spreadsheets it is told to forget the ZIP parts it kept (inflate.js).
 // Older WebKit needs the main window to relay raw DEFLATE requests to Rust.
 import {fullCheck} from "./report.js";
 

@@ -385,7 +385,7 @@ const n = {name:w.name, reveal:w.id, outcome:"FAIL", message:"Range narrowed"};
 for (const status of [{unavailable:"No local copy"}, {last:{outcome:"INCOMPLETE",headline:"Stopped"}}]) {
   const rows = openRows({workbooks:[{...w,...status}], notices:[n]});
   assert.equal(rows.length,1);
-  assert.match(rows[0].sentence,/Previously flagged: Range narrowed/);
+  assert.match(rows[0].sentence,/Last check found: Range narrowed/);
   assert(!rows[0].mistake);
 }
 const last = {outcome:"ERROR", headline:"Locked", previous_warning:n.message};

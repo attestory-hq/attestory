@@ -390,8 +390,9 @@ fn apply(app: &AppHandle, pipeline: &mut Pipeline, updates: Vec<Update>) {
 fn closed_result(last: Option<&crate::active::Check>, gone: bool, watched: bool) -> Option<String> {
     match last {
         Some(c) if c.outcome == "PASS" && c.issues == 0 => None,
-        Some(c) if c.outcome == "FAIL" || c.outcome == "PASS" => Some(format!("{} · {}", c.headline, c.summary)),
-        Some(c) if c.previous_warning.is_some() => Some(format!("Final check incomplete · Previously flagged: {}", c.previous_warning.as_deref().unwrap_or_default())),
+        // The window's sentence, without the report's counts ("1 error · 0 warnings").
+        Some(c) if c.outcome == "FAIL" || c.outcome == "PASS" => Some(c.headline.clone()),
+        Some(c) if c.previous_warning.is_some() => Some(format!("Final save could not be fully checked · Last check found: {}", c.previous_warning.as_deref().unwrap_or_default())),
         _ if gone && watched => None,
         _ if gone => Some("Moved or deleted before its final check".into()),
         _ => Some("Final save could not be fully checked".into()),
@@ -1358,7 +1359,12 @@ mod tests {
         let mut found = crate::active::Check::error("2 problems", 1);
         found.outcome = "FAIL".into();
         found.summary = "10 formulas".into();
-        assert_eq!(closed_result(Some(&found), true, true).as_deref(), Some("2 problems · 10 formulas"));
+        assert_eq!(closed_result(Some(&found), true, true).as_deref(), Some("2 problems"));
+        // A check that stopped keeps what the last one found.
+        let mut stopped = crate::active::Check::error("Locked", 1);
+        stopped.previous_warning = Some("A formula was deleted".into());
+        assert_eq!(closed_result(Some(&stopped), false, false).as_deref(),
+            Some("Final save could not be fully checked · Last check found: A formula was deleted"));
         let clean = crate::active::Check { outcome: "PASS".into(), ..Default::default() };
         assert_eq!(closed_result(Some(&clean), true, false), None);
     }

@@ -84,7 +84,7 @@ export function openRows(status, phases = new Map()) {
     const stopped = !phase && warning && (w.unavailable || openFailed(w));
     return {
       id: w.id || w.path, title: fileTitle(w.name), hover: w.path, path: w.path, place: w.subfolder,
-      sentence: stopped ? (w.unavailable || last.headline || "Check incomplete") + " · Previously flagged: " + warning
+      sentence: stopped ? (w.unavailable || last.headline || "Not fully checked") + " · Last check found: " + warning
         : w.unavailable || phase || last?.headline || (status.excel_message ? "Waiting for Excel" : waitingLine(status.paused)),
       mistake: last?.outcome === "FAIL", folderNeeds: w.folder_needs, firstNeeds: w.first_needs,
       unavailable: !!w.unavailable && !waiting, incomplete: !!last && openFailed(w), checking: !!phase, waiting,

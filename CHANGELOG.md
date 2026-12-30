@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Desktop, continuous review:
+  - **Closed with a possible mistake:** a spreadsheet closed after a check found a possible mistake keeps its "(closed)" row, with **Show in folder**, even when that check finished before Excel closed it. Before, it left the list straight away. The row says the check's sentence, such as "A formula was replaced by a number", without the report's counts.
+  - **Reopened:** an edit still to review is kept in memory after closing, and compared again when the same file is reopened. A file whose bytes haven't changed reuses its last check. Otherwise the affected sheets must still match before the edit is kept; if they don't, the window says "Previous changes couldn’t be verified" and checks the spreadsheet on its own. Reopening never alerts again for an edit already seen. "Mark as intentional" removes an edit from what is kept. Quitting Attestory clears it; "About your data" says so.
+  - **A check that stops:** while a spreadsheet's check stops halfway or can't read its save, its row keeps what the last check found: "Not fully checked · Last check found: A formula was deleted". When it closes like that: "Final save could not be fully checked · Last check found: …".
+  - **Same names:** closed spreadsheets with one name show as much of their folder as tells them apart, as open ones do.
+  - **Folder headings:** a folder where some files aren't checked says "Watching 6 spreadsheets" instead of "Nothing to check", and the line under it says why: "3 spreadsheets are only online", "30 spreadsheets are over Attestory’s limits", or for a mix "5 spreadsheets weren’t checked: only online, password-protected, too large." An empty folder says "Waiting for spreadsheets" and "Add .xlsx or .xlsm files to Clients."
+  - **Tray:** rows whose check couldn't finish come before the other open spreadsheets, so their reason stays among the rows shown.
+  - **Faster:** the check worker stays loaded from one spreadsheet to the next; it forgets the ZIP parts it kept before checking another one.
 - Desktop, monitoring trust:
   - **Looking for open spreadsheets:** Excel is asked for its open spreadsheets while the window is still opening. Until it first answers, the tray and the window say "Looking for open spreadsheets…" instead of "Nothing to check".
   - **Closed spreadsheets:** a spreadsheet closed with a possible mistake, or whose final check couldn't finish, has its own row, "Plan (closed)", with the final result. It counts with the others: "1 spreadsheet to check" for a possible mistake, "Some checks couldn’t finish" for a final check that didn't finish, "Review a closed spreadsheet" for something worth a look. **Show in folder** finds the file in Finder or Explorer without opening Excel; it goes with the notice, after five minutes or when the spreadsheet reopens. The tray icon's tooltip says the same.

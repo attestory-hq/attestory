@@ -111,7 +111,11 @@ export function folderLead(c, paused = false, mistakes = 0) {
     if (c.online === n) return files + "only online.";
     if (c.protected === n) return files + "password-protected.";
     if (c.large === n) return files + "too large to check.";
-    return files + "outside monitoring.";
+    if ((c.unwatched || 0) + (c.full || 0) === n) return files + "over Attestory’s limits.";
+    // A mix: why, in the list's words, without repeating its row.
+    const why = [c.online && "only online", c.protected && "password-protected", c.large && "too large",
+      (c.unwatched || c.full) && "over Attestory’s limits"].filter(Boolean);
+    return spreadsheets(n) + (n === 1 ? " wasn’t" : " weren’t") + " checked: " + why.join(", ") + ".";
   }
   return "Watching " + spreadsheets(c.covered) + " in " + c.name + ".";
 }

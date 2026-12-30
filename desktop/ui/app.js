@@ -77,8 +77,9 @@ await listen("show-folder", () => showFolder().catch(showError));
 let queue = Promise.resolve();
 let running;
 
-// The queue is serial. Keep at most one warm worker for consecutive saves
-// of the same workbook, without retaining its message handlers or buffers.
+// The queue is serial. Keep at most one warm worker, for the next save of
+// any spreadsheet: before a different one, it forgets the ZIP parts it kept.
+// Its message handlers and buffers aren't retained.
 let idle;
 function discardIdle() {
   if (!idle) return;
