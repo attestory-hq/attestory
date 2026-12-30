@@ -41,7 +41,7 @@ export function workerReader(check) {
   // Avoid serial IPC round trips for repeated ZIP parts on older WebKit.
   // Keep at most 32 small parts in this worker. Length only selects a
   // candidate; every compressed byte must match before we reuse it.
-  const parts = new Cache(2 * 1024 * 1024);
+  let parts = new Cache(2 * 1024 * 1024);
   const maxPart = 256 * 1024;
   async function inflate(data) {
     const key = data.byteLength;
@@ -65,6 +65,10 @@ export function workerReader(check) {
     });
   }
   return async ({data}) => {
+    if (!pending && data.forget) {
+      parts = new Cache(2 * 1024 * 1024);
+      return;
+    }
     if (!pending && data.wake) return self.postMessage({awake: true});
     if (!pending) return check(data, inflate);
     const reply = pending;

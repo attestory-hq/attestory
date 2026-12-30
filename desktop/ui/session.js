@@ -70,3 +70,45 @@ export function sameWorkbook(before, after) {
       a.normalized_formula === b.normalized_formula && a.value_type === b.value_type && Object.is(a.value, b.value);
   });
 }
+
+// Separate from report and snapshot eviction. Keep just unresolved direct
+// edits in this process, never a workbook or a report on disk.
+export class PendingEdits {
+  constructor(limit = 2 * 1024 * 1024) { this.cache = new Cache(limit); }
+  remember(path, review, ignored) {
+    if (review?.unverified) return this.cache.forget(path);
+    if (!review || review.incomplete) return;
+    const edits = review.items.filter(f => f.pendingEdit && f.signature && !ignored.has(f.signature));
+    if (!edits.length) return this.cache.forget(path);
+    // Only use the fast path if the retained edits cover every finding.
+    // Do not replay unrelated inputs, resolved changes or intentional choices.
+    let summary;
+    if (review.sha256 && !ignored.size && !review.items.some(f => f.signature && !f.pendingEdit)) {
+      const {formulas, sheets, coverage, checks, stopped, excluded, hiddenSheets} = review;
+      const names = Object.fromEntries(edits.map(f => [f.location, review.names?.[f.location]]));
+      summary = {formulas, sheets, coverage, checks, stopped, excluded, hiddenSheets, names};
+    }
+    const bytes = new TextEncoder().encode(JSON.stringify({sha: review.sha256, edits, summary}));
+    this.cache.set(path, bytes);
+  }
+  async unchanged(path, saved) {
+    const entry = this.cache.get(path);
+    if (!entry) return null;
+    const {sha, edits, summary} = JSON.parse(new TextDecoder().decode(entry));
+    if (!summary || !globalThis.crypto?.subtle) return null;
+    const start = performance.now();
+    const hash = await crypto.subtle.digest("SHA-256", saved);
+    const hex = [...new Uint8Array(hash)].map(b => b.toString(16).padStart(2, "0")).join("");
+    if (hex !== sha || this.cache.get(path) !== entry) return null;
+    const items = edits.map(f => ({...f, section: "existing", changed: false}));
+    return {...summary, sha256: sha, items, incomplete: false, edits: 0, compared: false,
+      ms: performance.now() - start, timings: {reusedReopen: true}};
+  }
+  has(path) { return !!this.cache.get(path); }
+  read(path) {
+    const bytes = this.cache.get(path);
+    if (!bytes) return [];
+    const {sha, edits} = JSON.parse(new TextDecoder().decode(bytes));
+    return edits.map(f => ({...f, lastSeenHash: sha}));
+  }
+}

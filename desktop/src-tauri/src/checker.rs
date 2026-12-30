@@ -363,7 +363,11 @@ fn apply(app: &AppHandle, pipeline: &mut Pipeline, updates: Vec<Update>) {
         for update in updates {
             match &update {
                 Update::Active(claim) => {
-                    checker.notices.lock().unwrap().remove(&claim.path);
+                    // Keep the prior warning until the new session has a verdict.
+                    let mut notices = checker.notices.lock().unwrap();
+                    if notices.get(&claim.path).is_some_and(|(_, n)| n.outcome != "FAIL") {
+                        notices.remove(&claim.path);
+                    }
                 }
                 Update::Inactive(path) => {
                     pipeline.debouncer.forget(path);
@@ -387,6 +391,7 @@ fn closed_result(last: Option<&crate::active::Check>, gone: bool, watched: bool)
     match last {
         Some(c) if c.outcome == "PASS" && c.issues == 0 => None,
         Some(c) if c.outcome == "FAIL" || c.outcome == "PASS" => Some(format!("{} · {}", c.headline, c.summary)),
+        Some(c) if c.previous_warning.is_some() => Some(format!("Final check incomplete · Previously flagged: {}", c.previous_warning.as_deref().unwrap_or_default())),
         _ if gone && watched => None,
         _ if gone => Some("Moved or deleted before its final check".into()),
         _ => Some("Final save could not be fully checked".into()),
@@ -730,10 +735,10 @@ fn redraw(app: &AppHandle) {
     let settings = settings_path(app).map(|p| load_settings(&p)).unwrap_or_default();
     let checker = app.state::<Checker>();
     let (books, message) = display(app);
-    let closed: Vec<&str> = checker.notices.lock().unwrap().values().map(|(_, n)| n.outcome).collect();
+    let folder = crate::folder::tray_coverage(app);
+    let closed: Vec<&str> = notices(app, folder.as_ref(), &mut []).iter().map(|n| n.outcome).collect();
     let state = overall(&books, !settings.watching(), &closed);
     let (state, tooltip) = with_excel(state, message, settings.watching());
-    let folder = crate::folder::tray_coverage(app);
     let (state, tooltip) = match folder.filter(|_| settings.watching()) {
         // The tray's heading counts: the folder's spreadsheets to check, and
         // those open in Excel with a possible mistake the folder doesn't list.
@@ -916,10 +921,19 @@ pub fn finish_check(
     report: Option<String>,
     checked_label: String,
     profile: Option<[u64; 11]>,
+    worker_start_ms: Option<u64>,
+    reused_reopen: Option<bool>,
+    unverified: Option<bool>,
     compared_outcome: Option<String>,
 ) -> Result<(), String> {
     // Numeric counters only. Never log workbook data or paths for profiling.
     if cfg!(debug_assertions) {
+        if let Some(ms) = worker_start_ms {
+            eprintln!("Attestory: check {id} worker startup ms={ms}");
+        }
+        if reused_reopen == Some(true) {
+            eprintln!("Attestory: check {id} matched the complete saved version");
+        }
         if let Some([queue, file, bridge, unpack, read, inflate, xml, lint, compare, review, calls]) = profile {
             eprintln!("Attestory: check {id} ms queue={queue} file={file} bridge={bridge} unpack={unpack} read={read} inflate={inflate} xml={xml} lint={lint} compare={compare} review={review} inflate_calls={calls}");
         }
@@ -934,13 +948,22 @@ pub fn finish_check(
     let ms = now_ms();
     let outcome = known_outcome(outcome);
     let note = None;
-    let check = Check { outcome, headline, summary: summary.unwrap_or_default(), issues, report, checked_ms: ms, checked_label, note,
+    let check = Check { outcome, headline, previous_warning: None, summary: summary.unwrap_or_default(), issues, report, checked_ms: ms, checked_label, note,
         compared_outcome: compared_outcome.map(known_outcome) };
     let problems = problems.unwrap_or_default();
     let finished = {
         let mut active = checker.active.lock().unwrap();
         let done = active.finish(id, check, &problems, Instant::now());
         if let Some(done) = &done {
+            let prior = checker.notices.lock().unwrap().remove(&done.path);
+            if let Some(last) = active.books.get_mut(&done.path).and_then(|b| b.last.as_mut()) {
+                if unverified == Some(true) {
+                    // A different workbook can occupy the old path.
+                    last.previous_warning = None;
+                } else if matches!(last.outcome.as_str(), "ERROR" | "INCOMPLETE") && last.previous_warning.is_none() {
+                    last.previous_warning = prior.filter(|(_, n)| n.outcome == "FAIL").map(|(_, n)| n.message);
+                }
+            }
             if let Some(book) = active.books.get(&done.path) {
                 checker.alerts.lock().unwrap().retain(|_, (path, key)| path != &done.path || book.known.contains(key));
             }
@@ -995,6 +1018,7 @@ pub fn review_status(app: AppHandle, path: String, checked_label: String, outcom
 // the native side and expire its reveal action with the notice.
 #[derive(Clone, Serialize)]
 struct ClosedNotice {
+    place: String,
     name: String,
     message: String,
     outcome: &'static str,
@@ -1009,6 +1033,7 @@ impl ClosedNotice {
             _ => "INCOMPLETE",
         };
         Self {
+            place: String::new(),
             name: name_of(path),
             message,
             outcome,
@@ -1017,8 +1042,51 @@ impl ClosedNotice {
     }
 }
 
-fn notices(app: &AppHandle) -> Vec<ClosedNotice> {
-    app.state::<Checker>().notices.lock().unwrap().values().map(|(_, n)| n.clone()).collect()
+// A folder finding already has a review action. Prefer it to a second
+// notice for the same file. Only expose distinguishing parent names.
+fn visible_notices(entries: &BTreeMap<PathBuf, (Instant, ClosedNotice)>, folder: Option<&crate::folder::Coverage>, books: &mut [BookStatus]) -> Vec<ClosedNotice> {
+    let mut groups = BTreeMap::<String, Vec<(&Path, &ClosedNotice)>>::new();
+    for (path, (_, notice)) in entries {
+        let key = path.to_string_lossy();
+        if crate::folder::flags(folder, &key) || crate::folder::first_flags(folder, &key) { continue; }
+        groups.entry(notice.name.to_lowercase()).or_default().push((path, notice));
+    }
+    let mut result = Vec::new();
+    for (name, group) in groups {
+        let mut paths: Vec<&Path> = group.iter().map(|(path, _)| *path).collect();
+        let mut matching = Vec::new();
+        for (index, book) in books.iter().enumerate() {
+            if !book.path.is_empty() && book.name.to_lowercase() == name {
+                let path = Path::new(&book.path);
+                if !paths.contains(&path) { paths.push(path); }
+                matching.push((index, path));
+            }
+        }
+        for (path, notice) in group {
+            let mut row = notice.clone();
+            row.place = distinct_parent(path, &paths);
+            result.push(row);
+        }
+        if paths.len() > 1 {
+            let labels: Vec<_> = matching.into_iter().map(|(i, path)| (i, distinct_parent(path, &paths))).collect();
+            for (i, place) in labels { books[i].subfolder = place; }
+        }
+    }
+    result
+}
+
+fn distinct_parent(path: &Path, paths: &[&Path]) -> String {
+    if paths.len() < 2 { return String::new(); }
+    let mut suffix = PathBuf::new();
+    for dir in path.ancestors().skip(1).filter_map(Path::file_name) {
+        suffix = Path::new(dir).join(suffix);
+        if paths.iter().all(|other| *other == path || !other.parent().is_some_and(|p| p.ends_with(&suffix))) { break; }
+    }
+    suffix.to_string_lossy().trim_end_matches(std::path::MAIN_SEPARATOR).to_owned()
+}
+
+fn notices(app: &AppHandle, folder: Option<&crate::folder::Coverage>, books: &mut [BookStatus]) -> Vec<ClosedNotice> {
+    visible_notices(&app.state::<Checker>().notices.lock().unwrap(), folder, books)
 }
 
 #[derive(Serialize)]
@@ -1032,13 +1100,18 @@ pub struct ActiveStatus {
 
 #[tauri::command]
 pub fn active_status(app: AppHandle) -> ActiveStatus {
+    let folder = crate::folder::tray_coverage(&app);
+    status_with_folder(app, folder.as_ref())
+}
+
+fn status_with_folder(app: AppHandle, folder: Option<&crate::folder::Coverage>) -> ActiveStatus {
     let settings = settings_path(&app).map(|p| load_settings(&p)).unwrap_or_default();
     let (mut workbooks, excel_message) = display(&app);
     for w in &mut workbooks {
         w.subfolder = crate::folder::subfolder(&app, Path::new(&w.path)).unwrap_or_default();
     }
     let discovering = app.state::<Checker>().discovering.load(Ordering::Relaxed);
-    ActiveStatus { discovering, notices: notices(&app), excel_message, paused: !settings.watching(), workbooks }
+    ActiveStatus { discovering, notices: notices(&app, folder, &mut workbooks), excel_message, paused: !settings.watching(), workbooks }
 }
 
 /// A workbook's latest report; `pinned` for its comparison with the pinned baseline.
@@ -1068,7 +1141,7 @@ pub struct TraySummary {
 pub fn tray_summary(app: AppHandle) -> TraySummary {
     let mut folder = crate::folder::tray_coverage(&app);
     let findings = folder.as_mut().map(|c| std::mem::take(&mut c.findings)).unwrap_or_default();
-    TraySummary { findings, folder, active: active_status(app) }
+    TraySummary { findings, active: status_with_folder(app, folder.as_ref()), folder }
 }
 
 type TrayRect = (f64, f64, f64, f64);
@@ -1225,6 +1298,32 @@ mod tests {
         assert_eq!(say(std::slice::from_ref(&pass), &[]), (Light::Pass, "Attestory — Nothing to check".into()));
         assert_eq!(overall(std::slice::from_ref(&pass), true, &["FAIL"]).1, "Attestory — Paused");
         assert_eq!(say(&[book("C.xlsx", true, None)], &["FAIL"]).0, Light::Busy);
+    }
+
+    #[test]
+    fn closed_names_show_only_distinguishing_parents_and_yield_to_folder_reviews() {
+        let mut entries = BTreeMap::new();
+        for client in ["North", "South"] {
+            let path = PathBuf::from(format!("private/{client}/Reports/Plan.xlsx"));
+            let notice = ClosedNotice::new(&path, None, "Stopped".into(), false);
+            entries.insert(path, (Instant::now(), notice));
+        }
+        let rows = visible_notices(&entries, None, &mut []);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(Path::new(&rows[0].place), Path::new("North/Reports"));
+        assert_eq!(Path::new(&rows[1].place), Path::new("South/Reports"));
+        let mut folder = crate::folder::Coverage::default();
+        folder.flagged.insert("private/north/reports/plan.xlsx".into());
+        let rows = visible_notices(&entries, Some(&folder), &mut []);
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].place.is_empty());
+        let mut open = book("Plan.xlsx", false, None);
+        open.path = "private/North/Reports/Plan.xlsx".into();
+        let rows = visible_notices(&entries, Some(&folder), std::slice::from_mut(&mut open));
+        assert_eq!(Path::new(&rows[0].place), Path::new("South/Reports"));
+        assert_eq!(Path::new(&open.subfolder), Path::new("North/Reports"));
+        folder.first_flagged.insert("private/south/reports/plan.xlsx".into());
+        assert!(visible_notices(&entries, Some(&folder), &mut []).is_empty());
     }
 
     #[test]

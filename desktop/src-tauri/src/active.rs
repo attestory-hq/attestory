@@ -53,6 +53,9 @@ pub struct Check {
     /// PASS, FAIL, INCOMPLETE, or ERROR when it couldn't be checked.
     pub outcome: String,
     pub headline: String,
+    /// The last known problem is context, never a verdict on unread bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_warning: Option<String>,
     /// A line of figures, such as "10 formulas • 1 cell edited".
     #[serde(default)]
     pub summary: String,
@@ -78,6 +81,15 @@ pub struct Check {
 }
 
 impl Check {
+    fn after(mut self, last: Option<&Check>) -> Self {
+        if matches!(self.outcome.as_str(), "INCOMPLETE" | "ERROR") {
+            self.previous_warning = last.and_then(|c| {
+                if c.outcome == "FAIL" { Some(c.headline.clone()) } else { c.previous_warning.clone() }
+            });
+        }
+        self
+    }
+
     pub fn error(headline: impl Into<String>, checked_ms: u64) -> Check {
         Check { outcome: "ERROR".into(), headline: headline.into(), checked_ms, ..Check::default() }
     }
@@ -407,7 +419,9 @@ impl Active {
     pub fn close_save(&mut self, path: &Path, changed: bool, stamp: Option<(u64, u64)>, now: Instant, ms: u64) -> Option<Request> {
         let pending = self.checking(path);
         let book = self.books.get_mut(path)?;
-        book.final_check = changed || pending || stamp.is_none();
+        // The final verdict may already have arrived before Excel's close poll.
+        book.final_check = changed || pending || stamp.is_none()
+            || book.last.as_ref().is_some_and(|c| c.outcome == "FAIL" || c.previous_warning.is_some());
         book.seen = stamp;
         if stamp.is_none() {
             self.cancel_checks(path);
@@ -585,7 +599,7 @@ impl Active {
         let passed = (plan.primary_is_pin && check.changes_passed())
             || pinned.as_ref().is_some_and(|(c, _)| c.changes_passed());
         let outcome = check.outcome.clone();
-        book.last = Some(check);
+        book.last = Some(check.after(book.last.as_ref()));
         book.last_pinned = pinned.map(|(c, _)| c);
         let new_baseline = (passed && book.pinned).then_some(pending.bytes);
         Some(Finished { path: pending.path, outcome, new, new_baseline })
@@ -594,7 +608,7 @@ impl Active {
     /// A save that couldn't be read (locked too long, too large).
     pub fn unreadable(&mut self, path: &Path, reason: &str, now_ms: u64) -> bool {
         let Some(book) = self.books.get_mut(path) else { return false };
-        book.last = Some(Check::error(format!("Couldn't be checked. {reason}"), now_ms));
+        book.last = Some(Check::error(format!("Couldn't be checked. {reason}"), now_ms).after(book.last.as_ref()));
         true
     }
 
@@ -644,7 +658,7 @@ impl Active {
                 "Couldn't be checked: no answer in 120 seconds, twice."
             };
             if let Some(book) = self.books.get_mut(&path) {
-                book.last = Some(Check::error(headline, now_ms));
+                book.last = Some(Check::error(headline, now_ms).after(book.last.as_ref()));
             }
             out.push(TimedOut { path, retry });
         }
@@ -745,6 +759,20 @@ mod tests {
         assert_eq!(active.bytes(&store, save.id, "original", now).unwrap(), vec![1]);
         let added = problem("added", "blocking");
         assert_eq!(active.finish(save.id, check("FAIL"), &[existing, added.clone()], now).unwrap().new, vec![added]);
+    }
+
+    #[test]
+    fn a_completed_error_survives_close_without_another_read() {
+        let path = PathBuf::from("/w/Final.xlsx");
+        let mut active = Active::new();
+        let now = Instant::now();
+        active.update(excel("/w/Final.xlsx"), 1);
+        for outcome in ["FAIL", "PASS"] {
+            let request = active.saved(&path, vec![], None, now).unwrap();
+            active.finish(request.id, check(outcome), &[], now).unwrap();
+            assert!(active.close_save(&path, false, Some((1, 1)), now, 2).is_none());
+            assert_eq!(active.books[&path].final_check, outcome == "FAIL");
+        }
     }
 
     #[test]
@@ -1022,6 +1050,15 @@ mod tests {
         assert!(active.bytes(&store, retry_b.id, "edited", t31).is_err());
         assert!(active.timeouts(t0 + CHECK_TIMEOUT * 3, 3).is_empty());
         assert!(active.busy().is_none());
+    }
+
+    #[test]
+    fn interrupted_checks_preserve_the_previous_warning_until_a_real_verdict() {
+        let failed = check("FAIL");
+        let stopped = Check::error("Locked", 1).after(Some(&failed));
+        let partial = check("INCOMPLETE").after(Some(&stopped));
+        assert_eq!(partial.previous_warning.as_deref(), Some("h"));
+        assert!(check("PASS").after(Some(&partial)).previous_warning.is_none());
     }
 
     #[test]

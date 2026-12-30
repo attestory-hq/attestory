@@ -160,8 +160,8 @@ def test_files_over_the_limit_are_said_once_with_a_smaller_folder():
     _node(SCREEN + """
 import {coverage} from './ui/coverage.js';
 const s = await screenOf({covered:500, total:530, unwatched:30});
-// They can be read: no check failed.
-assert.equal(s.heading, "Nothing to check");
+// The heading states the actual scope without implying a failed check.
+assert.equal(s.heading, "Watching 500 spreadsheets");
 const fold = get("folder-rows").children.find(r => text(r).startsWith("30 spreadsheets aren’t watched"));
 assert(fold, JSON.stringify(s.lines));
 fold.onclick();

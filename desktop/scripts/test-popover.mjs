@@ -34,7 +34,7 @@ const mock = `
 // The page's own error, for the message below when it fails.
 addEventListener("error", event => document.body.dataset.error = event.message);
 addEventListener("unhandledrejection", event => document.body.dataset.error = String(event.reason));
-let paused = false, resumed = false, notices = [];
+let clean = false, paused = false, resumed = false, notices = [];
 let count = 1, folder = null, excel = null, findings = [];
 window.__TAURI__ = {
   event: {listen: async () => {}},
@@ -46,7 +46,7 @@ window.__TAURI__ = {
     if (name !== "tray_summary") throw Error(name);
     return {findings, folder, excel_message: excel, notices, paused, workbooks: Array.from({length: count}, (_, i) => ({
       name: "Quarterly forecast for the whole financial year with a very long filename.xlsx", path: "C:/Forecast " + i + ".xlsx",
-      label: "Active in Excel", last: {issues: 123, outcome: "FAIL", report: true, checked_ms: Date.now(),
+      label: "Active in Excel", last: {issues: 123, outcome: clean ? "PASS" : "FAIL", report: true, checked_ms: Date.now(),
         headline: "A formula was replaced by a number, and 1 more"}
     }))};
   }}
@@ -79,6 +79,14 @@ for (count of [1, 6]) {
   // Each row has a result to open: none offers "Check now".
   if ($("books").textContent.includes("Check now")) throw Error("Check now beside a result");
 }
+clean = true;
+count = 7;
+notices = [{name:"Final.xlsx", outcome:"INCOMPLETE", message:"Final save could not be fully checked"}];
+await render();
+if (!$("books").firstElementChild?.textContent.includes("Final save could not be fully checked"))
+  throw Error("Incomplete check hidden behind clean workbooks");
+notices = [];
+clean = false;
 // A possible mistake the folder found is listed too, and opens its review.
 count = 1;
 findings = [{path: "C:/Clients/Budget.xlsx", job: {id: "b", hash: "h", base: "s"}, message: "A formula was deleted", first: false, checked_ms: Date.now()}];
@@ -96,7 +104,7 @@ const quiet = "Excel isn’t answering. Attestory will try again.";
 for (const [cover, message, heading] of [
   [{name: "Clients", covered: 0, total: 5, online: 5}, null, "No spreadsheets checked in this folder"],
   [{name: "Clients", covered: 0, total: 1, protected: 1}, null, "No spreadsheets checked in this folder"],
-  [{name: "Clients", covered: 6, total: 11, online: 3, protected: 1, large: 1}, null, "Nothing to check"],
+  [{name: "Clients", covered: 6, total: 11, online: 3, protected: 1, large: 1}, null, "Watching 6 spreadsheets"],
   [{name: "Clients", covered: 6, total: 6}, quiet, "Waiting for Excel"],
   [{name: "Clients", covered: 6, total: 6, first: {total: 6, left: 2, compares: 0}}, quiet, "Checking 6 spreadsheets"],
   [{name: "Clients", offline: true}, null, "Can’t reach Clients"],

@@ -358,7 +358,7 @@ for (const [cover, rows, line] of cases) {
   assert(lines.some(t => t.startsWith(line)), JSON.stringify([line, lines]));
   // Files only online or password-protected aren't a failed check.
   if (!rows.some(r => r.needs)) assert.equal(get("folder-heading").textContent,
-    cover.online || cover.protected ? "Nothing to check" : "Some checks couldn’t finish");
+    cover.online || cover.protected ? "Watching 4 spreadsheets" : "Some checks couldn’t finish");
   // Open spreadsheets in the same list never push it out either.
   ui.setOpen([{id:"o", title:"Open", hover:"/o.xlsx", sentence:"3 changes", mistake:false, onClick(){}}]);
   assert(get("folder-rows").children.map(text).some(t => t.startsWith(line)));

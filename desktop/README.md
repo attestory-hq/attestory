@@ -386,10 +386,25 @@ directory, including the list, without changing the source files.
 ## Memory and coverage for open workbooks
 
 The desktop app queues paths and checks one workbook at a time. New reports
-and comparison data stay in memory. Closing a workbook drops its session after any final check.
-If that check finds issues or cannot finish, the app keeps a notice with
+and comparison data stay in memory. Closing a workbook clears its full report
+after the final check. For unresolved formula edits, Attestory can keep the
+compact comparison snapshot within the existing 24 MiB limit. A separate
+2 MiB cache across files holds the affected addresses, formulas, values and
+check summaries. Marking an edit intentional removes it from that list.
+
+When you reopen the same path, Attestory can reuse a complete check if the
+file bytes match and all its findings are still available. Otherwise it
+checks for matching cells on each affected sheet after aligning rows,
+columns and sheet names. This is an estimate of continuity. A similar
+template may be indistinguishable from another version. If the match is
+uncertain, Attestory checks the current workbook on its own, tells you it
+couldn’t verify the previous changes and discards the unmatched history.
+Quitting Attestory, reloading the window or reaching the memory limits
+can clear this history. Moving a file to a new path starts a new session.
+
+If the final check finds issues or cannot finish, the app keeps a notice with
 the file path and result summary in memory for up to five minutes or until
-the workbook reopens. The heading includes the final result even when Excel
+a new check completes after reopening. The heading includes the final result even when Excel
 is closed. **Show in folder** locates the file without launching Excel. The
 action expires with the notice. No closed workbook report is retained.
 Clicking a live notification opens its finding if still available. Windows

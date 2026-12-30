@@ -60,7 +60,7 @@ export function openModel(review, ignored = new Set()) {
   }
   const allResolved = !review?.incomplete && items.some(f => f.formulaRestored) &&
     !items.some(f => f.signature && !f.ignored);
-  return {allResolved, complete: !review?.incomplete, compared: !!review?.compared, mistakes, changes: arrange(rows)};
+  return {allResolved, unverified: !!review?.unverified, complete: !review?.incomplete, compared: !!review?.compared, mistakes, changes: arrange(rows)};
 }
 
 // The one sentence under the spreadsheet's name, in the window's list and
@@ -69,6 +69,7 @@ export function openSentence(model) {
   const [first, ...rest] = model.mistakes;
   if (first) return first.sentence + (rest.length ? ", and " + rest.length + " more" : "") +
     (model.complete ? "" : ". Some checks couldn’t finish");
+  if (model.unverified) return "Previous changes couldn’t be verified";
   if (model.allResolved) return "All issues resolved";
   const edits = changeCount(model.changes);
   const changed = !model.compared && !edits ? "Checked. Save to see what changed"
