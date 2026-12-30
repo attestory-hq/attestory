@@ -14,16 +14,27 @@ const ui = new URL("../ui/", import.meta.url);
 const read = name => readFileSync(new URL(name, ui), "utf8");
 const page = read("popover.html").replace("<head>", `<head><base href="${ui.href}">`)
   .replace('src="popover.js"', "");
-// Each import is replaced by the module itself; one that doesn't match stops
-// the test here rather than as a page that never loads.
-const inline = (code, name) => {
-  const line = new RegExp('^import \\{[^}]*\\} from "\\./' + name.replace(".", "\\.") + '";$', "m");
-  if (!line.test(code)) throw Error("popover.js doesn't import " + name);
-  return code.replace(line, () => read(name));
-};
-const script = ["redraw.js", "freshness.js", "coverage.js"].reduce(inline, read("popover.js"));
+// A page opened from a file can't import a module by a relative path, and
+// neither can a data: module. Each UI module becomes a data: module whose
+// relative imports point at the others' data: modules, so modules that
+// import each other still load once each.
+const relative = /from "\.\/([\w./-]+)"/g;
+const urls = new Map(), loading = new Set();
+function moduleUrl(name) {
+  if (urls.has(name)) return urls.get(name);
+  if (loading.has(name)) throw Error("Import cycle through " + name);
+  loading.add(name);
+  const code = read(name).replace(relative, (_, dependency) => `from "${moduleUrl(dependency)}"`);
+  urls.set(name, "data:text/javascript;base64," + Buffer.from(code).toString("base64"));
+  return urls.get(name);
+}
+// popover.js itself stays in the page, so the test can call its functions.
+const script = read("popover.js").replace(relative, (_, dependency) => `from "${moduleUrl(dependency)}"`);
 const mock = `
-let count = 1, folder = null, excel = null;
+// The page's own error, for the message below when it fails.
+addEventListener("error", event => document.body.dataset.error = event.message);
+addEventListener("unhandledrejection", event => document.body.dataset.error = String(event.reason));
+let count = 1, folder = null, excel = null, findings = [];
 window.__TAURI__ = {
   event: {listen: async () => {}},
   core: {invoke: async name => {
@@ -31,32 +42,31 @@ window.__TAURI__ = {
     if (name === "launch_at_login") return false;
     if (name === "fit_popover") return;
     if (name !== "tray_summary") throw Error(name);
-    return {light: "fail", label: "Needs review", folder, excel_message: excel, workbooks: Array.from({length: count}, () => ({
-      name: "Quarterly forecast for the whole financial year with a very long filename.xlsx", path: "C:/Forecast.xlsx",
+    return {findings, folder, excel_message: excel, notices: [], paused: false, workbooks: Array.from({length: count}, (_, i) => ({
+      name: "Quarterly forecast for the whole financial year with a very long filename.xlsx", path: "C:/Forecast " + i + ".xlsx",
       label: "Active in Excel", last: {issues: 123, outcome: "FAIL", report: true, checked_ms: Date.now(),
         headline: "A formula was replaced by a number, and 1 more"}
     }))};
   }}
 };
 `;
-const moduleUrl = code => "data:text/javascript;base64," + Buffer.from(code).toString("base64");
-// A data: module can't import by a relative path: hand review.js the core
-// and the words the same way.
-const core = moduleUrl(read("vendor/attestory-core.mjs"));
-const words = moduleUrl(read("words.js"));
-const review = moduleUrl(read("review.js").replace("./vendor/attestory-core.mjs", core).replace("./words.js", words));
-const view = moduleUrl(read("review-view.js").replace("./review.js", review));
+const view = moduleUrl("review-view.js");
 const test = `
 document.body.style.width = "380px";
 await document.fonts.ready;
+// At most four rows, and never more than fit above the footer: the rest
+// are behind "View all".
 for (count of [1, 6]) {
   await render();
   const card = document.querySelector(".card");
   const height = card.offsetHeight;
-  const scrolls = $("lists").scrollHeight > $("lists").clientHeight;
-  if (!$("settings") || scrolls !== (count === 6) || height > 480 ||
-      (count === 1 && height >= 320) || document.querySelectorAll("[data-action=report]").length !== count ||
-      document.querySelectorAll(".tile[aria-label]").length !== count || $("tray-title").textContent !== count + (count === 1 ? " spreadsheet" : " spreadsheets") + " to check")
+  const scrolls = $("lists").scrollHeight > $("lists").clientHeight + 1;
+  const shown = document.querySelectorAll("[data-key^=report]").length;
+  if (!$("settings") || scrolls || height > 480 || (count === 1 && height >= 320) ||
+      (count === 1 ? shown !== 1 : shown < 1 || shown > 4) ||
+      document.querySelectorAll(".tile[aria-label]").length !== shown ||
+      $("open").textContent !== (count === 1 ? "Open Attestory" : "View all (6)") ||
+      $("tray-title").textContent !== count + (count === 1 ? " spreadsheet" : " spreadsheets") + " to check")
     throw Error("Incorrect height, scrolling or controls");
   for (const item of document.querySelectorAll("button, .row b, .row small")) {
     const rect = item.getBoundingClientRect();
@@ -64,13 +74,23 @@ for (count of [1, 6]) {
   }
   if ($("open").getBoundingClientRect().bottom > height) throw Error("Footer clipped");
 }
+// A possible mistake the folder found is listed too, and opens its review.
+count = 1;
+findings = [{path: "C:/Clients/Budget.xlsx", job: {id: "b", hash: "h", base: "s"}, message: "A formula was deleted", first: false, checked_ms: Date.now()}];
+await render();
+const first = [...$("books").children].find(n => n.textContent.includes("Budget"));
+if (!first || !first.textContent.includes("A formula was deleted") ||
+    !first.querySelector("[data-key^=review-folder]") || $("tray-title").textContent !== "2 spreadsheets to check")
+  throw Error("Folder finding");
+findings = [];
 // The tray's heading agrees with the window's: files only online,
-// protected or too large, and Excel not answering, are normal.
+// protected or too large are normal. Excel not answering says so, unless
+// the folder's own progress comes first.
 count = 0;
 const quiet = "Excel isn’t answering. Attestory will try again.";
 for (const [cover, message, heading] of [
   [{name: "Clients", covered: 6, total: 11, online: 3, protected: 1, large: 1}, null, "Nothing to check"],
-  [{name: "Clients", covered: 6, total: 6}, quiet, "Nothing to check"],
+  [{name: "Clients", covered: 6, total: 6}, quiet, "Waiting for Excel"],
   [{name: "Clients", covered: 6, total: 6, first: {total: 6, left: 2, compares: 0}}, quiet, "Checking 6 spreadsheets"],
   [{name: "Clients", offline: true}, null, "Can’t reach Clients"],
   [{name: "Clients", covered: 6, total: 7, unavailable: 1}, null, "Some checks couldn’t finish"],
@@ -82,12 +102,17 @@ for (const [cover, message, heading] of [
   if ($("tray-title").textContent !== heading) throw Error("Tray heading: " + $("tray-title").textContent + ", not " + heading);
   if (message && [...$("books").children].filter(n => n.textContent === message).length !== 1) throw Error("Excel line");
 }
+// One open spreadsheet's row: its sentence, its name as text, and "Check
+// now" only when a check can start.
 const sample = {name: "Book.xlsx", path: "/Book.xlsx", last: {outcome: "PASS", headline: "3 changes", checked_ms: Date.now() - 10000}};
-if (!row(sample, true).includes("3 changes") || !row(sample, true).includes(">Book<")) throw Error("Sentence");
-if (!row({...sample, name: "<b>x</b>.xlsx"}, true).includes("&lt;b&gt;x&lt;/b&gt;")) throw Error("Escaping");
-const pending = row({...sample, settling: true}, true);
+const one = (w, paused = false) => row(openRows({workbooks: [w], paused, excel_message: null})[0]);
+if (!one(sample).textContent.includes("3 changes") || one(sample).querySelector("b").textContent !== "Book") throw Error("Sentence");
+const named = one({...sample, name: "<b>x</b>.xlsx"});
+if (named.querySelector("b").textContent !== "<b>x</b>" || named.querySelectorAll("b").length !== 1) throw Error("Escaping");
+const pending = one({...sample, settling: true}).textContent;
 if (!pending.includes("Save detected") || pending.includes("3 changes") || !pending.includes("Check now")) throw Error("Settling");
-if (row({...sample, checking: true}, true).includes("Check now") || row(sample, false).includes("Check now")) throw Error("Check availability");
+if (one({...sample, checking: true}).textContent.includes("Check now") ||
+    one({...sample, last: null}, true).textContent.includes("Check now")) throw Error("Check availability");
 const {renderReview, revealFinding} = await import("${view}");
 const report = document.createElement("div");
 document.body.append(report);
@@ -120,8 +145,10 @@ try {
       }
     }
     await closed;
-    if (!/<body[^>]* data-result="passed"/.test(html))
-      throw Error("Popover layout failed at scale " + scale);
+    if (!/<body[^>]* data-result="passed"/.test(html)) {
+      const error = html.match(/<body[^>]* data-error="([^"]*)"/)?.[1];
+      throw Error("Popover layout failed at scale " + scale + (error ? ": " + error : ""));
+    }
     console.log("Popover passed at " + scale * 100 + "%");
   }
 } finally {
