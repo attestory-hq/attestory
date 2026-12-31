@@ -66,7 +66,7 @@ for (count of [1, 6]) {
   const shown = document.querySelectorAll("[data-key^=report]").length;
   if (!$("settings") || scrolls || height > 480 || (count === 1 && height >= 320) ||
       (count === 1 ? shown !== 1 : shown < 1 || shown > 4) ||
-      document.querySelectorAll(".tile[aria-label]").length !== shown ||
+      document.querySelectorAll(".review-indicator[aria-label]").length !== shown ||
       $("open").textContent !== (count === 1 ? "Open Attestory" : "View all (6)") ||
       $("tray-title").textContent !== count + (count === 1 ? " spreadsheet" : " spreadsheets") + " to check")
     throw Error("Incorrect height, scrolling or controls");

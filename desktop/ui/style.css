@@ -16,10 +16,9 @@ p { margin: var(--space-2) 0 0; }
 
 /* The list and a spreadsheet's screen. */
 .row.mistake { align-items: flex-start; }
-.row.mistake .tile { margin-top: var(--space-2); }
-button.row .tile { align-self: center; }
-/* A possible mistake's tile sits by the file's name, as on its screen. */
-button.row.mistake .tile { align-self: flex-start; }
+#folder-items > .mistake:first-child { border-top: 1px solid var(--rule); }
+.row.mistake .copy > small { margin-top: var(--space-1); }
+.row.mistake .actions .plain { text-decoration: underline; text-underline-offset: 3px; }
 .row.note { display: block; }
 .row.note p { margin: 0 0 var(--space-2); color: var(--quiet); }
 .row.change { padding: var(--space-3) 0; }
@@ -37,7 +36,7 @@ button.row.mistake .tile { align-self: flex-start; }
 /* Text buttons carry their own padding: under a finding they sit close. */
 .row.mistake .actions { margin-top: var(--space-1); }
 .row.actions { margin-top: 0; }
-#folder-items .row.actions { padding-left: calc(var(--tile) + var(--space-3)); }
+#folder-items .row.actions { padding-left: 0; }
 .confirm { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--space-5); row-gap: var(--space-2); }
 .confirm p { margin: 0 0 var(--space-2); flex-basis: 100%; }
 #folder-details > .actions { margin-top: var(--space-5); }
@@ -106,6 +105,7 @@ details p { color: var(--quiet); }
 .details .diff, .details .formula { margin: var(--space-4) 0; padding: var(--space-3) 0; border-block: 1px solid var(--rule); }
 .details code { white-space: pre-wrap; font: var(--size-small)/1.55 var(--mono); }
 .details .formula { display: block; }
+.details .finding.blocking .diff code:last-child mark { background: var(--evidence); color: var(--mistake); text-decoration: underline; }
 .details mark { border-radius: var(--corner-tile); color: var(--text); background: var(--rule); font-weight: 600; }
 .details .lineup { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
 .details button { padding: var(--space-2) 0; }
@@ -144,11 +144,7 @@ details p { color: var(--quiet); }
 #welcome label.row { flex-direction: row-reverse; justify-content: flex-end; font-size: var(--size-small); }
 #welcome input { margin: 0; }
 .setup-art { background: var(--go); display: grid; place-items: center; }
-.setup-art img { width: 100%; max-width: var(--width); }
-@media (prefers-reduced-motion: no-preference) {
-  #welcome[data-step="scan"] .setup-art img { animation: drift 3s ease-in-out infinite alternate; }
-  @keyframes drift { to { transform: translateY(-2%); } }
-}
+.setup-art img { width: 96%; max-width: var(--width); height: auto; }
 @media (max-width: 720px) {
   #welcome { grid-template-columns: 3fr 2fr; }
   .setup-copy { padding: var(--space-5); }
@@ -160,8 +156,11 @@ details p { color: var(--quiet); }
 #welcome .rows { margin-top: var(--space-2); }
 #setup-online { font-size: var(--size-small); }
 #setup-error { margin-bottom: var(--space-3); }
+/* Setup's own buttons sit in its copy column, apart from the text above. */
+.setup-copy > .actions { margin-top: var(--space-4); }
 
-#home-art { display: block; margin-bottom: var(--space-4); }
+#home-art, #skip-art, #pause-art { display: block; margin-bottom: var(--space-4);
+  background: var(--go); border-radius: var(--space-3); padding: var(--space-2); }
 #home-choose, #preferences .exit-actions {
   margin-top: var(--space-5); border-top: 1px solid var(--rule); padding-top: var(--space-4);
 }
@@ -186,18 +185,14 @@ details p { color: var(--quiet); }
 #skip-art { margin-bottom: var(--space-3); }
 @media (max-height: 650px) {
   body:not(.onboarding) main { padding-top: var(--space-3); }
-  #home-art { width: 90px; height: 72px; margin-bottom: var(--space-2); }
+  #home-art, #skip-art, #pause-art { width: 75px; height: 60px; margin-bottom: var(--space-2); }
   #watched, #recent, #preferences h2, #preferences .exit-actions {
     margin-top: var(--space-3); padding-top: var(--space-2);
   }
   #preferences .row { padding: var(--space-1) 0; }
   #preferences h2 { padding-top: 0; }
 }
-/* The pictures are drawn in ink for a light page. On the dark page they sit
-   on the setup screen's yellow, so their outlines and shadows still show. */
-@media (prefers-color-scheme: dark) {
-  #home-art, #skip-art { background: var(--go); border-radius: var(--space-3); padding: var(--space-2); }
-}
+
 
 .skip-note { font-size: var(--size-small); color: var(--quiet); margin-top: var(--space-2); }
 /* "Check now" beside the time, on its line: quiet text, underlined. */
@@ -214,3 +209,21 @@ details p { color: var(--quiet); }
 .row small.edit { color: var(--text); margin-top: var(--space-1); font-variant-numeric: tabular-nums;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .row .address { overflow-wrap: anywhere; }
+
+/* Let the last check wrap below the folder name on small windows. */
+#home-status.current { display: flex; align-items: baseline; flex-wrap: wrap; }
+#home-status.current > .actions:not(.fresh-line) { display: none; }
+#home-status.current .fresh-line { margin: 0; }
+#home-status.current .fresh::before { content: "·"; margin: 0 var(--space-2); }
+
+#workbook-search {
+  display: block; width: 100%; margin-top: var(--space-4); padding: var(--space-2) var(--space-3);
+  font: inherit; background: var(--page); color: var(--text); border: 1px solid var(--rule);
+  border-radius: var(--space-2);
+}
+
+#folder-rows .group-member {
+  padding: var(--space-3) 0 var(--space-3) var(--space-4);
+}
+#folder-rows [aria-expanded="true"] .chevron { transform: rotate(90deg); }
+#workbook-search::placeholder { color: var(--quiet); opacity: 1; }

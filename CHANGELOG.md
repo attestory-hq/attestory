@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- Desktop, a new look:
+  - **A new mark:** a workbook with a check, in the app icon, the tray, the window's pictures and its logo. The website header, its icon, the report header and the quiz page show the same mark; the website itself is unchanged.
+  - **Light only:** the window and the tray menu keep one light appearance. The tray icon follows the menu bar or taskbar so it stays visible; its circular arrow turns when a check takes longer than a second, and an exclamation mark means there's something to review.
+  - **The Mac app icon sits on Apple's icon grid**, so it is the same size as other apps in the Dock instead of filling the whole square.
+  - Setup's last step has room between its text and **Done**.
+
+- Desktop, alerts and long lists:
+  - **One quiet period for every alert:** after an alert, Excel and the watched folder wait ten minutes before another. New findings still appear in the window at once; at the end, one follow-up counts the spreadsheets that still need a look.
+  - **The same formula change in several spreadsheets** is one row, "3 spreadsheets with the same formula change"; open it to review each one.
+  - **Long lists show five entries, then ten more at a time.** With more than ten spreadsheets, **Find a spreadsheet** searches names and subfolders.
+  - The list keeps its order and scroll position while checks finish, and the workbook active in Excel comes first.
+  - Open spreadsheets with no issues and **Last known findings** fold into one line each. Checks finished together share one "Last checked" time, and a large batch of saves says how many are left instead of announcing each one.
+  - A possible mistake with a cell names its sheet and cell: "Forecast · F9 — The total now excludes column E".
+  - Open workbooks settle for 300 ms after a save instead of 500 ms. A delay you set is kept.
+
 - Desktop, what real Excel and a large folder showed:
   - **Opening a file and closing it without a save no longer asks for a look.** A workbook with a possible mistake it already had, such as one opened from the first look's list, became "1 spreadsheet to check" with a "(closed)" row once closed, in the window and the tray. Now only a workbook saved while open gets that notice; "Check now" alone isn't a save.
   - **A steadier time left** during the first look: between the pace per byte and the pace per file. On a folder of 134 workbooks the pace per byte alone said about 5 minutes when 8 were left, and "about 1 min" with 3 to go.
@@ -10,7 +25,6 @@
   - **After setup the window takes its normal size** (960 × 720) instead of keeping setup's smaller one.
 
 - Desktop, what the real window showed:
-  - **Details in dark mode** takes the window's colours: the full report kept the light page's white panels and dark heading, which could barely be read on the dark window. The report and its checks are unchanged, and a light window draws it as before.
   - **A spreadsheet marked as reviewed keeps its check time.** It stays in Recent activity, and "Last checked" no longer goes back to the first scan, also after a restart.
   - **One other spreadsheet is named on its own row**, instead of behind "1 changed ›". Its bulk button reads "Mark as reviewed".
   - Recent activity writes a subfolder as the rest of the window does: "Team / Headcount plan".
@@ -26,10 +40,10 @@
   - Smaller fixes: "Mark as reviewed?" has room between the file, the question and the buttons; text buttons have a softly rounded focus ring; headings wrap evenly; the tray keeps its space above the line when nothing is listed.
 
 - Desktop, quieter and quicker reviews:
-  - **A save in the folder is compared 15 seconds after the last one**, not ten minutes. A spreadsheet open in Excel waits until it closes, since Excel checks each save meanwhile, and doesn't hold the heading at "Waiting for saves to finish". Until it is compared, a save is listed apart from the changes, in one quiet line naming them, "2 waiting to be checked", with **Check now** beside the last check's time. A save that left the workbook's contents as they were drops out of the changes and Recent activity.
+  - Folder saves show a countdown to the next automatic comparison. **Check now** skips the 15-second wait. Excel checks open spreadsheets on each save. The folder compares them when they close. A save with identical contents stays out of changes and Recent activity.
   - **Which file:** a file's screen and its "Mark as reviewed?" show its folder above its name, "Board / West / Plan", so two files with one name can be told apart.
   - **Out of reach:** when the folder can't be reached, what was found before is listed under **Last known findings**, and Attestory tries again after 2 seconds, then less often, up to every 30 seconds. A file's screen says "We can’t reach Clients. We’ll keep trying."; under the heading "Can’t reach Clients", the line says what to do.
-  - **A shorter SUM range** says which row or column it leaves out: "The total now excludes row 10 (A1:A10 → A1:A9)", for a single SUM range that lost one edge; other cases keep "A formula’s range got shorter".
+  - **A shorter SUM range** says which row or column it leaves out: "The total now excludes row 10", for a single SUM range that lost one edge; other cases keep "A formula’s range got shorter".
   - **Alerts hide details by default** on a new install: no file names, cells or findings in the notification. A choice already saved is kept.
   - A review keeps its place on the finding you were on when it redraws, and never moves a click to the finding next to it.
   - Checks of one workbook's saves reuse the formulas already read, in the desktop's worker. Findings are the same.
@@ -53,7 +67,6 @@
   - **Watched spreadsheets** opens to list each watched file with its last check. **Recent activity** shows up to three recent results from the current list, named as in the rest of the window. A spreadsheet with a possible mistake, or whose check couldn't finish, isn't listed there: it has its own row above. Attestory keeps no activity log.
   - Without a folder, the home screen offers **Choose a folder…**.
   - **Settings** comes in three groups: Monitoring (the folder and **Pause checking**, the tray's words), Preferences (alerts, hiding details, starting at sign-in) and About Attestory (feedback, updates, About your data). Stop watching and Quit come last.
-  - **Dark mode:** the window and the tray follow the system's dark appearance. The pictures sit on yellow so their outlines show.
 - Desktop, one way to say each thing on every screen:
   - **Names without ".xlsx"** on a spreadsheet's own screen too: "Budget 2025", and "Budget v4, compared with Budget v3", as in the lists, the tray and alerts. The full names show on hover.
   - **Folders:** "Choose a folder…" and "Change folder…" in setup, the window and Settings, where Settings said "Choose folder…" and "Change" and setup "Choose another folder…". The line for a folder out of reach says "choose it again with Change folder in Settings".

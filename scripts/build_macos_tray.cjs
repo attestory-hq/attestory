@@ -1,32 +1,47 @@
-// Render the first letter of the wordmark as a macOS menu bar template.
-// AppKit supplies the foreground color for the current menu appearance.
-const fs = require("node:fs");
+// Render transparent menu icons at oversampled resolutions. macOS uses
+// the alpha channel as a template. Windows uses its taskbar colour setting.
 const path = require("node:path");
 const sharp = require("sharp");
+const dir = path.join(__dirname, "../desktop/src-tauri/icons/tray");
 
-async function build() {
-  const desktop = path.join(__dirname, "../desktop");
-  const logo = fs.readFileSync(path.join(desktop, "ui/attestory.svg"), "utf8");
-  const letter = logo.match(/skewX\(-14\)" d="(M[^Z]+ZM[^Z]+Z)/)?.[1];
-  if (!letter) throw new Error("Check the first glyph of the Attestory wordmark");
-  const states = {
-    idle: "",
-    busy: '<circle cx="17" cy="15.5" r=".9"/><circle cx="20" cy="15.5" r=".9"/>',
-    pass: '<path d="M15.8 14.6l1.65 1.65 3.3-4" fill="none" stroke="black" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"/>',
-    fail: '<rect x="17.2" y="9" width="2.1" height="5" rx="1"/><circle cx="18.25" cy="16.2" r="1.13"/>',
-  };
-  const colors = {idle: "#e5fa39", busy: "#ffd06b", pass: "#79efa7", fail: "#ff876a"};
-  for (const [state, cue] of Object.entries(states)) {
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="88" height="88" viewBox="0 0 22 22">
-      <path transform="translate(${cue ? 8.6 : 11} 11) scale(.7) translate(-54 -18.3) skewX(-14)" d="${letter}"/>
-      ${cue}</svg>`;
-    await sharp(Buffer.from(svg)).png().toFile(path.join(desktop, "src-tauri/icons/tray/mac-" + state + ".png"));
-    // A solid tile keeps the wordmark visible on light and dark taskbars.
-    const tile = svg.replace('viewBox="0 0 22 22">',
-      `viewBox="0 0 22 22"><rect width="22" height="22" rx="5" fill="${colors[state]}"/>`);
-    await sharp(Buffer.from(tile)).resize(64).png().toFile(path.join(desktop, "src-tauri/icons/tray/win-" + state + ".png"));
-  }
+function artwork(state, ink) {
+  const cue = {
+    pass: "M13.8 16.3l1.9 2 3.8-4.3",
+    // Something to review: "!" in the stroke of the other cues; its dot is a round cap.
+    fail: "M16.6 13.5v3.1M16.6 19.05v0",
+    paused: "M15 14v4.5M18 14v4.5",
+  }[state];
+  const phase = ["idle", "pulse1", "pulse2", "pulse3"].indexOf(state);
+  const badge = cue
+    ? `<path d="${cue}" stroke="black" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" fill="none"/>`
+    : `<g transform="rotate(${Math.max(0, phase) * 90} 16.6 16.3)">
+         <path d="M20 16.5a3.4 3.4 0 1 1-1.9-3.25" stroke="black" stroke-width="1.65" fill="none"/>
+         <path d="M19.5 11.6L19.9 15.4L16 15Z"/>
+       </g>`;
+  // Keep the workbook still. Only the corner badge changes.
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="88" height="88" viewBox="0 0 22 22">
+    <mask id="cut"><rect width="22" height="22" fill="white"/>
+      <circle cx="16.6" cy="16.3" r="6.1"/></mask>
+    <mask id="badge"><circle cx="16.6" cy="16.3" r="5.25" fill="white"/>${badge}</mask>
+    <g stroke="${ink}" fill="none" mask="url(#cut)">
+      <g transform="translate(-2 0) rotate(-11 11 11)">
+        <rect x="4.4" y="2.6" width="13.2" height="16.8" rx="2" stroke-width="1.8"/>
+        <path d="M7 6.5h6" stroke-width="1.8"/>
+        <path d="M7 10h8v6H7ZM7 13h8M11 10v6" stroke-width="1.15"/>
+      </g>
+    </g>
+    <rect width="22" height="22" fill="${ink}" mask="url(#badge)"/>
+  </svg>`;
 }
 
+async function build() {
+  for (const state of ["idle","busy","pass","fail","paused","pulse1","pulse2","pulse3"]) {
+    for (const [prefix, ink, size] of [["mac-", "black", 88], ["win-", "black", 64],
+      ["win-dark-", "white", 64], ["", "#767676", 64]]) {
+      await sharp(Buffer.from(artwork(state, ink))).resize(size).png()
+        .toFile(path.join(dir, prefix + state + ".png"));
+    }
+  }
+}
 module.exports = build;
 if (require.main === module) build().catch(error => { console.error(error); process.exitCode = 1; });

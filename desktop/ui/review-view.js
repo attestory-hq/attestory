@@ -1,3 +1,4 @@
+import {referenceEdits} from "./words.js";
 import {alertKey, consolidate, describeReview, groupFindings} from "./review.js";
 
 export const esc = v => String(v ?? "").replace(/[&<>"']/g, c =>
@@ -14,13 +15,10 @@ const value = v => v == null ? '<i>Empty</i>' : esc(typeof v === "string" && v =
 // Quoted text and sheet names are kept intact.
 function diff(before, after) {
   const plain = [value(before), value(after)];
-  if (![before, after].every(v => typeof v === "string" && v.startsWith("="))) return plain;
-  const split = formula => formula.split(/("(?:[^"]|"")*"|'(?:[^']|'')*'|\$?[A-Z]{1,3}\$?[1-9]\d*(?::\$?[A-Z]{1,3}\$?[1-9]\d*)?)/gi);
-  const parts = [split(before), split(after)];
-  if (parts[0].length !== parts[1].length || parts[0].some((v, i) =>
-      v !== parts[1][i] && (i % 2 === 0 || /^["']/.test(v + parts[1][i])))) return plain;
-  return parts.map((tokens, n) => tokens.map((v, i) =>
-    v === parts[1-n][i] ? esc(v) : `<mark>${esc(v)}</mark>`).join(""));
+  const parts = referenceEdits(before, after);
+  if (!parts) return plain;
+  return parts.map(tokens => tokens.map(({text, changed}) =>
+    changed ? `<mark>${esc(text)}</mark>` : esc(text)).join(""));
 }
 
 // A lint rule's code: the only workbook-independent detail a feedback email carries.

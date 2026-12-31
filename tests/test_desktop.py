@@ -477,7 +477,7 @@ assert.equal(alert.problems.length, 1);
 assert.equal(alert.problems[0].location, "Sales!E2");
 const html = renderReview({...bad,checkedLabel:"now"}, new Set(), [], true);
 assert.ok(html.includes("Related observations"));
-assert.ok(html.includes("<mark>A3:A6</mark>"));
+assert.ok(html.includes("<mark>A3</mark>:<mark>A6</mark>"));
 assert.deepEqual(bad.review.items[0].results, [5600, 2400]);
 assert.ok(!html.includes("make the ranges") && !html.includes("Check whether"));
 const fixed = await run("ok", bad);
