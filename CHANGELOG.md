@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Desktop reviews and confirmations identify the workbook’s folder. When the folder disconnects, Attestory labels previous results **Last known findings** and retries automatically.
 - Desktop folder comparisons start after 15 seconds without a new save. The countdown shows when the next comparison is due. **Check now** starts pending comparisons from the main window. Files awaiting comparison are separate from confirmed changes. Saves with identical workbook contents stay out of the change list and recent activity.
 - New desktop settings hide notification details by default. Existing choices are preserved.
 - For simple SUM ranges, reviews identify the omitted row or column and show the old and new ranges.

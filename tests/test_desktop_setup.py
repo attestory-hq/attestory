@@ -219,7 +219,7 @@ const invoke = async (cmd, args) => {
   if (cmd === "folder_bytes") return new Uint8Array(1);
   actions.push(args);
   return {name:"Board",coverage:{covered:1},choices:[],rows:[
-    {name:"Plan.xlsx",job:{id:"plan",base:"old",hash},comparable:true,needs:true}
+    {name:"Plan.xlsx",parent:"West",job:{id:"plan",base:"old",hash},comparable:true,needs:true}
   ]};
 };
 const ui = createFolder(invoke,async (n,cb)=>{events[n]=cb},()=>ui.close(),()=>{});
@@ -235,6 +235,8 @@ assert(receipt.innerHTML.includes("old report"));
 assert(!find("folder-items", "It’s intentional"));
 get("folder-seen").onclick();
 assert(!get("folder-confirm").hidden);
+assert.equal(get("review-place").textContent,"Board / West");
+assert.equal(get("confirm-book").textContent,"Board / West / Plan");
 assert.equal(get("folder-confirm-text").textContent, "Mark as reviewed? The possible mistake stays in this version.");
 get("folder-keep").onclick();
 assert(get("folder-confirm").hidden);

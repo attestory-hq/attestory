@@ -179,6 +179,12 @@ completed folder check, which can be older than the folder scan. With Excel
 workbooks also open, **Last folder check** distinguishes that time from
 the check times on individual Excel rows.
 
+The review and its confirmation show the folder so you can tell two files
+with the same name apart. If the watched folder becomes unavailable,
+**Last known findings** shows what Attestory found before losing access.
+You can review those files again once the folder reconnects. Attestory
+retries after two seconds, gradually increasing the wait to 30 seconds.
+
 **Recent activity** shows up to three results from the current list.
 Attestory keeps no separate activity log. If you skipped folder setup, save a
 spreadsheet in Excel to start checking or choose a folder from the main window.

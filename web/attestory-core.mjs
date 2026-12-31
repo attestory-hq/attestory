@@ -101,7 +101,7 @@ function forgetTokens() {
 
 /** openpyxl.formula.Tokenizer's items, worked out once per formula text. */
 export function tokenize(formula) {
-  const cached = TOKEN_CACHE.get(formula, (text) => {
+  const cached = (activeSyntax?.tokens ?? TOKEN_CACHE).get(formula, (text) => {
     try { return Object.freeze(tokenizeOnce(text)); } catch (error) {
       if (!(error instanceof TokenizerError)) throw error;
       return error;
@@ -2366,7 +2366,7 @@ const RELATIVE_CACHE = new TextCache(1_000_000);
 function relativeForm(normFormula, col, row, absolute = false) {
   if (!normFormula) return normFormula;
   const key = `${absolute ? 1 : 0}:${col}:${row}:${normFormula}`;
-  return RELATIVE_CACHE.get(key, () => copiedFormula(normFormula, col, row, absolute));
+  return (activeSyntax?.relative ?? RELATIVE_CACHE).get(key, () => copiedFormula(normFormula, col, row, absolute));
 }
 
 function copiedFormula(normFormula, col, row, absolute) {
@@ -6379,6 +6379,24 @@ export function audit(baseline, candidate, rules = null, options = {}, save = nu
 
 // Run both passes under one bounded token cache. Only reuse lint findings
 // when the comparison sees exactly the saved (not recalculated) snapshot.
+// The desktop worker can reuse formula syntax between saves of one workbook.
+// Only pure, text-keyed operations are retained. Every rule, comparison and
+// dependency check still runs against the current workbook.
+let activeSyntax = null;
+export function createSaveAnalyzer() {
+  const syntax = {
+    relative: new TextCache(400_000),
+    tokens: new TextCache(200_000),
+    parsed: new Parsed(150_000),
+  };
+  return (...args) => {
+    const previous = activeSyntax;
+    activeSyntax = syntax;
+    try { return analyzeSave(...args); }
+    finally { activeSyntax = previous; }
+  };
+}
+
 export function analyzeSave(before, after, options, limit, timings, early) {
   const started = performance.now();
   let linted;
@@ -6730,7 +6748,11 @@ function asRead(cell) {
 class Parsed {
   // Bounded by formula text, not formulas: a long formula's calls and tokens
   // take hundreds of KB (see TextCache).
-  constructor() { this.callCache = new TextCache(); this.writtenCache = new TextCache(); this.tokenCache = new TextCache(); }
+  constructor(budget) {
+    this.callCache = new TextCache(budget);
+    this.writtenCache = new TextCache(budget);
+    this.tokenCache = new TextCache(budget);
+  }
   // The formula's function calls, or [] when it calls none of the functions
   // the rules look at (LINT_CALLED): those needn't be tokenized. A LET's
   // variables are written out as what they hold (inlineLet).
@@ -8498,7 +8520,7 @@ function lintSnapshot(snapshot, select = null, ignore = null, timeLimit = null, 
     && (LINT_RULE_BY_CODE.get(code).required || LINT_RULE_BY_CODE.get(code).severities.some((x) => failing.has(x)));
   const codes = selectedRules(select, ignore);
   const grid = ["ERR005", "STR002", "STR003"].some((code) => codes.includes(code)) ? sheetCells(snapshot) : new Map();
-  const parsed = new Parsed();
+  const parsed = activeSyntax?.parsed ?? new Parsed();
   const runners = {
     ERR001: () => misalignedRanges(snapshot, parsed),
     ERR002: () => subtotalsCountedTwice(snapshot),

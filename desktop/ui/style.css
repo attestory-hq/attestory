@@ -183,3 +183,10 @@ details p { color: var(--quiet); }
 
 .skip-note { font-size: var(--size-small); color: var(--quiet); margin-top: var(--space-2); }
 #folder-now { padding: var(--space-2) 0; }
+
+#review-place, #confirm-book { overflow-wrap: anywhere; }
+#review-place { font-size: var(--size-small); margin: 0 0 var(--space-1); }
+#confirm-book { flex-basis: 100%; margin-top: var(--space-3); }
+.row .address .sheet { color: var(--quiet); font-weight: 400; }
+.row .address .coordinate { color: var(--text); font-family: var(--mono); font-weight: 600; }
+.row .address { overflow-wrap: anywhere; }

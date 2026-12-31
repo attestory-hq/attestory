@@ -239,8 +239,8 @@ assert.doesNotMatch(text(get("recent-files")), /\.xlsx/);
 ui.setOpen([{id:"d", title:"D", place:"", checked:Date.now(), sentence:"No problems found"}]);
 assert.match(text(get("home-time")), /^Last folder check /);
 const listed = get("recent-files").children.map(text);
-assert.equal(listed.filter(line => /^D\b/.test(line)).length, 1, listed.join(" | "));
-assert.match(listed[0], /^D No problems found/);
+assert.equal(listed.filter(line => /^D\b/.test(line)).length, 0, listed.join(" | "));
+assert.match(text(get("folder-rows")), /D No problems found/);
 ui.setOpen([]);
 // What needs a look is listed above with its own words, never here as if
 // it had simply been checked: a changed file and a first-look mistake.
@@ -342,4 +342,16 @@ assert.match(itemSentence({kind,from:"=SUM(Z1:AA1)",to:"=SUM(Z1:Z1)"}), /column 
 assert.match(itemSentence({kind,from:"=SUM(C4:C12)",to:"=SUM(C5:C12)"}), /row 4/);
 for (const other of ["=SUM(A9:D9)+E9","=SUM(B9:D9)","=SUM(B9:F9)","=MAX(A9:D9)",null])
   assert.equal(itemSentence({kind,from,to:other}), "A formula’s range got shorter");
+""")
+
+
+@needs_node
+def test_disconnected_folder_only_shows_last_known_findings():
+    _node(SCREEN + """
+const s = await screenOf({offline:true}, [
+  {name:"Budget.xlsx",needs:true,parent:"West",message:"Narrowed",checked_ms:Date.now()}
+]);
+assert.equal(s.heading,"Can’t reach Clients");
+assert.match(text(get("folder-rows")), /Last known findings.*West.*Budget.*Narrowed/);
+assert(!all(get("folder-rows")).some(n => n.onclick));
 """)

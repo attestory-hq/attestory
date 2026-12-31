@@ -19,9 +19,22 @@ export function tile() {
   return node;
 }
 
+// Keep Excel's copyable Sheet!A1 notation while making the cell stand out.
+export function addressLabel(address, tag = "small", separator = "!") {
+  const at = address.lastIndexOf(separator);
+  const line = el(tag, "address");
+  if (at <= 0) line.textContent = address;
+  else {
+    line.append(el("span", "sheet", address.slice(0, at) + separator),
+      el("span", "coordinate", address.slice(at + separator.length)));
+  }
+  return line;
+}
+
 // The exact location stays visible even when a readable label is available.
 export function cellLabel(item, className = "name") {
-  const node = el("b", className, item.name ? null : item.location);
+  const node = el("b", className);
+  if (!item.name && item.location) node.append(addressLabel(item.location, "span"));
   if (item.name) {
     node.append(el("span", "cell-title", item.name));
     const where = item.locations?.join(", ") ?? item.location;
@@ -30,7 +43,7 @@ export function cellLabel(item, className = "name") {
     const last = item.locations?.at(-1);
     const address = last && item.locations.length > 1
       ? item.locations[0] + ":" + last.slice(last.lastIndexOf("!") + 1) : item.location;
-    node.append(el("small", "address", address));
+    node.append(addressLabel(address));
   }
   return node;
 }

@@ -191,6 +191,34 @@ await listen("forget-workbook", ({payload: path}) => {
 // A spreadsheet open in Excel, on the same screen as a folder's file.
 // "Details" is its full report as before.
 const ids = new Map();
+// Anchor the review to a finding, not a row number. If the finding goes
+// away, never transfer an action (especially Intentional) to its neighbour.
+function reviewAnchor() {
+  const rows = [...document.querySelectorAll("#folder-items [data-review-key]")];
+  const focus = document.activeElement;
+  const selected = rows.find(row => row.contains(focus));
+  const anchor = selected ?? rows.find(row => row.getBoundingClientRect().bottom > 0);
+  if (!anchor) return null;
+  const top = anchor.getBoundingClientRect().top;
+  if (!selected && (top >= window.innerHeight || !window.scrollY)) return null;
+  const key = anchor.dataset.reviewKey;
+  const action = selected && focus.textContent;
+  return () => {
+    const current = [...document.querySelectorAll("#folder-items [data-review-key]")]
+      .find(row => row.dataset.reviewKey === key);
+    if (!current) {
+      if (selected) $("folder-name").focus();
+      return;
+    }
+    window.scrollBy(0, current.getBoundingClientRect().top - top);
+    if (selected) {
+      const target = [...current.querySelectorAll("button")].find(b => b.textContent === action)
+        ?? (current.matches("button") ? current : $("folder-name"));
+      target.focus({preventScroll: true});
+    }
+  };
+}
+
 function showReport(path, keepPosition = false) {
   if (setup.active) setup.leave();
   const data = reports.get(path);
@@ -205,6 +233,7 @@ function showReport(path, keepPosition = false) {
   const opened = keepPosition && visible === path
     ? [...report.querySelectorAll("[data-section][open]")].map(d => d.dataset.section) : [];
   const scroll = window.scrollY;
+  const restore = keepPosition && visible === path && $("open-report").hidden ? reviewAnchor() : null;
   if (!keepPosition) closeSettings();
   const model = entry.review ? openModel(entry.review, ignored)
     : {complete: false, compared: true, mistakes: [], changes: []};
@@ -218,6 +247,7 @@ function showReport(path, keepPosition = false) {
   }
   $("active-status").textContent = "";
   if (keepPosition) window.scrollTo(0, scroll);
+  restore?.();
 }
 
 // The possible mistakes this check lists, by rule and cell, and those set

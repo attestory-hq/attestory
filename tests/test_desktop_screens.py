@@ -307,7 +307,9 @@ const show = async screen => {
   await tick();
 };
 await show(many);
-const rows = () => get("folder-items").children.filter(r => r.className.includes("mistake")).map(text);
+const rows = () => get("folder-items").children.filter(r => r.className.includes("mistake"))
+  // The stub inserts a space between inline sheet and coordinate spans.
+  .map(r => text(r).replaceAll("! ", "!"));
 // Seven possible mistakes, three rows. Each kind keeps the place of its
 // first cell; a cell alone keeps its own row.
 assert.deepEqual(rows(), [

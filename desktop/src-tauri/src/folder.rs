@@ -1487,6 +1487,7 @@ use tauri_plugin_notification::NotificationExt;
 // full folder view (or wait for a scanner) just to redraw the tray.
 #[derive(Clone, Serialize, PartialEq)]
 pub(crate) struct TrayFinding {
+    place: String,
     pub(crate) path: String,
     job: Job,
     message: String,
@@ -1680,6 +1681,7 @@ impl Folder {
                         c.needs += 1;
                         let result = b.displayed().unwrap();
                         saved.push((std::cmp::Reverse(b.changed), TrayFinding {
+                            place: parent_name(&b.relative),
                             path: self.root.join(&b.relative).to_string_lossy().into_owned(),
                             job: b.job(id),
                             message: result.text.clone(),
@@ -1702,6 +1704,7 @@ impl Folder {
                     if !c.flagged.contains(&key(&path)) {
                         let found = &first.found[id];
                         looked.push(((found.visible, found.seq), TrayFinding {
+                            place: parent_name(&b.relative),
                             path: path.to_string_lossy().into_owned(),
                             job: b.job(id),
                             message: found.text.clone(),
@@ -1807,6 +1810,7 @@ pub(crate) fn flags(coverage: Option<&Coverage>, path: &str) -> bool {
 #[cfg(test)]
 pub(crate) fn first_finding(path: &str) -> TrayFinding {
     TrayFinding {
+        place: String::new(),
         path: path.into(),
         job: Job { id: String::new(), hash: String::new(), base: String::new() },
         message: String::new(),
@@ -2361,6 +2365,7 @@ pub(crate) fn start(app: &AppHandle) {
         let mut last = Instant::now();
         let mut tick = clock();
         let mut previous = None;
+        let mut retry_delay = 2;
         let mut wake = 0;
         let mut paused = false;
         loop {
@@ -2368,6 +2373,7 @@ pub(crate) fn start(app: &AppHandle) {
             let mut guard = service.folder.lock().unwrap();
             let root = guard.as_ref().map(|f| f.root.clone());
             if previous != root {
+                retry_delay = 2;
                 if let Some(w) = watcher.as_mut() {
                     tracking.set(w, root.iter().cloned().collect());
                 }
@@ -2402,7 +2408,10 @@ pub(crate) fn start(app: &AppHandle) {
                 || last.elapsed() > Duration::from_secs(90);
             let event = changed.swap(false, Ordering::AcqRel);
             let mut refresh = false;
-            if event || force || last.elapsed() >= Duration::from_secs(30) {
+            // The watcher can lose its registration when a folder moves.
+            // Retry promptly after a transient loss, backing off on a long outage.
+            let interval = if f.offline { retry_delay } else { 30 };
+            if event || force || last.elapsed() >= Duration::from_secs(interval) {
                 if let Some(w) = watcher.as_mut() {
                     tracking.refresh(w);
                 }
@@ -2441,6 +2450,9 @@ pub(crate) fn start(app: &AppHandle) {
                     f.offline = true;
                     f.notice = message;
                 }
+                retry_delay = if f.offline && !force && !event {
+                    (retry_delay * 2).min(30)
+                } else { 2 };
                 last = Instant::now();
                 refresh = true;
             }
