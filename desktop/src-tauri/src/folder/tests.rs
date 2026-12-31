@@ -623,7 +623,8 @@ fn a_possible_mistake_marked_as_reviewed_stays_quiet_while_it_stays() {
 fn a_possible_mistake_set_aside_in_excel_is_set_aside_in_the_folder() {
     // "It’s intentional" on Excel's row: the folder's comparison of the same
     // save no longer counts the file as to check, or alerts for it, also
-    // after a restart and once Excel has closed it. "Restore finding" undoes it.
+    // after a restart and once Excel has closed it. "Restore finding" undoes
+    // it; so does a comparison that no longer finds the mistake.
     let (root, mut f) = setup("aside");
     let path = root.join("Forecast.xlsx");
     book(&path, 0);
@@ -633,8 +634,9 @@ fn a_possible_mistake_set_aside_in_excel_is_set_aside_in_the_folder() {
     let open = r#"["formula_replaced","Sheet1!E11"]"#;
     let folder = r#"["formula_replaced","Sheet1!E11",0,0,"=E10/D10"]"#;
     let path = f.root.join("Forecast.xlsx");
-    assert!(f.set_aside_in_excel(&path, [open.to_string()].into()));
-    assert!(!f.set_aside_in_excel(&path, [open.to_string()].into()));
+    let keys = |k: &[&str]| k.iter().map(|k| k.to_string()).collect::<BTreeSet<_>>();
+    assert!(f.set_aside_in_excel(&path, keys(&[open]), &keys(&[open])));
+    assert!(!f.set_aside_in_excel(&path, keys(&[open]), &keys(&[open])));
     let job = f.next(2 * QUIET).unwrap();
     f.finish(&job, problem(folder, "Sheet1!E11", open), 2 * QUIET, false).unwrap();
     assert!(f.alerts(3 * QUIET, false, |_| false).is_empty());
@@ -644,23 +646,30 @@ fn a_possible_mistake_set_aside_in_excel_is_set_aside_in_the_folder() {
         !row.needs && row.message == "Changed. Marked intentional in Excel." && c.needs == 0 && c.findings.is_empty()
     };
     assert!(quiet(&f));
+    // A restart: kept, and Excel's fresh check, which sees no change, says
+    // nothing about it.
     let mut f = Folder::load(f.dir.clone()).unwrap();
     f.scan(3 * QUIET, true).unwrap();
+    assert!(!f.set_aside_in_excel(&path, keys(&[]), &keys(&[])));
     let job = f.next(3 * QUIET).unwrap();
     f.finish(&job, problem(folder, "Sheet1!E11", open), 3 * QUIET, false).unwrap();
     assert!(quiet(&f));
     // Another possible mistake in the same save still counts.
     let mut two = problem(folder, "Sheet1!E11", open);
     two.mistakes.push(r#"["formula_replaced","Sheet1!F11"]"#.into());
-    let job = f.next(3 * QUIET).unwrap_or(job);
     f.finish(&job, two, 3 * QUIET, false).unwrap();
     assert!(f.rows().into_iter().any(|r| r.needs));
-    let job = f.next(3 * QUIET).unwrap_or(job);
     f.finish(&job, problem(folder, "Sheet1!E11", open), 3 * QUIET, false).unwrap();
     assert!(quiet(&f));
     // "Restore finding": to check again.
-    assert!(f.set_aside_in_excel(&path, BTreeSet::new()));
+    assert!(f.set_aside_in_excel(&path, keys(&[]), &keys(&[open])));
     assert!(f.rows().into_iter().any(|r| r.needs) && f.coverage().needs == 1);
+    // Set aside again, then fixed: once it comes back, it counts.
+    assert!(f.set_aside_in_excel(&path, keys(&[open]), &keys(&[open])));
+    assert!(quiet(&f));
+    f.finish(&job, worth_reviewing(), 3 * QUIET, false).unwrap();
+    f.finish(&job, problem(folder, "Sheet1!E11", open), 3 * QUIET, false).unwrap();
+    assert!(f.rows().into_iter().any(|r| r.needs));
     f.stop().unwrap();
 }
 

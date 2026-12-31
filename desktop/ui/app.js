@@ -220,8 +220,11 @@ function showReport(path, keepPosition = false) {
   if (keepPosition) window.scrollTo(0, scroll);
 }
 
-// The possible mistakes set aside with "It’s intentional", by rule and cell:
-// the folder's comparison of the same file follows them.
+// The possible mistakes this check lists, by rule and cell, and those set
+// aside with "It’s intentional": the folder's comparison of the same file
+// follows them. What a check doesn't list, it says nothing about.
+const flaggedKeys = review => [...new Set(review.items
+  .filter(f => f.signature && f.severity === "blocking").map(alertKey))];
 const asideKeys = (review, ignored) => [...new Set(review.items
   .filter(f => f.signature && f.severity === "blocking" && ignored.has(f.signature)).map(alertKey))];
 
@@ -235,7 +238,7 @@ async function toggle(path, signature) {
   const status = describeReview(review, ignored);
   const headline = openSentence(openModel(review, ignored));
   await invoke("review_status", {path, checkedLabel, outcome: status.outcome, headline, issues: status.issues, summary: status.summary,
-    aside: asideKeys(review, ignored)});
+    aside: asideKeys(review, ignored), flagged: flaggedKeys(review)});
   if (reports.get(path) !== data) return;
   exceptions.set(path, ignored);
   unresolved.remember(path, review, ignored);
@@ -376,7 +379,7 @@ async function checkSave({id, path, name}, queued) {
     const profile = t && [t.queueMs, t.fileMs, t.bridgeMs, t.unpackMs, t.readMs, t.inflateMs,
       t.xmlMs, t.lintMs, t.compareMs, t.reviewMs, t.inflateCalls].map(ms => Math.max(0, Math.round(ms || 0)));
     await invoke("finish_check", {...status, id, checkedLabel, profile, report: fits ? path : null,
-      aside: review ? asideKeys(review, ignored) : null,
+      aside: review ? asideKeys(review, ignored) : null, flagged: review ? flaggedKeys(review) : null,
       workerStartMs: t?.startupMs == null ? null : Math.round(t.startupMs),
       reusedReopen: !!t?.reusedReopen, unverified: !!review?.unverified});
     if (!live()) return;

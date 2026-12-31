@@ -131,7 +131,8 @@ until its cell changes; **Restore finding** brings it back. The folder's
 comparison of the same file follows it: once every possible mistake in it is
 set aside, the file no longer counts as to check, in the window or the tray,
 and says "Changed. Marked intentional in Excel." It stays set aside after the
-workbook closes, until Excel's next check of it says otherwise.
+workbook closes and after a restart, until Excel lists it again without the
+mark or a comparison no longer finds it: a mistake fixed and back counts again.
 
 With more than five findings, repeated issues on the same sheet share a
 row. **Show in Excel** selects the first cell. Expand the row to review

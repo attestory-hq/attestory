@@ -71,8 +71,8 @@ struct Book {
     #[serde(default)]
     chosen: String,
     /// Possible mistakes set aside with "It’s intentional" in Excel, by rule
-    /// and cell, as Excel's check last said for this file. Kept after the
-    /// workbook closes: Excel's next check of it replaces them.
+    /// and cell. Kept after the workbook closes, until Excel's check lists one
+    /// again without the mark, or a comparison here no longer finds it.
     #[serde(default)]
     aside: BTreeSet<String>,
     /// The fingerprint of a file too large to check when it was first seen,
@@ -1411,6 +1411,11 @@ impl Folder {
         self.valid(job)?;
         self.bytes(&job.id, false)?;
         let b = self.books.get_mut(&job.id).unwrap();
+        // A possible mistake no longer found: its mark from Excel ends, so
+        // one that comes back counts again.
+        if summary.complete {
+            b.aside.retain(|k| summary.mistakes.contains(k));
+        }
         if summary.complete && now >= b.due {
             let fresh = summary
                 .alerts
@@ -1849,14 +1854,14 @@ pub(crate) fn open_alert(app: &AppHandle, path: &Path, problems: &[crate::active
 }
 /// What Excel's check of a workbook sets aside now. Applied off the Excel
 /// path; the window and the tray are redrawn when it changes anything.
-pub(crate) fn excel_aside(app: &AppHandle, path: &Path, keys: Vec<String>) {
+pub(crate) fn excel_aside(app: &AppHandle, path: &Path, keys: Vec<String>, flagged: Vec<String>) {
     let app = app.clone();
     let path = path.to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
         let service = app.state::<Service>();
         let mut guard = service.folder.lock().unwrap();
         let Some(f) = guard.as_mut() else { return };
-        if !f.set_aside_in_excel(&path, keys.into_iter().collect()) {
+        if !f.set_aside_in_excel(&path, keys.into_iter().collect(), &flagged.into_iter().collect()) {
             return;
         }
         *service.coverage.lock().unwrap() = Some(f.coverage());
@@ -1964,10 +1969,12 @@ impl Folder {
     // Keys of problems the open-workbook check alerted for this file. Folder
     // alerts carry the same key as open_key, so the folder comparison of the
     // same save stays quiet, also after a restart.
-    // "It’s intentional" in Excel, or "Restore finding": what Excel's check
-    // sets aside for this file now. The folder's comparison follows it, and
-    // a possible mistake set aside doesn't alert. True when it changed.
-    fn set_aside_in_excel(&mut self, path: &Path, keys: BTreeSet<String>) -> bool {
+    // "It’s intentional" in Excel, or "Restore finding": Excel's check lists
+    // `flagged` and sets `aside` of them aside. What it doesn't list, it says
+    // nothing about: a fresh check after a restart sees no change. The
+    // folder's comparison follows, and what is set aside doesn't alert.
+    // True when it changed.
+    fn set_aside_in_excel(&mut self, path: &Path, aside: BTreeSet<String>, flagged: &BTreeSet<String>) -> bool {
         let wanted = key(path);
         let root = self.root.clone();
         let Some(book) = self
@@ -1977,6 +1984,7 @@ impl Folder {
         else {
             return false;
         };
+        let keys: BTreeSet<String> = book.aside.difference(flagged).cloned().chain(aside).collect();
         if book.aside == keys {
             return false;
         }

@@ -254,10 +254,10 @@ def test_its_intentional_in_excel_reaches_the_folder():
     by rule and cell, and the folder's comparison names its possible
     mistakes the same way, so the same file stops counting as to check."""
     app = (UI / "app.js").read_text(encoding="utf-8")
-    start = app.index("const asideKeys = ")
-    helper = app[start:app.index(";\n", start) + 2]
-    assert "aside: asideKeys(review, ignored)" in app
-    assert "aside: review ? asideKeys(review, ignored) : null," in app
+    start = app.index("const flaggedKeys = ")
+    helper = app[start:app.index(";\n", app.index("const asideKeys = ")) + 2]
+    assert "aside: asideKeys(review, ignored), flagged: flaggedKeys(review)});" in app
+    assert "aside: review ? asideKeys(review, ignored) : null, flagged: review ? flaggedKeys(review) : null," in app
     subprocess.run(["node", "--input-type=module", "-e", """
 import assert from 'node:assert/strict';
 import {alertKey} from './ui/review.js';
@@ -269,6 +269,8 @@ const review = {items:[{...finding, signature:"s1"}, {...finding, location:"Shee
   {...finding, severity:"review", location:"Sheet1!G11", signature:"s3"}]};
 assert.deepEqual(asideKeys(review, new Set(["s1", "s3"])), ['["formula_replaced","Sheet1!E11"]']);
 assert.deepEqual(asideKeys(review, new Set()), []);
+// What it lists, set aside or not: only possible mistakes.
+assert.deepEqual(flaggedKeys(review), ['["formula_replaced","Sheet1!E11"]', '["formula_replaced","Sheet1!F11"]']);
 const summary = folderSummary({outcome:"FAIL", checks:[], findings:[finding], direct_edits:[]});
 assert.deepEqual(summary.mistakes, asideKeys(review, new Set(["s1"])));
 """.replace("HELPER", helper)], cwd=DESKTOP, check=True)
