@@ -86,7 +86,7 @@ export function createFolder(invoke, listen, back, notify) {
   }
   // A save of a watched file against its saved copy (job), or for the first
   // scan's summary two starting copies (pair), which only reads Attestory's
-  // own copies and never offers "Mark as seen".
+  // own copies and never offers "Mark as reviewed".
   async function compare(job, show, pair = null) {
     const run = task = {show, started: Date.now()};
     try {
@@ -820,7 +820,7 @@ export function createFolder(invoke, listen, back, notify) {
     const batch = rows.filter(r => r.bulk).map(r => r.job);
     $("folder-all").hidden = !batch.length;
     // Nobody opened these: they are seen, not reviewed.
-    $("folder-all").textContent = batch.length === rows.length ? "Mark all as seen" : "Mark " + batch.length + " as seen";
+    $("folder-all").textContent = batch.length === rows.length ? "Mark all as reviewed" : "Mark " + batch.length + " as reviewed";
     $("folder-all").onclick = () => refresh("all", {batch});
     if (view.coverage || notice) paused = notice === "Checking paused";
     health(view.coverage, view.coverage?.scanning ? "" : notice);

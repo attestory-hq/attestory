@@ -205,7 +205,7 @@ def test_settings_are_as_minimal_as_the_other_screens():
     for text in ("Unsaved edits aren’t checked", "Up to 500 spreadsheets", 'id="folder-storage"',
                  "deletes the saved copies and change list"):
         assert text in about and text not in shown, text
-    # Black only for the one safe next step: "Mark 2 as seen" is plain.
+    # Black only for the one safe next step: "Mark 2 as reviewed" is plain.
     assert re.search(r'<button id="folder-all" class="plain"', page)
 
 

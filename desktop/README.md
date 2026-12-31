@@ -312,7 +312,7 @@ reaches the folder up to two minutes after the close. Opening a report or going 
 If the spreadsheet changes during review, the old report disappears.
 Choose **Review latest version** to check the new save.
 
-**Mark as seen** uses the version you looked at for future comparisons,
+**Mark as reviewed** uses the version you looked at for future comparisons,
 with one click, also when the report lists changes worth reviewing.
 For possible mistakes, leave the review pending unless you intend all the
 changes: the same **Mark as reviewed** asks once, in place, "Mark as
@@ -320,7 +320,7 @@ reviewed? The possible mistake stays in this version." and **Yes** accepts
 the whole version. A file compared with an earlier file you chose offers
 **Not the same file**: it is new again, with its choices. Neither action
 edits your spreadsheet.
-**Mark all as seen** (or **Mark 2 as seen**) accepts files you haven't opened
+**Mark all as reviewed** (or **Mark 2 as reviewed**) accepts files you haven't opened
 and skips possible mistakes, incomplete checks and files waiting for
 comparison. A formula check cannot verify the business assumptions
 behind changed inputs.
@@ -348,7 +348,9 @@ deletes its saved copy; if it comes back, it is a new file.
 Open Excel workbooks go first. Only a new blocking finding in a complete
 comparison can trigger a folder alert. A problem is remembered by its rule
 and the cell it is about in your saved copy, so inserting a line above it
-doesn't alert again. A batch gets one alert. Pause, mute
+doesn't alert again. A possible mistake you mark as reviewed stays quiet
+while later saves keep it; once a save is checked without it, bringing it
+back alerts again. A batch gets one alert. Pause, mute
 and private alerts apply; private alerts also hide the row and column names.
 Files that are unreadable or above the full check limits below are listed
 without a partial verdict.

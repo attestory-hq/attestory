@@ -357,7 +357,7 @@ assert.deepEqual([actions.at(-1).action, actions.at(-1).job.id], ["remove", "old
 assert(!coverage(folder).limited);
 assert(get("folder-retry").hidden);
 // 4. Several files: seen, not reviewed.
-assert.equal(get("folder-all").textContent, "Mark 2 as seen");
+assert.equal(get("folder-all").textContent, "Mark 2 as reviewed");
 assert(bulk.children.includes(get("folder-all")));
 // 6. One line for what wasn't checked, then why, file by file.
 assert.equal(text(unchecked), "40 spreadsheets weren’t checked ›");
@@ -419,7 +419,7 @@ for (const [cover, rows, line] of cases) {
 def test_the_first_look_summary():
     """After the first scan: at most two lines, earlier versions then possible
     mistakes, each shown only with something to say. Looking changes nothing:
-    no "Mark as seen" in the summary or in a pair's report."""
+    no "Mark as reviewed" in the summary or in a pair's report."""
     script = """
 import assert from 'node:assert/strict';
 import {createFolder} from './ui/folder.js';
@@ -476,13 +476,13 @@ assert.equal(all(open).filter(x => x.textContent === "Not the same file").length
 // What couldn't be checked has its own row in the list, with its reasons:
 // not counted a second, different way here.
 assert.equal(get("first-status").textContent, "");
-// Never a word about warnings, and nothing to mark as seen.
+// Never a word about warnings, and nothing to mark as reviewed.
 const words = text(look);
 assert.doesNotMatch(words, /warning|worth reviewing|Mark /i);
 // "Not the same file" removes the pair.
 await button(open, "Not the same file").onclick();
 assert.deepEqual([actions.at(-1).action, actions.at(-1).key], ["not-same", "k1"]);
-// A click opens the normal report, without "Mark as seen".
+// A click opens the normal report, without "Mark as reviewed".
 button(lines.children[0], "Budget 2 v4, compared with Budget 2 v3").onclick();
 await tick(); await tick();
 assert.deepEqual(copies, ["o2.h", "n2.h"]);

@@ -583,6 +583,39 @@ fn problem(key: &str, location: &str, open_key: &str) -> Summary {
 }
 
 #[test]
+fn a_possible_mistake_marked_as_reviewed_stays_quiet_while_it_stays() {
+    // "Mark as reviewed? The possible mistake stays in this version.": the
+    // next saves that keep it don't alert again. Once a save is checked
+    // without it, bringing it back does.
+    let (root, mut f) = setup("reviewed-quiet");
+    let path = root.join("Forecast.xlsx");
+    book(&path, 0);
+    f.scan(1, true).unwrap();
+    let open = r#"["stale_result","Sheet1!E11"]"#;
+    let stale = |n: usize| problem(&format!(r#"["stale_result","Sheet1!E11",{n}]"#), "Sheet1!E11", open);
+    let mut at = QUIET;
+    let mut save = |f: &mut Folder, n: usize, summary: Summary| {
+        book(&path, n);
+        f.scan(at, true).unwrap();
+        let job = f.next(at + QUIET).unwrap();
+        f.finish(&job, summary, at + QUIET, false).unwrap();
+        let alerts = f.alerts(at + 2 * QUIET, false, |_| false).len();
+        at += 3 * QUIET;
+        (job, alerts)
+    };
+    let (job, alerts) = save(&mut f, 1, stale(1));
+    assert_eq!(alerts, 1);
+    f.mark(&job).unwrap();
+    assert_eq!(save(&mut f, 2, stale(2)).1, 0);
+    let (job, _) = save(&mut f, 3, stale(3));
+    f.mark(&job).unwrap();
+    let (job, _) = save(&mut f, 4, worth_reviewing());
+    f.mark(&job).unwrap();
+    assert_eq!(save(&mut f, 5, stale(5)).1, 1);
+    f.stop().unwrap();
+}
+
+#[test]
 fn an_alert_for_an_open_workbook_is_not_repeated_after_a_restart() {
     let (root, mut f) = setup("open");
     let path = root.join("Forecast.xlsx");
@@ -1930,6 +1963,31 @@ fn marking_a_chosen_earlier_file_as_reviewed_ends_the_choice() {
     f.mark(&row.job).unwrap();
     assert!(f.rows().into_iter().all(|r| !r.paired));
     assert!(f.unpair(&row.job).is_err());
+    f.stop().unwrap();
+}
+
+#[test]
+fn a_first_look_file_changed_with_a_possible_mistake_is_one_row() {
+    // Found by the first look, then changed with a possible mistake: the
+    // change's row speaks for it, before "Done" and after, as in the tray.
+    let (root, mut f) = setup("first-changed");
+    let path = root.join("Plan.xlsx");
+    workbook(&path, &["Plan"], 1, 1);
+    let now = clock();
+    f.scan(now, true).unwrap();
+    f.first_found(&choice_of(&f, "Plan.xlsx"), found(1, true, "1 cell shows #REF!")).unwrap();
+    workbook(&path, &["Plan"], 2, 1);
+    f.scan(now + 1000, true).unwrap();
+    // Changed, not checked yet: still the first look's.
+    assert_eq!(look(&f).mistakes.len(), 1);
+    let job = f.next(now + 3 * QUIET).unwrap();
+    f.finish(&job, blocking(), now + 3 * QUIET, false).unwrap();
+    assert!(look(&f).mistakes.is_empty());
+    let c = f.coverage();
+    assert_eq!(c.findings.len(), 1);
+    assert!(!c.findings[0].first);
+    f.first_done().unwrap();
+    assert!(f.first_look(|_| false).is_none_or(|l| l.mistakes.is_empty()));
     f.stop().unwrap();
 }
 

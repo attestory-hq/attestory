@@ -124,6 +124,11 @@ impl Book {
     fn needs(&self) -> bool {
         self.displayed().is_some_and(|s| s.blocking)
     }
+    // Changed since its saved copy, and that change has a possible mistake:
+    // its own row, in the window and the tray.
+    fn flagged(&self) -> bool {
+        self.ready() && !self.result.as_ref().is_some_and(|r| r.complete && r.unchanged) && self.needs()
+    }
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -1351,7 +1356,18 @@ impl Folder {
         next.seen = digest(&buf);
         next.size = buf.len() as u64;
         next.seen_sheets = sheets(&buf)?;
-        next.known.clear();
+        // Marked as reviewed: a possible mistake that stays in this version
+        // was said, or seen on its screen. While later saves keep it, it
+        // stays quiet; once a save is checked without it, it may alert again.
+        if earlier.is_none() {
+            let said: Vec<String> = old
+                .displayed()
+                .map(|s| s.alerts.iter().flat_map(Alert::keys).cloned().collect())
+                .unwrap_or_default();
+            next.known.extend(said);
+        } else {
+            next.known.clear();
+        }
         next.pending = None;
         next.result = None;
         // A confirmed version is available immediately. Its first comparison
@@ -1606,7 +1622,7 @@ impl Folder {
                             c.settling = true;
                         }
                     }
-                    if b.needs() {
+                    if b.flagged() {
                         c.needs += 1;
                         let result = b.displayed().unwrap();
                         saved.push((std::cmp::Reverse(b.changed), TrayFinding {
@@ -2010,7 +2026,9 @@ impl Folder {
             }
             match first.found.get(id).filter(|f| f.copy == b.seen) {
                 Some(found) => {
-                    if found.blocking > 0 {
+                    // Changed since, with a possible mistake: its own row
+                    // speaks for it, as in the tray. One row per spreadsheet.
+                    if found.blocking > 0 && !b.flagged() {
                         mistakes.push((
                             (found.visible, found.seq),
                             Mistake {
