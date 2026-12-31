@@ -87,7 +87,8 @@ assert.equal(openModel(review).mistakes[0].hiddenSheet, true);
 
 @needs_node
 def test_excel_says_very_hidden_apart_from_hidden():
-    """The JXA script tells a very hidden sheet from a hidden one."""
+    """The JXA script tells a very hidden sheet from a hidden one, and brings
+    the workbook in front either way, where the person will unhide it."""
     script = (DESKTOP / "src-tauri" / "src" / "excel_macos.js").read_text(encoding="utf-8")
     out = _node("""
 const ObjC = {import() {}};
@@ -100,17 +101,19 @@ function Application() {
   return {
     workbooks: () => [{name: () => "Plan.xlsx", fullName: () => "/a/Plan.xlsx",
       worksheets:{byName(name){return {name:()=>name, visible:()=>states[name], ranges:{byName:cell=>cell}}}}}],
-    goto(){}, activate(){}
+    goto(){}, activate(){}, activateObject(book){ fronted.push(book.name()); }
   };
 }
+const fronted = [];
 """ + script + """
-console.log(JSON.stringify(["Old", "Inputs", "Plan"].map(sheet => run(["/a/Plan.xlsx", sheet, "B2"]))));
+console.log(JSON.stringify([["Old", "Inputs", "Plan"].map(sheet => run(["/a/Plan.xlsx", sheet, "B2"])), fronted]));
 """)
-    assert json.loads(out) == ["very hidden", "hidden", "selected"]
+    assert json.loads(out) == [["very hidden", "hidden", "selected"], ["Plan.xlsx", "Plan.xlsx"]]
     show = (DESKTOP / "src-tauri" / "src" / "show.rs").read_text(encoding="utf-8")
     assert 'b"very hidden\\n" => Selection::VeryHidden' in show
     windows = (DESKTOP / "src-tauri" / "src" / "excel_windows.rs").read_text(encoding="utf-8")
-    assert "Ok(2) => return Ok(Some(crate::show::Selection::VeryHidden))" in windows
+    assert "Ok(2) => Some(crate::show::Selection::VeryHidden)" in windows
+    assert 'book.invoke("Activate", DISPATCH_METHOD, None)' in windows
 
 
 @needs_node

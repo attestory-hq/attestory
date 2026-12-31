@@ -196,7 +196,8 @@ def test_settings_are_as_minimal_as_the_other_screens():
     assert 'id="folder-settings" class="row"' in shown and ">Change folder…<" in shown
     assert shown.count('role="switch"') == 3
     links = re.findall(r'<button[^>]*class="link"[^>]*>([^<]+)</button>', shown)
-    assert links[:3] == ["Pause", "Feedback", "Check for updates"], links
+    # The tray's words: "Resume checking" there, "Pause checking" here.
+    assert links[:3] == ["Pause checking", "Feedback", "Check for updates"], links
     assert re.findall(r"<h2>(.*?)</h2>", shown) == ["Monitoring", "Preferences", "About Attestory"]
     assert settings.index('id="stop-folder"') > settings.index('id="about-data"')
     assert "About your data" in links
@@ -326,7 +327,9 @@ assert.deepEqual(rows().slice(0, 5), [
   "DEFS!F5 A formula was deleted Show in Excel Copy old formula",
   "DEFS!F6 A formula was deleted Show in Excel Copy old formula",
   "DEFS!F7 A formula was deleted Show in Excel Copy old formula"]);
-assert(find("folder-items", "It’s intentional"));
+// The whole version is reviewed with one button under the list.
+assert(!find("folder-items", "It’s intentional"));
+assert(!get("folder-seen").hidden);
 // Five or fewer: one row each, as before.
 await show({...many, mistakes: many.mistakes.slice(0, 5)});
 assert.equal(rows().length, 5);

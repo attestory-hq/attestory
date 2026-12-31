@@ -81,7 +81,8 @@ heading and the line under it always read the same counts. A spreadsheet
 open in Excel that the folder also flags has one row and counts once: Excel's
 row when Excel's own check found a possible mistake, the folder's otherwise.
 A spreadsheet the first look lists counts once too, also when a later save
-finds another possible mistake.
+finds another possible mistake. Once Excel has checked it, Excel's row
+speaks for it, with its full check, in the window and the tray alike.
 The window shows nothing until it knows whether setup or the list comes first.
 
 By default, the app checks workbooks reported open by the spreadsheet
@@ -159,7 +160,8 @@ window's order: the latest changes first, then the first look's, hidden
 mistakes first. It shows at most four rows, and
 only as many as fit; **View all (8)** opens the window. Two spreadsheets with
 one name show enough of their folder paths to tell them apart. Use **Resume
-checking** in the tray after pausing. Click a spreadsheet to open its
+checking** in the tray, or under the heading, after pausing: while paused the
+line under the heading says "Nothing is checked until you resume." Click a spreadsheet to open its
 review in the window: a folder's review opens only for the same version, else
 the window says the review has changed. **Check now** shows only on a row without a
 result, while a save is waiting. Press Escape to dismiss the tray or go back.
@@ -173,8 +175,11 @@ completed spreadsheet check, which can be older than the folder scan.
 Attestory keeps no separate activity log. If you skipped folder setup, save a
 spreadsheet in Excel to start checking or choose a folder from the main window.
 
-Open **Settings** from the tray or main window. **Monitoring** contains folder
-controls and Pause. **Preferences** controls alerts, privacy and sign-in.
+Open **Settings** from the tray or main window. It opens at its top.
+**Monitoring** contains folder controls and **Pause checking**.
+**Preferences** controls alerts, privacy and sign-in; on a Mac outside
+Applications it says "To start Attestory when you sign in, move it to
+Applications first." in place of the switch, as setup does.
 **About Attestory** includes feedback, updates and local data information.
 **Stop watching** asks before deleting saved copies. Closing the window keeps the app in the menu bar. Use
 Quit Attestory to stop it. Set `ATTESTORY_APP_DIR` to an isolated directory
@@ -200,8 +205,8 @@ highlights changed cell references and leaves editing decisions to you. A resolv
 rule ran again and no longer reported that location. A change in layout
 can move a finding to another address.
 
-For a spreadsheet open in Excel, **It's intentional** (**Mark as intentional**
-in Details) hides one finding from the active count for the current
+For a spreadsheet open in Excel, **It's intentional** (on its screen and in
+Details alike) hides one finding from the active count for the current
 workbook session. Restore it from the Intentional section, or change the
 affected cell to have it reviewed again. The session history shows up to
 20 check summaries. Only new blocking findings from full comparisons
@@ -213,7 +218,8 @@ report it, then selects the cell. The window sends only an ID, the sheet and
 the cell: Attestory looks up the path itself and only shows a watched or
 open spreadsheet. In Protected View, while Excel is busy or when selection
 fails, it says "Opened in Excel. Go to LBO!F57." If the sheet is hidden it
-says so and how to unhide it (right-click a sheet tab, Unhide); a sheet set
+says so and how to unhide it (right-click a sheet tab, Unhide), with that
+workbook brought to the front; a sheet set
 to "very hidden" isn't listed by Excel's Unhide, and the message says that.
 A possible mistake on a hidden sheet says "on a hidden sheet" before you
 click, in the first look and on the file's screen. If the file changed since
@@ -289,8 +295,14 @@ couldn't finish, are counted as not checked. The summary never claims that
 the other files are correct. It reads Attestory's own copies only, never
 downloads a file, changes no starting copy and never alerts: problems found
 there existed before, so only a later save that adds a new one can alert.
-**Done** hides it for this folder, also after a restart; another folder
-starts over. Pausing pauses it, and checks of open Excel workbooks go first.
+**Done** ends the summary for this folder, also after a restart; another
+folder starts over. What it found stays on the home screen, folded into "3
+spreadsheets already had a possible mistake", no longer counted as to check
+and not in the tray, until each file changes. **Hide**, while it still
+checks, does the same and lets the files it was waiting for finish quietly.
+Each file is checked once: a version you reviewed meanwhile isn't listed
+again. Stopping and choosing the same folder again checks it again. Pausing
+pauses it, and checks of open Excel workbooks go first.
 
 **Changed since you last looked** lists changes, including moved or missing
 files. Review a change immediately or wait for ten quiet minutes. Saving
@@ -303,9 +315,11 @@ Choose **Review latest version** to check the new save.
 **Mark as seen** uses the version you looked at for future comparisons,
 with one click, also when the report lists changes worth reviewing.
 For possible mistakes, leave the review pending unless you intend all the
-changes: **It's intentional** asks once, in place, "Accept this version,
-with its 13 other changes?" and **Yes** accepts the whole version. With
-several possible mistakes the button appears once, below them. Neither action edits your spreadsheet.
+changes: the same **Mark as reviewed** asks once, in place, "Mark as
+reviewed? The possible mistake stays in this version." and **Yes** accepts
+the whole version. A file compared with an earlier file you chose offers
+**Not the same file**: it is new again, with its choices. Neither action
+edits your spreadsheet.
 **Mark all as seen** (or **Mark 2 as seen**) accepts files you haven't opened
 and skips possible mistakes, incomplete checks and files waiting for
 comparison. A formula check cannot verify the business assumptions

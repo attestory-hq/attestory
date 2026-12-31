@@ -412,7 +412,7 @@ async function renderActive() {
   if (revision !== activeRevision) return;
   const list = status.workbooks;
   order = stableRows(list, order);
-  $("pause").textContent = status.paused ? "Resume" : "Pause";
+  $("pause").textContent = status.paused ? "Resume checking" : "Pause checking";
   activeLabel = status.paused ? "Paused" : status.excel_message ? "Waiting" :
     list.some(w => w.unavailable) ? "Some files couldn’t be checked" : phases.size ? "Checking…" : "Watching";
   updateMonitoring();
@@ -470,6 +470,8 @@ function reveal() {
 
 function closeSettings() {
   if ($("preferences").hidden) return;
+  // A message belongs to the screen it was said on.
+  $("active-status").textContent = "";
   $("preferences").hidden = true;
   $("workspace").hidden = false;
   $("settings").setAttribute("aria-expanded", "false");
@@ -483,7 +485,8 @@ async function openSettings() {
   $("alerts").checked = !settings.alerts_muted;
   $("private").checked = settings.private_alerts;
   $("private").disabled = settings.alerts_muted;
-  $("pause").textContent = settings.paused ? "Resume" : "Pause";
+  $("pause").textContent = settings.paused ? "Resume checking" : "Pause checking";
+  $("active-status").textContent = "";
   $("preferences").hidden = false;
   $("workspace").hidden = true;
   $("settings").setAttribute("aria-expanded", "true");
@@ -491,9 +494,15 @@ async function openSettings() {
   $("about-data").hidden = true;
   $("about-data-link").setAttribute("aria-expanded", "false");
   $("preferences").querySelector("h1").focus();
+  window.scrollTo(0, 0);
   if (["macos", "windows"].includes(settings.platform)) {
-    $("login").checked = await invoke("launch_at_login", {enabled: null});
-    $("login-row").hidden = false;
+    // As in setup: outside Applications, no switch that can't work, but
+    // what to do instead.
+    const can = await invoke("can_launch_at_login").catch(() => true) !== false;
+    $("login-hint").textContent = can ? "" : "To start Attestory when you sign in, move it to Applications first.";
+    $("login-hint").hidden = can;
+    $("login-row").hidden = !can;
+    if (can) $("login").checked = await invoke("launch_at_login", {enabled: null});
   }
 }
 
@@ -503,15 +512,16 @@ $("about-data-link").onclick = () => {
   $("about-data-link").setAttribute("aria-expanded", String(!$("about-data").hidden));
 };
 $("quit").onclick = () => invoke("tray_action", {action: "quit", path: null}).catch(showError);
-$("pause").onclick = async () => {
-  $("pause").disabled = true;
+async function setPaused(button, paused) {
+  button.disabled = true;
   try {
-    const {paused} = await invoke("get_settings");
-    await invoke("set_paused", {paused: !paused});
+    await invoke("set_paused", {paused: paused ?? !(await invoke("get_settings")).paused});
     await renderActive();
   } catch (error) { showError(error); }
-  finally { $("pause").disabled = false; }
-};
+  finally { button.disabled = false; }
+}
+$("pause").onclick = () => setPaused($("pause"));
+$("home-resume").onclick = () => setPaused($("home-resume"), false);
 for (const id of ["alerts", "private", "login"]) {
   const box = $(id);
   box.onchange = async () => {

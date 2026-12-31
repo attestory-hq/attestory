@@ -230,15 +230,17 @@ const flagged = {complete:true, review:true, blocking:true};
 workers[0].onmessage({data:{summary:flagged,html:"old report",screen}});
 await tick();
 assert(receipt.innerHTML.includes("old report"));
-// "It's intentional" accepts the whole version, asking once in the same place.
-find("folder-items", "It’s intentional").onclick();
+// "Mark as reviewed" accepts the whole version, asking once in the same
+// place when it keeps a possible mistake.
+assert(!find("folder-items", "It’s intentional"));
+get("folder-seen").onclick();
 assert(!get("folder-confirm").hidden);
-assert.equal(get("folder-confirm-text").textContent, "Accept this version, with its 1 other change?");
+assert.equal(get("folder-confirm-text").textContent, "Mark as reviewed? The possible mistake stays in this version.");
 get("folder-keep").onclick();
 assert(get("folder-confirm").hidden);
 assert.deepEqual(actions.filter(a=>a.action!=="status").map(a=>a.action), ["preview"]);
 assert.equal(actions.find(a=>a.action==="preview").summary, flagged);
-find("folder-items", "It’s intentional").onclick();
+get("folder-seen").onclick();
 hash="b";
 await events["folder-update"]();
 assert.equal(receipt.innerHTML,"");
@@ -256,7 +258,7 @@ get("folder-latest").onclick();
 await tick();
 workers[2].onmessage({data:{summary:flagged,html:"current report",screen}});
 await tick();
-find("folder-items", "It’s intentional").onclick();
+get("folder-seen").onclick();
 await get("folder-accept").onclick();
 assert.equal(actions.at(-1).action,"intentional");
 assert.equal(actions.at(-1).job.hash,"c");
@@ -298,10 +300,12 @@ assert.equal(actions.at(-1).action,"seen");
 assert.equal(actions.at(-1).summary,warnings);
 const mistake = {complete:true, review:true, blocking:true};
 await show(mistake, screen);
-assert(get("folder-seen").hidden);
+// The same button; this time it asks first.
+assert.equal(get("folder-seen").textContent,"Mark as reviewed");
+assert(!get("folder-seen").hidden);
 assert(find("folder-items", "Show in Excel") && find("folder-items", "Copy old formula"));
 const before = actions.length;
-find("folder-items", "It’s intentional").onclick();
+await get("folder-seen").onclick();
 assert(!get("folder-confirm").hidden);
 assert.equal(actions.length,before);
 await get("folder-accept").onclick();
@@ -462,12 +466,16 @@ assert.equal(text(mistaken), "2 spreadsheets have a possible mistake " +
   "Forecast 14 cells show #REF! Cash Q4 1 cell shows #DIV/0!");
 button(earlier, "See what changed").onclick();
 let open = lines.children[0];
+// Open, its button closes it.
+assert(button(open, "Hide") && !button(open, "See what changed"));
 assert.equal(all(open).filter(x => x.textContent === "Not the same file").length, 5);
 assert.match(text(open), /Budget 1 v4, compared with Budget 1 v3 2 inputs changed\\./);
 button(open, "3 more").onclick();
 open = lines.children[0];
 assert.equal(all(open).filter(x => x.textContent === "Not the same file").length, 8);
-assert.equal(get("first-status").textContent, "2 spreadsheets couldn’t be checked.");
+// What couldn't be checked has its own row in the list, with its reasons:
+// not counted a second, different way here.
+assert.equal(get("first-status").textContent, "");
 // Never a word about warnings, and nothing to mark as seen.
 const words = text(look);
 assert.doesNotMatch(words, /warning|worth reviewing|Mark /i);
@@ -529,6 +537,16 @@ first = {earlier:[pair(1)], mistakes:[], unchecked:0, waiting:0, next:null};
 await ui.refresh();
 await get("first-done").onclick();
 assert.equal(actions.at(-1).action, "first-done");
+// After "Done": no summary, and what it found is neither gone nor counted
+// as to check. It waits, folded, under the list.
+first = {done:true, earlier:[], mistakes, unchecked:0, waiting:0, next:null};
+await ui.refresh();
+assert(get("first-look").hidden);
+assert.notEqual(get("folder-heading").textContent, "2 spreadsheets to check");
+const quiet = get("folder-rows").children.find(r => text(r) === "2 spreadsheets already had a possible mistake ›");
+assert(quiet, JSON.stringify(get("folder-rows").children.map(text)));
+quiet.onclick();
+assert.match(text(get("folder-rows")), /already had a possible mistake › Forecast 14 cells show #REF! Cash Q4/);
 """
     subprocess.run(["node", "--input-type=module", "-e", script],
                    cwd=Path(__file__).resolve().parents[1] / "desktop", check=True)

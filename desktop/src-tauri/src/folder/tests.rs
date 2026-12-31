@@ -1150,7 +1150,7 @@ fn files_open_in_excel_are_checked_first() {
 }
 
 #[test]
-fn done_hides_the_summary_for_good_until_another_folder() {
+fn done_ends_the_summary_for_good_until_another_folder() {
     let (root, mut f) = setup("first-done");
     workbook(&root.join("Plan.xlsx"), &["Plan"], 1, 1);
     // Not before the first scan has finished.
@@ -1168,9 +1168,19 @@ fn done_hides_the_summary_for_good_until_another_folder() {
     again.scan(clock(), true).unwrap();
     assert_eq!(look(&again).mistakes.len(), 1);
     again.first_done().unwrap();
-    assert!(again.first_look(|_| false).is_none());
+    // What it found stays listed after "Done", also after a restart, until
+    // the file changes; there is no summary any more.
+    assert!(look(&again).done);
+    assert_eq!(look(&again).mistakes.len(), 1);
     let mut third = Folder::load(again.dir.clone()).unwrap();
     third.scan(clock(), true).unwrap();
+    assert!(look(&third).done && look(&third).earlier.is_empty());
+    assert_eq!(look(&third).mistakes.len(), 1);
+    workbook(&root.join("Plan.xlsx"), &["Plan"], 2, 1);
+    third.scan(clock(), true).unwrap();
+    let id = third.books.keys().next().unwrap().clone();
+    let b = third.books.get_mut(&id).unwrap();
+    b.seen = b.current.clone();
     assert!(third.first_look(|_| false).is_none());
     // Another folder starts over.
     let other = root.parent().unwrap().join("other");
@@ -1840,4 +1850,78 @@ fn the_time_left_follows_this_run_s_pace_per_byte() {
     let mut checks = (0..10).map(|i| (i, 1000)).collect::<Vec<_>>();
     checks.extend(even(3));
     assert_eq!(eta(checks, started, 5000), None);
+}
+
+#[test]
+fn after_hide_the_first_look_finishes_quietly() {
+    // "Hide" while checking: no summary and nothing counted as to check,
+    // but the files left are still checked and their possible mistakes
+    // listed. Earlier versions are no longer compared.
+    let (root, mut f) = setup("first-hide");
+    workbook(&root.join("Budget v1.xlsx"), &["Plan"], 1, 2);
+    workbook(&root.join("Budget v2.xlsx"), &["Plan"], 1, 1);
+    workbook(&root.join("Plan.xlsx"), &["Plan"], 1, 1);
+    f.scan(clock(), true).unwrap();
+    assert_eq!(look(&f).earlier.len(), 1);
+    f.first_done().unwrap();
+    let after = look(&f);
+    assert!(after.done && after.earlier.is_empty());
+    assert!(after.next.as_ref().is_some_and(|j| j.older.is_none()));
+    assert_eq!(f.coverage().first.unwrap().compares, 0);
+    f.first_found(&choice_of(&f, "Plan.xlsx"), found(1, true, "1 cell shows #REF!")).unwrap();
+    assert_eq!(look(&f).mistakes.len(), 1);
+    let c = f.coverage();
+    assert!(c.findings.is_empty());
+    assert!(!first_flags(Some(&c), &f.root.join("Plan.xlsx").to_string_lossy()));
+    f.stop().unwrap();
+}
+
+#[test]
+fn a_wrong_earlier_file_can_be_undone() {
+    // Compared with the wrong earlier file: "Not the same file" makes it new
+    // again, with its choices, and removes the copy taken from the other.
+    let (root, mut f) = setup("unpair");
+    book(&root.join("Budget v3.xlsx"), 0);
+    f.scan(100, true).unwrap();
+    book(&root.join("Budget v4.xlsx"), 1);
+    f.scan(200, true).unwrap();
+    let row = f.rows().remove(0);
+    assert!(!row.paired);
+    f.pair(&row.job, row.suggested.as_deref()).unwrap();
+    let row = f.rows().into_iter().find(|r| r.name == "Budget v4.xlsx").unwrap();
+    assert!(row.paired && row.comparable);
+    let copy = f.copy(&row.job.id, &row.job.base);
+    assert!(copy.exists());
+    let before = f.total();
+    f.unpair(&row.job).unwrap();
+    assert!(!copy.exists());
+    assert!(f.total() < before);
+    let again = f.rows().into_iter().find(|r| r.name == "Budget v4.xlsx").unwrap();
+    assert!(again.new_file && !again.paired && !again.comparable);
+    assert!(again.suggested.is_some());
+    // Twice, or for a file that wasn't paired, it's refused.
+    assert!(f.unpair(&row.job).is_err());
+    f.pair(&again.job, None).unwrap();
+    let plain = f.rows().into_iter().find(|r| r.name == "Budget v4.xlsx");
+    assert!(plain.is_none_or(|r| !r.paired));
+    f.stop().unwrap();
+}
+
+#[test]
+fn a_version_reviewed_during_the_first_look_is_not_listed_again() {
+    let (root, mut f) = setup("first-reviewed");
+    workbook(&root.join("Plan.xlsx"), &["Plan"], 1, 1);
+    f.scan(clock(), true).unwrap();
+    f.first_found(&choice_of(&f, "Plan.xlsx"), found(1, true, "1 cell shows #REF!")).unwrap();
+    assert_eq!(look(&f).mistakes.len(), 1);
+    // A new version, reviewed: no longer the first look's, not checked again
+    // by it, and not counted as a file that couldn't be checked.
+    let id = f.books.keys().next().unwrap().clone();
+    let b = f.books.get_mut(&id).unwrap();
+    b.seen = "reviewed".into();
+    let after = look(&f);
+    assert!(after.mistakes.is_empty() && after.next.is_none());
+    assert_eq!(after.unchecked, 0);
+    assert!(f.coverage().first.is_none());
+    f.stop().unwrap();
 }

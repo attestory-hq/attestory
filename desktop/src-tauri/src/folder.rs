@@ -92,6 +92,10 @@ pub struct Job {
     base: String,
 }
 impl Book {
+    // A new file whose saved copy came from another file, by choice.
+    fn paired(&self) -> bool {
+        self.new_file && !self.seen.is_empty() && self.current != self.seen
+    }
     fn job(&self, id: &str) -> Job {
         Job {
             id: id.into(),
@@ -170,6 +174,9 @@ pub struct Row {
     likely: Vec<String>,
     missing: bool,
     bulk: bool,
+    /// Compared with an earlier file the person chose: "Not the same file"
+    /// undoes it.
+    paired: bool,
     /// Too large to check: counted with the files that aren't checked.
     large: bool,
 }
@@ -189,9 +196,10 @@ pub struct View {
     first: Option<FirstLook>,
 }
 
-/// What the first scan found, kept until "Done": pairs that aren't the same
-/// file, the lint result of each starting copy and the background comparison
-/// of each pair. Only Attestory's own copies are read for it.
+/// What the first scan found: pairs that aren't the same file, the lint
+/// result of each starting copy and the background comparison of each pair.
+/// Only Attestory's own copies are read for it. After "Done" its summary is
+/// gone, but what it found stays listed, quietly, until each file changes.
 #[derive(Serialize, Deserialize, Clone, Default)]
 struct First {
     #[serde(default)]
@@ -206,6 +214,22 @@ struct First {
     failed: BTreeSet<String>,
     #[serde(default)]
     seq: u64,
+    /// "Done" (or "Hide"): no summary, no tray rows, nothing counted as to
+    /// check. The checks still left finish gently in the background.
+    #[serde(default)]
+    done: bool,
+    /// After "Hide": the files still to check then, and only those.
+    #[serde(default)]
+    pending: BTreeSet<String>,
+}
+impl First {
+    // Still to be checked by the first look: each file once. A version the
+    // person has since reviewed isn't listed again; after "Done", nothing it
+    // wasn't waiting for then, such as a new file.
+    fn waits(&self, id: &str, b: &Book) -> bool {
+        b.issue.is_empty() && !b.seen.is_empty() && !self.found.contains_key(id)
+            && (!self.done || self.pending.contains(id))
+    }
 }
 /// The lint of one starting copy: how many possible mistakes, and one short
 /// sentence about them. Warnings aren't counted.
@@ -249,6 +273,9 @@ pub struct Mistake {
     id: String,
     hash: String,
     location: Option<String>,
+    /// Its path as the folder compares paths, to tell it's a spreadsheet
+    /// open in Excel: Excel's own check then speaks for it.
+    key: String,
 }
 /// The next background check: the lint of a copy, or with `older` the
 /// comparison of a pair.
@@ -259,6 +286,8 @@ pub struct FirstJob {
 }
 #[derive(Serialize)]
 pub struct FirstLook {
+    /// After "Done": only the possible mistakes, listed on the home screen.
+    done: bool,
     earlier: Vec<Earlier>,
     mistakes: Vec<Mistake>,
     unchecked: usize,
@@ -1045,6 +1074,28 @@ impl Folder {
 
     // "Remove from list" for a deleted or moved file: its saved copy and its
     // entry go. If it comes back, it is a new file.
+    // "Not the same file": the chosen earlier file was wrong. The file is new
+    // again, with its choices, and the copy taken from the other file goes.
+    fn unpair(&mut self, job: &Job) -> Result<()> {
+        let old = self.valid(job)?.clone();
+        if !old.paired() {
+            return Err(STALE.into());
+        }
+        let b = self.books.get_mut(&job.id).unwrap();
+        b.seen.clear();
+        b.size = 0;
+        b.seen_sheets.clear();
+        b.known.clear();
+        b.result = None;
+        b.pending = None;
+        b.preview = None;
+        if let Err(e) = self.save() {
+            self.books.insert(job.id.clone(), old);
+            return Err(e);
+        }
+        let _ = fs::remove_file(self.copy(&job.id, &old.seen));
+        Ok(())
+    }
     fn remove(&mut self, job: &Job) -> Result<()> {
         let b = self
             .books
@@ -1151,6 +1202,7 @@ impl Folder {
                 likely,
                 missing: b.issue == MISSING,
                 bulk: comparable && b.result.as_ref().is_some_and(reviewable),
+                paired: b.paired(),
                 large: b.issue == TOO_LARGE || b.issue == LARGE_CHANGED,
             });
         }
@@ -1360,10 +1412,10 @@ use tauri_plugin_notification::NotificationExt;
 // full folder view (or wait for a scanner) just to redraw the tray.
 #[derive(Clone, Serialize, PartialEq)]
 pub(crate) struct TrayFinding {
-    path: String,
+    pub(crate) path: String,
     job: Job,
     message: String,
-    first: bool,
+    pub(crate) first: bool,
     checked_ms: u64,
 }
 
@@ -1565,7 +1617,7 @@ impl Folder {
                 }
             }
         }
-        if let Some(first) = &self.first {
+        if let Some(first) = self.first.as_ref().filter(|f| !f.done) {
             for (id, b) in &self.books {
                 if b.issue != MISSING && first.found.get(id).is_some_and(|f| f.copy == b.seen && f.blocking > 0) {
                     let path = self.root.join(&b.relative);
@@ -1592,7 +1644,7 @@ impl Folder {
     }
     // The first look's checks that failed or stopped halfway.
     fn first_stopped(&self) -> usize {
-        let Some(first) = self.first.as_ref() else {
+        let Some(first) = self.first.as_ref().filter(|f| !f.done) else {
             return 0;
         };
         let lints = self
@@ -1630,14 +1682,16 @@ impl Folder {
                 continue;
             }
             total += 1;
-            if b.issue.is_empty() && !first.found.get(id).is_some_and(|f| f.copy == b.seen) {
+            if first.waits(id, b) {
                 left += 1;
                 left_bytes += b.size;
             }
         }
+        // After "Done" the earlier versions aren't summarized: not compared.
         let compares = self
             .earlier_pairs()
             .iter()
+            .filter(|_| !first.done)
             .filter(|(n, o)| {
                 let (nb, ob) = (&self.books[n], &self.books[o]);
                 !first.not_same.contains(&format!("{n} {o}"))
@@ -1672,6 +1726,20 @@ pub(crate) fn tray_coverage(app: &AppHandle) -> Option<Coverage> {
 /// Whether the folder flags this file as a possible mistake.
 pub(crate) fn flags(coverage: Option<&Coverage>, path: &str) -> bool {
     coverage.is_some_and(|c| c.flagged.contains(&key(Path::new(path))))
+}
+#[cfg(test)]
+pub(crate) fn first_finding(path: &str) -> TrayFinding {
+    TrayFinding {
+        path: path.into(),
+        job: Job { id: String::new(), hash: String::new(), base: String::new() },
+        message: String::new(),
+        first: true,
+        checked_ms: 1,
+    }
+}
+/// Whether two paths name the same spreadsheet, as the folder compares them.
+pub(crate) fn same_file(a: &str, b: &str) -> bool {
+    key(Path::new(a)) == key(Path::new(b))
 }
 /// Whether the first look lists this file with a possible mistake.
 pub(crate) fn first_flags(coverage: Option<&Coverage>, path: &str) -> bool {
@@ -1890,7 +1958,8 @@ impl Folder {
         let away = self.offline || self.interrupted;
         let mut earlier = vec![];
         let mut compare = None;
-        for (newer, older) in self.earlier_pairs() {
+        let pairs = if first.done { vec![] } else { self.earlier_pairs() };
+        for (newer, older) in pairs {
             let key = format!("{newer} {older}");
             if first.not_same.contains(&key) {
                 continue;
@@ -1945,6 +2014,7 @@ impl Folder {
                                 id: id.clone(),
                                 hash: b.seen.clone(),
                                 location: found.location.clone(),
+                                key: key(&self.root.join(&b.relative)),
                             },
                         ));
                     }
@@ -1952,11 +2022,13 @@ impl Folder {
                         unchecked += 1;
                     }
                 }
-                None if b.issue.is_empty() => waiting.push((
+                None if first.waits(id, b) => waiting.push((
                     !open(&self.root.join(&b.relative)),
                     b.relative.clone(),
                     b.choice(id),
                 )),
+                // Reviewed since, or after "Done": nothing to say about it.
+                None if first.done || first.found.contains_key(id) => {}
                 None => unchecked += 1,
             }
         }
@@ -1975,7 +2047,11 @@ impl Folder {
             .map(lint)
             .or(compare)
             .or_else(|| waiting.first().map(lint));
+        if first.done && mistakes.is_empty() && waiting.is_empty() {
+            return None;
+        }
         Some(FirstLook {
+            done: first.done,
             earlier,
             mistakes: mistakes.into_iter().map(|(_, m)| m).collect(),
             unchecked,
@@ -2030,10 +2106,18 @@ impl Folder {
         self.first_mut()?.not_same.insert(key.into());
         self.save()
     }
+    // The summary ends; its possible mistakes stay listed, no longer counted.
     fn first_done(&mut self) -> Result<()> {
-        let first = self.first.take();
+        let before = self.first.clone();
+        let pending = match &self.first {
+            Some(first) => self.books.iter().filter(|(id, b)| first.waits(id, b)).map(|(id, _)| id.clone()).collect(),
+            None => return Ok(()),
+        };
+        let first = self.first.as_mut().unwrap();
+        first.done = true;
+        first.pending = pending;
         if let Err(e) = self.save() {
-            self.first = first;
+            self.first = before;
             return Err(e);
         }
         Ok(())
@@ -2424,6 +2508,7 @@ pub async fn folder_action(
             }
             "all" => f.mark_all(&batch.unwrap_or_default())?,
             "remove" => f.remove(&job.ok_or(STALE)?)?,
+            "unpair" => f.unpair(&job.ok_or(STALE)?)?,
             "first-found" => f.first_found(&token.ok_or(STALE)?, found.ok_or(STALE)?)?,
             // Without a text, the comparison failed.
             "first-compared" => match text {

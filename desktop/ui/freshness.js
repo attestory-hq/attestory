@@ -87,6 +87,8 @@ export function openRows(status, phases = new Map()) {
       sentence: stopped ? (w.unavailable || last.headline || "Not fully checked") + " · Last check found: " + warning
         : w.unavailable || phase || last?.headline || (status.excel_message ? "Waiting for Excel" : waitingLine(status.paused)),
       mistake: last?.outcome === "FAIL", folderNeeds: w.folder_needs, firstNeeds: w.first_needs,
+      // Excel has checked it: its row speaks for a file the first look found.
+      result: !!w.last,
       unavailable: !!w.unavailable && !waiting, incomplete: !!last && openFailed(w), checking: !!phase, waiting,
       checked: last && !openFailed(w) ? last.checked_ms : null,
       monitoring, report: !!last?.report, canCheck: canCheck(w, monitoring) && !phases.has(w.path),

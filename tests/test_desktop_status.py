@@ -65,7 +65,9 @@ assert.equal(s.notice, "180 of 500 checked");
 // Paused: still not done, and not "You’re up to date".
 s = await screenOf({covered:500, total:500, first}, [], null, "Checking paused");
 assert.equal(s.heading, "Checking paused");
-assert.equal(s.notice, ""); // Heading already says monitoring is paused.
+// The heading says it is paused; the line under it, what that means, with
+// "Resume checking" right there.
+assert.equal(s.notice, "Nothing is checked until you resume.");
 // Done.
 s = await screenOf({covered:500, total:500});
 assert.equal(s.heading, "You’re up to date");

@@ -236,24 +236,33 @@ fn select_in(
         if ws.string("Name")? != sheet {
             return Ok(None);
         }
-        // xlSheetVisible is -1. A hidden sheet stays hidden: say so instead.
+        let front = || {
+            if let Ok(handle) = app.property("Hwnd", None).and_then(|v| i32::try_from(&v)) {
+                let frame = HWND(handle as isize as *mut _);
+                if class(frame, "XLMAIN") {
+                    unsafe {
+                        let _ = SetForegroundWindow(frame);
+                    }
+                }
+            }
+        };
+        // xlSheetVisible is -1. A hidden sheet stays hidden: say so instead,
+        // with the workbook in front, where the person will unhide it.
         // xlSheetVeryHidden is 2: Excel's Unhide doesn't list such a sheet.
-        match ws.property("Visible", None).and_then(|v| i32::try_from(&v)) {
-            Ok(2) => return Ok(Some(crate::show::Selection::VeryHidden)),
-            Ok(v) if v != -1 => return Ok(Some(crate::show::Selection::Hidden)),
-            _ => {}
+        let hidden = match ws.property("Visible", None).and_then(|v| i32::try_from(&v)) {
+            Ok(2) => Some(crate::show::Selection::VeryHidden),
+            Ok(v) if v != -1 => Some(crate::show::Selection::Hidden),
+            _ => None,
+        };
+        if let Some(hidden) = hidden {
+            let _ = book.invoke("Activate", DISPATCH_METHOD, None);
+            front();
+            return Ok(Some(hidden));
         }
         let range = ws.invoke("Range", DISPATCH_PROPERTYGET, Some(cell.into()))?;
         let reference = IDispatch::try_from(&range)?;
         app.invoke("Goto", DISPATCH_METHOD, Some(reference.into()))?;
-        if let Ok(handle) = app.property("Hwnd", None).and_then(|v| i32::try_from(&v)) {
-            let frame = HWND(handle as isize as *mut _);
-            if class(frame, "XLMAIN") {
-                unsafe {
-                    let _ = SetForegroundWindow(frame);
-                }
-            }
-        }
+        front();
         return Ok(Some(crate::show::Selection::Selected));
     }
     Ok(None)

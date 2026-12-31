@@ -572,7 +572,8 @@ fn display(app: &AppHandle) -> (Vec<BookStatus>, Option<&'static str>) {
         let coverage = crate::folder::tray_coverage(app);
         for row in &mut rows {
             row.folder_needs = crate::folder::flags(coverage.as_ref(), &row.path);
-            row.first_needs = crate::folder::first_flags(coverage.as_ref(), &row.path);
+            // Checked in Excel since: Excel's full check speaks for it.
+            row.first_needs = crate::folder::first_flags(coverage.as_ref(), &row.path) && row.last.is_none();
         }
         // The rows stay as they were: Excel keeps the last list it gave.
         let long = snapshot.disconnected && checker.silence.lock().unwrap().long(Instant::now());
@@ -651,6 +652,12 @@ pub fn light(books: &[BookStatus], paused: bool, pinned_only: bool) -> (Light, S
 
 /// Spreadsheets open in Excel whose last check found a possible mistake and
 /// that the folder doesn't list already: each spreadsheet counts once.
+/// The folder's findings the tray lists: a spreadsheet the first look found
+/// that Excel has checked since is Excel's row instead, counted once.
+fn listed<'a>(findings: &'a [crate::folder::TrayFinding], books: &'a [BookStatus]) -> impl Iterator<Item = &'a crate::folder::TrayFinding> {
+    findings.iter().filter(|f| !(f.first && books.iter().any(|b| b.last.is_some() && crate::folder::same_file(&b.path, &f.path))))
+}
+
 fn open_mistakes(books: &[BookStatus]) -> usize {
     books.iter()
         .filter(|b| !b.folder_needs && !b.first_needs && !b.checking && !b.settling && b.unavailable.is_none())
@@ -744,8 +751,8 @@ fn redraw(app: &AppHandle) {
     let (state, tooltip) = match folder.filter(|_| settings.watching()) {
         // The tray's heading counts: the folder's spreadsheets to check, and
         // those open in Excel with a possible mistake the folder doesn't list.
-        Some(c) if !c.findings.is_empty() => {
-            let n = c.findings.len() + open_mistakes(&books) + closed.iter().filter(|o| **o == "FAIL").count();
+        Some(c) if listed(&c.findings, &books).count() > 0 => {
+            let n = listed(&c.findings, &books).count() + open_mistakes(&books) + closed.iter().filter(|o| **o == "FAIL").count();
             (Light::Fail, format!("Attestory — {}", crate::active::to_check(n)))
         }
         _ if state == Light::Fail => (state, tooltip),
@@ -1147,7 +1154,10 @@ pub struct TraySummary {
 #[tauri::command]
 pub fn tray_summary(app: AppHandle) -> TraySummary {
     let mut folder = crate::folder::tray_coverage(&app);
-    let findings = folder.as_mut().map(|c| std::mem::take(&mut c.findings)).unwrap_or_default();
+    let mut findings = folder.as_mut().map(|c| std::mem::take(&mut c.findings)).unwrap_or_default();
+    let (books, _) = display(&app);
+    let shown: Vec<_> = listed(&findings, &books).map(|f| f.path.clone()).collect();
+    findings.retain(|f| !f.first || shown.contains(&f.path));
     TraySummary { findings, active: status_with_folder(app, folder.as_ref()), folder }
 }
 
@@ -1433,6 +1443,19 @@ mod tests {
         assert_eq!(open_mistakes(&[fail("Open.xlsx"), listed, first, checking, away, pass]), 1);
         assert_eq!(waiting_to_be_checked(1), "1 spreadsheet waiting to be checked");
         assert_eq!(waiting_to_be_checked(2), "2 spreadsheets waiting to be checked");
+    }
+
+    #[test]
+    fn a_first_look_file_checked_in_excel_since_is_one_row() {
+        // The first look listed it; open in Excel, waiting for its check, it
+        // stays the first look's. Once Excel checked it, Excel's row speaks
+        // for it and the tray lists and counts it once.
+        let found = [crate::folder::first_finding("/w/Plan.xlsx"), crate::folder::first_finding("/w/Other.xlsx")];
+        let waiting = book("plan.xlsx", true, None);
+        assert_eq!(listed(&found, &[waiting]).count(), 2);
+        let checked = book("Plan.xlsx", false, Some(("FAIL", 1, 3)));
+        assert_eq!(listed(&found, std::slice::from_ref(&checked)).count(), 1);
+        assert_eq!(open_mistakes(&[checked]), 1);
     }
 
     #[test]

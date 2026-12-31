@@ -29,7 +29,7 @@
           <button id="watch-folder" class="plain">Choose a folder…</button>
         </div>
       </div>
-      <div class="actions links"><button id="pause" class="link">Pause</button></div>
+      <div class="actions links"><button id="pause" class="link">Pause checking</button></div>
       <progress id="settings-progress" aria-label="Checking spreadsheets" hidden></progress>
       <p id="switch-progress" class="lead" role="status" hidden></p>
       <p id="folder-error" role="status"></p>
@@ -39,6 +39,7 @@
         <label class="row">Hide details in alerts<input id="private" type="checkbox" role="switch"></label>
         <label id="login-row" class="row" hidden>Start when I sign in<input id="login" type="checkbox" role="switch"></label>
       </div>
+      <p id="login-hint" class="lead" hidden></p>
       <h2>About Attestory</h2>
       <p class="lead">Attestory <span id="version"></span><span id="version-age"></span></p>
       <div class="actions links"><button type="button" class="link" data-link="feedback">Feedback</button><button type="button" class="link" data-link="downloads">Check for updates</button><button id="about-data-link" type="button" class="link" aria-expanded="false" aria-controls="about-data">About your data</button></div>
@@ -105,6 +106,7 @@
         <img id="home-art" src="caught-up.svg" width="120" height="96" alt="" hidden>
         <h1 id="folder-heading" tabindex="-1"></h1>
         <p id="folder-notice" class="lead" role="status"></p>
+        <div class="actions"><button id="home-resume" class="plain" hidden>Resume checking</button></div>
         <progress id="list-progress" aria-label="Checking spreadsheets" hidden></progress>
         <p id="home-time" class="fresh" hidden></p>
         <div id="home-choose" hidden>
@@ -118,6 +120,7 @@
           <div class="actions"><button id="first-done" class="dark">Done</button></div>
         </section>
         <div class="rows" id="folder-rows"></div>
+        <p id="home-shown" class="lead" role="status"></p>
         <details id="watched" hidden>
           <summary id="watched-label"></summary>
           <div id="watched-files"></div>
@@ -140,7 +143,7 @@
       <p role="status" id="folder-shown" class="lead"></p>
       <div id="folder-items" class="rows"></div>
       <div id="folder-confirm" class="confirm" hidden>
-        <p id="folder-confirm-text">Accept this version?</p>
+        <p id="folder-confirm-text">Mark as reviewed?</p>
         <button id="folder-accept" class="dark">Yes</button>
         <button id="folder-keep" class="plain">Cancel</button>
       </div>
