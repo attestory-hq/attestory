@@ -137,6 +137,9 @@ pub struct Book {
     pub closing: bool,
     /// Size and time when last read, to notice saves missed by lost events.
     pub seen: Option<(u64, u64)>,
+    /// Saved while open. Opened and closed without a save, its check only
+    /// listed what the file already had: closing it says nothing more.
+    pub saved: bool,
 }
 
 /// What a save is compared with, decided when it's queued.
@@ -348,6 +351,7 @@ impl Active {
                                 known: BTreeSet::new(),
                                 closing: false,
                                 seen: None,
+                                saved: false,
                             },
                         );
                     }
@@ -420,8 +424,9 @@ impl Active {
         let pending = self.checking(path);
         let book = self.books.get_mut(path)?;
         // The final verdict may already have arrived before Excel's close poll.
+        // Never saved: what its opening check found was already there.
         book.final_check = changed || pending || stamp.is_none()
-            || book.last.as_ref().is_some_and(|c| c.outcome == "FAIL" || c.previous_warning.is_some());
+            || (book.saved && book.last.as_ref().is_some_and(|c| c.outcome == "FAIL" || c.previous_warning.is_some()));
         book.seen = stamp;
         if stamp.is_none() {
             self.cancel_checks(path);
@@ -432,7 +437,15 @@ impl Active {
     }
 
     pub fn saved(&mut self, path: &Path, bytes: Vec<u8>, seen: Option<(u64, u64)>, now: Instant) -> Option<Request> {
+        if let Some(book) = self.books.get_mut(path) {
+            book.saved = true;
+        }
         self.queue(path, bytes, seen, now, false)
+    }
+
+    /// "Check now": the file as it is, checked again. Not a save.
+    pub fn recheck(&mut self, path: &Path, seen: Option<(u64, u64)>, now: Instant) -> Option<Request> {
+        self.queue(path, Vec::new(), seen, now, false)
     }
 
     /// Check the saved bytes used to seed the session. Comparing them
@@ -773,6 +786,31 @@ mod tests {
             assert!(active.close_save(&path, false, Some((1, 1)), now, 2).is_none());
             assert_eq!(active.books[&path].final_check, outcome == "FAIL");
         }
+    }
+
+    #[test]
+    fn opened_and_closed_without_a_save_says_nothing_when_it_closes() {
+        // Its opening check listed what the file already had. Closing it
+        // unsaved isn't news; after a save, a possible mistake still is, and
+        // "Check now" alone isn't a save.
+        let (_, store) = temp_store("unsaved-close");
+        let path = PathBuf::from("/w/Kept.xlsx");
+        let mut active = Active::new();
+        let now = Instant::now();
+        active.update(excel("/w/Kept.xlsx"), 1);
+        active.copy_read(&store, &path, Ok(Some(vec![1])), None);
+        let first = active.opened(&path, vec![1], None, now).unwrap();
+        active.finish(first.id, check("FAIL"), &[problem("existing", "blocking")], now).unwrap();
+        assert!(active.close_save(&path, false, Some((1, 1)), now, 2).is_none());
+        assert!(!active.books[&path].final_check);
+        let again = active.recheck(&path, Some((1, 1)), now).unwrap();
+        active.finish(again.id, check("FAIL"), &[problem("existing", "blocking")], now).unwrap();
+        active.close_save(&path, false, Some((1, 1)), now, 3);
+        assert!(!active.books[&path].final_check);
+        let save = active.saved(&path, vec![2], None, now).unwrap();
+        active.finish(save.id, check("FAIL"), &[problem("existing", "blocking")], now).unwrap();
+        active.close_save(&path, false, Some((1, 2)), now, 4);
+        assert!(active.books[&path].final_check);
     }
 
     #[test]
