@@ -1,7 +1,7 @@
 // The pieces every screen is made of: rows on one background, thin lines
 // between them, the orange tile for a possible mistake, and text actions.
 // Everything from a spreadsheet is set with textContent, never as HTML.
-import {age} from "./freshness.js";
+import {age, countdown} from "./freshness.js";
 import {count} from "./words.js";
 
 export function el(tag, className = "", text = null) {
@@ -82,12 +82,22 @@ export function textButton(label, onClick, className = "plain") {
 }
 
 // A folder scan is not a successful check of the workbooks inside it.
-export function freshness(node, c, open, paused) {
+export function freshness(node, c, open, paused, findings = false) {
   const folder = !c?.offline && !c?.index_unavailable && !c?.scanning;
-  const checked = Math.max(folder ? c?.latest_check_ms || 0 : 0, ...open.map(r => r.checked || 0));
   const scan = folder && c?.checked;
-  node.hidden = paused || !(checked || scan);
+  const checked = folder && c?.latest_check_ms;
+  const due = folder && c?.settling && !c.awaiting_comparison && c.next_check_ms;
+  // Excel rows carry their own times. A folder time never describes an
+  // open workbook outside the folder, or an as-yet unchecked save.
+  node.hidden = paused || !!c?.awaiting_comparison || (!due && (findings || !(checked || scan)));
   if (node.hidden) return;
   node.replaceChildren();
-  showTime(node, {checked: checked || scan}, checked ? "Last checked " : "Folder scanned ");
+  if (due) {
+    const time = el("time", "", countdown(due));
+    time.dataset.due = String(due);
+    node.append(time);
+    return;
+  }
+  const label = open.length ? "Last folder check " : "Last checked ";
+  showTime(node, {checked: checked || scan}, checked ? label : "Folder scanned ");
 }

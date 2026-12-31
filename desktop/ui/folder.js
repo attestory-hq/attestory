@@ -641,7 +641,7 @@ export function createFolder(invoke, listen, back, notify) {
     $("home-art").hidden = !ready;
     $("home-choose").hidden = !!c || !supported || paused || discovering || disconnected || !!openRows.length;
     $("skip-art").hidden = $("home-choose").hidden;
-    freshness($("home-time"), c, openRows, paused);
+    freshness($("home-time"), c, openRows, paused, rows.some(r => r.needs));
     const list = $("watched");
     list.hidden = !available || !watched.length;
     if (list.hidden) list.open = false;
@@ -671,7 +671,8 @@ export function createFolder(invoke, listen, back, notify) {
     }
     // Named as open spreadsheets are, without ".xlsx", so one open in Excel
     // and in the folder is listed once.
-    if (available) for (const [path, checked] of watched) {
+    if (available) for (const [path, checked, unchanged] of watched) {
+      if (unchanged) continue;
       const key = path.replaceAll("\\", "/");
       const name = fileTitle(key);
       if (!names.has(name)) add(name, checked, changes.get(key) || "Checked");
@@ -701,7 +702,10 @@ export function createFolder(invoke, listen, back, notify) {
     // "Changed. Waiting for saves to finish.". A row asking something stays.
     const inExcel = new Set(openRows.map(r => pathKey(r.path ?? r.hover)));
     const asks = r => r.new_file || r.suggested || r.missing;
-    const others = rows.filter(r => !r.needs && !issues.includes(r) && (asks(r) || !inExcel.has(pathKey(r.path))));
+    const candidates = rows.filter(r => !r.needs && !issues.includes(r) && (asks(r) || !inExcel.has(pathKey(r.path))));
+    // A filesystem write alone says nothing about cell changes.
+    const waiting = candidates.filter(r => r.waiting_until != null);
+    const others = candidates.filter(r => r.waiting_until == null);
     // Only the rows shown: nobody opened these, accepted with the same words
     // as one file.
     const batch = others.filter(r => r.bulk).map(r => r.job);
@@ -738,6 +742,14 @@ export function createFolder(invoke, listen, back, notify) {
     $("folder-notice").textContent = paused ? pausedLine() : c ? folderLead(c, paused, total) :
       discovering || openRows.length || openNotes.length ? "" : "Save a spreadsheet in " + appName + " to check it.";
     $("home-resume").hidden = !paused;
+    const now = $("folder-now");
+    now.hidden = paused || !c?.settling || !waiting.length || c.offline || c.scanning;
+    now.onclick = async () => {
+      if (now.disabled || now.hidden) return;
+      now.disabled = true;
+      try { await refresh("check-now", {batch: waiting.map(r => r.job)}); }
+      finally { now.disabled = false; }
+    };
     const folderRow = r => {
       const node = linkRow({title: r.title, hover: r.name, place: r.place, checked: r.checked_ms, monitoring: !paused, sentence: r.message, mistake: true, onClick: () => open(r)});
       node.dataset.key = "folder " + r.job.id;
@@ -751,6 +763,18 @@ export function createFolder(invoke, listen, back, notify) {
       return note;
     }));
     items.push(...openOthers.map(openNode));
+    if (waiting.length) {
+      const title = plural(waiting.length, "save awaiting comparison", "saves awaiting comparison");
+      const fold = linkRow({title, quiet: true, onClick: () => {
+        home.waitingOpen = !home.waitingOpen;
+        drawHome(...homeArgs);
+      }});
+      fold.dataset.key = "waiting";
+      fold.setAttribute("aria-expanded", String(!!home.waitingOpen));
+      items.push(fold);
+      if (home.waitingOpen) items.push(...capped(waiting, r => rowNode(r, labels), home.waitingAll,
+        () => { home.waitingAll = true; drawHome(...homeArgs); }));
+    }
     if (others.length) {
       items.push(linkRow({title: othersTitle(others, total), quiet: true,
         onClick: () => { home.othersOpen = !home.othersOpen; drawHome(...homeArgs); }}));

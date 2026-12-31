@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Desktop folder comparisons start after 15 seconds without a new save. The countdown shows when the next comparison is due. **Check now** starts pending comparisons from the main window. Files awaiting comparison are separate from confirmed changes. Saves with identical workbook contents stay out of the change list and recent activity.
+- New desktop settings hide notification details by default. Existing choices are preserved.
+- For simple SUM ranges, reviews identify the omitted row or column and show the old and new ranges.
+
 - Desktop, first run:
   - **Setup:** the first window says "Trust the numbers you work with" with **Choose a folder…** and **Skip for now**, and "Attestory keeps a copy of each spreadsheet on this computer. Nothing is uploaded." under them. It opens at 820 × 540. While a chosen folder is read and checked it says "Checking your spreadsheets…", with the progress line and bar below and "2 spreadsheets with a possible mistake so far."; **Continue in background** goes back to work. An empty folder offers **Change folder…**. A folder with files not checked, or something to review, offers **Finish and view details**.
   - **Done** opens the tray menu beside the icon once, on Windows and macOS. When the icon is hidden, such as among Windows' hidden icons, the window stays open instead. Setup says "Closing this window keeps Attestory running."
@@ -13,11 +17,11 @@
   - **About how long is left**, once 10 spreadsheets are checked: at this run's pace per byte, since a check takes about as long as the file is large. In the lab, with 134 spreadsheets, it said 3 min with 3.1 min left and 1 min with 1.6 min left.
 - Desktop, headings:
   - "Nothing to check" is now "You’re up to date", in the window, the tray and the tray icon's tooltip. Without a folder and before any check: "Ready to check your next save".
-  - New: "Waiting for saves to finish" while saves in the folder are still within their quiet minutes, and "Some spreadsheets are missing" when files left the folder.
+  - New: "Waiting for saves to finish" while saves in the folder are still within the 15-second wait, and "Some spreadsheets are missing" when files left the folder.
   - **The tray icon's tooltip** says the heading's words also for a folder with nothing open in Excel: "You’re up to date" instead of "Watching folder", "Waiting for spreadsheets", "Watching 10 spreadsheets", and "Some checks couldn’t finish" or "Can’t reach Clients" instead of "Some files couldn’t be checked".
   - A folder with files that aren't checked, such as ones only online, says "Watching 10 spreadsheets" also when every file it counts is checked, instead of "Nothing to check".
 - Desktop, home and settings:
-  - **When it was checked:** under the heading, "Last checked 2 min ago", as on the rows, or "Folder scanned" when the folder was read but nothing checked yet. The tray says the same.
+  - **When it was checked:** open spreadsheets show their own check times. The folder summary distinguishes a completed check from a scan and avoids repeating the time on flagged folder rows. The tray says the same.
   - **Watched spreadsheets** opens to list each watched file with its last check. **Recent activity** shows up to three recent results from the current list, named as in the rest of the window. A spreadsheet with a possible mistake, or whose check couldn't finish, isn't listed there: it has its own row above. Attestory keeps no activity log.
   - Without a folder, the home screen offers **Choose a folder…**.
   - **Settings** comes in three groups: Monitoring (the folder and **Pause checking**, the tray's words), Preferences (alerts, hiding details, starting at sign-in) and About Attestory (feedback, updates, About your data). Stop watching and Quit come last.

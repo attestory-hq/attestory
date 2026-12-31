@@ -1220,7 +1220,7 @@ fn incomplete_checks_and_online_files_are_counted_as_not_checked() {
         .unwrap();
     let view = f.view(false);
     assert_eq!(view.watched.len(), 2);
-    assert!(view.watched.iter().all(|(name, ms)| name != "Client.xlsx" && *ms == 0));
+    assert!(view.watched.iter().all(|(name, ms, _)| name != "Client.xlsx" && *ms == 0));
     assert_eq!(f.coverage().latest_check_ms, 0);
     let l = look(&f);
     assert_eq!(l.unchecked, 2);
@@ -1635,8 +1635,8 @@ fn the_first_look_is_counted_until_it_is_done() {
     let checked = f.coverage().latest_check_ms;
     assert!(checked > 0);
     let files = f.view(false).watched;
-    assert!(files.contains(&("0.xlsx".into(), checked)));
-    assert!(files.contains(&("1.xlsx".into(), 0)));
+    assert!(files.contains(&("0.xlsx".into(), checked, false)));
+    assert!(files.contains(&("1.xlsx".into(), 0, false)));
     // A restart in the middle: still checking, the same two left.
     let mut f = Folder::load(f.dir.clone()).unwrap();
     assert!(f.coverage().scanning);
@@ -1765,9 +1765,9 @@ fn closing_in_excel_ends_the_quiet_wait() {
     // A close long before a save doesn't count.
     f.closed_in_excel(&plan, 1000);
     book(&plan, 2);
-    f.scan(1000 + QUIET, true).unwrap();
+    f.scan(1000 + CLOSED + 1, true).unwrap();
     let due = |f: &Folder, name: &str| f.books.values().find(|b| b.relative == Path::new(name)).unwrap().due;
-    assert_eq!(due(&f, "Plan.xlsx"), 1000 + 2 * QUIET);
+    assert_eq!(due(&f, "Plan.xlsx"), 1000 + CLOSED + 1 + QUIET);
     f.stop().unwrap();
 }
 
@@ -1857,7 +1857,7 @@ fn an_open_files_subfolder_is_shown_as_the_folders_rows_show_it() {
 }
 
 #[test]
-fn a_save_waits_to_be_checked_only_once_the_quiet_minutes_are_over() {
+fn a_save_waits_to_be_checked_only_once_the_quiet_period_is_over() {
     // While someone is still editing, the folder isn't behind: a changed
     // file counts as waiting once it's due, or when it's closed in Excel.
     let (root, mut f) = setup("awaiting");
@@ -1868,7 +1868,7 @@ fn a_save_waits_to_be_checked_only_once_the_quiet_minutes_are_over() {
     let now = clock();
     f.scan(now, true).unwrap();
     assert_eq!(f.coverage().changed, 1);
-    assert_eq!(f.coverage().awaiting_comparison, 0, "in its quiet minutes");
+    assert_eq!(f.coverage().awaiting_comparison, 0, "in its quiet period");
     f.closed_in_excel(&plan, now);
     assert_eq!(f.coverage().awaiting_comparison, 1, "closed: due now");
     f.stop().unwrap();
@@ -2066,5 +2066,35 @@ fn a_version_reviewed_during_the_first_look_is_not_listed_again() {
     assert!(after.mistakes.is_empty() && after.next.is_none());
     assert_eq!(after.unchecked, 0);
     assert!(f.coverage().first.is_none());
+    f.stop().unwrap();
+}
+
+#[test]
+fn check_now_obeys_the_version_and_ignores_metadata_only_saves() {
+    let (root, mut f) = setup("check-now");
+    let path = root.join("Plan.xlsx");
+    book(&path, 0);
+    let now = clock();
+    f.scan(now, true).unwrap();
+    book(&path, 1);
+    f.scan(now + 1, true).unwrap();
+    let stale = f.rows().remove(0).job;
+    book(&path, 2);
+    f.scan(now + 2, true).unwrap();
+    assert!(f.check_now(&[stale], now + 3).is_err());
+    assert!(f.next(now + 3).is_none());
+    let row = f.rows().remove(0);
+    assert_eq!(row.waiting_until, Some(now + 2 + QUIET));
+    assert_eq!(f.coverage().next_check_ms, row.waiting_until);
+    f.check_now(std::slice::from_ref(&row.job), now + 4).unwrap();
+    let job = f.next(now + 4).unwrap();
+    let same = Summary { unchanged: true, blocking: false, alerts: vec![], ..blocking() };
+    f.books.get_mut(&job.id).unwrap().preview = Some((job.clone(), same.clone()));
+    assert!(f.rows().is_empty());
+    f.finish(&job, same, now + 5, false).unwrap();
+    assert!(f.rows().is_empty());
+    assert_eq!(f.coverage().changed, 0);
+    assert!(!f.coverage().settling);
+    assert_eq!(f.view(false).watched, vec![("Plan.xlsx".into(), now + 5, true)]);
     f.stop().unwrap();
 }

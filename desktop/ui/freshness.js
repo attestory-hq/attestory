@@ -19,9 +19,18 @@ export function timestamp(last, monitoring) {
 }
 
 // Keep keyboard focus and scrolling intact. Never fetch status for a clock tick.
+export function countdown(deadline, now = Date.now()) {
+  const seconds = Math.ceil((deadline - now) / 1000);
+  return seconds > 0 ? "Checking automatically in " + seconds + "s" : "Queued for comparison";
+}
+
 export function startClock() {
   function tick() {
     if (document.hidden) return;
+    for (const time of document.querySelectorAll("time[data-due]")) {
+      const value = countdown(Number(time.dataset.due));
+      if (time.textContent !== value) time.textContent = value;
+    }
     for (const time of document.querySelectorAll("time[data-ms]")) {
       const value = age(Number(time.dataset.ms));
       if (time.textContent !== value) time.textContent = value;

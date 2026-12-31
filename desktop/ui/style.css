@@ -180,3 +180,6 @@ details p { color: var(--quiet); }
 @media (prefers-color-scheme: dark) {
   #home-art, #skip-art { background: var(--go); border-radius: var(--space-3); padding: var(--space-2); }
 }
+
+.skip-note { font-size: var(--size-small); color: var(--quiet); margin-top: var(--space-2); }
+#folder-now { padding: var(--space-2) 0; }

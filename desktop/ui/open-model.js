@@ -17,7 +17,7 @@ function state(v) {
   return {value_type: "text", value: v};
 }
 // What words.js reads from a finding: its kind, title and new content.
-const asFinding = f => ({kind: f.kind, title: f.title, after: state(f.to),
+const asFinding = f => ({kind: f.kind, title: f.title, from: f.from, to: f.to, after: state(f.to),
   locations: f.affected ? [f.location, ...f.affected] : undefined});
 
 // A review item's sentence, for alerts and the tray.

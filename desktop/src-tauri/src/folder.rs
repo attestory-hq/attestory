@@ -14,7 +14,9 @@ use std::{
 #[cfg(test)]
 mod tests;
 
-const QUIET: u64 = 600_000;
+// Folder writes may arrive in bursts. Excel saves have their own faster path.
+const QUIET: u64 = 15_000;
+const ALERT_MEMORY: u64 = 20 * 60_000;
 /// A save the folder sees this soon after the spreadsheet closed in Excel was
 /// its final save (the folder rescans at least every 90 s).
 const CLOSED: u64 = 120_000;
@@ -126,6 +128,9 @@ impl Book {
             (self.ready() && job.hash == self.current && job.base == self.seen).then_some(summary)
         })
     }
+    fn unchanged(&self) -> bool {
+        self.displayed().is_some_and(|s| s.complete && s.unchanged)
+    }
     fn needs(&self) -> bool {
         self.displayed().is_some_and(|s| s.blocking && !self.set_aside(s))
     }
@@ -136,7 +141,7 @@ impl Book {
     // Changed since its saved copy, and that change has a possible mistake:
     // its own row, in the window and the tray.
     fn flagged(&self) -> bool {
-        self.ready() && !self.result.as_ref().is_some_and(|r| r.complete && r.unchanged) && self.needs()
+        self.ready() && !self.unchanged() && self.needs()
     }
 }
 
@@ -186,6 +191,7 @@ pub struct Row {
     /// Where it is, to tell it's the same file as a workbook open in Excel.
     path: String,
     changed: u64,
+    waiting_until: Option<u64>,
     checked_ms: Option<u64>,
     message: String,
     needs: bool,
@@ -210,7 +216,8 @@ pub struct View {
     supported: bool,
     name: Option<String>,
     rows: Vec<Row>,
-    watched: Vec<(String, u64)>,
+    // Relative name, completed check time, and whether only file metadata changed.
+    watched: Vec<(String, u64, bool)>,
     choices: Vec<(String, String)>,
     notice: String,
     next: Option<Job>,
@@ -781,6 +788,11 @@ impl Folder {
         f.dir = dir;
         f.offline = true;
         f.notice = "Checking folder…".into();
+        // Bound deadlines persisted by older versions with a longer wait.
+        let deadline = clock().saturating_add(QUIET);
+        for book in f.books.values_mut() {
+            book.due = book.due.min(deadline);
+        }
         for (id, b) in &f.books {
             if *id != f.id(&b.relative)
                 || !watch::is_inside(&f.root, &f.root.join(&b.relative))
@@ -1154,7 +1166,7 @@ impl Folder {
                 continue;
             }
             if b.issue.is_empty()
-                && (!b.ready() || b.result.as_ref().is_some_and(|s| s.complete && s.unchanged))
+                && (!b.ready() || b.unchanged())
             {
                 continue;
             }
@@ -1202,7 +1214,7 @@ impl Folder {
                     r.text.clone()
                 }
             } else {
-                "Changed. Waiting for saves to finish.".into()
+                "Saved. Waiting for comparison.".into()
             };
             rows.push(Row {
                 job: b.job(id),
@@ -1220,6 +1232,7 @@ impl Folder {
                     .to_string(),
                 path: self.root.join(&b.relative).to_string_lossy().into_owned(),
                 changed: b.changed,
+                waiting_until: (comparable && b.displayed().is_none()).then_some(b.due),
                 checked_ms: b.displayed().filter(|r| r.complete).map(|_| b.checked_ms),
                 message,
                 needs: b.needs(),
@@ -1254,6 +1267,20 @@ impl Folder {
             }
         }
     }
+    // Only accelerate the exact saves the user saw, never a newer version.
+    fn check_now(&mut self, jobs: &[Job], now: u64) -> Result<()> {
+        for job in jobs {
+            self.valid(job)?;
+        }
+        for job in jobs {
+            let b = self.books.get_mut(&job.id).unwrap();
+            if !b.seen.is_empty() && b.displayed().is_none() {
+                b.due = b.due.min(now);
+            }
+        }
+        Ok(())
+    }
+
     fn next(&self, now: u64) -> Option<Job> {
         if self.offline {
             return None;
@@ -1507,6 +1534,7 @@ pub(crate) struct Coverage {
     checked: u64,
     latest_check_ms: u64,
     settling: bool,
+    next_check_ms: Option<u64>,
     progress: Option<(usize, usize)>,
     /// The first look, until it is done: "Checking 500 spreadsheets".
     first: Option<FirstProgress>,
@@ -1636,15 +1664,16 @@ impl Folder {
             } else {
                 c.covered += 1;
                 c.latest_check_ms = c.latest_check_ms.max(self.completed_check(id, b));
-                if b.ready() && !b.result.as_ref().is_some_and(|r| r.complete && r.unchanged) {
+                if b.ready() && !b.unchanged() {
                     c.changed += 1;
-                    // Due: the quiet minutes after a save are over, or it
+                    // Due: the quiet seconds after a save are over, or it
                     // was closed in Excel. Until then it's being edited.
                     if b.displayed().is_none() {
                         if b.due <= now {
                             c.awaiting_comparison += 1;
                         } else {
                             c.settling = true;
+                            c.next_check_ms = Some(c.next_check_ms.unwrap_or(b.due).min(b.due));
                         }
                     }
                     if b.flagged() {
@@ -1893,7 +1922,7 @@ fn covered(app: &AppHandle, path: &Path) -> bool {
     let k = key(path);
     let s = app.state::<Service>();
     let mut recent = s.recent.lock().unwrap();
-    recent.retain(|_, ms| clock().saturating_sub(*ms) < QUIET * 2);
+    recent.retain(|_, ms| clock().saturating_sub(*ms) < ALERT_MEMORY);
     let notified = recent.contains_key(&k);
     drop(recent);
     notified
@@ -2248,7 +2277,7 @@ impl Folder {
             rows: self.rows(),
             watched: self.books.iter()
                 .filter(|(_, b)| b.issue.is_empty() && !b.seen.is_empty())
-                .map(|(id, b)| (b.relative.display().to_string(), self.completed_check(id, b)))
+                .map(|(id, b)| (b.relative.display().to_string(), self.completed_check(id, b), b.unchanged()))
                 .collect(),
             choices: self
                 .books
@@ -2602,6 +2631,7 @@ pub async fn folder_action(
                 f.retry();
                 service.rescan.store(true, Ordering::Release);
             }
+            "check-now" if !prefs.paused_all => f.check_now(&batch.ok_or(STALE)?, clock())?,
             "all" => f.mark_all(&batch.unwrap_or_default())?,
             "remove" => f.remove(&job.ok_or(STALE)?)?,
             "unpair" => f.unpair(&job.ok_or(STALE)?)?,
