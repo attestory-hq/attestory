@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Desktop, what the real window showed:
+  - **Details in dark mode** takes the window's colours: the full report kept the light page's white panels and dark heading, which could barely be read on the dark window. The report and its checks are unchanged, and a light window draws it as before.
+  - **A spreadsheet marked as reviewed keeps its check time.** It stays in Recent activity, and "Last checked" no longer goes back to the first scan, also after a restart.
+  - **One other spreadsheet is named on its own row**, instead of behind "1 changed ›". Its bulk button reads "Mark as reviewed".
+  - Recent activity writes a subfolder as the rest of the window does: "Team / Headcount plan".
+
 - Desktop, a quieter and more precise window:
   - **Each possible mistake shows its edit**, old → new, under its sentence: "=(I10+J10)/2 → 32.5". A long formula is cut at 40 characters and shown in full on hover. A saved result that is only out of date has no such line, since its formula didn't change; nor does a comparison where rows, columns or sheets moved.
   - **"Show in Excel" is plain text**, like every action but the one safe next step, instead of a lime button on each finding. Details' "Show in Excel" too. A cell without a name is named by its address in the same type as a name, not in a code font.

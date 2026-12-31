@@ -102,7 +102,7 @@ export function createFolder(invoke, listen, back, notify) {
       if (task !== run) return;
       if (show) {
         // "Details": the full report as it is today, every finding included.
-        receipt.innerHTML = '<link rel="stylesheet" href="vendor/receipt.css">' + result.html;
+        receipt.innerHTML = '<link rel="stylesheet" href="vendor/receipt.css"><link rel="stylesheet" href="receipt-dark.css">' + result.html;
         $("folder-full").hidden = false;
         file = {source: "folder", screen: result.screen, pair, othersOpen: false, allChanges: false, paired: !pair && paired};
         if (!pair) {
@@ -696,7 +696,8 @@ export function createFolder(invoke, listen, back, notify) {
     $("recent").hidden = paused || !recent.length;
     const lines = recent.slice(0, 3).map(({name, checked}) => {
       const line = el("div", "file-line");
-      line.append(el("span", "", name));
+      // In the window's own words for a place: "Team / Headcount plan".
+      line.append(el("span", "", name.split("/").join(" / ")));
       showTime(line, {checked}, "");
       return line;
     });
@@ -729,7 +730,8 @@ export function createFolder(invoke, listen, back, notify) {
     // as one file.
     const batch = others.filter(r => r.bulk).map(r => r.job);
     $("folder-all").hidden = !batch.length;
-    $("folder-all").textContent = batch.length === rows.length ? "Mark all as reviewed" : "Mark " + batch.length + " as reviewed";
+    $("folder-all").textContent = batch.length === 1 ? "Mark as reviewed"
+      : batch.length === rows.length ? "Mark all as reviewed" : "Mark " + batch.length + " as reviewed";
     $("folder-all").onclick = () => refresh("all", {batch});
     const openMistakes = openRows.filter(r => r.mistake);
     // Listed by the first look until Excel has checked it (firstNeeds).
@@ -806,11 +808,16 @@ export function createFolder(invoke, listen, back, notify) {
       items.push(line);
     }
     if (others.length) {
-      items.push(linkRow({title: othersTitle(others, total), quiet: true,
-        onClick: () => { home.othersOpen = !home.othersOpen; drawHome(...homeArgs); }}));
-      items.at(-1).dataset.key = "other-changes";
-      items.at(-1).setAttribute("aria-expanded", String(home.othersOpen));
-      if (home.othersOpen) {
+      // One spreadsheet is named on its own row: a fold of one hides only
+      // its name. Two or more fold into "3 changed".
+      const single = others.length === 1;
+      if (!single) {
+        items.push(linkRow({title: othersTitle(others, total), quiet: true,
+          onClick: () => { home.othersOpen = !home.othersOpen; drawHome(...homeArgs); }}));
+        items.at(-1).dataset.key = "other-changes";
+        items.at(-1).setAttribute("aria-expanded", String(home.othersOpen));
+      }
+      if (single || home.othersOpen) {
         items.push(...capped(others, r => rowNode(r, labels), home.othersAll, () => { home.othersAll = true; drawHome(...homeArgs); }));
         if (!$("folder-all").hidden) {
           const bulk = el("div", "row actions");

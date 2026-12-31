@@ -223,8 +223,8 @@ assert.deepEqual(log, ["cancel stop-keep", "close settings", "cancel folder-keep
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node")
 def test_a_save_waiting_for_the_folder_is_excels_row_while_open():
     """Saved in Excel and checked there: no second row for the same file in
-    the folder's list, waiting or checked, and "Mark 1 as reviewed" counts
-    only the rows shown. A file not open keeps its row."""
+    the folder's list, waiting or checked, and "Mark as reviewed" counts
+    only the rows shown: here the one other, named on its own row. A file not open keeps its row."""
     _node("""
 const waiting = (name, id) => ({name, path:"/w/" + name, job:{id, base:"b", hash:"h"}, comparable:true, changed:1,
   message:"Saved. Waiting to be checked."});
@@ -238,13 +238,15 @@ await ui.start();
 assert(find("folder-rows", "2 changed"));
 ui.setOpen([{id:1, path:"/W/Q3 Forecast.xlsx", title:"Q3 Forecast", name:"Q3 Forecast.xlsx", mistake:true, result:true,
   message:"A formula was replaced by a number", checked:true}]);
-assert(find("folder-rows", "1 other changed"));
+assert(find("folder-rows", "Plan"));
+assert(!find("folder-rows", "1 other changed"));
 // Checked by the folder since, with nothing to confirm: still Excel's row.
 const checked = r => ({...r, checked_ms:5, bulk:true, message:"1 cell changed."});
 rows = [checked(waiting("Q3 Forecast.xlsx", "q")), checked(waiting("Plan.xlsx", "p"))];
 await ui.refresh();
-assert(find("folder-rows", "1 other changed"));
-assert.equal(get("folder-all").textContent, "Mark 1 as reviewed");
+assert(find("folder-rows", "Plan"));
+assert(!find("folder-rows", "1 other changed"));
+assert.equal(get("folder-all").textContent, "Mark as reviewed");
 """)
 
 

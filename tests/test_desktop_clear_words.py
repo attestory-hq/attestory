@@ -161,7 +161,9 @@ let s = await screenOf({covered:3, total:3, needs:2}, [
   {name:"Q3 Forecast.xlsx", parent:"2025", new_file:true, message:"New spreadsheet"}]);
 assert(s.lines.includes("Storage totals 2024 A total counts a subtotal twice ›"), JSON.stringify(s.lines));
 assert(s.lines.includes("Storage totals 2025 A total counts a subtotal twice ›"), JSON.stringify(s.lines));
-assert(s.lines.includes("1 other new spreadsheet ›"), JSON.stringify(s.lines));
+// One other spreadsheet: its own row, not a fold of one.
+assert(!s.lines.some(l => l.startsWith("1 other")), JSON.stringify(s.lines));
+assert(s.lines.some(l => l.startsWith("Q3 Forecast")), JSON.stringify(s.lines));
 // At the top of the folder there is nothing to add.
 s = await screenOf({covered:1, total:1, needs:1}, [{name:"Plan.xlsx", parent:"", ...mistake}]);
 assert(s.lines.includes("Plan A total counts a subtotal twice ›"), JSON.stringify(s.lines));
