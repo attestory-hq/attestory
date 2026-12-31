@@ -103,15 +103,18 @@
     <div id="workspace" hidden>
     <section id="workbooks-section">
       <section id="folder-list">
-        <img id="skip-art" src="setup.svg" width="106" height="118" alt="" hidden>
-        <img id="home-art" src="caught-up.svg" width="120" height="96" alt="" hidden>
+        <img id="skip-art" src="watching.svg" width="90" height="72" alt="" hidden>
+        <img id="pause-art" src="paused.svg" width="90" height="72" alt="" hidden>
+        <img id="home-art" src="caught-up.svg" width="90" height="72" alt="" hidden>
         <h1 id="folder-heading" tabindex="-1"></h1>
-        <p id="folder-notice" class="lead" role="status"></p>
-        <div class="actions"><button id="home-resume" class="plain" hidden>Resume checking</button></div>
-        <progress id="list-progress" aria-label="Checking spreadsheets" hidden></progress>
-        <div class="actions fresh-line">
-          <p id="home-time" class="fresh" hidden></p>
-          <button id="folder-now" class="plain" hidden>Check now</button>
+        <div id="home-status">
+          <p id="folder-notice" class="lead" role="status"></p>
+          <div class="actions"><button id="home-resume" class="plain" hidden>Resume checking</button></div>
+          <progress id="list-progress" aria-label="Checking spreadsheets" hidden></progress>
+          <div class="actions fresh-line">
+            <p id="home-time" class="fresh" hidden></p>
+            <button id="folder-now" class="plain" hidden>Check now</button>
+          </div>
         </div>
         <div id="home-choose" hidden>
           <button class="dark" id="choose-home">Choose a folder…</button>
@@ -123,6 +126,7 @@
           <p id="first-shown" class="lead" role="status"></p>
           <div class="actions"><button id="first-done" class="dark">Done</button></div>
         </section>
+        <input id="workbook-search" type="search" placeholder="Find a spreadsheet" aria-label="Find a spreadsheet" autocomplete="off" spellcheck="false" hidden>
         <div class="rows" id="folder-rows"></div>
         <p id="home-shown" class="lead" role="status"></p>
         <details id="watched" hidden>
@@ -151,7 +155,7 @@
       <div id="folder-confirm" class="confirm" hidden>
         <b id="confirm-book" hidden></b>
         <p id="folder-confirm-text">Mark as reviewed?</p>
-        <button id="folder-accept" class="dark">Yes</button>
+        <button id="folder-accept" class="dark">Mark as reviewed</button>
         <button id="folder-keep" class="plain">Cancel</button>
       </div>
       <div class="actions">

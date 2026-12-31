@@ -48,8 +48,13 @@ function checking(c) {
 // online, password-protected or too large are normal with OneDrive and
 // don't go away: the list says they weren't checked. `partial`: a check of
 // a spreadsheet open in Excel failed (openFailed).
+export function batchChecking(c) {
+  return !!(c?.awaiting_comparison && c.changed > 5 && !c.first && !c.offline && !c.index_unavailable && !c.scanning);
+}
+
 export const currentHeading = "You’re up to date";
 export function folderHeading(c, {checked = false, mistakes = 0, paused = false, partial = false, busy = false, waiting = false, disconnected = false, unavailable = false, closed = false, discovering = false} = {}) {
+  if (!paused && batchChecking(c)) return "Checking saved spreadsheets…";
   if (mistakes) return spreadsheets(mistakes) + " to check";
   if (paused) return "Checking paused";
   if (closed) return "Review a closed spreadsheet";
@@ -69,7 +74,7 @@ export function folderHeading(c, {checked = false, mistakes = 0, paused = false,
   if (noCoverage(c)) return "No spreadsheets checked in this folder";
   if (c?.covered === 0 && c.total === 0) return "Waiting for spreadsheets";
   if (c?.covered > 0 && exclusions(c)) return "Watching " + spreadsheets(c.covered);
-  if (c?.settling) return "Waiting for saves to finish";
+  if (c?.settling) return c.settling_count ? spreadsheets(c.settling_count) + " saved" : "Checking saved spreadsheets soon";
   if (c?.missing) return "Some spreadsheets are missing";
   return c?.covered || checked ? currentHeading : "Ready to check your next save";
 }
@@ -108,6 +113,8 @@ export function folderLead(c, paused = false, mistakes = 0) {
     return coverage(c).text;
   }
   // The same line with or without a possible mistake in the heading.
+  if (batchChecking(c)) return c.awaiting_comparison + " left to check" +
+    (mistakes ? " · " + mistakes + " to review so far" : "");
   if (c.first) return checkingLine(c);
   if (!c.covered && c.total === 0 && !mistakes) return "Add .xlsx or .xlsm files to " + c.name + ".";
   // Every reason, once: the list below names the files, not the reasons again.

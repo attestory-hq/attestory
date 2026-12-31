@@ -177,6 +177,8 @@ impl Alert {
 #[derive(Deserialize, Clone)]
 pub struct Summary {
     #[serde(default)]
+    pattern: Option<String>,
+    #[serde(default)]
     unchanged: bool,
     text: String,
     complete: bool,
@@ -192,6 +194,7 @@ fn reviewable(r: &Summary) -> bool {
 }
 #[derive(Serialize)]
 pub struct Row {
+    pattern: Option<String>,
     job: Job,
     name: String,
     parent: String,
@@ -1247,6 +1250,7 @@ impl Folder {
                 waiting_until: (comparable && b.displayed().is_none()).then_some(b.due),
                 checked_ms: b.displayed().filter(|r| r.complete).map(|_| b.checked_ms),
                 message,
+                pattern: b.displayed().and_then(|s| s.pattern.as_ref()).map(|s| digest(s.as_bytes())),
                 needs: b.needs(),
                 incomplete: b.displayed().is_some_and(|s| !s.complete),
                 new_file,
@@ -1559,6 +1563,7 @@ pub(crate) struct Coverage {
     checked: u64,
     latest_check_ms: u64,
     settling: bool,
+    settling_count: usize,
     next_check_ms: Option<u64>,
     progress: Option<(usize, usize)>,
     /// The first look, until it is done: "Checking 500 spreadsheets".
@@ -1630,6 +1635,16 @@ impl Coverage {
     pub(crate) fn limited_words(&self) -> String {
         if self.offline { format!("Can’t reach {}", self.name) } else { "Some checks couldn’t finish".into() }
     }
+    pub(crate) fn interrupted(&self) -> bool {
+        self.offline || self.index_unavailable
+    }
+
+    pub(crate) fn fully_checked(&self) -> bool {
+        self.latest_check_ms > 0 && self.total > 0 && self.covered == self.total
+            && !self.settling && self.awaiting_comparison == 0 && self.missing == 0
+            && self.pending == 0 && !self.limited() && !self.checking() && self.needs == 0
+    }
+
     /// The window's heading when nothing needs a look, in its order
     /// (coverage.js, folderHeading): an empty folder, files that aren't
     /// checked, saves still settling, files gone, else up to date.
@@ -1640,7 +1655,11 @@ impl Coverage {
         } else if self.covered > 0 && excluded > 0 {
             Some(format!("Watching {} spreadsheet{}", self.covered, if self.covered == 1 { "" } else { "s" }))
         } else if self.settling {
-            Some("Waiting for saves to finish".into())
+            Some(match self.settling_count {
+                0 => "Checking saved spreadsheets soon".into(),
+                1 => "1 spreadsheet saved".into(),
+                n => format!("{n} spreadsheets saved"),
+            })
         } else if self.missing > 0 {
             Some("Some spreadsheets are missing".into())
         } else if self.covered > 0 {
@@ -1712,6 +1731,7 @@ impl Folder {
                             c.awaiting_comparison += 1;
                         } else {
                             c.settling = true;
+                            c.settling_count += 1;
                             c.next_check_ms = Some(c.next_check_ms.unwrap_or(b.due).min(b.due));
                         }
                     }
@@ -1990,7 +2010,7 @@ fn notification(batch: &[(String, Alert)], private: bool) -> Option<(String, Str
     }
     let place = first.place.as_deref().unwrap_or(&first.location);
     Some((
-        crate::active::title_of(name),
+        crate::active::title_of(&crate::active::name_of(Path::new(name))),
         format!("{} at {place}.", first.title),
     ))
 }
@@ -2025,7 +2045,7 @@ impl Folder {
                 let fresh = !alert.known(&b.known);
                 b.known.extend(alert.keys().cloned());
                 if fresh && !muted && !skip(&path) {
-                    batch.push((crate::active::name_of(&path), alert));
+                    batch.push((path.to_string_lossy().into_owned(), alert));
                 }
             }
         }
@@ -2504,7 +2524,8 @@ pub(crate) fn start(app: &AppHandle) {
                 wake = now + 5000
             }
             let batch = f.alerts(now, prefs.alerts_muted, |path| covered(&app, path));
-            if let Some((title, body)) = notification(&batch, prefs.private_alerts) {
+            if let Some((title, body)) = notification(&batch, prefs.private_alerts)
+                .filter(|_| crate::checker::immediate_alert(&app, batch.iter().map(|(path, _)| PathBuf::from(path)))) {
                 let _ = app.notification().builder().title(title).body(body).show();
             }
             if refresh {
@@ -2732,6 +2753,7 @@ pub async fn folder_action(
                     "failed" => {
                         let b = f.books.get_mut(&job.id).unwrap();
                         b.result = Some(Summary {
+                            pattern: None,
                             text: "Changed. Couldn’t complete the comparison.".into(),
                             complete: false,
                             unchanged: false,

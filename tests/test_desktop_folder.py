@@ -392,7 +392,7 @@ process.stdout.write(JSON.stringify(out));
     # The list says what happened in one sentence; the file's screen names the cell.
     assert json.loads(result.stdout) == {
         "moved": ["Formula moved and changed · Fee (Plan!F4)", []],
-        "typed": ["A formula was replaced by a number", ["Fee: A formula was replaced by a number"]],
+        "typed": ["Plan · F4 — A formula was replaced by a number", ["Fee: A formula was replaced by a number"]],
     }
 
 
@@ -498,7 +498,7 @@ def test_changes_are_named_by_their_row_and_column(tmp_path):
     # Cut at a word, not inside one.
     assert out["long"]["text"] == "Revenue growth for the consolidated…, 2027: 0.065 → 0.07 (Assumptions!C25)"
     # A possible mistake: the list and the notification.
-    assert out["typed"]["text"] == "A formula was replaced by a number"
+    assert out["typed"]["text"] == "Revenue · F13 — A formula was replaced by a number"
     assert out["typed"]["alerts"][0]["title"] == "A formula was replaced by a number"
     assert out["typed"]["alerts"][0]["place"] == "Line 12, Total (Revenue!F13)"
     assert out["typed"]["alerts"][0]["location"] == "Revenue!F13"

@@ -168,7 +168,7 @@ function closeReport() {
   folders.close();
   visible = null;
   $("workbooks-section").hidden = false;
-  window.scrollTo(0, 0);
+  folders.restoreList();
 }
 await listen("forget-workbook", ({payload: path}) => {
   // Keep only the loaded code for a quick reopen. Worker messages are
@@ -443,7 +443,7 @@ async function checkSave({id, path, name}, queued) {
 }
 // ------------------------------------------------------------------ workbooks in use
 
-// Open spreadsheets, for the list: the title, one sentence, and the tile
+// Open spreadsheets, for the list: the title, one sentence, and the review indicator
 // when one has a possible mistake.
 let activeRevision = 0;
 async function renderActive() {

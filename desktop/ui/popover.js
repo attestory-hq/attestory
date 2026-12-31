@@ -1,4 +1,4 @@
-import {noCoverage, coverage, folderHeading, folderLead, progress, reviewRows} from "./coverage.js";
+import {batchChecking, noCoverage, coverage, folderHeading, folderLead, progress, reviewRows} from "./coverage.js";
 import {coalesced} from "./redraw.js";
 import {openRows, stableRows, startClock} from "./freshness.js";
 import {freshness, el, linkRow, showTime, tile} from "./screens.js";
@@ -51,7 +51,7 @@ async function render() {
   const s = await invoke("tray_summary");
   const c = s.folder;
   order = stableRows(s.workbooks, order);
-  const open = openRows(s);
+  const open = openRows(s).sort((a,b) => Number(!!b.active) - Number(!!a.active));
   const findings = s.findings.map(f => ({
     ...f, title: fileTitle(f.path.split(/[\\/]/).pop()), hover: f.path,
     mistake: true, needs: true, sentence: f.message, checked: f.checked_ms, monitoring: !s.paused,
@@ -62,13 +62,13 @@ async function render() {
   const disconnected = !!s.excel_message;
   $("pill").textContent = s.paused ? (mistakes ? "Paused" : "") : disconnected ? "Waiting" :
     c?.offline || c?.index_unavailable ? "Interrupted" :
-    s.discovering || c?.scanning || c?.first || open.some(w => w.checking) ? "Checking…" :
+    s.discovering || batchChecking(c) || c?.scanning || c?.first || open.some(w => w.checking) ? "Checking…" :
     noCoverage(c) || open.some(w => w.unavailable || w.incomplete) ? "" : "Watching";
   $("tray-title").textContent = folderHeading(c, {checked: open.some(r => r.checked), mistakes, paused: s.paused, disconnected,
     closed: ordinary.some(r => r.closed && !r.incomplete), discovering: s.discovering,
     unavailable: ordinary.some(r => r.unavailable), partial: open.some(w => w.incomplete), waiting: ordinary.some(w => w.waiting),
     busy: open.some(w => w.checking)});
-  $("tray-lead").textContent = !c ? (s.discovering || open.length || s.paused || disconnected ? "" : "Save a spreadsheet in Excel to check it.")
+  $("tray-lead").textContent = !c ? ""
     : state.limited && !noCoverage(c) && !s.paused && !c.first ? state.text : folderLead(c, s.paused, mistakes);
   freshness($("tray-time"), c, open, s.paused, findings.length > 0);
   progress($("tray-progress"), c, s.paused);

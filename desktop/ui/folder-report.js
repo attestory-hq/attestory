@@ -7,7 +7,7 @@ import {LINT_TIME_LIMIT, reportHtml} from "./report.js";
 import {sameWorkbook} from "./session.js";
 import {alertKey as openKey, changedLayout} from "./review.js";
 import {cellName, shown} from "./names.js";
-import {changePhrase, changeValues, hiddenFirst, mistakeEdit, mistakeSentence, typedKind, visible} from "./words.js";
+import {changePhrase, changeValues, hiddenFirst, locatedMistake, mistakeEdit, mistakeSentence, typedKind, visible} from "./words.js";
 import {arrange, relative, where} from "./changes.js";
 import {hiddenSheets, onHiddenSheet} from "./sheets.js";
 
@@ -63,13 +63,18 @@ export function folderSummary(report, inputs = [], origin = null, before = null,
     const first = inputs[0];
     text = inputs.length === 1 ? inputLine(first, after?.cells) : inputs.length + " inputs changed.";
   }
-  if (top && complete && errors.length) text = mistakeSentence(top);
+  if (top && complete && errors.length) text = locatedMistake(top.location, mistakeSentence(top));
   else if (top && complete && !inputs.length) text = top.title + (top.location ? " · " + place(top) : "");
   const review = report.findings.some(f => f.severity === "review");
   // Each possible mistake as the open-workbook check names it: set aside
   // there with "It’s intentional", the folder follows.
   const mistakes = [...new Set(errors.map(f => openKey({code: f.code || f.kind, location: f.location})))];
-  return {complete, text, blocking: errors.length > 0 || report.outcome === "FAIL", review, alerts, mistakes};
+  // Group only a single, identical formula edit. The main process returns
+  // a digest to the list so formulas stay out of the overview.
+  const pattern = complete && errors.length === 1 && top.location && top.before?.formula && top.after?.formula &&
+    top.before.formula !== top.after.formula
+    ? JSON.stringify([top.kind, top.location, top.before.formula, top.after.formula]) : undefined;
+  return {pattern, complete, text, blocking: errors.length > 0 || report.outcome === "FAIL", review, alerts, mistakes};
 }
 
 export function reviewHeading(report, summary) {
@@ -128,6 +133,8 @@ export function fileModel(report, before, after, origin, complete, alignment, hi
     if (edits.has(edit)) continue;
     edits.add(edit);
     mistakes.push({...named(f.location), kind: f.kind, sentence: mistakeSentence(f), hiddenSheet: onHiddenSheet(f.location, hidden),
+      missingSheet: f.kind === "missing_sheet" ? f.sheet : undefined,
+      savedError: cells?.[f.location]?.value_type === "error" ? cells[f.location].value : undefined,
       oldFormula: !layoutChanged && f.before?.formula && !f.after?.formula ? f.before.formula : null,
       ...(!layoutChanged && f.before && f.after ? mistakeEdit(f.before.formula, f.before, f.after.formula, f.after)
         : {edit: null, editHover: null})});

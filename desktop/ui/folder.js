@@ -1,7 +1,7 @@
 import {relayInflate} from "./inflate.js";
 import {compareFolder, lintFolder} from "./folder-report.js";
-import {currentHeading, leadSaysWhy, reviewRows, coverage, folderHeading, folderLead, onlineOnly, progress, savedCopies} from "./coverage.js";
-import {freshness, showTime, capped, addressLabel, cellLabel, el, linkRow, textButton, tile} from "./screens.js";
+import {currentHeading, leadSaysWhy, reviewRows, coverage, batchChecking, folderHeading, folderLead, onlineOnly, progress, savedCopies} from "./coverage.js";
+import {findingEvidence, freshness, showTime, capped, addressLabel, cellLabel, el, linkRow, textButton, tile} from "./screens.js";
 import {count as plural, fileTitle} from "./words.js";
 import {changeCount, relatedFindings, where} from "./changes.js";
 // Only Rust knows paths. Keep the job that produced a displayed receipt,
@@ -102,7 +102,7 @@ export function createFolder(invoke, listen, back, notify) {
       if (task !== run) return;
       if (show) {
         // "Details": the full report as it is today, every finding included.
-        receipt.innerHTML = '<link rel="stylesheet" href="vendor/receipt.css"><link rel="stylesheet" href="receipt-dark.css">' + result.html;
+        receipt.innerHTML = '<link rel="stylesheet" href="vendor/receipt.css">' + result.html;
         $("folder-full").hidden = false;
         file = {source: "folder", screen: result.screen, pair, othersOpen: false, allChanges: false, paired: !pair && paired};
         if (!pair) {
@@ -229,13 +229,22 @@ export function createFolder(invoke, listen, back, notify) {
       const row = el("div", "row mistake");
       const copy = el("div", "copy");
       row.dataset.reviewKey = JSON.stringify([m.location, m.kind, m.sentence]);
-      copy.append(cellLabel(m), el("small", "", m.sentence + hiddenNote(m)));
-      // The edit itself, old → new: "=(I10+J10)/2 → 32.5".
-      if (m.edit) {
-        const edit = el("small", "edit", m.edit[0] + " → " + m.edit[1]);
-        edit.title = m.editHover;
-        copy.append(edit);
+      copy.append(cellLabel(m));
+      const explanation = el("small");
+      if (m.missingSheet) {
+        explanation.append(el("span", "", "This formula refers to a missing sheet called "),
+          el("strong", "", m.missingSheet), el("span", "", hiddenNote(m)));
+      } else if (m.savedError && ["error_shown", "new_error", "spill_blocked"].includes(m.kind)) {
+        const reason = m.savedError === "#DIV/0!" ? "Excel saved a division-by-zero error here."
+          : m.savedError === "#REF!" ? "Excel saved a broken reference here."
+          : m.kind === "spill_blocked" ? "A dynamic array is blocked." : "Excel saved an error here.";
+        explanation.textContent = reason + hiddenNote(m);
+      } else {
+        explanation.textContent = m.sentence + hiddenNote(m);
       }
+      copy.append(explanation);
+      const evidence = findingEvidence(m);
+      if (evidence) copy.append(evidence);
       const actions = el("div", "actions");
       if (canShow && where(m.location)) actions.append(textButton("Show in " + appName, () => showCell(m)));
       if (m.oldFormula) {
@@ -244,7 +253,7 @@ export function createFolder(invoke, listen, back, notify) {
       }
       if (open) actions.append(textButton("It’s intentional", () => file.onIntentional(m.signature)));
       copy.append(actions);
-      row.append(tile(), copy);
+      row.append(copy);
       return row;
     };
     const pageSize = 10;
@@ -275,7 +284,7 @@ export function createFolder(invoke, listen, back, notify) {
       toggle.setAttribute("aria-expanded", String(expanded));
       actions.append(toggle);
       copy.append(actions);
-      row.append(tile(), copy);
+      row.append(copy);
       items.push(row);
       if (!expanded) continue;
       if (n <= pageSize) {
@@ -343,6 +352,7 @@ export function createFolder(invoke, listen, back, notify) {
 
   const breadcrumb = (...parts) => parts.filter(Boolean).join("/").split(/[\\/]+/).join(" / ");
   function showScreen(title, hover, place = "") {
+    if (!$("workbooks-section").hidden) returnY = window.scrollY || 0;
     $("review-place").textContent = place;
     $("review-place").hidden = !place;
     $("confirm-book").textContent = [place, title].filter(Boolean).join(" / ");
@@ -411,7 +421,7 @@ export function createFolder(invoke, listen, back, notify) {
   // After the first scan, once: earlier versions, then possible mistakes.
   // A line with nothing to say is left out; with neither, nothing changes.
   // Rows are added in the order results arrive, so nothing jumps.
-  let earlierOpen = false, earlierAll = false, mistakesAll = false, firstShown;
+  let earlierOpen = false, earlierLimit = 5, mistakesLimit = 5, firstShown;
   const tried = new Set();
   const firstRows = new Map();
   // A spreadsheet the first look found that Excel has checked since: Excel's
@@ -454,13 +464,13 @@ export function createFolder(invoke, listen, back, notify) {
     // What wasn't checked has its own row in the list, with the reasons.
     $("first-status").textContent = paused && first.waiting ? "Checking paused." : "";
     $("first-done").textContent = first.waiting ? "Hide" : "Done";
-    const data = JSON.stringify([first.earlier, mistakes, earlierOpen, earlierAll, mistakesAll, paused]);
+    const data = JSON.stringify([first.earlier, mistakes, earlierOpen, earlierLimit, mistakesLimit, paused]);
     if (firstShown === data) return;
     firstShown = data;
     firstRows.clear();
-    const more = (rows, all, expand) => {
-      if (all || rows.length <= 5) return [];
-      const button = element("button", (rows.length - 5) + " more", "row quiet");
+    const more = (rows, limit, expand) => {
+      if (rows.length <= limit) return [];
+      const button = element("button", Math.min(10, rows.length - limit) + " more", "row quiet");
       button.onclick = () => { expand(); firstLook(first); };
       return [button];
     };
@@ -476,7 +486,7 @@ export function createFolder(invoke, listen, back, notify) {
       line.append(words);
       if (earlierOpen) {
         const list = element("div", "", "rows");
-        for (const pair of earlierAll ? first.earlier : first.earlier.slice(0, 5)) {
+        for (const pair of first.earlier.slice(0, earlierLimit)) {
           const li = el("div", "row");
           const copy = element("div", "", "folder-copy");
           const name = element("button", pairName(pair), "link pair");
@@ -489,7 +499,7 @@ export function createFolder(invoke, listen, back, notify) {
           li.append(copy, differ);
           list.append(li);
         }
-        line.append(list, ...more(first.earlier, earlierAll, () => { earlierAll = true; }));
+        line.append(list, ...more(first.earlier, earlierLimit, () => { earlierLimit += 10; }));
       }
       lines.push(line);
     }
@@ -501,12 +511,12 @@ export function createFolder(invoke, listen, back, notify) {
       line.append(element("p", counted ? "Possible mistakes"
         : spreadsheets(mistakes.length, "has a possible mistake", "have a possible mistake")));
       const list = element("div", "", "rows");
-      for (const m of mistakesAll ? mistakes : mistakes.slice(0, 5)) {
+      for (const m of mistakes.slice(0, mistakesLimit)) {
         const li = firstRow(m);
         firstRows.set(m.id, li);
         list.append(li);
       }
-      line.append(list, ...more(mistakes, mistakesAll, () => { mistakesAll = true; }));
+      line.append(list, ...more(mistakes, mistakesLimit, () => { mistakesLimit += 10; }));
       lines.push(line);
     }
     $("first-lines").replaceChildren(...lines);
@@ -574,6 +584,7 @@ export function createFolder(invoke, listen, back, notify) {
     // "320 left.". What wasn't checked has its own line.
     // The heading's own count: the line under it never disagrees with it.
     const mistakes = headingState.mistakes ?? (c?.needs ?? 0) + openRows.filter(r => r.mistake && !r.folderNeeds).length;
+    $("folder-notice").setAttribute("aria-live", batchChecking(c) ? "off" : "polite");
     if (c) $("folder-notice").textContent = paused ? pausedLine() : folderLead(c, paused, mistakes);
     $("folder-notice").classList.toggle("limited", state.limited);
     $("folder-health").textContent = state.text;
@@ -590,10 +601,12 @@ export function createFolder(invoke, listen, back, notify) {
     if (fresh) return total ? plural(n, "other", "others") + ", new or changed" : n + " new or changed";
     return total ? plural(n, "other changed", "others changed") : plural(n, "changed", "changed");
   }
-  // The list: spreadsheets with a possible mistake, each with its orange
-  // tile and one sentence; everything else folded into "3 others changed";
+  // The list: spreadsheets with a possible mistake, each with its outlined
+  // indicator and one sentence; everything else folded into "3 others changed";
   // and one line whenever anything wasn't checked, even with nothing else.
-  const home = {mistakesAll: false, othersOpen: false, othersAll: false, uncheckedOpen: false, overOpen: false, foundOpen: false, foundAll: false};
+  let order = [], query = "", returnY = 0;
+  const limits = new Map(), expanded = new Set();
+  const home = {othersOpen: false, uncheckedOpen: false, overOpen: false, foundOpen: false};
   // Paused: said under the heading too, whatever the heading, with Resume.
   const pausedLine = () => $("folder-heading").textContent === "Checking paused"
     ? "Nothing is checked until you resume." : "Checking paused. Nothing is checked until you resume.";
@@ -654,12 +667,19 @@ export function createFolder(invoke, listen, back, notify) {
   let watched = [], rosterKey, supported = false;
   function watchedFiles() {
     if (!$("watched").open) return;
-    const files = watched.map(([name, checked]) => {
+    const limit = limits.get("roster") ?? 10;
+    const files = watched.slice(0, limit).map(([name, checked]) => {
       const file = el("div", "file-line");
       file.append(el("span", "", name));
       showTime(file, {checked, monitoring: !paused});
       return file;
     });
+    if (watched.length > limit) {
+      files.push(textButton("Show " + Math.min(10, watched.length - limit) + " more", () => {
+        limits.set("roster", limit + 10);
+        watchedFiles();
+      }));
+    }
     $("watched-files").replaceChildren(...files);
   }
 
@@ -669,8 +689,11 @@ export function createFolder(invoke, listen, back, notify) {
     const available = !c?.offline && !c?.index_unavailable && !c?.scanning;
     const ready = heading === currentHeading;
     $("home-art").hidden = !ready;
+    $("home-status").classList.toggle("current", ready && !!c?.latest_check_ms);
     $("home-choose").hidden = !!c || !supported || paused || discovering || disconnected || !!openRows.length;
-    $("skip-art").hidden = $("home-choose").hidden;
+    const interrupted = paused || disconnected || !!c?.offline || !!c?.index_unavailable;
+    $("pause-art").hidden = !interrupted || !!headingState.mistakes;
+    $("skip-art").hidden = interrupted || ready || !!c || !!openRows.length || discovering || !!openNotes.length;
     freshness($("home-time"), c, openRows, paused, rows.some(r => r.needs));
     const list = $("watched");
     list.hidden = !available || !watched.length;
@@ -747,6 +770,9 @@ export function createFolder(invoke, listen, back, notify) {
     if (key === homeKey) return;
     homeKey = key;
     const focused = document.activeElement?.dataset?.key;
+    const anchor = window.scrollY && !$("workbooks-section").hidden
+      ? [...$("folder-rows").children].find(n => n.dataset.key && n.getBoundingClientRect().bottom > 0) : null;
+    const anchorTop = anchor?.getBoundingClientRect().top;
     // One count per spreadsheet: one open in Excel, or with a possible
     // mistake after a save, that the first look lists is counted there.
     // After "Done" what it found is listed quietly below, not counted.
@@ -781,34 +807,139 @@ export function createFolder(invoke, listen, back, notify) {
       node.dataset.key = "folder " + r.job.id;
       return node;
     };
-    const mistakes = [...openMistakes.map(r => () => openNode(r)), ...needs.map(r => () => folderRow(r))];
-    const items = capped(mistakes, make => make(), home.mistakesAll, () => { home.mistakesAll = true; homeKey = null; drawHome(...homeArgs); });
+    const search = $("workbook-search");
+    search.hidden = !query && Math.max(watched.length, c?.covered || 0, rows.length + historical.length, openRows.length) <= 10;
+    const matches = name => !query || name.toLowerCase().includes(query);
+    const visible = r => matches([r.parent, r.place, r.name, r.title].filter(Boolean).join("/"));
+    const redraw = () => { homeKey = null; drawHome(...homeArgs); };
+    search.oninput = () => {
+      query = search.value.trim().toLowerCase();
+      limits.clear();
+      redraw();
+    };
+    const page = (key, list, render, initial = 5) => {
+      const limit = limits.get(key) ?? initial;
+      const result = list.slice(0, limit).map(render);
+      if (list.length > limit) {
+        // The count left only when it differs from what the button shows.
+        const left = list.length - limit;
+        const more = textButton("Show " + Math.min(10, left) + " more" + (left > 10 ? " (" + left + " left)" : ""), () => {
+          limits.set(key, limit + 10);
+          redraw();
+        }, "row quiet");
+        more.dataset.key = "more-" + key;
+        result.push(more);
+      }
+      return result;
+    };
+    const fold = (key, title, sentence, list, render, initial = 5) => {
+      // A group of possible mistakes is marked as each of its rows is.
+      const button = linkRow({title, sentence, quiet: !sentence, mistake: !!sentence, onClick: () => {
+        if (expanded.has(key)) expanded.delete(key);
+        else expanded.add(key);
+        redraw();
+      }});
+      button.dataset.key = key;
+      button.setAttribute("aria-expanded", String(expanded.has(key)));
+      return expanded.has(key) ? [button, ...page(key, list, render, initial)] : [button];
+    };
+    const ranked = [...openMistakes.map(r => ({r, key: "open " + r.id, draw: openNode})),
+      ...needs.map(r => ({r, key: "folder " + r.job.id, draw: folderRow}))];
+    const rank = new Map(order.map((id, i) => [id, i]));
+    // Keep existing rows in place while the next checks finish.
+    const reading = anchor || focused || $("folder-rows").matches?.(":hover");
+    ranked.sort((a, b) => (reading ? 0 : Number(!!b.r.active) - Number(!!a.r.active))
+      || (rank.get(a.key) ?? order.length) - (rank.get(b.key) ?? order.length));
+    order = ranked.map(entry => entry.key);
+    const patterns = new Map(), entries = [];
+    for (const entry of ranked) {
+      const {r} = entry;
+      if (!visible(r)) continue;
+      if (!r.pattern || query || r.active) { entries.push([entry]); continue; }
+      if (!patterns.has(r.pattern)) {
+        patterns.set(r.pattern, []);
+        entries.push(patterns.get(r.pattern));
+      }
+      patterns.get(r.pattern).push(entry);
+    }
+    const times = ranked.map(({r}) => r.checked_ms || r.checked);
+    const shared = !first && !disconnected && !query && !paused && !interrupted && !c?.awaiting_comparison && !c?.settling &&
+      times.length > 1 && times.every(t => t > 0) && Math.max(...times) - Math.min(...times) < 30000;
+    if (shared) {
+      const clock = $("home-time");
+      clock.replaceChildren();
+      clock.hidden = false;
+      showTime(clock, {checked: Math.max(...times)}, "Last checked ");
+    }
+    const draw = ({r, draw}) => draw(shared ? {...r, checked: null, checked_ms: null} : r);
+    // The group already explains the edit. Each workbook still opens its own review.
+    const member = entry => {
+      const node = draw({...entry, r: {...entry.r, message: ""}});
+      node.className += " group-member";
+      return node;
+    };
+    const items = page("issues", entries, group => group.length === 1 ? [draw(group[0])] :
+      fold("group-" + group[0].r.pattern, group.length + " spreadsheets with the same formula change",
+        group[0].r.message, group, member), 5).flat();
     items.push(...openNotes.map(text => {
-      const note = el("div", "row quiet", text);
+      const note = el("div", "row quiet");
       note.setAttribute("role", "status");
+      note.append(el("small", "", text));
       return note;
     }));
-    items.push(...openOthers.map(openNode));
-    if (historical.length) {
-      items.push(el("h2", "", "Last known findings"));
-      for (const r of historical) {
+    const healthy = [];
+    openOthers.sort((a,b) => Number(!!b.active) - Number(!!a.active));
+    for (const r of openOthers.filter(visible)) {
+      if (!r.active && r.healthy && !query) healthy.push(r);
+      else items.push(openNode(r));
+    }
+    if (healthy.length > 5 || (total > 0 && healthy.length > 1)) items.push(...fold("healthy", healthy.length + " open spreadsheets with no issues", "", healthy, openNode));
+    else items.push(...healthy.map(openNode));
+    const past = historical.filter(visible);
+    if (past.length) {
+      const oldRow = r => {
         const line = el("div", "row quiet");
         const copy = el("div", "copy");
         copy.append(el("b", "", breadcrumb(r.parent, fileTitle(r.name))), el("small", "", r.message));
         showTime(copy, {checked: r.checked_ms, monitoring: false});
         line.append(copy);
-        items.push(line);
-      }
+        return line;
+      };
+      if (query) items.push(el("h2", "", "Last known findings"), ...page("history", past, oldRow));
+      else items.push(...fold("history", "Last known findings (" + past.length + ")", "", past, oldRow));
     }
-    if (waiting.length) {
+    if (query) {
+      $("recent").hidden = true;
+      $("watched").hidden = true;
+      const extra = rows.filter(r => !r.needs && visible(r) && !inExcel.has(pathKey(r.path)));
+      const listed = new Set(rows.map(r => [r.parent, r.name].filter(Boolean).join("/").replaceAll("\\", "/")));
+      for (const r of openRows) listed.add([r.place, r.path?.split(/[\\/]/).pop() || r.title].filter(Boolean).join("/"));
+      const rest = interrupted ? [] : watched.filter(([name]) => matches(name) && !listed.has(name.replaceAll("\\", "/")));
+      items.push(...page("matches", [...extra, ...rest], r => {
+        if (!Array.isArray(r)) {
+          if (r.waiting_until == null) return rowNode(r, labels);
+          return el("div", "row quiet", breadcrumb(r.parent, fileTitle(r.name)) + " · Waiting to be checked");
+        }
+        const line = el("div", "row quiet");
+        line.append(el("span", "", r[0]));
+        showTime(line, {checked: r[1], monitoring: !paused});
+        return line;
+      }));
+      if (items.length === openNotes.length) items.push(el("p", "quiet", "No matching spreadsheets"));
+      $("folder-rows").replaceChildren(...items);
+      return;
+    }
+    if (waiting.length && (!batchChecking(c) || paused)) {
       // One quiet line, nothing to open: how many, in the heading's words,
       // and which. Check now sits beside the time.
       const line = el("div", "row quiet");
       line.dataset.key = "waiting";
       const copy = el("div", "copy");
       const names = waiting.slice(0, 3).map(r => breadcrumb(r.parent, fileTitle(r.name)));
-      copy.append(el("b", "", waiting.length + " waiting to be checked"),
-        el("small", "", names.join(", ") + (waiting.length > 3 ? " and " + (waiting.length - 3) + " more" : "")));
+      if ($("folder-heading").textContent !== plural(waiting.length, "spreadsheet", "spreadsheets") + " saved") {
+        copy.append(el("b", "", waiting.length + " waiting to be checked"));
+      }
+      copy.append(el("small", "", names.join(", ") + (waiting.length > 3 ? " and " + (waiting.length - 3) + " more" : "")));
       line.append(copy);
       items.push(line);
     }
@@ -823,7 +954,7 @@ export function createFolder(invoke, listen, back, notify) {
         items.at(-1).setAttribute("aria-expanded", String(home.othersOpen));
       }
       if (single || home.othersOpen) {
-        items.push(...capped(others, r => rowNode(r, labels), home.othersAll, () => { home.othersAll = true; drawHome(...homeArgs); }));
+        items.push(...page("other", others, r => rowNode(r, labels)));
         if (!$("folder-all").hidden) {
           const bulk = el("div", "row actions");
           bulk.append($("folder-all"));
@@ -836,7 +967,7 @@ export function createFolder(invoke, listen, back, notify) {
       items.push(linkRow({title: plural(found.length, "spreadsheet already had a possible mistake", "spreadsheets already had a possible mistake"),
         quiet: true, onClick: () => { home.foundOpen = !home.foundOpen; drawHome(...homeArgs); }}));
       items.at(-1).setAttribute("aria-expanded", String(!!home.foundOpen));
-      if (home.foundOpen) items.push(...capped(found, m => firstRow(m, $("home-shown")), home.foundAll, () => { home.foundAll = true; drawHome(...homeArgs); }));
+      if (home.foundOpen) items.push(...page("found", found, m => firstRow(m, $("home-shown"))));
     }
     // Over the limits, and not checked: each its own line, as each asks
     // something different of the user.
@@ -864,6 +995,10 @@ export function createFolder(invoke, listen, back, notify) {
       }
     }
     $("folder-rows").replaceChildren(...items);
+    if (anchor) {
+      const current = items.find(n => n.dataset?.key === anchor.dataset.key);
+      if (current) window.scrollBy(0, current.getBoundingClientRect().top - anchorTop);
+    }
     // Keep the keyboard where it was when a row is redrawn.
     if (focused) items.find(n => n.dataset?.key === focused)?.focus?.({preventScroll: true});
   }
@@ -894,6 +1029,7 @@ export function createFolder(invoke, listen, back, notify) {
     $("watch-folder").hidden = !!name;
     $("change-folder").hidden = !name || !!view.coverage?.index_unavailable;
     $("stop-folder").hidden = !name;
+    const changedFolder = view.switched || folderName !== name;
     folderName = name;
     $("folder-storage").textContent = name ? name + " · " + savedCopies(count, bytes) : "";
     if (view.coverage || notice) paused = notice === "Checking paused";
@@ -902,7 +1038,14 @@ export function createFolder(invoke, listen, back, notify) {
     $("folder-online").textContent = c?.scanning ? "" : onlineOnly(c);
     $("folder-online").hidden = !$("folder-online").textContent;
     supported = !!view.supported;
-    if (view.switched) $("watched").open = false;
+    if (changedFolder) {
+      $("watched").open = false;
+      earlierLimit = mistakesLimit = 5;
+      order = [];
+      query = $("workbook-search").value = "";
+      limits.clear();
+      expanded.clear();
+    }
     const nextKey = JSON.stringify([supported, view.watched]);
     if (nextKey !== rosterKey) {
       rosterKey = nextKey;
@@ -1046,7 +1189,7 @@ export function createFolder(invoke, listen, back, notify) {
     if (first) {
       const match = look?.mistakes.find(m => m.id === job.id && m.hash === job.base);
       if (match) {
-        mistakesAll = true;
+        mistakesLimit = Math.max(mistakesLimit, look.mistakes.indexOf(match) + 1);
         firstLook(look);
         const node = firstRows.get(job.id);
         node.tabIndex = -1;
@@ -1062,6 +1205,6 @@ export function createFolder(invoke, listen, back, notify) {
     $("folder-heading").focus();
     $("folder-notice").textContent = "That review has changed. Check the latest list below.";
   }
-  return {reviewTarget, start, interrupt, close, choose, retry, refresh, setOpen, showOpen, setPlatform, openId,
+  return {reviewTarget, restoreList: () => window.scrollTo(0, returnY), start, interrupt, close, choose, retry, refresh, setOpen, showOpen, setPlatform, openId,
     get status() { return coverage(current, paused); }};
 }

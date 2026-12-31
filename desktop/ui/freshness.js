@@ -19,9 +19,19 @@ export function timestamp(last, monitoring) {
 }
 
 // Keep keyboard focus and scrolling intact. Never fetch status for a clock tick.
+export function nextCheck(due, now = Date.now()) {
+  const seconds = Math.ceil((due - now) / 1000);
+  if (seconds <= 0) return "Waiting for the next check…";
+  return "Checking automatically in " + seconds + (seconds === 1 ? " second" : " seconds");
+}
+
 export function startClock() {
   function tick() {
     if (document.hidden) return;
+    for (const node of document.querySelectorAll("[data-due]")) {
+      const value = nextCheck(Number(node.dataset.due));
+      if (node.textContent !== value) node.textContent = value;
+    }
     for (const time of document.querySelectorAll("time[data-ms]")) {
       const value = age(Number(time.dataset.ms));
       if (time.textContent !== value) time.textContent = value;
@@ -86,6 +96,8 @@ export function openRows(status, phases = new Map()) {
       id: w.id || w.path, title: fileTitle(w.name), hover: w.path, path: w.path, place: w.subfolder,
       sentence: stopped ? (w.unavailable || last.headline || "Not fully checked") + " · Last check found: " + warning
         : w.unavailable || phase || last?.headline || (status.excel_message ? "Waiting for Excel" : waitingLine(status.paused)),
+      active: w.label?.startsWith("Active in ") ?? false,
+      healthy: last?.outcome === "PASS" && !last.issues && !w.unavailable && !warning && !w.checking && !w.settling,
       mistake: last?.outcome === "FAIL", folderNeeds: w.folder_needs, firstNeeds: w.first_needs,
       // Excel has checked it: its row speaks for a file the first look found.
       result: !!w.last,

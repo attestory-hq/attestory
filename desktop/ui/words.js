@@ -28,7 +28,7 @@ function narrowed(f) {
   const side = edges.indexOf(1);
   if (side < 0) return "The total now uses " + range(b) + " instead of " + range(a);
   const omitted = (side % 2 ? "row " : "column ") + a[side];
-  return "The total now excludes " + omitted + " (" + range(a) + " → " + range(b) + ")";
+  return "The total now excludes " + omitted;
 }
 
 // A possible mistake, in one short sentence.
@@ -54,7 +54,7 @@ const MISTAKES = {
   error_hidden: () => "A formula now hides an error",
   lookup_made_approximate: () => "A lookup was changed to an approximate match",
   new_error: f => f.after?.value ? "This cell now shows " + f.after.value : null,
-  missing_sheet: () => "A formula refers to a sheet that doesn’t exist",
+  missing_sheet: f => f.sheet ? "This formula refers to a missing sheet called " + f.sheet : "A formula refers to a sheet that doesn’t exist",
   subtotal_counted_twice: () => "A total counts a subtotal twice",
   cell_counted_twice: () => "A sum adds some cells twice",
   name_redirected: () => "A named range now points elsewhere",
@@ -112,6 +112,13 @@ export const visible = f => SEEN.has(f?.kind);
 // Hidden mistakes first, otherwise in the order given.
 export const hiddenFirst = list => [...list.filter(f => !visible(f)), ...list.filter(visible)];
 
+// Split at the final separator so sheet names containing ! stay intact.
+export function locatedMistake(location, sentence) {
+  const at = location?.lastIndexOf("!");
+  if (!(at > 0) || !/^\$?[A-Z]{1,3}\$?\d+$/i.test(location.slice(at + 1))) return sentence;
+  return location.slice(0, at) + " · " + location.slice(at + 1) + " — " + sentence;
+}
+
 export function mistakeSentence(f) {
   return MISTAKES[f.kind]?.(f) ?? title(f);
 }
@@ -158,8 +165,8 @@ const clip = text => [...text].length > 40 ? [...text].slice(0, 39).join("") + "
 export function mistakeEdit(oldFormula, old, newFormula, now) {
   const full = [oldFormula || fullValue(old), newFormula || fullValue(now)];
   if (full[0] === full[1]) return {edit: null, editHover: null};
-  return {edit: [oldFormula ? clip(oldFormula) : value(old), newFormula ? clip(newFormula) : value(now)],
-    editHover: full.join(" → ")};
+  const edit = [oldFormula ? clip(oldFormula) : value(old), newFormula ? clip(newFormula) : value(now)];
+  return {edit: edit[0] === edit[1] ? full : edit, editHover: full.join(" → ")};
 }
 
 // The same value in full, for hover: nothing shortened, nothing rounded.
@@ -181,3 +188,15 @@ export const count = plural;
 
 // "Budget v4.xlsx" is shown as "Budget v4"; the full name stays on hover.
 export const fileTitle = name => String(name ?? "").replace(/\.(xlsx|xlsm)$/i, "");
+
+// A reference is safe to call out only if all surrounding tokens match.
+// Leave text, sheet names, tables and function names intact.
+export function referenceEdits(before, after) {
+  if (![before, after].every(v => typeof v === "string" && v.startsWith("=") && !/[\[\]…]/.test(v))) return null;
+  const split = formula => formula.split(/("(?:[^"]|"")*"|'(?:[^']|'')*'|[\w.$]+!?)/g);
+  const parts = [split(before), split(after)];
+  const cell = /^\$?[A-Z]{1,3}\$?[1-9]\d{0,6}$/i;
+  if (parts[0].length !== parts[1].length || parts[0].some((v, i) =>
+    v !== parts[1][i] && (!cell.test(v) || !cell.test(parts[1][i]) || /^\s*\(/.test(parts[0][i+1])))) return null;
+  return parts.map((tokens, n) => tokens.map((text, i) => ({text, changed: text !== parts[1-n][i]})));
+}

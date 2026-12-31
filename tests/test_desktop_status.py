@@ -302,13 +302,12 @@ for (const [c, paused] of [[{covered:500, first}, true], [{covered:500, first, o
 @needs_node
 def test_saves_wait_for_comparison_without_showing_as_changes():
     """A save waiting its 15 s is listed apart from changes, in the heading's
-    words, with Check now. No ticking countdown: the time line keeps the
-    last check."""
+    words, with a countdown and Check now."""
     _node(STUB + """
 const deadline = Date.now()+15000;
 const pending = {id:"a",hash:"new",base:"old"};
 const view = {name:"Reports", supported:true, choices:[], count:2, bytes:1,
-  coverage:{name:"Reports",covered:2,total:2,settling:true,next_check_ms:deadline,latest_check_ms:Date.now()-60000},
+  coverage:{name:"Reports",covered:2,total:2,settling:true,settling_count:1,next_check_ms:deadline,latest_check_ms:Date.now()-60000},
   rows:[{name:"A.xlsx", comparable:true, job:pending, waiting_until:deadline},
         {name:"B.xlsx", comparable:true, job:{id:"b"}, message:"1 cell changed."}]};
 let batch;
@@ -317,9 +316,14 @@ const ui = createFolder(async(cmd,args)=>{
   return view;
 },async()=>{},()=>{},()=>{});
 await ui.start();
-assert.match(text(get("home-time")), /^Last checked 1 min ago$/);
-assert(!all(get("home-time")).some(n => n.dataset?.due));
-assert.match(text(get("folder-rows")), /1 waiting to be checked/);
+assert.equal(get("folder-heading").textContent, "1 spreadsheet saved");
+assert.match(text(get("home-time")), /^Checking automatically in /);
+assert(all(get("home-time")).some(n => n.dataset?.due === String(deadline)));
+const {nextCheck} = await import("./ui/freshness.js");
+assert.equal(nextCheck(deadline, deadline-12000), "Checking automatically in 12 seconds");
+assert.equal(nextCheck(deadline, deadline-1), "Checking automatically in 1 second");
+assert.equal(nextCheck(deadline, deadline+1), "Waiting for the next check…");
+assert.match(text(get("folder-rows")), /A/);
 // One checked change: named on its own row, not folded into "1 changed".
 assert.match(text(get("folder-rows")), /B 1 cell changed[.]/);
 assert.doesNotMatch(text(get("folder-rows")), /1 changed/);
@@ -342,7 +346,7 @@ import {itemSentence} from './ui/open-model.js';
 const kind = "range_narrowed";
 const from = "=SUM($A9:$E9)", to = "=SUM($A9:$D9)";
 const sentence = itemSentence({kind,from,to});
-assert.equal(sentence, "The total now excludes column E (A9:E9 → A9:D9)");
+assert.equal(sentence, "The total now excludes column E");
 assert.equal(mistakeSentence({kind,before:{formula:from},after:{formula:to}}),sentence);
 assert.match(itemSentence({kind,from:"=SUM(Z1:AA1)",to:"=SUM(Z1:Z1)"}), /column AA/);
 assert.match(itemSentence({kind,from:"=SUM(C4:C12)",to:"=SUM(C5:C12)"}), /row 4/);
@@ -358,6 +362,81 @@ const s = await screenOf({offline:true}, [
   {name:"Budget.xlsx",needs:true,parent:"West",message:"Narrowed",checked_ms:Date.now()}
 ]);
 assert.equal(s.heading,"Can’t reach Clients");
+const history = get("folder-rows").children[0];
+assert.match(text(history), /Last known findings/);
+assert.doesNotMatch(text(get("folder-rows")), /Budget/);
+history.onclick();
 assert.match(text(get("folder-rows")), /Last known findings.*West.*Budget.*Narrowed/);
-assert(!all(get("folder-rows")).some(n => n.onclick));
+assert(!get("folder-rows").children[1].onclick);
+""")
+
+
+@needs_node
+def test_show_more_counts_what_is_left_only_when_it_differs():
+    _node(SCREEN + """
+const rows = n => Array.from({length:n}, (_, i) => ({name:"Model "+i+".xlsx", needs:true,
+  path:"/m/"+i, checked_ms:600000, message:"A formula was replaced by a number"}));
+const list = () => get("folder-rows").children;
+await screenOf({covered:7, total:7, needs:7}, rows(7));
+assert.equal(text(list()[5]).trim(), "Show 2 more");
+await screenOf({covered:30, total:30, needs:30}, rows(30));
+assert.equal(text(list()[5]).trim(), "Show 10 more (25 left)");
+""")
+
+
+@needs_node
+def test_a_group_of_possible_mistakes_is_marked_like_its_rows():
+    _node(SCREEN + """
+const rows = Array.from({length:6}, (_, i) => ({name:"Branch "+i+".xlsx", needs:true, pattern:"same",
+  path:"/b/"+i, checked_ms:600000, message:"Budget · B12 — The total now excludes row 11"}));
+const list = () => get("folder-rows").children;
+let s = await screenOf({covered:6, total:6, needs:6}, rows);
+assert.match(text(list()[0]), /6 spreadsheets with the same formula change/);
+assert(all(list()[0]).some(n => n.className === "review-indicator"));
+const clean = Array.from({length:8}, (_,i)=>({id:"x"+i,title:"Open "+i,healthy:true,report:true}));
+s = await screenOf({covered:6,total:6});
+s.ui.setOpen(clean);
+assert.match(text(list()[0]), /8 open spreadsheets with no issues/);
+assert(!all(list()[0]).some(n => n.className === "review-indicator"));
+""")
+
+
+@needs_node
+def test_large_portfolios_keep_review_actions_reachable():
+    _node(SCREEN + """
+const rows = Array.from({length:100}, (_, i) => ({name:"Model "+i+".xlsx", needs:true,
+  parent:"East",path:"/east/"+i, checked_ms:600000, message:"Forecast · F9 — The total changed"}));
+const list = () => get("folder-rows").children;
+let s = await screenOf({covered:100, total:100, needs:100},rows);
+assert.equal(list().length,6);
+assert.match(text(list()[5]),/Show 10 more/);
+list()[5].onclick();
+assert.equal(list().length,16);
+const search = get("workbook-search");
+assert(!search.hidden);
+search.value="model 99"; search.oninput();
+assert.equal(list().length,1);
+assert.match(text(list()[0]),/Model 99/);
+search.value=""; search.oninput();
+assert.equal(list().length,6);
+s = await screenOf({covered:100, total:100, needs:100},rows.map(r=>({...r, pattern:"same"})));
+assert.equal(list().length,1);
+list()[0].onclick();
+assert.equal(list().length,7);
+assert.match(text(list()[1]),/Model 0/);
+assert(list()[1].onclick);
+assert.match(text(get("home-time")),/Last checked/);
+s = await screenOf({covered:100,total:100,changed:100,awaiting_comparison:82},rows.slice(0,18));
+assert.equal(s.heading,"Checking saved spreadsheets…");
+assert.match(s.notice,/82 left to check/);
+const clean = Array.from({length:100}, (_,i)=>({id:"x"+i,title:"Open "+i,healthy:true,active:i===99,report:true}));
+s = await screenOf({covered:100,total:100});
+s.ui.setOpen(clean);
+assert.equal(list().length,2);
+assert.match(text(list()[0]),/Open 99/);
+assert.match(text(list()[1]),/99 open spreadsheets/);
+s.ui.setOpen(clean.map(r=>({...r,mistake:true,healthy:false})));
+assert.match(text(list()[0]),/Open 99/);
+s.ui.setOpen(clean.slice().reverse().map(r=>({...r,mistake:true,healthy:false})));
+assert.match(text(list()[1]),/Open 0/);
 """)

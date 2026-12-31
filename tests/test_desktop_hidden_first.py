@@ -66,7 +66,7 @@ const typed = {kind:"formula_replaced", severity:"blocking", location:"Plan!H12"
   before:{formula:"=SUM(H2:H11)", value:9}, after:{value_type:"number", value:1234}};
 const report = {outcome:"FAIL", checks:[], findings:[shows, typed], direct_edits:["Plan!H12", "Plan!C4"]};
 const s = folderSummary(report);
-assert.equal(s.text, "A formula was replaced by a number");
+assert.equal(s.text, "Plan · H12 — A formula was replaced by a number");
 assert.deepEqual(s.alerts.map(a => a.location), ["Plan!H12", "Plan!D4"]);
 const screen = fileModel(report, {cells:{}}, {cells:{}, sheets:["Plan"]}, null, true, null);
 assert.deepEqual(screen.mistakes.map(m => m.location), ["Plan!H12", "Plan!D4"]);
@@ -84,7 +84,7 @@ const item = (kind, location, to) => ({kind, location, severity:"blocking", sect
 const review = {compared:true, items:[item("new_error", "Plan!D4", "#REF!"), item("range_narrowed", "Plan!B10", "=SUM(B2:B8)")]};
 const model = openModel(review);
 assert.deepEqual(model.mistakes.map(m => m.location), ["Plan!B10", "Plan!D4"]);
-assert.equal(openSentence(model), "The total now excludes row 9 (B2:B9 → B2:B8), and 1 more");
+assert.equal(openSentence(model), "Plan · B10 — The total now excludes row 9, and 1 more");
 // The alert names the hidden one first.
 const {problems} = describeReview(review, new Set());
 assert.deepEqual(problems.map(p => p.location), ["Plan!B10", "Plan!D4"]);

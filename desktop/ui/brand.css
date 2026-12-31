@@ -1,12 +1,10 @@
 /* Every colour, text size, space and corner of the desktop app is here.
    Other stylesheets use these names only: a test checks it.
 
-   One background. Two text colours, both WCAG AA on it: --text 17.1:1,
-   --quiet 5.7:1. Three text sizes. The only other colours: the orange tile,
-   which marks a possible mistake and nothing else (3.2:1 against the page,
-   always with a text alternative), lime behind the pictures (text on it
-   15.9:1), and black for the one safe next step (white on it 18.5:1). */
+   The same typography and colours apply to the window and menu.
+   Pair the evidence accent with underlining so colour is optional. */
 :root {
+  color-scheme: only light;
   --page: #f6f6ef;
   --text: var(--ink);
   --ink: #121410;
@@ -14,7 +12,9 @@
   --secondary: #5f6258;
   --rule: #dfe0d7;
   --on-dark: #ffffff;
-  --mistake: #ff4100;
+  --mistake: #9b390e;
+  --evidence: #ffe6d4;
+  --previous: #e8e9e2;
   --go: #e5fa39;
   --go-hover: #d6ec23;
   --dark-hover: #363a30;
@@ -29,7 +29,7 @@
   --space-6: 44px;
   --corner: 8px;
   --corner-tile: 2px;
-  --tile: 9px;
+  --indicator: 22px;
   --width: 560px;
   --font: "Segoe UI", -apple-system, BlinkMacSystemFont, Arial, sans-serif;
   --mono: ui-monospace, Consolas, monospace;
@@ -69,14 +69,18 @@ button.row:hover:enabled b { text-decoration: underline; text-underline-offset: 
 .row small { display: block; color: var(--quiet); font-size: var(--size-small); }
 .row.quiet, .row.quiet b { color: var(--quiet); font-weight: 400; }
 .chevron { color: var(--quiet); }
-.tile { flex: none; width: var(--tile); height: var(--tile); border-radius: var(--corner-tile);
-  background: var(--mistake); transform: rotate(-14deg); }
+.review-indicator { flex: none; align-self: flex-start; width: var(--indicator); height: var(--indicator);
+  background: url("review-indicator.svg") center / contain no-repeat; }
+.edit { font-family: ui-monospace, Menlo, Consolas, monospace; }
+.edit mark { border-radius: var(--corner-tile); color: var(--mistake); background: var(--evidence);
+  text-decoration: underline; text-underline-offset: 2px; font-weight: 600; }
+.edit .previous { background: var(--previous); border-radius: var(--corner-tile); }
 .lead { color: var(--quiet); margin: var(--space-1) 0 0; }
 .lead:empty { display: none; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--space-5); row-gap: var(--space-2); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-/* One bar for the whole scan, in ink on the rule colour, light or dark.
+/* One bar for the whole scan, in ink on the rule colour.
    Without a value (reading the folder, comparing) a stripe moves across. */
 progress {
   display: block; width: 100%; height: 6px; margin: var(--space-3) 0; border: 0; border-radius: 3px;
@@ -95,18 +99,7 @@ progress:not([value])::-moz-progress-bar { background: transparent; }
   @keyframes sweep { to { background-position: 0 0; } }
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --page: #191b17;
-    --ink: #f6f6ef;
-    --secondary: #bdc1b5;
-    --rule: #40433a;
-    --on-dark: #121410;
-    --dark-hover: #dfe0d7;
-  }
-  img[src="attestory.svg"] { filter: invert(1) hue-rotate(180deg); }
-}
+
 #welcome[data-step="choose"] { --size-title: 36px; }
 .fresh { margin: var(--space-1) 0 0; color: var(--quiet); }
 .fresh small { font-size: var(--size-small); }

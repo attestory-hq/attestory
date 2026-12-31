@@ -12,7 +12,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use tauri::image::Image;
+use crate::tray_art::{Symbol, TrayArt};
 use tauri::ipc::Response;
 use tauri::menu::MenuItem;
 use tauri::{AppHandle, Emitter, Manager, Wry};
@@ -28,23 +28,7 @@ use crate::{
     Settings, MAX_WORKBOOK_BYTES,
 };
 
-macro_rules! tray_asset {
-    ($state:literal) => {{
-        #[cfg(target_os = "macos")]
-        let bytes = include_bytes!(concat!("../icons/tray/mac-", $state, ".png"));
-        #[cfg(windows)]
-        let bytes = include_bytes!(concat!("../icons/tray/win-", $state, ".png"));
-        #[cfg(target_os = "linux")]
-        let bytes = include_bytes!(concat!("../icons/tray/", $state, ".png"));
-        bytes
-    }};
-}
-
-pub(crate) const ICON_IDLE: &[u8] = tray_asset!("idle");
-const ICON_BUSY: &[u8] = tray_asset!("busy");
-const ICON_PASS: &[u8] = tray_asset!("pass");
-const ICON_FAIL: &[u8] = tray_asset!("fail");
-
+const OPEN_TICK: Duration = Duration::from_millis(150);
 const TICK: Duration = Duration::from_millis(500);
 
 pub enum Msg {
@@ -54,7 +38,86 @@ pub enum Msg {
     Settings,
 }
 
+// Both sources share a single interruption budget. Keep only paths during
+// the quiet period and check the current verdict before sending a digest.
+#[derive(Default)]
+struct AlertWindow {
+    until: Option<Instant>,
+    pending: std::collections::BTreeSet<PathBuf>,
+}
+
+impl AlertWindow {
+    fn immediate(&mut self, now: Instant, paths: impl IntoIterator<Item = PathBuf>) -> bool {
+        if self.until.is_some_and(|end| end > now) || !self.pending.is_empty() {
+            self.pending.extend(paths);
+            return false;
+        }
+        self.until = Some(now + Duration::from_secs(600));
+        true
+    }
+
+    fn digest(&mut self, now: Instant, enabled: bool, relevant: impl Fn(&Path) -> bool) -> usize {
+        if !enabled {
+            self.pending.clear();
+            return 0;
+        }
+        if self.pending.is_empty() || self.until.is_some_and(|end| end > now) {
+            return 0;
+        }
+        let count = std::mem::take(&mut self.pending).iter().filter(|p| relevant(p)).count();
+        if count > 0 {
+            self.until = Some(now + Duration::from_secs(600));
+        }
+        count
+    }
+}
+
+pub(crate) fn immediate_alert(app: &AppHandle, paths: impl IntoIterator<Item = PathBuf>) -> bool {
+    app.state::<Checker>().alert_window.lock().unwrap().immediate(Instant::now(), paths)
+}
+
+fn digest_alerts(app: &AppHandle, settings: &Settings) {
+    let checker = app.state::<Checker>();
+    let now = Instant::now();
+    let enabled = settings.watching() && !settings.alerts_muted;
+    {
+        let mut window = checker.alert_window.lock().unwrap();
+        if !enabled { window.pending.clear(); }
+        if window.pending.is_empty() || window.until.is_some_and(|end| end > now) { return; }
+    }
+    let folder = crate::folder::tray_coverage(app);
+    let active = checker.active.lock().unwrap();
+    let count = checker.alert_window.lock().unwrap().digest(now, enabled, |path| {
+        active.books.get(path).is_some_and(|b| b.last.as_ref().is_some_and(|c| c.outcome == "FAIL"))
+            || crate::folder::flags(folder.as_ref(), &path.to_string_lossy())
+    });
+    drop(active);
+    if count > 0 {
+        let noun = if count == 1 { "spreadsheet" } else { "spreadsheets" };
+        let _ = app.notification().builder().title("Attestory")
+            .body(format!("{count} more {noun} to check.")).show();
+    }
+}
+
+#[test]
+fn mixed_alerts_batch_and_drop_resolved_or_muted_files() {
+    let mut w = AlertWindow::default();
+    let now = Instant::now();
+    assert!(w.immediate(now, [PathBuf::from("initial")]));
+    for i in 0..100 {
+        assert!(!w.immediate(now + Duration::from_secs(i), [PathBuf::from(i.to_string())]));
+    }
+    assert!(!w.immediate(now, [PathBuf::from("1")]));
+    assert_eq!(w.digest(now + Duration::from_secs(599), true, |_| true), 0);
+    let later = now + Duration::from_secs(600);
+    assert_eq!(w.digest(later, true, |p| p != Path::new("1")), 99);
+    assert!(!w.immediate(later, [PathBuf::from("muted")]));
+    assert_eq!(w.digest(later, false, |_| true), 0);
+    assert_eq!(w.digest(later + Duration::from_secs(600), true, |_| true), 0);
+}
+
 pub struct Checker {
+    alert_window: Mutex<AlertWindow>,
     store: Store,
     // Short-lived notices only. No workbook contents or full reports.
     alerts: Mutex<BTreeMap<i32, (PathBuf, String)>>,
@@ -92,6 +155,7 @@ impl Checker {
     pub fn new(app: &AppHandle) -> Result<Checker, String> {
         let dir = data_dir(app)?;
         Ok(Checker {
+            alert_window: Default::default(),
             alerts: Default::default(),
             notices: Default::default(),
             store: Store::open(&dir),
@@ -155,6 +219,7 @@ pub fn start(app: &AppHandle, mut show_after_poll: bool, (tx, rx): Discovery) {
         let mut settings = Settings::default();
         // Capture Calc's active frame before taking focus on Linux.
         let show_deadline = Instant::now() + Duration::from_secs(2);
+        let mut tray_art = TrayArt::new();
         let mut last_redraw = Instant::now().checked_sub(REDRAW_EVERY).unwrap_or_else(Instant::now);
         let mut said_silence = false;
         let mut reload = true;
@@ -175,7 +240,12 @@ pub fn start(app: &AppHandle, mut show_after_poll: bool, (tx, rx): Discovery) {
                 }
                 refresh(&app);
             }
-            let received = rx.recv_timeout(TICK);
+            // Keep the idle cadence when there are no open workbooks.
+            // Inventory discovery runs separately from these file metadata checks.
+            let watching = connected && settings.watching()
+                && !app.state::<Checker>().active.lock().unwrap().books.is_empty();
+            let interval = if watching { OPEN_TICK } else { TICK };
+            let received = rx.recv_timeout(interval);
             if show_after_poll && (matches!(received, Ok(Msg::Excel(..))) || Instant::now() >= show_deadline) {
                 show_after_poll = false;
                 crate::show_main_window(&app);
@@ -245,7 +315,7 @@ pub fn start(app: &AppHandle, mut show_after_poll: bool, (tx, rx): Discovery) {
             }
             // Discovery (COM / Apple Events) can take seconds. Between inventories,
             // poll only the already open files. Never hold the Excel mutex over I/O.
-            if connected && settings.watching() && (inventory_ack.is_some() || last_poll.elapsed() >= TICK) {
+            if connected && settings.watching() && (inventory_ack.is_some() || last_poll.elapsed() >= interval) {
                 let checker = app.state::<Checker>();
                 let snapshot = checker.excel.lock().unwrap().clone();
                 for (path, available) in observed.poll(&snapshot, fingerprint) {
@@ -346,8 +416,10 @@ pub fn start(app: &AppHandle, mut show_after_poll: bool, (tx, rx): Discovery) {
             }
             if last_redraw.elapsed() >= REDRAW_EVERY && app.state::<Checker>().refresh_due.swap(false, Ordering::Relaxed) {
                 last_redraw = Instant::now();
-                redraw(&app);
+                tray_art.set(redraw(&app));
             }
+            tray_art.tick(&app);
+            digest_alerts(&app, &settings);
         }
     });
 }
@@ -703,7 +775,7 @@ pub fn refresh(app: &AppHandle) {
 }
 
 /// The longest wait for a redraw is about this, or [`TICK`] when the loop is idle.
-const REDRAW_EVERY: Duration = Duration::from_millis(250);
+const REDRAW_EVERY: Duration = Duration::from_millis(150);
 
 // Linux tray hosts expose a native menu instead of click coordinates for
 // the popover. Mirror the ordered workbook rows there, reusing menu items.
@@ -740,7 +812,7 @@ fn calc_menu(app: &AppHandle, items: &TrayItems, books: &[BookStatus], message: 
 }
 
 /// Set the tray icon, its hover text and menu, and tell the windows to redraw.
-fn redraw(app: &AppHandle) {
+fn redraw(app: &AppHandle) -> Symbol {
     let settings = settings_path(app).map(|p| load_settings(&p)).unwrap_or_default();
     let checker = app.state::<Checker>();
     let (books, message) = display(app);
@@ -748,6 +820,10 @@ fn redraw(app: &AppHandle) {
     let closed: Vec<&str> = notices(app, folder.as_ref(), &mut []).iter().map(|n| n.outcome).collect();
     let state = overall(&books, !settings.watching(), &closed);
     let (state, tooltip) = with_excel(state, message, settings.watching());
+    let interrupted = !settings.watching() || message.is_some() ||
+        folder.as_ref().is_some_and(|c| c.interrupted());
+    let checking = books.iter().any(|b| b.checking) ||
+        folder.as_ref().is_some_and(|c| c.checking());
     let (state, tooltip) = match folder.filter(|_| settings.watching()) {
         // The tray's heading counts: the folder's spreadsheets to check, and
         // those open in Excel with a possible mistake the folder doesn't list.
@@ -766,22 +842,13 @@ fn redraw(app: &AppHandle) {
             (Light::Busy, "Attestory — Looking for open spreadsheets…".into()),
         // Only while the open spreadsheets, if any, are checked and fine.
         Some(c) if message.is_none() && (books.is_empty() || state == Light::Pass) && c.quiet_words().is_some() => {
-            let light = if state == Light::Pass { Light::Pass } else { Light::Idle };
+            let light = if c.fully_checked() { Light::Pass } else { Light::Idle };
             (light, format!("Attestory — {}", c.quiet_words().unwrap_or_default()))
         }
         Some(_) if books.is_empty() && message.is_none() => (Light::Idle, "Attestory — Watching folder".into()),
         _ => (state, tooltip),
     };
     if let Some(tray) = app.tray_by_id("main") {
-        let bytes = match state {
-            Light::Idle => ICON_IDLE,
-            Light::Busy => ICON_BUSY,
-            Light::Pass => ICON_PASS,
-            Light::Fail => ICON_FAIL,
-        };
-        if let Ok(icon) = Image::from_bytes(bytes) {
-            let _ = tray.set_icon_templated(Some(icon));
-        }
         let _ = tray.set_tooltip(Some(&tooltip));
     }
     if let Some(items) = app.try_state::<TrayItems>() {
@@ -793,6 +860,7 @@ fn redraw(app: &AppHandle) {
         let _ = items.pause.set_text(if settings.watching() { "Pause Checking" } else { "Resume Checking" });
     }
     let _ = app.emit("status-changed", ());
+    Symbol::select(state, interrupted, checking)
 }
 
 fn latest_report(books: &[BookStatus]) -> Option<String> {
@@ -1003,6 +1071,10 @@ pub fn finish_check(
             let (title, body) = if settings.private_alerts {
                 ("Attestory".to_string(), crate::active::to_check(1) + ".")
             } else { (title, body) };
+            if !immediate_alert(&app, [finished.path.clone()]) {
+                refresh(&app);
+                return Ok(());
+            }
             let token = id as i32;
             {
                 let mut targets = checker.alerts.lock().unwrap();

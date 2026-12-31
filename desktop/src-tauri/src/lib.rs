@@ -11,6 +11,7 @@
 
 pub mod active;
 mod checker;
+mod tray_art;
 mod folder;
 mod links;
 mod show;
@@ -92,9 +93,9 @@ impl Settings {
         !self.paused_all
     }
 
-    /// The quiet period, between 2 seconds and 10 minutes.
+    /// Automatic settling is 300 ms. Explicit settings range from 2 seconds to 10 minutes.
     pub fn quiet(&self) -> std::time::Duration {
-        self.quiet_seconds.map_or(std::time::Duration::from_millis(500), |seconds| {
+        self.quiet_seconds.map_or(std::time::Duration::from_millis(300), |seconds| {
             std::time::Duration::from_secs(seconds.clamp(2, 600))
         })
     }
@@ -433,6 +434,7 @@ pub fn run() {
             // Linux shows workbook rows in the native tray menu.
             #[cfg(not(target_os = "linux"))]
             WebviewWindowBuilder::new(app, "popover", WebviewUrl::App("popover.html".into()))
+                .theme(Some(tauri::Theme::Light))
                 .title("Attestory")
                 .inner_size(380.0, 254.0)
                 .resizable(false)
@@ -449,7 +451,7 @@ pub fn run() {
             let menu = Menu::with_items(app, &[&open, &report, &separator, &pause, &quit])?;
             let tray = TrayIconBuilder::with_id("main")
                 .tooltip("Attestory")
-                .icon_templated(Image::from_bytes(checker::ICON_IDLE)?)
+                .icon_templated(Image::from_bytes(tray_art::initial())?)
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| {
@@ -598,7 +600,7 @@ mod tests {
         for text in ["", "not json", "[]", "null", "{\"paused_all\": \"yes\", \"quiet_seconds\": -4, \"locations\": 7}", "{\"folders\": 3}", "{\"folders\": [1, null, {}]}"] {
             let settings = parse_settings(text);
             assert_eq!((settings.paused_all, settings.locations.clone(), settings.quiet_seconds), (false, None, None), "{text}");
-            assert_eq!(settings.quiet().as_millis(), 500);
+            assert_eq!(settings.quiet().as_millis(), 300);
             assert!(settings.old_folders.is_empty(), "{text}");
         }
         let settings = parse_settings("{\"quiet_seconds\": 45, \"welcomed\": true, \"future\": {\"x\": 1}}");

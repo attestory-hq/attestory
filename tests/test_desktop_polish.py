@@ -75,7 +75,9 @@ assert.equal(get("file-progress").hidden, true);
 const row = get("folder-items").children.find(r => r.className === "row mistake");
 // The edit, old → new, under the sentence; full text on hover.
 const edit = all(row).find(n => n.className === "edit");
-assert.equal(edit.textContent, "=B4*C4 → empty");
+assert.equal(text(edit), "=B4*C4 → empty");
+assert.equal(edit.children.at(-1).tag, "mark");
+assert(!all(row).some(n => n.className === "review-indicator"));
 assert.equal(edit.title, "=B4*C4 → empty");
 // "Show in Excel" is plain text like the other actions: no coloured button.
 const show = all(row).find(n => n.textContent === "Show in Excel");
@@ -120,6 +122,10 @@ freshness(n, {covered:1, latest_check_ms:now - 600000}, [{checked:now - 5000}], 
 assert.equal(n.hidden, false);
 assert.match(words(n), /^Last checked /);
 assert.equal(Number(n.children[0].children[0].dataset.ms), now - 5000);
+// The flagged row already shows its own time.
+n = node();
+freshness(n, {covered:1, latest_check_ms:now}, [{checked:now, mistake:true}], false);
+assert.equal(n.hidden, true);
 // Out of reach: no time at all, not even Excel's.
 n = node();
 freshness(n, {offline:true, latest_check_ms:now - 600000}, [{checked:now - 5000}], false);
@@ -138,6 +144,18 @@ def test_lime_is_only_behind_the_pictures():
     assert "button.jump { background" not in css
 
 
+def test_setup_buttons_have_room_above_them():
+    import re
+    ui = DESKTOP / "ui"
+    html = (ui / "index.html").read_text(encoding="utf-8")
+    copy = html[html.index('<div class="setup-copy">'):html.index('<div class="setup-art"')]
+    # The Done button's row is a direct child of the copy column, after the text.
+    last = copy[copy.rindex('<div class="actions">'):]
+    assert 'id="dismiss-welcome"' in last
+    css = (ui / "style.css").read_text(encoding="utf-8")
+    assert re.search(r"\.setup-copy > \.actions \{[^}]*margin-top: var\(--space-4\)", css)
+
+
 @needs_node
 def test_recent_activity_names_a_place_as_the_window_does():
     _node(STUB + r"""
@@ -152,32 +170,10 @@ assert(recent.some(line => line.startsWith("Team / Headcount plan")), recent.joi
 """)
 
 
-def test_details_in_a_dark_window_takes_the_windows_colours():
-    """The report's stylesheet is the core's, drawn for a light page. In a
-    dark window a second sheet, after it in the report's shadow root, gives
-    every colour the core fixes a colour from brand.css."""
-    import re
-
-    ui = DESKTOP / "ui"
-    folder = (ui / "folder.js").read_text(encoding="utf-8")
-    assert '<link rel="stylesheet" href="vendor/receipt.css"><link rel="stylesheet" href="receipt-dark.css">' in folder
-    dark = (ui / "receipt-dark.css").read_text(encoding="utf-8")
-    body = dark.split("@media (prefers-color-scheme: dark) {", 1)[1]
-    core = (DESKTOP.parent / "web/attestory-core.mjs").read_text(encoding="utf-8")
-    receipt = core.split("export const RECEIPT_CSS = `", 1)[1].split("`;", 1)[0]
-    hex_value = re.compile(r"#[0-9a-fA-F]{3,8}\b")
-    # The core's own variables: each one it sets to a colour is set again.
-    for name, value in re.findall(r"(--[\w-]+):([^;}]+)", receipt):
-        if hex_value.search(value):
-            assert re.search(re.escape(name) + r":\s*var\(--", body), name
-    # Colours written into a rule: that rule's selector and property again.
-    for selectors, block in re.findall(r"([^{}]+)\{([^}]*)\}", receipt):
-        for prop, value in re.findall(r"(color|background)\s*:\s*([^;]+)", block):
-            if not hex_value.search(value):
-                continue
-            for selector in selectors.split(","):
-                rule = re.search(r"[^{}]*" + re.escape(selector.strip()) + r"\b[^{}]*\{([^}]*)\}", body)
-                assert rule and re.search(prop + r"\s*:\s*var\(--", rule.group(1)), (selector.strip(), prop)
+def test_details_uses_the_shared_light_report():
+    folder = (DESKTOP / "ui/folder.js").read_text(encoding="utf-8")
+    assert '<link rel="stylesheet" href="vendor/receipt.css">' in folder
+    assert "receipt-dark.css" not in folder
 
 
 @needs_node
@@ -196,7 +192,24 @@ assert.match(lines, /Forecast 14 cells show #REF!/, lines);
 """)
 
 
-def test_a_possible_mistakes_tile_sits_by_the_name_in_every_row():
-    style = (DESKTOP / "ui/style.css").read_text(encoding="utf-8")
-    assert "button.row.mistake .tile { align-self: flex-start; }" in style
-    assert style.index("button.row .tile { align-self: center; }") < style.index("button.row.mistake .tile")
+def test_a_possible_mistakes_indicator_sits_by_the_name_in_every_row():
+    ui = DESKTOP / "ui"
+    rule = (ui / "brand.css").read_text(encoding="utf-8").split(".review-indicator {")[1].split("}")[0]
+    assert "align-self: flex-start" in rule
+    assert 'url("review-indicator.svg")' in rule
+    assert (ui / "review-indicator.svg").is_file()
+
+
+@needs_node
+def test_review_marks_only_supported_evidence():
+    _node(STUB + """
+import {findingEvidence} from './ui/screens.js';
+const marks = m => all(findingEvidence(m)).filter(n => n.tag === "mark").map(n => n.textContent);
+assert.deepEqual(marks({edit:["=SUM(A9:E9)", "=SUM(A9:D9)"]}), ["D9"]);
+assert.deepEqual(marks({edit:['="A1"', '="B1"']}), []);
+assert.deepEqual(marks({edit:["=F9", "100"]}), ["100"]);
+assert.deepEqual(marks({kind:"error_shown", savedError:"#DIV/0!"}), ["#DIV/0!"]);
+assert.equal(findingEvidence({kind:"missing_sheet", edit:["A","B"]}), null);
+assert.equal(findingEvidence({edit:["=A1", "=A1"]}), null);
+assert.equal(findingEvidence({}), null);
+""")

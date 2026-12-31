@@ -5,7 +5,7 @@
 import {consolidate} from "./review.js";
 import {onHiddenSheet} from "./sheets.js";
 import {arrange, changeCount, relative} from "./changes.js";
-import {changePhrase, count, changeValues, hiddenFirst, mistakeEdit, mistakeSentence, typedKind} from "./words.js";
+import {changePhrase, count, changeValues, hiddenFirst, locatedMistake, mistakeEdit, mistakeSentence, typedKind} from "./words.js";
 
 // A review item keeps the old and new content as plain values.
 const isFormula = v => typeof v === "string" && v.startsWith("=");
@@ -17,7 +17,8 @@ function state(v) {
   return {value_type: "text", value: v};
 }
 // What words.js reads from a finding: its kind, title and new content.
-const asFinding = f => ({kind: f.kind, title: f.title, from: f.from, to: f.to, after: state(f.to),
+const asFinding = f => ({kind: f.kind, title: f.title, from: f.from, to: f.to, sheet: f.missingSheet,
+  after: state(f.savedError ?? f.to),
   locations: f.affected ? [f.location, ...f.affected] : undefined});
 
 // A review item's sentence, for alerts and the tray.
@@ -38,9 +39,10 @@ export function openModel(review, ignored = new Set()) {
     if (taken.has(edit)) continue;
     taken.add(edit);
     mistakes.push({...named(f.location), kind: f.kind, sentence: mistakeSentence(asFinding(f)), signature: f.signature,
+      missingSheet: f.missingSheet, savedError: f.savedError,
       hiddenSheet: onHiddenSheet(f.location, hidden),
       oldFormula: !f.layoutChanged && isFormula(f.from) && !isFormula(f.to) ? f.from : null,
-      ...(!f.layoutChanged && f.from !== undefined && f.to !== undefined
+      ...(!f.layoutChanged && f.from != null && f.to !== undefined
         ? mistakeEdit(isFormula(f.from) ? f.from : null, state(f.from), isFormula(f.to) ? f.to : null, state(f.to))
         : {edit: null, editHover: null})});
   }
@@ -70,7 +72,7 @@ export function openModel(review, ignored = new Set()) {
 // in the tray: the first possible mistake, else how much changed.
 export function openSentence(model) {
   const [first, ...rest] = model.mistakes;
-  if (first) return first.sentence + (rest.length ? ", and " + rest.length + " more" : "") +
+  if (first) return locatedMistake(first.location, first.sentence) + (rest.length ? ", and " + rest.length + " more" : "") +
     (model.complete ? "" : ". Some checks couldn’t finish");
   if (model.unverified) return "Previous changes couldn’t be verified";
   if (model.allResolved) return "All issues resolved";

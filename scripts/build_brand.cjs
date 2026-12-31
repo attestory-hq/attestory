@@ -16,7 +16,17 @@ const placedLogo = inline.replace('<svg ', '<svg width="204" height="36" ');
 const mark = logo.match(/<g id="mark"[^>]*>([\s\S]*?)<\/g>/)[1].trim();
 const svg = (size, body) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size}" fill="#121410">${body}</svg>`;
 const tile = svg("48 48", `<rect width="48" height="48" rx="10" fill="#e5fa39"/>
-  <g transform="translate(6 14.5)">${mark}</g>`);
+  <g transform="translate(5 5) scale(1.05)">${mark}</g>`);
+const illustration = read("desktop/ui/caught-up.svg").replace("<svg ", '<svg x="0" y="0" width="120" height="96" ');
+const appIcon = svg("128 128", `<rect width="128" height="128" rx="28" fill="#e5fa39"/>
+  <g transform="translate(-8 7) scale(1.2)">${illustration}</g>`);
+// macOS draws app icons on Apple's grid: an 824 px tile centred on a 1024 px
+// canvas, with a soft shadow, so the Dock shows it at the size of other apps.
+const macIcon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs><filter id="shadow" x="-10%" y="-10%" width="120%" height="130%">
+    <feDropShadow dx="0" dy="10" stdDeviation="10" flood-color="#000" flood-opacity="0.28"/></filter></defs>
+  <g filter="url(#shadow)">${appIcon.replace("<svg ", '<svg x="100" y="100" width="824" height="824" ')}</g>
+</svg>`;
 const raster = (source, width) => sharp(Buffer.from(source), {density: 576}).resize(width);
 
 function syncHeaders() {
@@ -37,23 +47,16 @@ function syncHeaders() {
 async function desktopIcons() {
   const dir = "desktop/src-tauri/icons/";
   for (const [name, width] of Object.entries({"32x32":32, "128x128":128, "128x128@2x":256, icon:512, source:1024})) {
-    const png = await sharp(Buffer.from(tile), {density: 2304}).resize(width).png().toBuffer();
+    const png = await sharp(Buffer.from(width === 32 ? tile : appIcon), {density: 576}).resize(width).png().toBuffer();
     write(dir + name + ".png", png);
     if (name === "source") {
-      write(dir + "icon.icns", icons.createICNS(png, icons.BICUBIC2, 0));
+      const mac = await sharp(Buffer.from(macIcon), {density: 576}).resize(width).png().toBuffer();
+      write(dir + "icon.icns", icons.createICNS(mac, icons.BICUBIC2, 0));
       write(dir + "icon.ico", icons.createICO(png, icons.BICUBIC2, 0, false, true));
     }
   }
   await require("./build_macos_tray.cjs")();
-  // Linux uses the grid tray assets.
-  for (const [name, color] of Object.entries({idle:"#7c8491", busy:"#e39b1b", fail:"#e04a24", pass:"#169a5a"})) {
-    const badge = name === "pass"
-      ? '<path d="M39 48l7 7 14-16" fill="none" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>'
-      : '<circle cx="51" cy="48" r="10" stroke="none"/>';
-    const tray = svg("64 64", `<g fill="${color}" stroke="${color}">
-      <g transform="translate(3 6) scale(1.6)" stroke="none">${mark}</g>${badge}</g>`);
-    await raster(tray, 64).png().toFile(dir + "tray/" + name + ".png");
-  }
+
 }
 
 function salesCard(sheet, lines, label, size) {
@@ -81,6 +84,7 @@ async function captures() {
     const page = await browser.newPage({viewport:{width:1280,height:1000}, deviceScaleFactor:2});
     await page.setContent(pageHTML);
     const puzzle = page.locator("#puzzle");
+    await puzzle.evaluate(node => node.scrollIntoView({block:"center"}));
     const {x,y,width,height} = await puzzle.boundingBox();
     await page.screenshot({path:"docs/assets/sales-checker.png",
       clip:{x:x-24,y:y-24,width:width+48,height:height+48}});
@@ -91,11 +95,11 @@ async function captures() {
     await page.setContent(pageHTML);
     const headings = await puzzle.locator('[role="columnheader"]').allTextContents();
     if (headings.join("|") !== "|A · Region|B · Amount") throw new Error("Unexpected Sales.xlsx columns");
+    await puzzle.evaluate(node => node.scrollIntoView({block:"center"}));
     const card = await puzzle.boundingBox();
     const footer = await puzzle.locator(".demofoot").boundingBox();
     const sheet = await page.screenshot({clip:{...card,height:footer.y-card.y}});
-    write("web/social-preview.svg", salesCard(sheet,
-      ["Can you spot", "why the North", "total is wrong?"], "SALES.XLSX  /  SUMIFS PUZZLE", 65));
+    write("web/social-preview.svg", branded(1200, 630, true));
     write("docs/assets/sales-example.svg", salesCard(sheet,
       ["Each sale uses", "the region one", "row above it."], "ERR001  /  SALES!E2", 60));
     await page.goto(pathToFileURL("web/social-preview.svg").href);
@@ -105,13 +109,30 @@ async function captures() {
   }
 }
 
+function branded(width, height, social = false) {
+  const logo = social ? "translate(82 91) scale(1.5)" : "translate(98 98) scale(3.4)";
+  const art = social ? "translate(760 130) scale(2.89)" : "translate(1080 40) scale(1.875)";
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+  <rect width="100%" height="100%" fill="#f6f6ef"/>
+  <g transform="${logo}">${placedLogo}</g>
+  <g transform="${art}">
+    <rect width="128" height="128" rx="28" fill="#e5fa39"/>
+    <g transform="translate(-8 7) scale(1.2)">${illustration}</g>
+  </g>
+  ${social ? '<text font-family="Arial,sans-serif" font-size="76" font-weight="bold" letter-spacing="-3" fill="#121410" x="78" y="326">Trust the numbers<tspan x="78" dy="84">you work with.</tspan></text>' : ""}
+</svg>\n`;
+}
+
 async function main() {
   syncHeaders();
   await desktopIcons();
-  // A slim banner (4.8:1) so the README's install command shows on the first screen.
-  const banner = svg("1536 320", `<rect width="1536" height="320" fill="#e5fa39"/>
-    <g transform="translate(360 88) scale(4)">${placedLogo}</g>`);
-  await raster(banner,1536).jpeg({quality:98,chromaSubsampling:"4:4:4"}).toFile("docs/assets/attestory-banner.jpg");
+  if (process.argv.includes("--icons-only")) return;
+  await raster(branded(1536,320),1536).jpeg({quality:98,chromaSubsampling:"4:4:4"})
+    .toFile("docs/assets/attestory-banner.jpg");
+  const installer = svg("600 360", `<rect width="600" height="360" fill="#f6f6ef"/>
+    <g transform="translate(198 34)">${placedLogo}</g>
+    <path d="M252 180h96m-18-18 18 18-18 18" stroke="#121410" stroke-width="4" fill="none"/>`);
+  await raster(installer,600).png().toFile("desktop/src-tauri/icons/install.png");
   await captures();
 }
 main().catch(error => {console.error(error); process.exitCode = 1;});

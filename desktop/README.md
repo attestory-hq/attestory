@@ -95,7 +95,7 @@ without a size or timestamp change cannot be distinguished by polling.
 Wait for a completed result before sending a critical file or quitting Attestory. If the connection
 to Excel is lost, its last reported list may be stale. Checks pause until discovery recovers.
 
-The app automatically waits for saves to settle (500 ms by default).
+The app automatically waits for saves to settle (300 ms by default).
 During a comparison the window can show a preliminary formula change or
 reference error. Notifications wait for the completed review. A complete
 review can be reused for identical bytes or identical parsed workbook data.
@@ -109,9 +109,15 @@ that has already started.
 
 ## The window
 
+With more than ten spreadsheets, **Find a spreadsheet** searches names and
+subfolders. Reviews start with five entries and show up to ten more at a time.
+When the same single formula change occurs at the same address in several
+folder comparisons, expand the group to review each spreadsheet separately.
+Search also finds individual spreadsheets in collapsed groups.
+
 Spreadsheets saved in Excel and spreadsheets in the watched folder share one
 list and one screen. The list shows each spreadsheet with a possible mistake,
-marked with an orange tile and the words "possible mistake" for screen
+marked with a workbook icon with one highlighted cell and the words "possible mistake" for screen
 readers, and one sentence such as "A formula was replaced by a number". A
 file in a subfolder of the watched folder shows the subfolder under its name
 ("2024", "Archive/Q3"), so two files with one name can be told apart. The
@@ -153,8 +159,10 @@ neighbouring formulas with the same label, edit and relative references.
 If rounding hides a difference, the review shows both numbers in full.
 A change beyond the visible portion of a text value says “text changed”.
 The count includes all cells in grouped rows. Hover over a shortened name
-or value to see it in full. **Details** opens the full report, in the
-window's own colours in dark mode.
+or value to see it in full. **Details** opens the full report. The window,
+menu and report keep the same light background. The tray icon follows the
+system background so it remains visible. Its circular arrow turns when a
+check takes longer than a second. An exclamation mark means there’s something to review.
 
 
 A column heading is a year, a date, or short text (at most 20 characters and
@@ -181,7 +189,10 @@ window, beside the last check's time, it also compares the folder's saves
 waiting to be checked, listed in one quiet line, "1 waiting to be checked",
 with their names. A file listed above, whether it needs a look, changed or
 waits to be checked, isn't repeated under **Recent activity**. Press Escape to dismiss the tray or go back.
-The main window and tray show the same review status. **You’re up to date**
+The main window and tray show the same review status. A finding with a
+cell address identifies the sheet and cell beside the explanation. For
+example, “Forecast · F9 — The total now excludes column E”. Open the
+review to compare the old and new formulas. **You’re up to date**
 means there’s nothing waiting for review. Expand **watched spreadsheets**
 to see the files and available check times. **Folder scanned** means
 Attestory looked for files. **Last checked** is the most recent completed
@@ -337,11 +348,11 @@ again. Stopping and choosing the same folder again checks it again. Pausing
 pauses it, and checks of open Excel workbooks go first.
 
 **Changed since you last looked** lists changes, including moved or missing
-files. A save not compared yet is listed apart, as "2 waiting to be
-checked", until Attestory knows whether the contents changed. A completed
+files. Pending saves appear separately from confirmed changes. While the folder
+waits for saves to settle, the window and tray show the time until the
+next automatic comparison. **Check now** skips the wait. A completed
 comparison with identical workbook contents drops out of the change list
-automatically. Choose **Check now** in the main window or wait 15 seconds
-after the last save; saving again restarts that wait. A spreadsheet open in
+automatically. Saving again restarts the 15-second wait for that file. A spreadsheet open in
 Excel waits until it closes: Excel checks each of its saves meanwhile.
 Closing the spreadsheet in Excel ends the wait: its
 edits are done, so the folder checks it right away, also when the last save
@@ -387,7 +398,11 @@ comparison can trigger a folder alert. A problem is remembered by its rule
 and the cell it is about in your saved copy, so inserting a line above it
 doesn't alert again. A possible mistake you mark as reviewed stays quiet
 while later saves keep it; once a save is checked without it, bringing it
-back alerts again. A batch gets one alert. Pause, mute
+back can alert again. A batch gets one alert. Excel and the watched folder
+share a ten-minute quiet period after an alert. New findings appear immediately
+in Attestory. At the end of the period, one follow-up counts additional
+spreadsheets that still need review. The timer and pending count are kept
+only while the app runs. Pausing or muting clears the pending count. Pause, mute
 and private alerts apply. **Hide details in alerts** is on by default for
 new settings. It hides workbook names, cell locations and finding details.
 Existing saved preferences are preserved.
@@ -531,7 +546,7 @@ For an isolated run from `desktop/` use
 
 ## Manual test checklist
 
-Look for **Save detected** after saving. The default settling time is half a second after the last detected change. Open files are checked for changes between Excel discovery polls. **Check now** skips the wait and reads the saved file, excluding unsaved edits. The time beside each result updates automatically.
+Look for **Save detected** after saving. The default settling time is 300 ms after the last detected change. Open files are checked for changes between Excel discovery polls. **Check now** skips the wait and reads the saved file, excluding unsaved edits. The time beside each result updates automatically.
 
 ### Excel on Windows and macOS, LibreOffice Calc on Linux
 

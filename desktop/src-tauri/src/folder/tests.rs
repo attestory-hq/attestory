@@ -112,6 +112,7 @@ fn change_storm() {
 
 fn blocking() -> Summary {
     Summary {
+        pattern: None,
         text: "A formula changed".into(),
         blocking: true,
         complete: true,
@@ -494,6 +495,7 @@ fn possible_mistakes_require_intent_and_cannot_be_bulk_reviewed() {
 
 fn worth_reviewing() -> Summary {
     Summary {
+        pattern: None,
         text: "Formula changed · Plan!B3".into(),
         blocking: false,
         complete: true,
@@ -571,6 +573,7 @@ fn changes_worth_reviewing_take_one_click_and_join_bulk_review() {
 
 fn problem(key: &str, location: &str, open_key: &str) -> Summary {
     Summary {
+        pattern: None,
         text: "A formula changed".into(),
         blocking: true,
         complete: true,
@@ -1171,6 +1174,7 @@ fn an_existing_ref_error_is_listed_and_never_alerts() {
     f.scan(now, true).unwrap();
     let job = f.next(now + QUIET + 1).unwrap();
     let quiet = Summary {
+        pattern: None,
         text: "1 cell changed.".into(),
         complete: true,
         blocking: false,
@@ -1907,7 +1911,11 @@ fn the_tray_says_the_quiet_headings_in_the_window_s_words() {
     assert_eq!(words(&c).as_deref(), Some("Some spreadsheets are missing"));
     // Saves still settling come first, as in the window.
     c.settling = true;
-    assert_eq!(words(&c).as_deref(), Some("Waiting for saves to finish"));
+    assert_eq!(words(&c).as_deref(), Some("Checking saved spreadsheets soon"));
+    c.settling_count = 1;
+    assert_eq!(words(&c).as_deref(), Some("1 spreadsheet saved"));
+    c.settling_count = 2;
+    assert_eq!(words(&c).as_deref(), Some("2 spreadsheets saved"));
     c.online = 2;
     assert_eq!(words(&c).as_deref(), Some("Watching 10 spreadsheets"));
     c.covered = 1;
@@ -1916,7 +1924,7 @@ fn the_tray_says_the_quiet_headings_in_the_window_s_words() {
     c.offline = true;
     assert_eq!(c.limited_words(), "Can’t reach Clients");
     let heading = include_str!("../../../ui/coverage.js");
-    for words in ["Waiting for spreadsheets", "Waiting for saves to finish", "Some spreadsheets are missing",
+    for words in ["Waiting for spreadsheets", "Checking saved spreadsheets soon", "Some spreadsheets are missing",
         "You’re up to date", "Some checks couldn’t finish", "\"Can’t reach \"", "\"Watching \""] {
         assert!(heading.contains(words), "{words}");
     }
@@ -2115,7 +2123,7 @@ fn a_version_marked_as_reviewed_keeps_its_check_time() {
 #[test]
 fn a_save_open_in_excel_waits_until_it_closes() {
     // Excel checks each save while the workbook is open: the folder doesn't
-    // compare it 15 s later too, or say "Waiting for saves to finish" for it.
+    // compare it 15 s later too, or say "Checking saved spreadsheets soon" for it.
     // Closed, it's compared right away.
     let (root, mut f) = setup("open-in-excel");
     let path = root.join("Plan.xlsx");

@@ -191,6 +191,8 @@ export function buildReview(report, lint, previousLint, before, after, alignment
       title: f.title, text: evidence(f),
       broken: f.broken || f.kind === "deleted_reference_hidden", chain: f.chain, notify: f.notify ?? true,
       affected: f.kind === "error_shown" && members.length > 1 ? members.slice(1) : undefined,
+      missingSheet: f.kind === "missing_sheet" ? f.sheet : undefined,
+      savedError: current?.value_type === "error" ? current.value : undefined,
       results: savedResults(old, current),
       from: before ? content(f.before ?? old) : null, to: content(f.after ?? current),
       changed: !!before && !same(f.before ?? old, f.after ?? current),
