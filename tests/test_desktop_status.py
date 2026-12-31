@@ -320,7 +320,7 @@ assert.match(text(get("home-time")), /^Last checked 1 min ago$/);
 assert(!all(get("home-time")).some(n => n.dataset?.due));
 assert.match(text(get("folder-rows")), /1 waiting to be checked/);
 // One checked change: named on its own row, not folded into "1 changed".
-assert.match(text(get("folder-rows")), /B 1 cell changed\./);
+assert.match(text(get("folder-rows")), /B 1 cell changed[.]/);
 assert.doesNotMatch(text(get("folder-rows")), /1 changed/);
 assert(!get("folder-now").hidden);
 await get("folder-now").onclick();
