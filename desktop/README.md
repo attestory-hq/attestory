@@ -115,8 +115,9 @@ marked with an orange tile and the words "possible mistake" for screen
 readers, and one sentence such as "A formula was replaced by a number". A
 file in a subfolder of the watched folder shows the subfolder under its name
 ("2024", "Archive/Q3"), so two files with one name can be told apart. The
-rest is folded into one line, "3 others changed", "1 other new spreadsheet"
-or "4 others, new or changed". When anything wasn't
+rest is folded into one line, "3 others changed", "2 other new spreadsheets"
+or "4 others, new or changed". A single other spreadsheet has its own row,
+with its name, instead of a fold of one. When anything wasn't
 checked, one line says so, also when nothing else needs a look. At most five
 rows of a kind are shown, then "8 more".
 
@@ -152,7 +153,8 @@ neighbouring formulas with the same label, edit and relative references.
 If rounding hides a difference, the review shows both numbers in full.
 A change beyond the visible portion of a text value says “text changed”.
 The count includes all cells in grouped rows. Hover over a shortened name
-or value to see it in full. **Details** opens the full report.
+or value to see it in full. **Details** opens the full report, in the
+window's own colours in dark mode.
 
 
 A column heading is a year, a date, or short text (at most 20 characters and
@@ -184,7 +186,8 @@ means there’s nothing waiting for review. Expand **watched spreadsheets**
 to see the files and available check times. **Folder scanned** means
 Attestory looked for files. **Last checked** is the most recent completed
 check, in the folder or of a spreadsheet open in Excel: one clock, which can
-be newer than the folder scan. While the folder can't be reached, no time is
+be newer than the folder scan. Marking a spreadsheet as reviewed keeps the
+time its version was checked, also after a restart. While the folder can't be reached, no time is
 shown. A spreadsheet open in Excel and checked before its first save says
 "No possible mistakes. Save to see what changed".
 
@@ -195,7 +198,8 @@ and a file's screen says "We can’t reach Clients. We’ll keep trying." You
 can review those files again once the folder reconnects. Attestory
 retries after two seconds, gradually increasing the wait to 30 seconds.
 
-**Recent activity** shows up to three results from the current list.
+**Recent activity** shows up to three results from the current list, with
+the subfolder as the rest of the window writes it: "Team / Headcount plan".
 Attestory keeps no separate activity log. If you skipped folder setup, save a
 spreadsheet in Excel to start checking or choose a folder from the main window.
 

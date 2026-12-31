@@ -136,3 +136,45 @@ def test_lime_is_only_behind_the_pictures():
     css = "".join((ui / name).read_text(encoding="utf-8") for name in ("style.css", "brand.css", "popover.css"))
     assert "button.go" not in css
     assert "button.jump { background" not in css
+
+
+@needs_node
+def test_recent_activity_names_a_place_as_the_window_does():
+    _node(STUB + r"""
+const now = Date.now();
+const view = {name:"Reports", supported:true, choices:[], count:1, bytes:1,
+  coverage:{name:"Reports",covered:1,total:1,latest_check_ms:now-1000},
+  watched:[["Team/Headcount plan.xlsx",now-1000]], rows:[]};
+const ui = createFolder(async()=>view, async()=>{}, ()=>{}, ()=>{});
+await ui.start();
+const recent = get("recent-files").children.map(text);
+assert(recent.some(line => line.startsWith("Team / Headcount plan")), recent.join(" | "));
+""")
+
+
+def test_details_in_a_dark_window_takes_the_windows_colours():
+    """The report's stylesheet is the core's, drawn for a light page. In a
+    dark window a second sheet, after it in the report's shadow root, gives
+    every colour the core fixes a colour from brand.css."""
+    import re
+
+    ui = DESKTOP / "ui"
+    folder = (ui / "folder.js").read_text(encoding="utf-8")
+    assert '<link rel="stylesheet" href="vendor/receipt.css"><link rel="stylesheet" href="receipt-dark.css">' in folder
+    dark = (ui / "receipt-dark.css").read_text(encoding="utf-8")
+    body = dark.split("@media (prefers-color-scheme: dark) {", 1)[1]
+    core = (DESKTOP.parent / "web/attestory-core.mjs").read_text(encoding="utf-8")
+    receipt = core.split("export const RECEIPT_CSS = `", 1)[1].split("`;", 1)[0]
+    hex_value = re.compile(r"#[0-9a-fA-F]{3,8}\b")
+    # The core's own variables: each one it sets to a colour is set again.
+    for name, value in re.findall(r"(--[\w-]+):([^;}]+)", receipt):
+        if hex_value.search(value):
+            assert re.search(re.escape(name) + r":\s*var\(--", body), name
+    # Colours written into a rule: that rule's selector and property again.
+    for selectors, block in re.findall(r"([^{}]+)\{([^}]*)\}", receipt):
+        for prop, value in re.findall(r"(color|background)\s*:\s*([^;]+)", block):
+            if not hex_value.search(value):
+                continue
+            for selector in selectors.split(","):
+                rule = re.search(r"[^{}]*" + re.escape(selector.strip()) + r"\b[^{}]*\{([^}]*)\}", body)
+                assert rule and re.search(prop + r"\s*:\s*var\(--", rule.group(1)), (selector.strip(), prop)

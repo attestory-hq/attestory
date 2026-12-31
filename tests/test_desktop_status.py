@@ -234,7 +234,7 @@ assert.equal(get("recent-files").children.length,3);
 // Named as open spreadsheets are, without ".xlsx".
 assert.match(text(get("recent-files").children[0]), /^D \d+s ago$/);
 // Newest first.
-assert.match(text(get("recent-files")), /West\/B.*East\/B/);
+assert.match(text(get("recent-files")), /West \/ B.*East \/ B/);
 assert.doesNotMatch(text(get("recent-files")), /\.xlsx/);
 // Open in Excel and in the folder: listed once, with the open check's words.
 // One clock: the latest check, here Excel's, not a second "folder" time.
@@ -253,8 +253,8 @@ view.first={earlier:[], mistakes:[{name:"B.xlsx", parent:"East", text:"2 cells s
 await ui.refresh();
 assert(get("home-time").hidden);
 const recent = get("recent-files").children.map(text);
-assert(!recent.some(line => /^D\b/.test(line) || /^East\/B/.test(line)), recent.join(" | "));
-assert(recent.some(line => /^West\/B/.test(line)) && recent.some(line => /^A\b/.test(line)), recent.join(" | "));
+assert(!recent.some(line => /^D\b/.test(line) || /^East \/ B/.test(line)), recent.join(" | "));
+assert(recent.some(line => /^West \/ B/.test(line)) && recent.some(line => /^A\b/.test(line)), recent.join(" | "));
 // Open in Excel with a possible mistake: not here either.
 view.rows=[]; delete view.first;
 await ui.refresh();
@@ -319,7 +319,9 @@ await ui.start();
 assert.match(text(get("home-time")), /^Last checked 1 min ago$/);
 assert(!all(get("home-time")).some(n => n.dataset?.due));
 assert.match(text(get("folder-rows")), /1 waiting to be checked/);
-assert.match(text(get("folder-rows")), /1 changed/);
+// One checked change: named on its own row, not folded into "1 changed".
+assert.match(text(get("folder-rows")), /B 1 cell changed\./);
+assert.doesNotMatch(text(get("folder-rows")), /1 changed/);
 assert(!get("folder-now").hidden);
 await get("folder-now").onclick();
 assert.deepEqual(batch,[pending]);

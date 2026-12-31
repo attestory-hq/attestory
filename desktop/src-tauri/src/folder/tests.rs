@@ -2070,6 +2070,35 @@ fn a_version_reviewed_during_the_first_look_is_not_listed_again() {
 }
 
 #[test]
+fn a_version_marked_as_reviewed_keeps_its_check_time() {
+    // Reviewing doesn't check the file again, and doesn't undo its check:
+    // Recent activity and "Last checked" still show when this version was
+    // checked, also after a restart. A later save has no time until it's
+    // checked.
+    let (root, mut f) = setup("reviewed-time");
+    let path = root.join("Plan.xlsx");
+    book(&path, 0);
+    let now = clock();
+    f.scan(now, true).unwrap();
+    book(&path, 1);
+    f.scan(now + 1, true).unwrap();
+    let job = f.next(now + 1 + QUIET).unwrap();
+    f.finish(&job, worth_reviewing(), now + 2 + QUIET, false).unwrap();
+    let checked = now + 2 + QUIET;
+    let shown = |f: &Folder| (f.view(false).watched, f.coverage().latest_check_ms);
+    assert_eq!(shown(&f), (vec![("Plan.xlsx".into(), checked, false)], checked));
+    f.mark(&job).unwrap();
+    assert_eq!(shown(&f), (vec![("Plan.xlsx".into(), checked, false)], checked));
+    let mut f = Folder::load(f.dir.clone()).unwrap();
+    f.scan(checked + 1, true).unwrap();
+    assert_eq!(shown(&f), (vec![("Plan.xlsx".into(), checked, false)], checked));
+    book(&f.root.join("Plan.xlsx"), 2);
+    f.scan(checked + 2, true).unwrap();
+    assert_eq!(shown(&f), (vec![("Plan.xlsx".into(), 0, false)], 0));
+    f.stop().unwrap();
+}
+
+#[test]
 fn a_save_open_in_excel_waits_until_it_closes() {
     // Excel checks each save while the workbook is open: the folder doesn't
     // compare it 15 s later too, or say "Waiting for saves to finish" for it.

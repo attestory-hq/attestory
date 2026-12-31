@@ -83,6 +83,11 @@ struct Book {
     /// to tell whether it changed since.
     #[serde(default)]
     large: Option<(u64, u64)>,
+    /// When the version marked as reviewed was checked: it stays the
+    /// spreadsheet's last check, in Recent activity and the window's clock,
+    /// across restarts, until a later version is checked. 0: none known.
+    #[serde(default)]
+    reviewed_ms: u64,
     #[serde(skip)]
     stamp: Option<(u64, u64)>,
     #[serde(skip)]
@@ -1425,6 +1430,12 @@ impl Folder {
         } else {
             next.known.clear();
         }
+        // Marked as reviewed: this version was checked, and when stays known.
+        // An earlier copy chosen instead: this version wasn't compared with it.
+        next.reviewed_ms = match earlier {
+            None => old.displayed().filter(|s| s.complete).map_or(0, |_| old.checked_ms),
+            Some(_) => 0,
+        };
         next.pending = None;
         next.result = None;
         // A confirmed version is available immediately. Its first comparison
@@ -2277,6 +2288,10 @@ impl Folder {
     fn completed_check(&self, id: &str, b: &Book) -> u64 {
         if b.ready() {
             return if b.displayed().is_some_and(|r| r.complete) { b.checked_ms } else { 0 };
+        }
+        // Marked as reviewed: its check is still the latest of this version.
+        if b.reviewed_ms > 0 && b.current == b.seen {
+            return b.reviewed_ms;
         }
         self.first.as_ref().and_then(|f| f.found.get(id))
             .filter(|f| f.complete && f.copy == b.seen)
