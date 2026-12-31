@@ -298,14 +298,14 @@ for (const [c, paused] of [[{covered:500, first}, true], [{covered:500, first, o
 
 @needs_node
 def test_saves_wait_for_comparison_without_showing_as_changes():
+    """A save waiting its 15 s is listed apart from changes, in the heading's
+    words, with Check now. No ticking countdown: the time line keeps the
+    last check."""
     _node(STUB + """
-import {countdown} from './ui/freshness.js';
-assert.equal(countdown(15500,500), "Checking automatically in 15s");
-assert.equal(countdown(15500,15501), "Queued for comparison");
 const deadline = Date.now()+15000;
 const pending = {id:"a",hash:"new",base:"old"};
 const view = {name:"Reports", supported:true, choices:[], count:2, bytes:1,
-  coverage:{name:"Reports",covered:2,total:2,settling:true,next_check_ms:deadline},
+  coverage:{name:"Reports",covered:2,total:2,settling:true,next_check_ms:deadline,latest_check_ms:Date.now()-60000},
   rows:[{name:"A.xlsx", comparable:true, job:pending, waiting_until:deadline},
         {name:"B.xlsx", comparable:true, job:{id:"b"}, message:"1 cell changed."}]};
 let batch;
@@ -314,8 +314,9 @@ const ui = createFolder(async(cmd,args)=>{
   return view;
 },async()=>{},()=>{},()=>{});
 await ui.start();
-assert.match(text(get("home-time")), /Checking automatically/);
-assert.match(text(get("folder-rows")), /1 save awaiting comparison/);
+assert.match(text(get("home-time")), /^Last checked 1 min ago$/);
+assert(!all(get("home-time")).some(n => n.dataset?.due));
+assert.match(text(get("folder-rows")), /1 waiting to be checked/);
 assert.match(text(get("folder-rows")), /1 changed/);
 assert(!get("folder-now").hidden);
 await get("folder-now").onclick();

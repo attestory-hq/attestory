@@ -227,7 +227,7 @@ def test_a_save_waiting_for_the_folder_is_excels_row_while_open():
     only the rows shown. A file not open keeps its row."""
     _node("""
 const waiting = (name, id) => ({name, path:"/w/" + name, job:{id, base:"b", hash:"h"}, comparable:true, changed:1,
-  message:"Changed. Waiting for saves to finish."});
+  message:"Saved. Waiting to be checked."});
 let rows = [waiting("Q3 Forecast.xlsx", "q"), waiting("Plan.xlsx", "p")];
 const invoke = async (cmd, args) => {
   actions.push(args);

@@ -1,7 +1,7 @@
 // The pieces every screen is made of: rows on one background, thin lines
 // between them, the orange tile for a possible mistake, and text actions.
 // Everything from a spreadsheet is set with textContent, never as HTML.
-import {age, countdown} from "./freshness.js";
+import {age} from "./freshness.js";
 import {count} from "./words.js";
 
 export function el(tag, className = "", text = null) {
@@ -99,18 +99,12 @@ export function freshness(node, c, open, paused, findings = false) {
   const folder = !c?.offline && !c?.index_unavailable && !c?.scanning;
   const scan = folder && c?.checked;
   const checked = folder && c?.latest_check_ms;
-  const due = folder && c?.settling && !c.awaiting_comparison && c.next_check_ms;
   // Excel rows carry their own times. A folder time never describes an
-  // open workbook outside the folder, or an as-yet unchecked save.
-  node.hidden = paused || !!c?.awaiting_comparison || (!due && (findings || !(checked || scan)));
+  // open workbook outside the folder, or an as-yet unchecked save. No
+  // countdown while a save settles: the heading says it, quietly.
+  node.hidden = paused || !!c?.awaiting_comparison || findings || !(checked || scan);
   if (node.hidden) return;
   node.replaceChildren();
-  if (due) {
-    const time = el("time", "", countdown(due));
-    time.dataset.due = String(due);
-    node.append(time);
-    return;
-  }
   const label = open.length ? "Last folder check " : "Last checked ";
   showTime(node, {checked: checked || scan}, checked ? label : "Folder scanned ");
 }

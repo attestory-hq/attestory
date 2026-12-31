@@ -14,7 +14,9 @@ use std::{
 #[cfg(test)]
 mod tests;
 
-// Folder writes may arrive in bursts. Excel saves have their own faster path.
+// Folder writes may arrive in bursts: a save is compared 15 s after the last
+// one. A spreadsheet open in Excel is Excel's to check while it is open: the
+// folder compares it once it closes (closed_in_excel).
 const QUIET: u64 = 15_000;
 const ALERT_MEMORY: u64 = 20 * 60_000;
 /// A save the folder sees this soon after the spreadsheet closed in Excel was
@@ -371,6 +373,10 @@ struct Folder {
     /// yet, by key, and when.
     #[serde(skip)]
     closed: BTreeMap<String, u64>,
+    /// Spreadsheets open in Excel now, by key: their saves wait until they
+    /// close, as Excel checks each one meanwhile.
+    #[serde(skip)]
+    open: BTreeSet<String>,
 }
 
 #[cfg(any(windows, test))]
@@ -749,6 +755,7 @@ impl Folder {
             interrupted: false,
             evicted: false,
             closed: BTreeMap::new(),
+            open: BTreeSet::new(),
         })
     }
 
@@ -1214,7 +1221,7 @@ impl Folder {
                     r.text.clone()
                 }
             } else {
-                "Saved. Waiting for comparison.".into()
+                "Saved. Waiting to be checked.".into()
             };
             rows.push(Row {
                 job: b.job(id),
@@ -1281,13 +1288,19 @@ impl Folder {
         Ok(())
     }
 
+    // Open in Excel: Excel checks each save while it is open.
+    fn in_excel(&self, b: &Book) -> bool {
+        !self.open.is_empty() && self.open.contains(&key(&self.root.join(&b.relative)))
+    }
     fn next(&self, now: u64) -> Option<Job> {
         if self.offline {
             return None;
         }
         self.books
             .iter()
-            .find(|(_, b)| b.ready() && !b.seen.is_empty() && b.result.is_none() && now >= b.due)
+            .find(|(_, b)| {
+                b.ready() && !b.seen.is_empty() && b.result.is_none() && now >= b.due && !self.in_excel(b)
+            })
             .map(|(id, b)| b.job(id))
     }
     fn bytes(&self, id: &str, prior: bool) -> Result<Vec<u8>> {
@@ -1669,7 +1682,8 @@ impl Folder {
                     c.changed += 1;
                     // Due: the quiet seconds after a save are over, or it
                     // was closed in Excel. Until then it's being edited.
-                    if b.displayed().is_none() {
+                    // Open in Excel, Excel's own row says how it is.
+                    if b.displayed().is_none() && !self.in_excel(b) {
                         if b.due <= now {
                             c.awaiting_comparison += 1;
                         } else {
@@ -2381,6 +2395,7 @@ pub(crate) fn start(app: &AppHandle) {
                 changed.store(true, Ordering::Release);
             }
             let Some(f) = guard.as_mut() else { continue };
+            f.open = open_books(&app);
             for (path, ms) in std::mem::take(&mut *service.closed.lock().unwrap()) {
                 f.closed_in_excel(&path, ms);
             }
@@ -2643,7 +2658,12 @@ pub async fn folder_action(
                 f.retry();
                 service.rescan.store(true, Ordering::Release);
             }
-            "check-now" if !prefs.paused_all => f.check_now(&batch.ok_or(STALE)?, clock())?,
+            // Paused, nothing starts: the button isn't shown then.
+            "check-now" => {
+                if !prefs.paused_all {
+                    f.check_now(&batch.ok_or(STALE)?, clock())?
+                }
+            }
             "all" => f.mark_all(&batch.unwrap_or_default())?,
             "remove" => f.remove(&job.ok_or(STALE)?)?,
             "unpair" => f.unpair(&job.ok_or(STALE)?)?,
@@ -2697,6 +2717,7 @@ pub async fn folder_action(
             }
         }
         let open = open_books(&app);
+        f.open = open.clone();
         let mut view = f.view_with(prefs.paused_all, |p| open.contains(&crate::folder::key(p)));
         view.switched = switched;
         if action != "status" {

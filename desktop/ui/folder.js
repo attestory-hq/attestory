@@ -710,7 +710,7 @@ export function createFolder(invoke, listen, back, notify) {
       .map(r => ({...r, title: fileTitle(r.name), place: r.parent})));
     const issues = rows.filter(r => !r.needs && !r.comparable && !r.new_file && !r.missing && !r.suggested);
     // Open in Excel, a change is Excel's row: not a second row below it, as
-    // "Changed. Waiting for saves to finish.". A row asking something stays.
+    // "Saved. Waiting to be checked.". A row asking something stays.
     const inExcel = new Set(openRows.map(r => pathKey(r.path ?? r.hover)));
     const asks = r => r.new_file || r.suggested || r.missing;
     const candidates = rows.filter(r => !r.needs && !issues.includes(r) && (asks(r) || !inExcel.has(pathKey(r.path))));
@@ -786,7 +786,8 @@ export function createFolder(invoke, listen, back, notify) {
       }
     }
     if (waiting.length) {
-      const title = plural(waiting.length, "save awaiting comparison", "saves awaiting comparison");
+      // As "2 changed": the same words as the heading's "waiting to be checked".
+      const title = waiting.length + " waiting to be checked";
       const fold = linkRow({title, quiet: true, onClick: () => {
         home.waitingOpen = !home.waitingOpen;
         drawHome(...homeArgs);
@@ -860,7 +861,7 @@ export function createFolder(invoke, listen, back, notify) {
           window.scrollTo(0, 0);
         }
         stale = true;
-        $("folder-progress").textContent = view.coverage?.offline ? "Monitoring interrupted. Return to the list while we reconnect."
+        $("folder-progress").textContent = view.coverage?.offline ? "Can’t reach " + (folderName || "the folder") + ". Attestory keeps trying."
           : latest ? "A newer version is available."
           : "This version is no longer available. Return to the list to check again.";
         $("folder-latest").hidden = !latest;

@@ -2070,6 +2070,28 @@ fn a_version_reviewed_during_the_first_look_is_not_listed_again() {
 }
 
 #[test]
+fn a_save_open_in_excel_waits_until_it_closes() {
+    // Excel checks each save while the workbook is open: the folder doesn't
+    // compare it 15 s later too, or say "Waiting for saves to finish" for it.
+    // Closed, it's compared right away.
+    let (root, mut f) = setup("open-in-excel");
+    let path = root.join("Plan.xlsx");
+    book(&path, 0);
+    f.scan(1, true).unwrap();
+    book(&path, 1);
+    f.scan(2, true).unwrap();
+    let path = f.root.join("Plan.xlsx");
+    f.open = [key(&path)].into();
+    assert!(f.next(2 + 10 * QUIET).is_none());
+    let c = f.coverage();
+    assert!(!c.settling && c.awaiting_comparison == 0 && c.next_check_ms.is_none());
+    f.open.clear();
+    f.closed_in_excel(&path, 3);
+    assert!(f.next(4).is_some());
+    f.stop().unwrap();
+}
+
+#[test]
 fn check_now_obeys_the_version_and_ignores_metadata_only_saves() {
     let (root, mut f) = setup("check-now");
     let path = root.join("Plan.xlsx");
