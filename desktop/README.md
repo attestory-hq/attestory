@@ -184,7 +184,7 @@ the check times on individual Excel rows.
 The review and its confirmation show the folder so you can tell two files
 with the same name apart. If the watched folder becomes unavailable,
 **Last known findings** shows what Attestory found before losing access,
-and a file's screen says "Can’t reach Clients. Attestory keeps trying." You
+and a file's screen says "We can’t reach Clients. We’ll keep trying." You
 can review those files again once the folder reconnects. Attestory
 retries after two seconds, gradually increasing the wait to 30 seconds.
 

@@ -861,7 +861,7 @@ export function createFolder(invoke, listen, back, notify) {
           window.scrollTo(0, 0);
         }
         stale = true;
-        $("folder-progress").textContent = view.coverage?.offline ? "Can’t reach " + (folderName || "the folder") + ". Attestory keeps trying."
+        $("folder-progress").textContent = view.coverage?.offline ? "We can’t reach " + (folderName || "the folder") + ". We’ll keep trying."
           : latest ? "A newer version is available."
           : "This version is no longer available. Return to the list to check again.";
         $("folder-latest").hidden = !latest;
