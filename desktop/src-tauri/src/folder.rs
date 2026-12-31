@@ -70,6 +70,11 @@ struct Book {
     /// copy is replaced: "Not the same file" can undo the choice.
     #[serde(default)]
     chosen: String,
+    /// Possible mistakes set aside with "It’s intentional" in Excel, by rule
+    /// and cell, as Excel's check last said for this file. Kept after the
+    /// workbook closes: Excel's next check of it replaces them.
+    #[serde(default)]
+    aside: BTreeSet<String>,
     /// The fingerprint of a file too large to check when it was first seen,
     /// to tell whether it changed since.
     #[serde(default)]
@@ -122,7 +127,11 @@ impl Book {
         })
     }
     fn needs(&self) -> bool {
-        self.displayed().is_some_and(|s| s.blocking)
+        self.displayed().is_some_and(|s| s.blocking && !self.set_aside(s))
+    }
+    // Every possible mistake of this comparison was set aside in Excel.
+    fn set_aside(&self, s: &Summary) -> bool {
+        !s.mistakes.is_empty() && s.mistakes.iter().all(|k| self.aside.contains(k))
     }
     // Changed since its saved copy, and that change has a possible mistake:
     // its own row, in the window and the tray.
@@ -161,6 +170,10 @@ pub struct Summary {
     complete: bool,
     blocking: bool,
     alerts: Vec<Alert>,
+    /// Every possible mistake by rule and cell, as the open-workbook check
+    /// names them, to tell when all were set aside there.
+    #[serde(default)]
+    mistakes: Vec<String>,
 }
 fn reviewable(r: &Summary) -> bool {
     r.complete && !r.blocking
@@ -1183,7 +1196,11 @@ impl Folder {
             } else if new_file {
                 "New spreadsheet".into()
             } else if let Some(r) = b.displayed() {
-                r.text.clone()
+                if r.blocking && b.set_aside(r) {
+                    "Changed. Marked intentional in Excel.".into()
+                } else {
+                    r.text.clone()
+                }
             } else {
                 "Changed. Waiting for saves to finish.".into()
             };
@@ -1395,7 +1412,10 @@ impl Folder {
         self.bytes(&job.id, false)?;
         let b = self.books.get_mut(&job.id).unwrap();
         if summary.complete && now >= b.due {
-            let fresh = summary.alerts.iter().find(|a| !a.known(&b.known));
+            let fresh = summary
+                .alerts
+                .iter()
+                .find(|a| !a.known(&b.known) && !a.keys().any(|k| b.aside.contains(k)));
             if !silent && !b.new_file && summary.blocking && !summary.unchanged {
                 if let Some(alert) = fresh {
                     b.pending = Some(alert.clone());
@@ -1827,6 +1847,24 @@ pub(crate) fn open_alert(app: &AppHandle, path: &Path, problems: &[crate::active
         });
     }
 }
+/// What Excel's check of a workbook sets aside now. Applied off the Excel
+/// path; the window and the tray are redrawn when it changes anything.
+pub(crate) fn excel_aside(app: &AppHandle, path: &Path, keys: Vec<String>) {
+    let app = app.clone();
+    let path = path.to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
+        let service = app.state::<Service>();
+        let mut guard = service.folder.lock().unwrap();
+        let Some(f) = guard.as_mut() else { return };
+        if !f.set_aside_in_excel(&path, keys.into_iter().collect()) {
+            return;
+        }
+        *service.coverage.lock().unwrap() = Some(f.coverage());
+        drop(guard);
+        crate::checker::refresh(&app);
+        let _ = app.emit_to("main", "folder-update", ());
+    });
+}
 fn excel_busy(app: &AppHandle) -> bool {
     app.state::<crate::checker::Checker>()
         .active
@@ -1926,6 +1964,29 @@ impl Folder {
     // Keys of problems the open-workbook check alerted for this file. Folder
     // alerts carry the same key as open_key, so the folder comparison of the
     // same save stays quiet, also after a restart.
+    // "It’s intentional" in Excel, or "Restore finding": what Excel's check
+    // sets aside for this file now. The folder's comparison follows it, and
+    // a possible mistake set aside doesn't alert. True when it changed.
+    fn set_aside_in_excel(&mut self, path: &Path, keys: BTreeSet<String>) -> bool {
+        let wanted = key(path);
+        let root = self.root.clone();
+        let Some(book) = self
+            .books
+            .values_mut()
+            .find(|b| key(&root.join(&b.relative)) == wanted)
+        else {
+            return false;
+        };
+        if book.aside == keys {
+            return false;
+        }
+        book.known.extend(keys.iter().cloned());
+        book.aside = keys;
+        if let Err(message) = self.save() {
+            self.notice = message;
+        }
+        true
+    }
     fn remember(&mut self, path: &Path, keys: impl IntoIterator<Item = String>) {
         let wanted = key(path);
         let root = self.root.clone();
@@ -2578,6 +2639,7 @@ pub async fn folder_action(
                             unchanged: false,
                             blocking: false,
                             alerts: vec![],
+                            mistakes: vec![],
                         });
                     }
                     _ => return Err(STALE.into()),

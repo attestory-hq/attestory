@@ -66,7 +66,10 @@ export function folderSummary(report, inputs = [], origin = null, before = null,
   if (top && complete && errors.length) text = mistakeSentence(top);
   else if (top && complete && !inputs.length) text = top.title + (top.location ? " · " + place(top) : "");
   const review = report.findings.some(f => f.severity === "review");
-  return {complete, text, blocking: errors.length > 0 || report.outcome === "FAIL", review, alerts};
+  // Each possible mistake as the open-workbook check names it: set aside
+  // there with "It’s intentional", the folder follows.
+  const mistakes = [...new Set(errors.map(f => openKey({code: f.code || f.kind, location: f.location})))];
+  return {complete, text, blocking: errors.length > 0 || report.outcome === "FAIL", review, alerts, mistakes};
 }
 
 export function reviewHeading(report, summary) {

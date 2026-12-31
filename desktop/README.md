@@ -126,7 +126,12 @@ When rows, columns or sheets move, the old formula may point at different
 cells. Attestory withholds the copy button for affected comparisons. If the
 same formula text returns after a layout change, check its references before
 accepting it. An unrelated save keeps unresolved overwrites in the current open review
-without repeating the alert. Mark an edit intentional to set it aside.
+without repeating the alert. **It’s intentional** sets one finding aside
+until its cell changes; **Restore finding** brings it back. The folder's
+comparison of the same file follows it: once every possible mistake in it is
+set aside, the file no longer counts as to check, in the window or the tray,
+and says "Changed. Marked intentional in Excel." It stays set aside after the
+workbook closes, until Excel's next check of it says otherwise.
 
 With more than five findings, repeated issues on the same sheet share a
 row. **Show in Excel** selects the first cell. Expand the row to review

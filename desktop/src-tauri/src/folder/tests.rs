@@ -123,6 +123,7 @@ fn blocking() -> Summary {
             location: "Plan!B3".into(),
             title: "Formula replaced".into(),
         }],
+        mistakes: vec![],
     }
 }
 
@@ -498,6 +499,7 @@ fn worth_reviewing() -> Summary {
         complete: true,
         unchanged: false,
         alerts: vec![],
+        mistakes: vec![],
     }
 }
 
@@ -580,6 +582,7 @@ fn problem(key: &str, location: &str, open_key: &str) -> Summary {
             location: location.into(),
             title: "Formula replaced".into(),
         }],
+        mistakes: vec![open_key.into()],
     }
 }
 
@@ -613,6 +616,51 @@ fn a_possible_mistake_marked_as_reviewed_stays_quiet_while_it_stays() {
     let (job, _) = save(&mut f, 4, worth_reviewing());
     f.mark(&job).unwrap();
     assert_eq!(save(&mut f, 5, stale(5)).1, 1);
+    f.stop().unwrap();
+}
+
+#[test]
+fn a_possible_mistake_set_aside_in_excel_is_set_aside_in_the_folder() {
+    // "It’s intentional" on Excel's row: the folder's comparison of the same
+    // save no longer counts the file as to check, or alerts for it, also
+    // after a restart and once Excel has closed it. "Restore finding" undoes it.
+    let (root, mut f) = setup("aside");
+    let path = root.join("Forecast.xlsx");
+    book(&path, 0);
+    f.scan(1, true).unwrap();
+    book(&path, 1);
+    f.scan(2, true).unwrap();
+    let open = r#"["formula_replaced","Sheet1!E11"]"#;
+    let folder = r#"["formula_replaced","Sheet1!E11",0,0,"=E10/D10"]"#;
+    let path = f.root.join("Forecast.xlsx");
+    assert!(f.set_aside_in_excel(&path, [open.to_string()].into()));
+    assert!(!f.set_aside_in_excel(&path, [open.to_string()].into()));
+    let job = f.next(2 * QUIET).unwrap();
+    f.finish(&job, problem(folder, "Sheet1!E11", open), 2 * QUIET, false).unwrap();
+    assert!(f.alerts(3 * QUIET, false, |_| false).is_empty());
+    let quiet = |f: &Folder| {
+        let row = f.rows().into_iter().find(|r| r.name == "Forecast.xlsx").unwrap();
+        let c = f.coverage();
+        !row.needs && row.message == "Changed. Marked intentional in Excel." && c.needs == 0 && c.findings.is_empty()
+    };
+    assert!(quiet(&f));
+    let mut f = Folder::load(f.dir.clone()).unwrap();
+    f.scan(3 * QUIET, true).unwrap();
+    let job = f.next(3 * QUIET).unwrap();
+    f.finish(&job, problem(folder, "Sheet1!E11", open), 3 * QUIET, false).unwrap();
+    assert!(quiet(&f));
+    // Another possible mistake in the same save still counts.
+    let mut two = problem(folder, "Sheet1!E11", open);
+    two.mistakes.push(r#"["formula_replaced","Sheet1!F11"]"#.into());
+    let job = f.next(3 * QUIET).unwrap_or(job);
+    f.finish(&job, two, 3 * QUIET, false).unwrap();
+    assert!(f.rows().into_iter().any(|r| r.needs));
+    let job = f.next(3 * QUIET).unwrap_or(job);
+    f.finish(&job, problem(folder, "Sheet1!E11", open), 3 * QUIET, false).unwrap();
+    assert!(quiet(&f));
+    // "Restore finding": to check again.
+    assert!(f.set_aside_in_excel(&path, BTreeSet::new()));
+    assert!(f.rows().into_iter().any(|r| r.needs) && f.coverage().needs == 1);
     f.stop().unwrap();
 }
 
@@ -1119,6 +1167,7 @@ fn an_existing_ref_error_is_listed_and_never_alerts() {
         blocking: false,
         unchanged: false,
         alerts: vec![],
+        mistakes: vec![],
     };
     f.finish(&job, quiet, now + QUIET + 2, false).unwrap();
     assert!(f.alerts(now + 3 * QUIET, false, |_| false).is_empty());

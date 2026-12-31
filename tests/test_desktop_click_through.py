@@ -240,3 +240,29 @@ ui.setOpen([{id:1, path:"/W/Q3 Forecast.xlsx", title:"Q3 Forecast", name:"Q3 For
   message:"A formula was replaced by a number", checked:true}]);
 assert(find("folder-rows", "1 other changed"));
 """)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node")
+def test_its_intentional_in_excel_reaches_the_folder():
+    """"It’s intentional" on Excel's row: the window sends what is set aside,
+    by rule and cell, and the folder's comparison names its possible
+    mistakes the same way, so the same file stops counting as to check."""
+    app = (UI / "app.js").read_text(encoding="utf-8")
+    start = app.index("const asideKeys = ")
+    helper = app[start:app.index(";\n", start) + 2]
+    assert "aside: asideKeys(review, ignored)" in app
+    assert "aside: review ? asideKeys(review, ignored) : null," in app
+    subprocess.run(["node", "--input-type=module", "-e", """
+import assert from 'node:assert/strict';
+import {alertKey} from './ui/review.js';
+import {folderSummary} from './ui/folder-report.js';
+HELPER
+const finding = {severity:"blocking", code:"formula_replaced", kind:"formula_replaced", location:"Sheet1!E11",
+  title:"A formula was replaced by a number"};
+const review = {items:[{...finding, signature:"s1"}, {...finding, location:"Sheet1!F11", signature:"s2"},
+  {...finding, severity:"review", location:"Sheet1!G11", signature:"s3"}]};
+assert.deepEqual(asideKeys(review, new Set(["s1", "s3"])), ['["formula_replaced","Sheet1!E11"]']);
+assert.deepEqual(asideKeys(review, new Set()), []);
+const summary = folderSummary({outcome:"FAIL", checks:[], findings:[finding], direct_edits:[]});
+assert.deepEqual(summary.mistakes, asideKeys(review, new Set(["s1"])));
+""".replace("HELPER", helper)], cwd=DESKTOP, check=True)

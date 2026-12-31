@@ -939,6 +939,7 @@ pub fn finish_check(
     reused_reopen: Option<bool>,
     unverified: Option<bool>,
     compared_outcome: Option<String>,
+    aside: Option<Vec<String>>,
 ) -> Result<(), String> {
     // Numeric counters only. Never log workbook data or paths for profiling.
     if cfg!(debug_assertions) {
@@ -984,6 +985,11 @@ pub fn finish_check(
         }
         done
     };
+    // What this check sets aside with "It’s intentional": the folder's
+    // comparison of the same file follows it.
+    if let (Some(done), Some(keys)) = (&finished, aside) {
+        crate::folder::excel_aside(&app, &done.path, keys);
+    }
     if let Some(finished) = finished {
         let settings = settings_path(&app).map(|p| load_settings(&p))?;
         if !settings.watching() || settings.alerts_muted {
@@ -1012,8 +1018,9 @@ pub fn finish_check(
 
 /// Acknowledging a finding updates the app surfaces, never sends a notification.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub fn review_status(app: AppHandle, path: String, checked_label: String, outcome: String,
-                     headline: String, issues: u32, summary: String) -> Result<(), String> {
+                     headline: String, issues: u32, summary: String, aside: Option<Vec<String>>) -> Result<(), String> {
     let checker = app.state::<Checker>();
     let mut active = checker.active.lock().unwrap();
     let check = active.books.get_mut(Path::new(&path)).and_then(|b| b.last.as_mut())
@@ -1024,6 +1031,9 @@ pub fn review_status(app: AppHandle, path: String, checked_label: String, outcom
     check.issues = issues;
     check.summary = summary;
     drop(active);
+    if let Some(keys) = aside {
+        crate::folder::excel_aside(&app, Path::new(&path), keys);
+    }
     refresh(&app);
     Ok(())
 }
