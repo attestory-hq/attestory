@@ -150,6 +150,18 @@ export function changeValues(old, now, phrase) {
   return {before, after, hover};
 }
 
+// A possible mistake's edit, old → new, as a person reads it: a formula as
+// written, cut at 40 characters, a value as in a change row. In full on
+// hover. None when the content didn't change, as for a saved result that
+// is out of date.
+const clip = text => [...text].length > 40 ? [...text].slice(0, 39).join("") + "…" : text;
+export function mistakeEdit(oldFormula, old, newFormula, now) {
+  const full = [oldFormula || fullValue(old), newFormula || fullValue(now)];
+  if (full[0] === full[1]) return {edit: null, editHover: null};
+  return {edit: [oldFormula ? clip(oldFormula) : value(old), newFormula ? clip(newFormula) : value(now)],
+    editHover: full.join(" → ")};
+}
+
 // The same value in full, for hover: nothing shortened, nothing rounded.
 export function fullValue(state) {
   if (!state || state.value_type === "empty" || state.value == null) return "empty";

@@ -5,6 +5,8 @@ body { overflow: hidden; user-select: none; }
 .top, .buttons { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .top { padding: var(--space-4) var(--space-4) 0; }
 #lists { overflow-y: auto; padding: var(--space-3) var(--space-4) 0; }
+/* Nothing listed: the time keeps its space above the line. */
+#lists:has(#books:empty) { padding-bottom: var(--space-3); }
 .title { margin: 0; font-size: var(--size-body); font-weight: 600; }
 .lead { font-size: var(--size-small); }
 .rows { margin-top: var(--space-2); }
