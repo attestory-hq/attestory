@@ -436,7 +436,8 @@ export function createFolder(invoke, listen, back, notify) {
     if (m.parent) copy.append(element("small", m.parent, "muted"));
     if (m.location && !m.text.includes(m.location)) copy.append(addressLabel(m.location));
     copy.append(element("div", m.text));
-    showTime(copy, {checked: m.checked_ms, monitoring: !paused});
+    // No time on each row: they were all checked by the same first look,
+    // and the heading's clock says when.
     li.append(copy);
     if (show) {
       const chevron = el("span", "chevron", "›");
@@ -494,7 +495,11 @@ export function createFolder(invoke, listen, back, notify) {
     }
     if (mistakes.length) {
       const line = element("div", "", "first-line");
-      line.append(element("p", spreadsheets(mistakes.length, "has a possible mistake", "have a possible mistake")));
+      // The heading already counts them ("12 spreadsheets to check"): then
+      // the list is only labelled, not counted twice.
+      const counted = $("folder-heading").textContent.startsWith(mistakes.length + " ");
+      line.append(element("p", counted ? "Possible mistakes"
+        : spreadsheets(mistakes.length, "has a possible mistake", "have a possible mistake")));
       const list = element("div", "", "rows");
       for (const m of mistakesAll ? mistakes : mistakes.slice(0, 5)) {
         const li = firstRow(m);
@@ -849,12 +854,13 @@ export function createFolder(invoke, listen, back, notify) {
         const hint = flag === "uncheckedOpen" && !$("folder-online").hidden;
         // When the line under the heading gave the reasons, and each file
         // says its own, only what to do about them; else the reasons too.
-        const said = flag === "uncheckedOpen" && leadSaysWhy(c, paused, headingState.mistakes);
+        // One reason is the line's own title: opened, only what to do.
+        const said = (flag === "uncheckedOpen" && leadSaysWhy(c, paused, headingState.mistakes)) || group.length === 1;
         why.append(...group.filter(([, text, more]) => (said ? more : !(hint && text.includes("only online"))))
           .map(([, text, more]) => el("p", "", said ? more : text + "." + (more ? " " + more : ""))));
         if (hint) why.append($("folder-online"));
         if (flag === "uncheckedOpen" && !$("folder-retry").hidden) why.append($("folder-retry"));
-        items.push(why, ...(flag === "uncheckedOpen" ? issues.map(r => rowNode(r, labels)) : []));
+        items.push(...(why.children?.length ? [why] : []), ...(flag === "uncheckedOpen" ? issues.map(r => rowNode(r, labels)) : []));
       }
     }
     $("folder-rows").replaceChildren(...items);

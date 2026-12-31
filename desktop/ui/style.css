@@ -18,6 +18,8 @@ p { margin: var(--space-2) 0 0; }
 .row.mistake { align-items: flex-start; }
 .row.mistake .tile { margin-top: var(--space-2); }
 button.row .tile { align-self: center; }
+/* A possible mistake's tile sits by the file's name, as on its screen. */
+button.row.mistake .tile { align-self: flex-start; }
 .row.note { display: block; }
 .row.note p { margin: 0 0 var(--space-2); color: var(--quiet); }
 .row.change { padding: var(--space-3) 0; }

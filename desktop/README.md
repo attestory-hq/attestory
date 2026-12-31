@@ -269,7 +269,7 @@ On Windows and macOS, **Start Attestory when I sign in** is preselected on
 the final setup screen. Clear it to opt out. On a Mac running from the disk
 image, Downloads or anywhere outside Applications, setup says "To start
 Attestory when you sign in, move it to Applications first." in its place.
-Finishing setup applies your choice. On Windows and macOS, **Done** opens the menu beside the icon once.
+Finishing setup applies your choice. On Windows and macOS, **Done** opens the menu beside the icon once. The window, smaller during setup, takes its own size again.
 If Attestory cannot locate a visible icon, the main window stays open.
 Existing users keep their settings. **Start Attestory when I sign in** in Settings registers the
 current executable for your account using the Windows Run key or a macOS
@@ -299,7 +299,9 @@ you what changed. Nothing is uploaded. The first scan saves a starting copy for 
 
 After the first scan, a short summary appears once, only when there is
 something to say: "6 spreadsheets have an earlier version. See what changed"
-and "2 spreadsheets have a possible mistake". Earlier versions use the name
+and "2 spreadsheets have a possible mistake", only "Possible mistakes" when the
+heading already counts them. Each row says the file, the cell and what was
+found; the heading's clock says when. Earlier versions use the name
 matching below; in each family the newest file is compared with the one
 before it, newest first, five at a time. A click opens the normal report,
 with nothing to accept; **Not the same file** removes the pair for good.
@@ -312,7 +314,8 @@ the window and the tray say "Checking 500 spreadsheets", also after a
 restart in the middle of it, and never "You’re up to date". One line under
 it counts up, in setup, the window and the tray: "Reading the folder · 56 of
 500", then "44 of 500 checked · about 6 min left", with a bar. The time left
-shows once 10 spreadsheets are checked, at this run's pace per byte.
+shows once 10 spreadsheets are checked: between this run's pace per byte
+and its pace per file, so it is rarely too short.
 Only possible mistakes are counted, in one sentence such as "14 cells show
 #REF!". A mistake nobody sees on opening the file comes first: "A sum adds
 some cells twice · Plan!K569, and 14 cells show #REF!", and its cell is the
@@ -405,8 +408,8 @@ The limit is 500 workbooks and 2 GiB of copies. Attestory watches the 500
 most recently changed. A file that changes later takes the place of the one
 that has been quiet the longest, whose saved copy is deleted; a file with an
 unreviewed change or a possible mistake never loses its place. The others are
-said once, "30 spreadsheets aren’t watched. Attestory watches up to 500",
-with the suggestion to choose a smaller folder. A file over 10 MB is "Too
+said once, "30 spreadsheets aren’t watched", and opened, "Attestory watches
+up to 500", with the suggestion to choose a smaller folder. A file over 10 MB is "Too
 large to check" when first seen, and "Changed, but too large to compare" only
 once it did change; both are counted with the files that aren't checked, not
 as unreadable.
@@ -468,7 +471,9 @@ couldn’t verify the previous changes and discards the unmatched history.
 Quitting Attestory, reloading the window or reaching the memory limits
 can clear this history. Moving a file to a new path starts a new session.
 
-If the final check finds issues or cannot finish, the app keeps a notice with
+A workbook opened and closed without a save gets no notice: its opening
+check only listed what it already had. If the final check of a saved workbook
+finds issues or cannot finish, the app keeps a notice with
 the file path and result summary in memory for up to five minutes or until
 a new check completes after reopening. The heading includes the final result even when Excel
 is closed. **Show in folder** locates the file without launching Excel. The

@@ -180,7 +180,8 @@ assert(fold, JSON.stringify(s.lines));
 fold.onclick();
 const lines = get("folder-rows").children.map(text);
 const said = lines.filter(t => t.includes("Attestory watches up to 500"));
-assert.deepEqual(said, ["30 spreadsheets aren’t watched. Attestory watches up to 500, the most recently changed. " +
+// Opened, the line says why and what to do, without saying its title again.
+assert.deepEqual(said, ["Attestory watches up to 500, the most recently changed. " +
   "To watch the others, choose a smaller folder in Settings."]);
 assert(!lines.some(t => /couldn’t be read|storage limit/.test(t)));
 assert.equal(coverage({covered:500, unwatched:30}).text, "Watching 500 spreadsheets · 30 spreadsheets aren’t watched");
@@ -188,7 +189,7 @@ assert(!coverage({covered:500, unwatched:30}).limited);
 // The saved copies' size limit is said the same way, with its own reason.
 await screenOf({covered:200, total:230, full:30});
 get("folder-rows").children.find(r => text(r).startsWith("30 spreadsheets aren’t watched")).onclick();
-assert(get("folder-rows").children.map(text).some(t => t === "30 spreadsheets aren’t watched. " +
+assert(get("folder-rows").children.map(text).some(t => t ===
   "Attestory keeps up to 2 GB of copies. To watch the others, choose a smaller folder in Settings."));
 """)
 

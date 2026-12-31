@@ -178,3 +178,25 @@ def test_details_in_a_dark_window_takes_the_windows_colours():
             for selector in selectors.split(","):
                 rule = re.search(r"[^{}]*" + re.escape(selector.strip()) + r"\b[^{}]*\{([^}]*)\}", body)
                 assert rule and re.search(prop + r"\s*:\s*var\(--", rule.group(1)), (selector.strip(), prop)
+
+
+@needs_node
+def test_first_look_rows_leave_the_time_to_the_heading():
+    _node(STUB + r"""
+const now = Date.now();
+const mistakes = [{name:"Forecast.xlsx", parent:"", text:"14 cells show #REF!", checked_ms:now-600000},
+                  {name:"Cash.xlsx", parent:"", text:"1 cell shows #DIV/0!", checked_ms:now-590000}];
+const view = {name:"Clients", supported:true, choices:[], rows:[], coverage:{name:"Clients",covered:9,total:9,latest_check_ms:now-1000},
+  first:{earlier:[], mistakes, unchecked:0, waiting:0, next:null}};
+const ui = createFolder(async()=>view, async()=>{}, ()=>{}, ()=>{});
+await ui.start();
+const lines = text(get("first-lines"));
+assert.doesNotMatch(lines, /ago|Checked/, lines);
+assert.match(lines, /Forecast 14 cells show #REF!/, lines);
+""")
+
+
+def test_a_possible_mistakes_tile_sits_by_the_name_in_every_row():
+    style = (DESKTOP / "ui/style.css").read_text(encoding="utf-8")
+    assert "button.row.mistake .tile { align-self: flex-start; }" in style
+    assert style.index("button.row .tile { align-self: center; }") < style.index("button.row.mistake .tile")

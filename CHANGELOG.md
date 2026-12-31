@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Desktop, what real Excel and a large folder showed:
+  - **Opening a file and closing it without a save no longer asks for a look.** A workbook with a possible mistake it already had, such as one opened from the first look's list, became "1 spreadsheet to check" with a "(closed)" row once closed, in the window and the tray. Now only a workbook saved while open gets that notice; "Check now" alone isn't a save.
+  - **A steadier time left** during the first look: between the pace per byte and the pace per file. On a folder of 134 workbooks the pace per byte alone said about 5 minutes when 8 were left, and "about 1 min" with 3 to go.
+  - **First look rows are quieter:** no "Checked 10 min ago" on each, as the heading's clock says it, and the list is labelled "Possible mistakes" when the heading already counts them. A possible mistake's orange tile sits by the file's name, as on its screen.
+  - **"30 spreadsheets aren’t watched"**, opened, says why and what to do without repeating itself.
+  - **After setup the window takes its normal size** (960 × 720) instead of keeping setup's smaller one.
+
 - Desktop, what the real window showed:
   - **Details in dark mode** takes the window's colours: the full report kept the light page's white panels and dark heading, which could barely be read on the dark window. The report and its checks are unchanged, and a light window draws it as before.
   - **A spreadsheet marked as reviewed keeps its check time.** It stays in Recent activity, and "Last checked" no longer goes back to the first scan, also after a restart.

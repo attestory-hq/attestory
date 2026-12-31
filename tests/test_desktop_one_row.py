@@ -93,7 +93,7 @@ const unread = get("folder-rows").children.find(r => text(r) === "2 spreadsheets
 assert(over && unread, JSON.stringify(s.lines));
 over.onclick();
 let lines = get("folder-rows").children.map(text);
-assert(lines.some(t => t.startsWith("30 spreadsheets aren’t watched. Attestory watches up to 500")), JSON.stringify(lines));
+assert(lines.some(t => t.startsWith("Attestory watches up to 500")), JSON.stringify(lines));
 assert(!lines.some(t => t.startsWith("F0")), JSON.stringify(lines));
 get("folder-rows").children.find(r => text(r) === "2 spreadsheets couldn’t be read ›").onclick();
 lines = get("folder-rows").children.map(text);

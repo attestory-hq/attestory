@@ -464,7 +464,9 @@ assert(!look.hidden);
 // Both lines, earlier versions first. The list opens on request.
 const [earlier, mistaken] = lines.children;
 assert.match(text(earlier), /^8 spreadsheets have an earlier version\\. See what changed$/);
-assert.equal(text(mistaken), "2 spreadsheets have a possible mistake " +
+// The heading counts them, so the list is only labelled; no time on each row.
+assert.equal(get("folder-heading").textContent, "2 spreadsheets to check");
+assert.equal(text(mistaken), "Possible mistakes " +
   "Forecast 14 cells show #REF! Cash Q4 1 cell shows #DIV/0!");
 button(earlier, "See what changed").onclick();
 let open = lines.children[0];
@@ -501,7 +503,7 @@ ui.close();
 first = {earlier:[], mistakes:mistakes.slice(0, 1), unchecked:0, waiting:3, next:null};
 await ui.refresh();
 assert.equal(get("first-lines").children.length, 1);
-assert.match(text(get("first-lines")), /^1 spreadsheet has a possible mistake Forecast/);
+assert.match(text(get("first-lines")), /^Possible mistakes Forecast/);
 // The line under the heading says how far the check is; not again here.
 assert.equal(get("first-status").textContent, "");
 // Still checking: the list can be hidden, not done.

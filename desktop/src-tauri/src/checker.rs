@@ -215,7 +215,7 @@ pub fn start(app: &AppHandle, mut show_after_poll: bool, (tx, rx): Discovery) {
                         let stamp = fingerprint(&path);
                         let mut active = checker.active.lock().unwrap();
                         if !active.checking(&path) {
-                            if let Some(request) = active.saved(&path, Vec::new(), stamp, Instant::now()) {
+                            if let Some(request) = active.recheck(&path, stamp, Instant::now()) {
                                 observed.record_manual(path.clone(), stamp);
                                 pipeline.debouncer.forget(&path);
                                 let _ = app.emit_to("main", "check-requested", request);

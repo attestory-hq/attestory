@@ -314,14 +314,27 @@ fn get_settings(app: AppHandle) -> Result<SettingsView, String> {
     Ok(settings_view(&load_settings(&settings_path(&app)?)))
 }
 
+/// The main window's size, as in tauri.conf.json, and setup's smaller one.
+const MAIN_SIZE: (f64, f64) = (960.0, 720.0);
+const SETUP_SIZE: (f64, f64) = (820.0, 540.0);
+
 #[tauri::command]
 fn set_preferences(app: AppHandle, welcomed: Option<bool>, alerts_muted: Option<bool>, private_alerts: Option<bool>) -> Result<SettingsView, String> {
+    let first_run = !settings_path(&app).is_ok_and(|path| load_settings(&path).welcomed);
     let settings = update(&app, |mut s| {
         if let Some(value) = welcomed { s.welcomed = value; }
         if let Some(value) = alerts_muted { s.alerts_muted = value; }
         if let Some(value) = private_alerts { s.private_alerts = value; }
         s
     })?;
+    // Setup is done: the window takes its own size again, set for setup at
+    // start-up, so the list it opens on has room.
+    if first_run && settings.welcomed {
+        if let Some(main) = app.get_webview_window("main") {
+            let _ = main.set_size(tauri::LogicalSize::new(MAIN_SIZE.0, MAIN_SIZE.1));
+            let _ = main.center();
+        }
+    }
     Ok(settings_view(&settings))
 }
 
@@ -410,7 +423,7 @@ pub fn run() {
             }
             if settings_path(app.handle()).is_ok_and(|path| !load_settings(&path).welcomed) {
                 if let Some(main) = app.get_webview_window("main") {
-                    let _ = main.set_size(tauri::LogicalSize::new(820, 540));
+                    let _ = main.set_size(tauri::LogicalSize::new(SETUP_SIZE.0, SETUP_SIZE.1));
                     let _ = main.center();
                 }
             }
@@ -539,6 +552,14 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn setup_gives_the_window_its_own_size_back() {
+        let conf: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let main = &conf["app"]["windows"][0];
+        assert_eq!((main["width"].as_f64(), main["height"].as_f64()), (Some(MAIN_SIZE.0), Some(MAIN_SIZE.1)));
+        assert!(SETUP_SIZE.0 < MAIN_SIZE.0 && SETUP_SIZE.1 < MAIN_SIZE.1);
+    }
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("attestory-desktop-test-{name}-{}", std::process::id()));

@@ -1945,6 +1945,20 @@ fn the_time_left_follows_this_run_s_pace_per_byte() {
 }
 
 #[test]
+fn the_time_left_is_between_the_pace_per_byte_and_per_file() {
+    let started = 1_000_000;
+    // Every 2 s a check of 1000 bytes: both paces agree, 50 files take 100 s.
+    let even: Vec<_> = (0..10).map(|i| (started + i * 2000, 1000)).collect();
+    assert_eq!(time_left(even.clone(), started, 50_000, 50), Some(100_000));
+    // Not yet, or nothing left: no estimate, as by the pace per byte.
+    assert_eq!(time_left(even[..9].to_vec(), started, 50_000, 50), None);
+    assert_eq!(time_left(even, started, 0, 0), None);
+    // Large files first: 200 s per byte, 2000 s per file, said as 632 s.
+    let large: Vec<_> = (0..10).map(|i| (started + i * 20_000, 10_000)).collect();
+    assert_eq!(time_left(large, started, 100 * 1000, 100), Some(632_455));
+}
+
+#[test]
 fn after_hide_the_first_look_finishes_quietly() {
     // "Hide" while checking: no summary and nothing counted as to check,
     // but the files left are still checked and their possible mistakes
