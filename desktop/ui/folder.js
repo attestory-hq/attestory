@@ -314,7 +314,7 @@ export function createFolder(invoke, listen, back, notify) {
     }
     $("folder-items").replaceChildren(...items);
     const lead = screen.allResolved ? "All issues resolved." : mistakes.length ? plural(mistakes.length, "possible mistake", "possible mistakes") + "."
-      : changes.length ? plural(edits, "change", "changes") + (canShow ? ". Click one to see it in " + appName + "." : ".")
+      : changes.length ? plural(edits, "change", "changes") + (canShow ? (changes.length === 1 ? ". Click it" : ". Click one") + " to see it in " + appName + "." : ".")
       : open && !screen.compared ? "Save it to see what changed." : "No changes to show.";
     $("folder-progress").textContent = screen.unverified
       ? "Previous changes couldn’t be verified. This spreadsheet was checked on its own."
@@ -697,7 +697,11 @@ export function createFolder(invoke, listen, back, notify) {
     const {needs, ordinary} = reviewRows(openRows, rows.filter(r => r.needs)
       .map(r => ({...r, title: fileTitle(r.name), place: r.parent})));
     const issues = rows.filter(r => !r.needs && !r.comparable && !r.new_file && !r.missing && !r.suggested);
-    const others = rows.filter(r => !r.needs && !issues.includes(r));
+    // Open in Excel, a change still waiting for the folder's comparison is
+    // Excel's row: not also "Changed. Waiting for saves to finish." below it.
+    const inExcel = new Set(openRows.map(r => pathKey(r.path ?? r.hover)));
+    const waiting = r => !r.checked_ms && !r.incomplete && !r.new_file && !r.suggested && !r.missing;
+    const others = rows.filter(r => !r.needs && !issues.includes(r) && !(waiting(r) && inExcel.has(pathKey(r.path))));
     const openMistakes = openRows.filter(r => r.mistake);
     // Listed by the first look until Excel has checked it (firstNeeds).
     const openOthers = first ? ordinary.filter(r => !r.firstNeeds) : ordinary;
@@ -819,7 +823,7 @@ export function createFolder(invoke, listen, back, notify) {
     $("folder-storage").textContent = name ? name + " · " + savedCopies(count, bytes) : "";
     const batch = rows.filter(r => r.bulk).map(r => r.job);
     $("folder-all").hidden = !batch.length;
-    // Nobody opened these: they are seen, not reviewed.
+    // Nobody opened these: accepted with the same words as one file.
     $("folder-all").textContent = batch.length === rows.length ? "Mark all as reviewed" : "Mark " + batch.length + " as reviewed";
     $("folder-all").onclick = () => refresh("all", {batch});
     if (view.coverage || notice) paused = notice === "Checking paused";

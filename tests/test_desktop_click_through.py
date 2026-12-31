@@ -187,6 +187,9 @@ def test_details_use_the_screens_words():
     view = (UI / "review-view.js").read_text(encoding="utf-8")
     assert "Go to cell" not in view and "Mark as intentional" not in view
     assert ">Show in Excel</button>" in view and '"It’s intentional"' in view
+    # One change: "Click it to see it in Excel.", not "Click one".
+    folder = (UI / "folder.js").read_text(encoding="utf-8")
+    assert '(changes.length === 1 ? ". Click it" : ". Click one") + " to see it in "' in folder
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node")
@@ -215,3 +218,25 @@ assert.deepEqual(log, ["cancel stop-keep", "close settings", "cancel folder-keep
 """.replace("HANDLER", handler)
     out = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True, timeout=60, check=False)
     assert out.returncode == 0, out.stderr
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node")
+def test_a_save_waiting_for_the_folder_is_excels_row_while_open():
+    """Saved in Excel and checked there: no second row for the same file
+    saying "Changed. Waiting for saves to finish." in the folder's list.
+    A change still waiting in a file not open keeps its row."""
+    _node("""
+const waiting = (name, id) => ({name, path:"/w/" + name, job:{id, base:"b", hash:"h"}, comparable:true, changed:1,
+  message:"Changed. Waiting for saves to finish."});
+const invoke = async (cmd, args) => {
+  actions.push(args);
+  return {name:"Board", coverage:{covered:2, total:2}, choices:[],
+    rows:[waiting("Q3 Forecast.xlsx", "q"), waiting("Plan.xlsx", "p")]};
+};
+const ui = createFolder(invoke, async () => {}, () => ui.close(), () => {});
+await ui.start();
+assert(find("folder-rows", "2 changed"));
+ui.setOpen([{id:1, path:"/W/Q3 Forecast.xlsx", title:"Q3 Forecast", name:"Q3 Forecast.xlsx", mistake:true, result:true,
+  message:"A formula was replaced by a number", checked:true}]);
+assert(find("folder-rows", "1 other changed"));
+""")
