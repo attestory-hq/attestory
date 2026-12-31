@@ -68,8 +68,9 @@ it was moved or renamed), then "Some checks couldn’t finish" only for a real f
 comparison or first-look check that failed or stopped halfway, a file that
 can't be read, or a saved list that can't be opened. After those come "2
 spreadsheets waiting to be checked" for saved changes in the folder due to
-be compared (the quiet minutes after a save are over, or the spreadsheet was
-closed in Excel) and not compared yet, "Waiting for Excel",
+be compared (15 seconds after the last save, or once the spreadsheet is
+closed in Excel; while it is open in Excel, Excel's own row speaks for it)
+and not compared yet, "Waiting for Excel",
 and "Waiting for a save" for a spreadsheet open in Excel not saved since it
 was opened. While the first inventory is pending, the app says "Looking for
 open spreadsheets…". A spreadsheet without a supported local copy is marked
@@ -169,13 +170,23 @@ one name show enough of their folder paths to tell them apart. Use **Resume
 checking** in the tray, or under the heading, after pausing: while paused the
 line under the heading says "Nothing is checked until you resume." Click a spreadsheet to open its
 review in the window: a folder's review opens only for the same version, else
-the window says the review has changed. **Check now** shows only on a row without a
-result, while a save is waiting. Press Escape to dismiss the tray or go back.
+the window says the review has changed. **Check now** starts a pending check. In the main
+window, beside the last check's time, it also compares the folder's saves
+waiting to be checked. Press Escape to dismiss the tray or go back.
 The main window and tray show the same review status. **You’re up to date**
 means there’s nothing waiting for review. Expand **watched spreadsheets**
 to see the files and available check times. **Folder scanned** means
 Attestory looked for files. **Last checked** refers to the most recent
-completed spreadsheet check, which can be older than the folder scan.
+completed folder check, which can be older than the folder scan. With Excel
+workbooks also open, **Last folder check** distinguishes that time from
+the check times on individual Excel rows.
+
+The review and its confirmation show the folder so you can tell two files
+with the same name apart. If the watched folder becomes unavailable,
+**Last known findings** shows what Attestory found before losing access,
+and a file's screen says "We can’t reach Clients. We’ll keep trying." You
+can review those files again once the folder reconnects. Attestory
+retries after two seconds, gradually increasing the wait to 30 seconds.
 
 **Recent activity** shows up to three results from the current list.
 Attestory keeps no separate activity log. If you skipped folder setup, save a
@@ -311,8 +322,13 @@ again. Stopping and choosing the same folder again checks it again. Pausing
 pauses it, and checks of open Excel workbooks go first.
 
 **Changed since you last looked** lists changes, including moved or missing
-files. Review a change immediately or wait for ten quiet minutes. Saving
-again restarts that wait. Closing the spreadsheet in Excel ends the wait: its
+files. A save not compared yet is listed apart, as "2 waiting to be
+checked", until Attestory knows whether the contents changed. A completed
+comparison with identical workbook contents drops out of the change list
+automatically. Choose **Check now** in the main window or wait 15 seconds
+after the last save; saving again restarts that wait. A spreadsheet open in
+Excel waits until it closes: Excel checks each of its saves meanwhile.
+Closing the spreadsheet in Excel ends the wait: its
 edits are done, so the folder checks it right away, also when the last save
 reaches the folder up to two minutes after the close. Opening a report or going back keeps your saved copy.
 If the spreadsheet changes during review, the old report disappears.
@@ -357,7 +373,9 @@ and the cell it is about in your saved copy, so inserting a line above it
 doesn't alert again. A possible mistake you mark as reviewed stays quiet
 while later saves keep it; once a save is checked without it, bringing it
 back alerts again. A batch gets one alert. Pause, mute
-and private alerts apply; private alerts also hide the row and column names.
+and private alerts apply. **Hide details in alerts** is on by default for
+new settings. It hides workbook names, cell locations and finding details.
+Existing saved preferences are preserved.
 Files that are unreadable or above the full check limits below are listed
 without a partial verdict.
 

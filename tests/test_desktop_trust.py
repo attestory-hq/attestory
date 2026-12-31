@@ -76,15 +76,17 @@ assert.match(text(list),/2478 cells · on a hidden sheet/);
 find("folder-items","Review cells").onclick();
 assert.equal(list.children.length,12);
 assert.equal(text(list).split("on a hidden sheet").length - 1, 11);
-assert(find("folder-items","West!B1"));
+const address = cell => all(list).some(n => n.className === "address" &&
+  n.children.map(c => c.textContent).join("") === "West!" + cell);
+assert(address("B1"));
 find("folder-items","Next").onclick();
-assert(find("folder-items","West!B11"));
+assert(address("B11"));
 find("folder-items","Previous").onclick();
-assert(find("folder-items","West!B1"));
+assert(address("B1"));
 const jump = all(list).find(n => n.tag === "select");
 jump.value = "247";
 jump.onchange();
-assert(find("folder-items","West!B2478"));
+assert(address("B2478"));
 assert(!find("folder-items","Next"));
 """)
 
@@ -476,3 +478,38 @@ for (const [name,snapshot] of [["different",broken.next],["smaller",broken.next]
   assert(!cache.has(path));
 }
 """, tmp_path)
+
+
+def test_warm_save_analysis_matches_cold_with_changed_dependencies(tmp_path):
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "Budget"
+    sheet.append([10, 15, 30, "=SUM(A1:C1)", "=D1/Drivers!A1"])
+    sheet.append([2, 3, 4, "=SUM(A2:C2)", "=D2/Drivers!A1"])
+    drivers = book.create_sheet("Drivers")
+    versions = []
+    for n, (amount, formula) in enumerate([(1, "=SUM(A1:C1)"), (0, "=SUM(A1:C1)"),
+                                            (1, "=SUM(A1:B1)"), (2, "=SUM(A1:C1)")]):
+        drivers["A1"] = amount
+        sheet["D1"] = formula
+        path = tmp_path / f"version{n}.xlsx"
+        book.save(path)
+        versions.append(str(path))
+    run("""
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {checkSaved} from "./ui/report.js";
+import {createSaveAnalyzer} from "./ui/vendor/attestory-core.mjs";
+const analyze = createSaveAnalyzer();
+let previous;
+for (const path of process.argv.slice(1)) {
+  const bytes = new Uint8Array(readFileSync(path));
+  const options = {retain:true,previous};
+  const cold = await checkSaved(null, bytes, options);
+  const warm = await checkSaved(null, bytes, {...options,analyze});
+  assert.deepEqual(warm.review, cold.review);
+  assert.deepEqual(warm.report.findings, cold.report.findings);
+  assert.equal(warm.report.outcome, cold.report.outcome);
+  previous = warm.next;
+}
+""", *versions)

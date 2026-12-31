@@ -14,7 +14,11 @@ use std::{
 #[cfg(test)]
 mod tests;
 
-const QUIET: u64 = 600_000;
+// Folder writes may arrive in bursts: a save is compared 15 s after the last
+// one. A spreadsheet open in Excel is Excel's to check while it is open: the
+// folder compares it once it closes (closed_in_excel).
+const QUIET: u64 = 15_000;
+const ALERT_MEMORY: u64 = 20 * 60_000;
 /// A save the folder sees this soon after the spreadsheet closed in Excel was
 /// its final save (the folder rescans at least every 90 s).
 const CLOSED: u64 = 120_000;
@@ -126,6 +130,9 @@ impl Book {
             (self.ready() && job.hash == self.current && job.base == self.seen).then_some(summary)
         })
     }
+    fn unchanged(&self) -> bool {
+        self.displayed().is_some_and(|s| s.complete && s.unchanged)
+    }
     fn needs(&self) -> bool {
         self.displayed().is_some_and(|s| s.blocking && !self.set_aside(s))
     }
@@ -136,7 +143,7 @@ impl Book {
     // Changed since its saved copy, and that change has a possible mistake:
     // its own row, in the window and the tray.
     fn flagged(&self) -> bool {
-        self.ready() && !self.result.as_ref().is_some_and(|r| r.complete && r.unchanged) && self.needs()
+        self.ready() && !self.unchanged() && self.needs()
     }
 }
 
@@ -186,6 +193,7 @@ pub struct Row {
     /// Where it is, to tell it's the same file as a workbook open in Excel.
     path: String,
     changed: u64,
+    waiting_until: Option<u64>,
     checked_ms: Option<u64>,
     message: String,
     needs: bool,
@@ -210,7 +218,8 @@ pub struct View {
     supported: bool,
     name: Option<String>,
     rows: Vec<Row>,
-    watched: Vec<(String, u64)>,
+    // Relative name, completed check time, and whether only file metadata changed.
+    watched: Vec<(String, u64, bool)>,
     choices: Vec<(String, String)>,
     notice: String,
     next: Option<Job>,
@@ -364,6 +373,10 @@ struct Folder {
     /// yet, by key, and when.
     #[serde(skip)]
     closed: BTreeMap<String, u64>,
+    /// Spreadsheets open in Excel now, by key: their saves wait until they
+    /// close, as Excel checks each one meanwhile.
+    #[serde(skip)]
+    open: BTreeSet<String>,
 }
 
 #[cfg(any(windows, test))]
@@ -742,6 +755,7 @@ impl Folder {
             interrupted: false,
             evicted: false,
             closed: BTreeMap::new(),
+            open: BTreeSet::new(),
         })
     }
 
@@ -781,6 +795,11 @@ impl Folder {
         f.dir = dir;
         f.offline = true;
         f.notice = "Checking folder…".into();
+        // Bound deadlines persisted by older versions with a longer wait.
+        let deadline = clock().saturating_add(QUIET);
+        for book in f.books.values_mut() {
+            book.due = book.due.min(deadline);
+        }
         for (id, b) in &f.books {
             if *id != f.id(&b.relative)
                 || !watch::is_inside(&f.root, &f.root.join(&b.relative))
@@ -1154,7 +1173,7 @@ impl Folder {
                 continue;
             }
             if b.issue.is_empty()
-                && (!b.ready() || b.result.as_ref().is_some_and(|s| s.complete && s.unchanged))
+                && (!b.ready() || b.unchanged())
             {
                 continue;
             }
@@ -1202,7 +1221,7 @@ impl Folder {
                     r.text.clone()
                 }
             } else {
-                "Changed. Waiting for saves to finish.".into()
+                "Saved. Waiting to be checked.".into()
             };
             rows.push(Row {
                 job: b.job(id),
@@ -1220,6 +1239,7 @@ impl Folder {
                     .to_string(),
                 path: self.root.join(&b.relative).to_string_lossy().into_owned(),
                 changed: b.changed,
+                waiting_until: (comparable && b.displayed().is_none()).then_some(b.due),
                 checked_ms: b.displayed().filter(|r| r.complete).map(|_| b.checked_ms),
                 message,
                 needs: b.needs(),
@@ -1254,13 +1274,33 @@ impl Folder {
             }
         }
     }
+    // Only accelerate the exact saves the user saw, never a newer version.
+    fn check_now(&mut self, jobs: &[Job], now: u64) -> Result<()> {
+        for job in jobs {
+            self.valid(job)?;
+        }
+        for job in jobs {
+            let b = self.books.get_mut(&job.id).unwrap();
+            if !b.seen.is_empty() && b.displayed().is_none() {
+                b.due = b.due.min(now);
+            }
+        }
+        Ok(())
+    }
+
+    // Open in Excel: Excel checks each save while it is open.
+    fn in_excel(&self, b: &Book) -> bool {
+        !self.open.is_empty() && self.open.contains(&key(&self.root.join(&b.relative)))
+    }
     fn next(&self, now: u64) -> Option<Job> {
         if self.offline {
             return None;
         }
         self.books
             .iter()
-            .find(|(_, b)| b.ready() && !b.seen.is_empty() && b.result.is_none() && now >= b.due)
+            .find(|(_, b)| {
+                b.ready() && !b.seen.is_empty() && b.result.is_none() && now >= b.due && !self.in_excel(b)
+            })
             .map(|(id, b)| b.job(id))
     }
     fn bytes(&self, id: &str, prior: bool) -> Result<Vec<u8>> {
@@ -1460,6 +1500,7 @@ use tauri_plugin_notification::NotificationExt;
 // full folder view (or wait for a scanner) just to redraw the tray.
 #[derive(Clone, Serialize, PartialEq)]
 pub(crate) struct TrayFinding {
+    place: String,
     pub(crate) path: String,
     job: Job,
     message: String,
@@ -1507,6 +1548,7 @@ pub(crate) struct Coverage {
     checked: u64,
     latest_check_ms: u64,
     settling: bool,
+    next_check_ms: Option<u64>,
     progress: Option<(usize, usize)>,
     /// The first look, until it is done: "Checking 500 spreadsheets".
     first: Option<FirstProgress>,
@@ -1636,21 +1678,24 @@ impl Folder {
             } else {
                 c.covered += 1;
                 c.latest_check_ms = c.latest_check_ms.max(self.completed_check(id, b));
-                if b.ready() && !b.result.as_ref().is_some_and(|r| r.complete && r.unchanged) {
+                if b.ready() && !b.unchanged() {
                     c.changed += 1;
-                    // Due: the quiet minutes after a save are over, or it
+                    // Due: the quiet seconds after a save are over, or it
                     // was closed in Excel. Until then it's being edited.
-                    if b.displayed().is_none() {
+                    // Open in Excel, Excel's own row says how it is.
+                    if b.displayed().is_none() && !self.in_excel(b) {
                         if b.due <= now {
                             c.awaiting_comparison += 1;
                         } else {
                             c.settling = true;
+                            c.next_check_ms = Some(c.next_check_ms.unwrap_or(b.due).min(b.due));
                         }
                     }
                     if b.flagged() {
                         c.needs += 1;
                         let result = b.displayed().unwrap();
                         saved.push((std::cmp::Reverse(b.changed), TrayFinding {
+                            place: parent_name(&b.relative),
                             path: self.root.join(&b.relative).to_string_lossy().into_owned(),
                             job: b.job(id),
                             message: result.text.clone(),
@@ -1673,6 +1718,7 @@ impl Folder {
                     if !c.flagged.contains(&key(&path)) {
                         let found = &first.found[id];
                         looked.push(((found.visible, found.seq), TrayFinding {
+                            place: parent_name(&b.relative),
                             path: path.to_string_lossy().into_owned(),
                             job: b.job(id),
                             message: found.text.clone(),
@@ -1778,6 +1824,7 @@ pub(crate) fn flags(coverage: Option<&Coverage>, path: &str) -> bool {
 #[cfg(test)]
 pub(crate) fn first_finding(path: &str) -> TrayFinding {
     TrayFinding {
+        place: String::new(),
         path: path.into(),
         job: Job { id: String::new(), hash: String::new(), base: String::new() },
         message: String::new(),
@@ -1893,7 +1940,7 @@ fn covered(app: &AppHandle, path: &Path) -> bool {
     let k = key(path);
     let s = app.state::<Service>();
     let mut recent = s.recent.lock().unwrap();
-    recent.retain(|_, ms| clock().saturating_sub(*ms) < QUIET * 2);
+    recent.retain(|_, ms| clock().saturating_sub(*ms) < ALERT_MEMORY);
     let notified = recent.contains_key(&k);
     drop(recent);
     notified
@@ -2248,7 +2295,7 @@ impl Folder {
             rows: self.rows(),
             watched: self.books.iter()
                 .filter(|(_, b)| b.issue.is_empty() && !b.seen.is_empty())
-                .map(|(id, b)| (b.relative.display().to_string(), self.completed_check(id, b)))
+                .map(|(id, b)| (b.relative.display().to_string(), self.completed_check(id, b), b.unchanged()))
                 .collect(),
             choices: self
                 .books
@@ -2332,6 +2379,7 @@ pub(crate) fn start(app: &AppHandle) {
         let mut last = Instant::now();
         let mut tick = clock();
         let mut previous = None;
+        let mut retry_delay = 2;
         let mut wake = 0;
         let mut paused = false;
         loop {
@@ -2339,6 +2387,7 @@ pub(crate) fn start(app: &AppHandle) {
             let mut guard = service.folder.lock().unwrap();
             let root = guard.as_ref().map(|f| f.root.clone());
             if previous != root {
+                retry_delay = 2;
                 if let Some(w) = watcher.as_mut() {
                     tracking.set(w, root.iter().cloned().collect());
                 }
@@ -2346,6 +2395,7 @@ pub(crate) fn start(app: &AppHandle) {
                 changed.store(true, Ordering::Release);
             }
             let Some(f) = guard.as_mut() else { continue };
+            f.open = open_books(&app);
             for (path, ms) in std::mem::take(&mut *service.closed.lock().unwrap()) {
                 f.closed_in_excel(&path, ms);
             }
@@ -2373,7 +2423,10 @@ pub(crate) fn start(app: &AppHandle) {
                 || last.elapsed() > Duration::from_secs(90);
             let event = changed.swap(false, Ordering::AcqRel);
             let mut refresh = false;
-            if event || force || last.elapsed() >= Duration::from_secs(30) {
+            // The watcher can lose its registration when a folder moves.
+            // Retry promptly after a transient loss, backing off on a long outage.
+            let interval = if f.offline { retry_delay } else { 30 };
+            if event || force || last.elapsed() >= Duration::from_secs(interval) {
                 if let Some(w) = watcher.as_mut() {
                     tracking.refresh(w);
                 }
@@ -2412,6 +2465,9 @@ pub(crate) fn start(app: &AppHandle) {
                     f.offline = true;
                     f.notice = message;
                 }
+                retry_delay = if f.offline && !force && !event {
+                    (retry_delay * 2).min(30)
+                } else { 2 };
                 last = Instant::now();
                 refresh = true;
             }
@@ -2602,6 +2658,12 @@ pub async fn folder_action(
                 f.retry();
                 service.rescan.store(true, Ordering::Release);
             }
+            // Paused, nothing starts: the button isn't shown then.
+            "check-now" => {
+                if !prefs.paused_all {
+                    f.check_now(&batch.ok_or(STALE)?, clock())?
+                }
+            }
             "all" => f.mark_all(&batch.unwrap_or_default())?,
             "remove" => f.remove(&job.ok_or(STALE)?)?,
             "unpair" => f.unpair(&job.ok_or(STALE)?)?,
@@ -2655,6 +2717,7 @@ pub async fn folder_action(
             }
         }
         let open = open_books(&app);
+        f.open = open.clone();
         let mut view = f.view_with(prefs.paused_all, |p| open.contains(&crate::folder::key(p)));
         view.switched = switched;
         if action != "status" {

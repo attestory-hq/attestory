@@ -70,7 +70,7 @@ async function render() {
     busy: open.some(w => w.checking)});
   $("tray-lead").textContent = !c ? (s.discovering || open.length || s.paused || disconnected ? "" : "Save a spreadsheet in Excel to check it.")
     : state.limited && !noCoverage(c) && !s.paused && !c.first ? state.text : folderLead(c, s.paused, mistakes);
-  freshness($("tray-time"), c, open, s.paused);
+  freshness($("tray-time"), c, open, s.paused, findings.length > 0);
   progress($("tray-progress"), c, s.paused);
   const focus = document.activeElement?.dataset?.key;
   $("resume").hidden = !s.paused;

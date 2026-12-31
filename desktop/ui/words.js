@@ -9,6 +9,28 @@ const plural = (n, one, many) => n + " " + (n === 1 ? one : many);
 
 const rescaled = {x1000: "multiplied by 1,000", "/1000": "divided by 1,000", x100: "multiplied by 100", "/100": "divided by 100"};
 
+// Describe the omitted cells only for a single, provable SUM contraction.
+// Other functions, multiple ranges and names can have different semantics.
+function narrowed(f) {
+  const fallback = "A formula’s range got shorter";
+  const parse = value => /^=SUM\(\$?([A-Z]{1,3})\$?([1-9]\d*):\$?([A-Z]{1,3})\$?([1-9]\d*)\)$/i.exec(value)?.slice(1).map(x => x.toUpperCase());
+  const a = parse(f.before?.formula ?? f.from);
+  const b = parse(f.after?.formula ?? f.to);
+  if (!a || !b) return fallback;
+  const column = x => [...x].reduce((n, c) => 26 * n + c.charCodeAt(0) - 64, 0);
+  const bounds = ([l,t,r,d]) => [column(l), Number(t), column(r), Number(d)];
+  const [left,top,right,bottom] = bounds(a);
+  const [l,t,r,d] = bounds(b);
+  if (l < left || t < top || r > right || d > bottom || l > r || t > d) return fallback;
+  const edges = [l-left, t-top, right-r, bottom-d];
+  if (edges.filter(Boolean).length !== 1) return fallback;
+  const range = x => x[0] + x[1] + ":" + x[2] + x[3];
+  const side = edges.indexOf(1);
+  if (side < 0) return "The total now uses " + range(b) + " instead of " + range(a);
+  const omitted = (side % 2 ? "row " : "column ") + a[side];
+  return "The total now excludes " + omitted + " (" + range(a) + " → " + range(b) + ")";
+}
+
 // A possible mistake, in one short sentence.
 const MISTAKES = {
   formula_replaced: f => {
@@ -22,7 +44,7 @@ const MISTAKES = {
   constant_added: () => "A typed number was added to a formula",
   reference_replaced: () => "A cell reference was replaced by a typed number",
   limit_added: () => "A limit was added to a formula",
-  range_narrowed: () => "A formula’s range got shorter",
+  range_narrowed: narrowed,
   references_not_updated: () => "A formula may still point to the old cells",
   lookup_columns_reordered: () => "A lookup reads columns that moved",
   total_misses_inserted: f => "A total leaves out the inserted " +

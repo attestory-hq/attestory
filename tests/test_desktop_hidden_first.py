@@ -84,7 +84,7 @@ const item = (kind, location, to) => ({kind, location, severity:"blocking", sect
 const review = {compared:true, items:[item("new_error", "Plan!D4", "#REF!"), item("range_narrowed", "Plan!B10", "=SUM(B2:B8)")]};
 const model = openModel(review);
 assert.deepEqual(model.mistakes.map(m => m.location), ["Plan!B10", "Plan!D4"]);
-assert.equal(openSentence(model), "A formula’s range got shorter, and 1 more");
+assert.equal(openSentence(model), "The total now excludes row 9 (B2:B9 → B2:B8), and 1 more");
 // The alert names the hidden one first.
 const {problems} = describeReview(review, new Set());
 assert.deepEqual(problems.map(p => p.location), ["Plan!B10", "Plan!D4"]);

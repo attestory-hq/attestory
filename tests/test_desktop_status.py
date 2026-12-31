@@ -224,6 +224,11 @@ view.watched.forEach((entry,i)=>entry[1]=Date.now()-5000+i);
 view.coverage.latest_check_ms=view.watched[3][1];
 await ui.refresh();
 assert.match(text(get("home-time")), /^Last checked /);
+view.watched[3][2] = true;
+await ui.refresh();
+assert(!get("recent-files").children.some(line=>text(line).startsWith("D ")));
+view.watched[3][2] = false;
+await ui.refresh();
 assert.equal(get("recent-files").children.length,3);
 // Named as open spreadsheets are, without ".xlsx".
 assert.match(text(get("recent-files").children[0]), /^D \d+s ago$/);
@@ -232,9 +237,10 @@ assert.match(text(get("recent-files")), /West\/B.*East\/B/);
 assert.doesNotMatch(text(get("recent-files")), /\.xlsx/);
 // Open in Excel and in the folder: listed once, with the open check's words.
 ui.setOpen([{id:"d", title:"D", place:"", checked:Date.now(), sentence:"No problems found"}]);
+assert.match(text(get("home-time")), /^Last folder check /);
 const listed = get("recent-files").children.map(text);
-assert.equal(listed.filter(line => /^D\b/.test(line)).length, 1, listed.join(" | "));
-assert.match(listed[0], /^D No problems found/);
+assert.equal(listed.filter(line => /^D\b/.test(line)).length, 0, listed.join(" | "));
+assert.match(text(get("folder-rows")), /D No problems found/);
 ui.setOpen([]);
 // What needs a look is listed above with its own words, never here as if
 // it had simply been checked: a changed file and a first-look mistake.
@@ -243,6 +249,7 @@ view.rows=[{name:"D.xlsx", parent:"", needs:true, comparable:true, message:"A fo
 view.first={earlier:[], mistakes:[{name:"B.xlsx", parent:"East", text:"2 cells show #REF!", id:"b", hash:"h",
   checked_ms:Date.now()}], unchecked:0, waiting:0, next:null};
 await ui.refresh();
+assert(get("home-time").hidden);
 const recent = get("recent-files").children.map(text);
 assert(!recent.some(line => /^D\b/.test(line) || /^East\/B/.test(line)), recent.join(" | "));
 assert(recent.some(line => /^West\/B/.test(line)) && recent.some(line => /^A\b/.test(line)), recent.join(" | "));
@@ -286,4 +293,66 @@ for (const [c, paused] of [[{covered:500, first}, true], [{covered:500, first, o
   progress(bar, c, paused);
   assert(bar.hidden, JSON.stringify(c));
 }
+""")
+
+
+@needs_node
+def test_saves_wait_for_comparison_without_showing_as_changes():
+    """A save waiting its 15 s is listed apart from changes, in the heading's
+    words, with Check now. No ticking countdown: the time line keeps the
+    last check."""
+    _node(STUB + """
+const deadline = Date.now()+15000;
+const pending = {id:"a",hash:"new",base:"old"};
+const view = {name:"Reports", supported:true, choices:[], count:2, bytes:1,
+  coverage:{name:"Reports",covered:2,total:2,settling:true,next_check_ms:deadline,latest_check_ms:Date.now()-60000},
+  rows:[{name:"A.xlsx", comparable:true, job:pending, waiting_until:deadline},
+        {name:"B.xlsx", comparable:true, job:{id:"b"}, message:"1 cell changed."}]};
+let batch;
+const ui = createFolder(async(cmd,args)=>{
+  if(args.action==="check-now") batch=args.batch;
+  return view;
+},async()=>{},()=>{},()=>{});
+await ui.start();
+assert.match(text(get("home-time")), /^Last checked 1 min ago$/);
+assert(!all(get("home-time")).some(n => n.dataset?.due));
+assert.match(text(get("folder-rows")), /1 waiting to be checked/);
+assert.match(text(get("folder-rows")), /1 changed/);
+assert(!get("folder-now").hidden);
+await get("folder-now").onclick();
+assert.deepEqual(batch,[pending]);
+view.notice="Checking paused";
+await ui.refresh();
+assert(get("folder-now").hidden);
+assert(get("home-time").hidden);
+""")
+
+
+@needs_node
+def test_range_explanations_are_specific_only_when_proven():
+    _node("""
+import assert from 'node:assert/strict';
+import {mistakeSentence} from './ui/words.js';
+import {itemSentence} from './ui/open-model.js';
+const kind = "range_narrowed";
+const from = "=SUM($A9:$E9)", to = "=SUM($A9:$D9)";
+const sentence = itemSentence({kind,from,to});
+assert.equal(sentence, "The total now excludes column E (A9:E9 → A9:D9)");
+assert.equal(mistakeSentence({kind,before:{formula:from},after:{formula:to}}),sentence);
+assert.match(itemSentence({kind,from:"=SUM(Z1:AA1)",to:"=SUM(Z1:Z1)"}), /column AA/);
+assert.match(itemSentence({kind,from:"=SUM(C4:C12)",to:"=SUM(C5:C12)"}), /row 4/);
+for (const other of ["=SUM(A9:D9)+E9","=SUM(B9:D9)","=SUM(B9:F9)","=MAX(A9:D9)",null])
+  assert.equal(itemSentence({kind,from,to:other}), "A formula’s range got shorter");
+""")
+
+
+@needs_node
+def test_disconnected_folder_only_shows_last_known_findings():
+    _node(SCREEN + """
+const s = await screenOf({offline:true}, [
+  {name:"Budget.xlsx",needs:true,parent:"West",message:"Narrowed",checked_ms:Date.now()}
+]);
+assert.equal(s.heading,"Can’t reach Clients");
+assert.match(text(get("folder-rows")), /Last known findings.*West.*Budget.*Narrowed/);
+assert(!all(get("folder-rows")).some(n => n.onclick));
 """)

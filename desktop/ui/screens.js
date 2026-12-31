@@ -19,9 +19,22 @@ export function tile() {
   return node;
 }
 
+// Keep Excel's copyable Sheet!A1 notation while making the cell stand out.
+export function addressLabel(address, tag = "small", separator = "!") {
+  const at = address.lastIndexOf(separator);
+  const line = el(tag, "address");
+  if (at <= 0) line.textContent = address;
+  else {
+    line.append(el("span", "sheet", address.slice(0, at) + separator),
+      el("span", "coordinate", address.slice(at + separator.length)));
+  }
+  return line;
+}
+
 // The exact location stays visible even when a readable label is available.
 export function cellLabel(item, className = "name") {
-  const node = el("b", className, item.name ? null : item.location);
+  const node = el("b", className);
+  if (!item.name && item.location) node.append(addressLabel(item.location, "span"));
   if (item.name) {
     node.append(el("span", "cell-title", item.name));
     const where = item.locations?.join(", ") ?? item.location;
@@ -30,7 +43,7 @@ export function cellLabel(item, className = "name") {
     const last = item.locations?.at(-1);
     const address = last && item.locations.length > 1
       ? item.locations[0] + ":" + last.slice(last.lastIndexOf("!") + 1) : item.location;
-    node.append(el("small", "address", address));
+    node.append(addressLabel(address));
   }
   return node;
 }
@@ -82,12 +95,16 @@ export function textButton(label, onClick, className = "plain") {
 }
 
 // A folder scan is not a successful check of the workbooks inside it.
-export function freshness(node, c, open, paused) {
+export function freshness(node, c, open, paused, findings = false) {
   const folder = !c?.offline && !c?.index_unavailable && !c?.scanning;
-  const checked = Math.max(folder ? c?.latest_check_ms || 0 : 0, ...open.map(r => r.checked || 0));
   const scan = folder && c?.checked;
-  node.hidden = paused || !(checked || scan);
+  const checked = folder && c?.latest_check_ms;
+  // Excel rows carry their own times. A folder time never describes an
+  // open workbook outside the folder, or an as-yet unchecked save. No
+  // countdown while a save settles: the heading says it, quietly.
+  node.hidden = paused || !!c?.awaiting_comparison || findings || !(checked || scan);
   if (node.hidden) return;
   node.replaceChildren();
-  showTime(node, {checked: checked || scan}, checked ? "Last checked " : "Folder scanned ");
+  const label = open.length ? "Last folder check " : "Last checked ";
+  showTime(node, {checked: checked || scan}, checked ? label : "Folder scanned ");
 }

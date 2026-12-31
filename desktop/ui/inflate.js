@@ -36,7 +36,7 @@ export function wakeWorker(worker, timeout = 100) {
 
 // Workbook reads in each worker are serial. Relay only the compressed part
 // to the main window, which owns the Tauri IPC connection.
-export function workerReader(check) {
+export function workerReader(check, forget) {
   let pending;
   // Avoid serial IPC round trips for repeated ZIP parts on older WebKit.
   // Keep at most 32 small parts in this worker. Length only selects a
@@ -66,6 +66,7 @@ export function workerReader(check) {
   }
   return async ({data}) => {
     if (!pending && data.forget) {
+      forget?.();
       parts = new Cache(2 * 1024 * 1024);
       return;
     }

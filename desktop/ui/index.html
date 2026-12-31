@@ -70,6 +70,7 @@
             <button id="setup-choose" class="dark">Choose a folder…</button>
             <button id="setup-skip" class="plain">Skip for now</button>
           </div>
+          <div class="skip-note">You can skip this and still check spreadsheets as you save in Excel.</div>
           <div class="privacy">Attestory keeps a copy of each spreadsheet on this computer. Nothing is uploaded.
           </div>
         </div>
@@ -108,7 +109,10 @@
         <p id="folder-notice" class="lead" role="status"></p>
         <div class="actions"><button id="home-resume" class="plain" hidden>Resume checking</button></div>
         <progress id="list-progress" aria-label="Checking spreadsheets" hidden></progress>
-        <p id="home-time" class="fresh" hidden></p>
+        <div class="actions">
+          <p id="home-time" class="fresh" hidden></p>
+          <button id="folder-now" class="plain" hidden>Check now</button>
+        </div>
         <div id="home-choose" hidden>
           <button class="dark" id="choose-home">Choose a folder…</button>
           <p class="lead">Optional. Keep track of new versions with a copy of each spreadsheet on this computer.</p>
@@ -138,11 +142,13 @@
       </section>
     </section>
     <section id="folder-details" hidden>
+      <p id="review-place" class="lead" hidden></p>
       <h1 id="folder-name" tabindex="-1"></h1>
       <p role="status" id="folder-progress" class="lead"></p>
       <p role="status" id="folder-shown" class="lead"></p>
       <div id="folder-items" class="rows"></div>
       <div id="folder-confirm" class="confirm" hidden>
+        <b id="confirm-book" hidden></b>
         <p id="folder-confirm-text">Mark as reviewed?</p>
         <button id="folder-accept" class="dark">Yes</button>
         <button id="folder-keep" class="plain">Cancel</button>

@@ -87,7 +87,7 @@ export function combine(compared, lintSaved, lintOpened) {
  * report shows besides: how many formulas the saved workbook has and how
  * long the check took.
  */
-export async function checkSaved(opened, saved, {artifact = null, changeList = null, previous, retain = false, fallback, phase, reuseHash, early, pending = []} = {}) {
+export async function checkSaved(opened, saved, {artifact = null, changeList = null, previous, retain = false, fallback, phase, reuseHash, early, pending = [], analyze = analyzeSave} = {}) {
   const started = performance.now();
   // Earlier macOS WebKit lacks raw DEFLATE streams. Use the local Rust decoder there.
   const timings = {inflateMs: 0, xmlMs: 0, rules: {}, inflateCalls: 0};
@@ -116,7 +116,7 @@ export async function checkSaved(opened, saved, {artifact = null, changeList = n
   if (reopening && (identical || before?.sha256 !== pending[0].lastSeenHash)) before = null;
   if (before) phase?.("Comparing changes…");
   let signalled = false;
-  const {linted, compared, alignment} = analyzeSave(before, after, {artifact, changeList}, LINT_TIME_LIMIT, timings, kind => {
+  const {linted, compared, alignment} = analyze(before, after, {artifact, changeList}, LINT_TIME_LIMIT, timings, kind => {
     if (reopening || signalled) return;
     signalled = true;
     timings.firstSignalMs = performance.now() - started;
@@ -210,8 +210,8 @@ export function reportDocument(report, facts, {name, path, checkedAt, comparedWi
 }
 
 /** Pass only the summary, rendered report and encoded snapshot across the worker boundary. */
-export async function fullCheck(bytes, previous, name, fallback, phase, reuseHash, early, reviewOnly = false, pending = []) {
-  const checked = await checkSaved(null, bytes, {artifact: name, previous, retain: true, fallback, phase, reuseHash, early, pending});
+export async function fullCheck(bytes, previous, name, fallback, phase, reuseHash, early, reviewOnly = false, pending = [], analyze = analyzeSave) {
+  const checked = await checkSaved(null, bytes, {artifact: name, previous, retain: true, fallback, phase, reuseHash, early, pending, analyze});
   if (checked.unchanged) return checked;
   const {report, facts, next, review} = checked;
   const result = {review: {...review, ...facts, sha256: report.candidate_sha256},

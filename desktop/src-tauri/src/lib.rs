@@ -52,7 +52,7 @@ use watch::sources::distinct_locations;
 /// Workbooks larger than this aren't read.
 pub const MAX_WORKBOOK_BYTES: u64 = 200 * 1024 * 1024;
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Settings {
     /// Where to look. `None`: the defaults, worked out at each start, so a
     /// OneDrive account added later is found.
@@ -75,6 +75,16 @@ pub struct Settings {
     /// added to the locations once.
     #[serde(skip)]
     pub old_folders: Vec<String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            locations: None, paused_all: false, quiet_seconds: None, welcomed: false,
+            alerts_muted: false, private_alerts: true, pinned: vec![],
+            pinned_only_alerts: false, old_folders: vec![],
+        }
+    }
 }
 
 impl Settings {
@@ -117,7 +127,7 @@ pub fn parse_settings(text: &str) -> Settings {
         paused_all: map.get("paused_all").and_then(Value::as_bool).unwrap_or(false),
         quiet_seconds: map.get("quiet_seconds").and_then(Value::as_u64),
         alerts_muted: map.get("alerts_muted").and_then(Value::as_bool).unwrap_or(false),
-        private_alerts: map.get("private_alerts").and_then(Value::as_bool).unwrap_or(false),
+        private_alerts: map.get("private_alerts").and_then(Value::as_bool).unwrap_or(true),
         welcomed: map.get("welcomed").and_then(Value::as_bool).unwrap_or(false),
         pinned: strings(map.get("pinned")).unwrap_or_default(),
         pinned_only_alerts: map.get("pinned_only_alerts").and_then(Value::as_bool).unwrap_or(false),
@@ -542,6 +552,10 @@ mod tests {
         let dir = temp_dir("settings");
         let path = dir.join("nested").join("settings.json");
         assert_eq!(load_settings(&path), Settings::default());
+        assert!(load_settings(&path).private_alerts);
+        assert!(parse_settings("{}").private_alerts);
+        assert!(parse_settings("invalid").private_alerts);
+        assert!(!parse_settings(r#"{"private_alerts":false}"#).private_alerts);
         let settings = Settings {
             locations: Some(vec!["/a".into()]),
             paused_all: true,
