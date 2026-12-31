@@ -63,7 +63,7 @@ still come first, since the folder is still checked.
 The heading says what needs you, in this order: possible mistakes ("2
 spreadsheets to check"), "Checking paused", "Checking 500 spreadsheets"
 during the first look, "Can’t reach Clients" when the folder can't be
-reached (the line below says to choose it again with Change in Settings if
+reached (the line below says to choose it again with Change folder in Settings if
 it was moved or renamed), then "Some checks couldn’t finish" only for a real failure: a
 comparison or first-look check that failed or stopped halfway, a file that
 can't be read, or a saved list that can't be opened. After those come "2
@@ -81,7 +81,8 @@ heading and the line under it always read the same counts. A spreadsheet
 open in Excel that the folder also flags has one row and counts once: Excel's
 row when Excel's own check found a possible mistake, the folder's otherwise.
 A spreadsheet the first look lists counts once too, also when a later save
-finds another possible mistake.
+finds another possible mistake. Once Excel has checked it, Excel's row
+speaks for it, with its full check, in the window and the tray alike.
 The window shows nothing until it knows whether setup or the list comes first.
 
 By default, the app checks workbooks reported open by the spreadsheet
@@ -125,7 +126,13 @@ When rows, columns or sheets move, the old formula may point at different
 cells. Attestory withholds the copy button for affected comparisons. If the
 same formula text returns after a layout change, check its references before
 accepting it. An unrelated save keeps unresolved overwrites in the current open review
-without repeating the alert. Mark an edit intentional to set it aside.
+without repeating the alert. **It’s intentional** sets one finding aside
+until its cell changes; **Restore finding** brings it back. The folder's
+comparison of the same file follows it: once every possible mistake in it is
+set aside, the file no longer counts as to check, in the window or the tray,
+and says "Changed. Marked intentional in Excel." It stays set aside after the
+workbook closes and after a restart, until Excel lists it again without the
+mark or a comparison no longer finds it: a mistake fixed and back counts again.
 
 With more than five findings, repeated issues on the same sheet share a
 row. **Show in Excel** selects the first cell. Expand the row to review
@@ -159,18 +166,28 @@ window's order: the latest changes first, then the first look's, hidden
 mistakes first. It shows at most four rows, and
 only as many as fit; **View all (8)** opens the window. Two spreadsheets with
 one name show enough of their folder paths to tell them apart. Use **Resume
-checking** in the tray after pausing. Click a spreadsheet to open its
+checking** in the tray, or under the heading, after pausing: while paused the
+line under the heading says "Nothing is checked until you resume." Click a spreadsheet to open its
 review in the window: a folder's review opens only for the same version, else
 the window says the review has changed. **Check now** shows only on a row without a
 result, while a save is waiting. Press Escape to dismiss the tray or go back.
-Hovering over the tray icon says what the heading says: "2 spreadsheets to
-check", "Some checks couldn’t finish", "Nothing to check" or "2 spreadsheets
-waiting to be checked", or what is being checked.
-Open **Settings** from the tray or main window: one row for the watched folder
-with **Change**, switches for alerts, hiding details in alerts and starting
-when you sign in, then quiet links to pause, stop watching (which asks first,
-because it deletes the saved copies), send feedback, check for updates, read
-**About your data** or quit. Closing the window keeps the app in the menu bar. Use
+The main window and tray show the same review status. **You’re up to date**
+means there’s nothing waiting for review. Expand **watched spreadsheets**
+to see the files and available check times. **Folder scanned** means
+Attestory looked for files. **Last checked** refers to the most recent
+completed spreadsheet check, which can be older than the folder scan.
+
+**Recent activity** shows up to three results from the current list.
+Attestory keeps no separate activity log. If you skipped folder setup, save a
+spreadsheet in Excel to start checking or choose a folder from the main window.
+
+Open **Settings** from the tray or main window. It opens at its top.
+**Monitoring** contains folder controls and **Pause checking**.
+**Preferences** controls alerts, privacy and sign-in; on a Mac outside
+Applications it says "To start Attestory when you sign in, move it to
+Applications first." in place of the switch, as setup does.
+**About Attestory** includes feedback, updates and local data information.
+**Stop watching** asks before deleting saved copies. Closing the window keeps the app in the menu bar. Use
 Quit Attestory to stop it. Set `ATTESTORY_APP_DIR` to an isolated directory
 for development settings.
 
@@ -194,8 +211,8 @@ highlights changed cell references and leaves editing decisions to you. A resolv
 rule ran again and no longer reported that location. A change in layout
 can move a finding to another address.
 
-For a spreadsheet open in Excel, **It's intentional** (**Mark as intentional**
-in Details) hides one finding from the active count for the current
+For a spreadsheet open in Excel, **It's intentional** (on its screen and in
+Details alike) hides one finding from the active count for the current
 workbook session. Restore it from the Intentional section, or change the
 affected cell to have it reviewed again. The session history shows up to
 20 check summaries. Only new blocking findings from full comparisons
@@ -207,7 +224,8 @@ report it, then selects the cell. The window sends only an ID, the sheet and
 the cell: Attestory looks up the path itself and only shows a watched or
 open spreadsheet. In Protected View, while Excel is busy or when selection
 fails, it says "Opened in Excel. Go to LBO!F57." If the sheet is hidden it
-says so and how to unhide it (right-click a sheet tab, Unhide); a sheet set
+says so and how to unhide it (right-click a sheet tab, Unhide), with that
+workbook brought to the front; a sheet set
 to "very hidden" isn't listed by Excel's Unhide, and the message says that.
 A possible mistake on a hidden sheet says "on a hidden sheet" before you
 click, in the first look and on the file's screen. If the file changed since
@@ -215,20 +233,25 @@ the comparison it says that first.
 Attestory never unhides, edits, saves or enables anything. **Copy old
 formula** copies text only. Finish editing in Excel before clicking.
 
-On first run, Attestory on Windows and macOS offers **Choose folder** or **Skip for now**. Choosing
-starts a local scan. The setup screen shows progress and how many workbooks
-are watched. Files that need a version choice or are unavailable appear
+On first run, Attestory on Windows and macOS offers **Choose a folder** or **Skip for now**. Choosing
+starts a local scan. The setup screen shows the same progress line and bar, what was found so far, and how many workbooks
+are watched. **Continue in background** lets you return to work during the scan.
+Skipping leaves Excel save checks available. Files that need a version choice or are unavailable appear
 separately. Open the tray to see the last scan and select the folder to
 review changes. When access is interrupted, reconnect the folder and choose
 **Try again** or wait for the automatic retry. Use **Settings → Change folder** to switch
 without stopping first.
 
 On Windows and macOS, **Start Attestory when I sign in** is preselected on
-the final setup screen. Clear it to opt out. Finishing setup applies your
-choice and hides the main window when a tray or menu bar icon is available.
+the final setup screen. Clear it to opt out. On a Mac running from the disk
+image, Downloads or anywhere outside Applications, setup says "To start
+Attestory when you sign in, move it to Applications first." in its place.
+Finishing setup applies your choice. On Windows and macOS, **Done** opens the menu beside the icon once.
+If Attestory cannot locate a visible icon, the main window stays open.
 Existing users keep their settings. **Start Attestory when I sign in** in Settings registers the
 current executable for your account using the Windows Run key or a macOS
-LaunchAgent. The app starts in the background. Enable this from the installed
+LaunchAgent. On a Mac, open the app from Applications or your personal
+Applications folder before enabling this. The app starts in the background. Enable this from the installed
 app and turn it off before moving or removing the executable.
 
 ## Changed inputs
@@ -262,8 +285,11 @@ starting copy in the background, one at a time, files open in Excel first.
 The first look runs gently: after each check it rests twice as long as the
 check took, so it uses about a third of one processor core and may take a
 few minutes. A change to a watched file never waits for it. Until it is done,
-the window and the tray say "Checking 500 spreadsheets" with how many are
-left, also after a restart in the middle of it, and never "Nothing to check".
+the window and the tray say "Checking 500 spreadsheets", also after a
+restart in the middle of it, and never "You’re up to date". One line under
+it counts up, in setup, the window and the tray: "Reading the folder · 56 of
+500", then "44 of 500 checked · about 6 min left", with a bar. The time left
+shows once 10 spreadsheets are checked, at this run's pace per byte.
 Only possible mistakes are counted, in one sentence such as "14 cells show
 #REF!". A mistake nobody sees on opening the file comes first: "A sum adds
 some cells twice · Plan!K569, and 14 cells show #REF!", and its cell is the
@@ -275,8 +301,14 @@ couldn't finish, are counted as not checked. The summary never claims that
 the other files are correct. It reads Attestory's own copies only, never
 downloads a file, changes no starting copy and never alerts: problems found
 there existed before, so only a later save that adds a new one can alert.
-**Done** hides it for this folder, also after a restart; another folder
-starts over. Pausing pauses it, and checks of open Excel workbooks go first.
+**Done** ends the summary for this folder, also after a restart; another
+folder starts over. What it found stays on the home screen, folded into "3
+spreadsheets already had a possible mistake", no longer counted as to check
+and not in the tray, until each file changes. **Hide**, while it still
+checks, does the same and lets the files it was waiting for finish quietly.
+Each file is checked once: a version you reviewed meanwhile isn't listed
+again. Stopping and choosing the same folder again checks it again. Pausing
+pauses it, and checks of open Excel workbooks go first.
 
 **Changed since you last looked** lists changes, including moved or missing
 files. Review a change immediately or wait for ten quiet minutes. Saving
@@ -286,13 +318,15 @@ reaches the folder up to two minutes after the close. Opening a report or going 
 If the spreadsheet changes during review, the old report disappears.
 Choose **Review latest version** to check the new save.
 
-**Mark as seen** uses the version you looked at for future comparisons,
+**Mark as reviewed** uses the version you looked at for future comparisons,
 with one click, also when the report lists changes worth reviewing.
 For possible mistakes, leave the review pending unless you intend all the
-changes: **It's intentional** asks once, in place, "Accept this version,
-with its 13 other changes?" and **Yes** accepts the whole version. With
-several possible mistakes the button appears once, below them. Neither action edits your spreadsheet.
-**Mark all as seen** (or **Mark 2 as seen**) accepts files you haven't opened
+changes: the same **Mark as reviewed** asks once, in place, "Mark as
+reviewed? The possible mistake stays in this version." and **Yes** accepts
+the whole version. A file compared with an earlier file you chose offers
+**Not the same file**: it is new again, with its choices. Neither action
+edits your spreadsheet.
+**Mark all as reviewed** (or **Mark 2 as reviewed**) accepts files you haven't opened
 and skips possible mistakes, incomplete checks and files waiting for
 comparison. A formula check cannot verify the business assumptions
 behind changed inputs.
@@ -320,7 +354,9 @@ deletes its saved copy; if it comes back, it is a new file.
 Open Excel workbooks go first. Only a new blocking finding in a complete
 comparison can trigger a folder alert. A problem is remembered by its rule
 and the cell it is about in your saved copy, so inserting a line above it
-doesn't alert again. A batch gets one alert. Pause, mute
+doesn't alert again. A possible mistake you mark as reviewed stays quiet
+while later saves keep it; once a save is checked without it, bringing it
+back alerts again. A batch gets one alert. Pause, mute
 and private alerts apply; private alerts also hide the row and column names.
 Files that are unreadable or above the full check limits below are listed
 without a partial verdict.
@@ -523,3 +559,21 @@ and message handling, so it cannot isolate IPC cost. On older WebKit,
 matching worksheet compression methods and compressed payload hashes
 let the checker skip a Rust decoder call when reuse is safe. Re-encoding
 a worksheet can cause a cache miss even if its XML is unchanged.
+
+## Mac installer release check
+
+For a signed release, use a dedicated signing environment with an approved
+Developer ID Application identity. Confirm the public signer name before
+distribution. Keep credentials out of the repository. Sign the app before
+packaging and notarize and staple the final disk image. Run the following
+from the desktop directory against the exact image intended for distribution.
+
+```sh
+bash scripts/verify-macos-release.sh /path/to/Attestory-macos-universal.dmg
+```
+
+This manual check mounts the image read-only, checks the Applications link,
+signature, ticket and Gatekeeper assessment, then ejects it. Also test the
+download in a fresh Mac account. Check that the arrow sits between the icons,
+drag the app to Applications, eject the image, and launch the installed copy.
+Verify setup appears once and a subsequent sign-in starts quietly.

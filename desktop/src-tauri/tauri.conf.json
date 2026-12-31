@@ -27,7 +27,15 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "macOS": { "entitlements": "Entitlements.plist" },
+    "macOS": {
+      "entitlements": "Entitlements.plist",
+      "dmg": {
+        "background": "icons/install.png",
+        "windowSize": { "width": 600, "height": 360 },
+        "appPosition": { "x": 145, "y": 180 },
+        "applicationFolderPosition": { "x": 455, "y": 180 }
+      }
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

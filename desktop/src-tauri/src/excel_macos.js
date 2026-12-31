@@ -47,11 +47,16 @@ function run(args) {
         if (target && location === target[0]) {
           const sheet = book.worksheets.byName(target[1]);
           if (sheet.name() !== target[1]) throw Error("Worksheet unavailable");
-          // A hidden sheet stays hidden: say so instead.
+          // A hidden sheet stays hidden: say so instead, with the workbook
+          // in front, where the person will unhide it.
           let visible = "sheet visible";
           try { visible = String(sheet.visible()); } catch (_) { /* Older dictionaries omit this. */ }
-          if (visible === "sheet very hidden") return {hidden: "very"};
-          if (visible !== "sheet visible" && visible !== "true") return {hidden: true};
+          const hidden = visible === "sheet very hidden" ? "very" : visible !== "sheet visible" && visible !== "true";
+          if (hidden) {
+            try { excel.activateObject(book); } catch (_) { /* The message still says where to go. */ }
+            excel.activate();
+            return {hidden};
+          }
           const cell = sheet.ranges.byName(target[2]);
           excel.goto({reference: cell, scroll: true});
           excel.activate();

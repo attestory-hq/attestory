@@ -37,9 +37,9 @@ export function cellLabel(item, className = "name") {
 
 // A row that opens something: the whole row is one button.
 // `place`: the subfolder, under the name, as in the first look's rows.
-export function showTime(copy, {checked, monitoring = true}) {
+export function showTime(copy, {checked, monitoring = true}, label) {
   if (!(checked > 0)) return;
-  const line = el("small", "muted", monitoring ? "Checked " : "Last checked ");
+  const line = el("small", "muted", label ?? (monitoring ? "Checked " : "Last checked "));
   const time = el("time", "", age(checked));
   time.dataset.ms = String(checked);
   time.title = new Date(checked).toLocaleString();
@@ -79,4 +79,15 @@ export function textButton(label, onClick, className = "plain") {
   node.type = "button";
   node.onclick = onClick;
   return node;
+}
+
+// A folder scan is not a successful check of the workbooks inside it.
+export function freshness(node, c, open, paused) {
+  const folder = !c?.offline && !c?.index_unavailable && !c?.scanning;
+  const checked = Math.max(folder ? c?.latest_check_ms || 0 : 0, ...open.map(r => r.checked || 0));
+  const scan = folder && c?.checked;
+  node.hidden = paused || !(checked || scan);
+  if (node.hidden) return;
+  node.replaceChildren();
+  showTime(node, {checked: checked || scan}, checked ? "Last checked " : "Folder scanned ");
 }

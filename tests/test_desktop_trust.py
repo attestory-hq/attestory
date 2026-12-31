@@ -68,7 +68,7 @@ const ui = createFolder(async()=>{},async()=>{},()=>{},()=>{});
 ui.showOpen({id:"test",name:"Forecast.xlsx",path:"/Forecast.xlsx",
   model:{complete:false, mistakes, changes:[]},details:"",onIntentional(){}});
 const list = get("folder-items");
-assert.equal(get("folder-name").textContent,"Forecast.xlsx");
+assert.equal(get("folder-name").textContent,"Forecast");
 assert.match(get("folder-progress").textContent,/couldn’t finish/);
 assert.equal(list.children.length,1);
 assert.match(text(list),/West · B1:B2478/);

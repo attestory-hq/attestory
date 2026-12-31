@@ -10,7 +10,6 @@ h2 { font-size: var(--size-body); font-weight: 600; margin: var(--space-5) 0 0; 
 h1[tabindex]:focus, h2[tabindex]:focus, h1:focus, h2:focus { outline: none; }
 p { margin: var(--space-2) 0 0; }
 .rows { margin-top: var(--space-5); }
-progress { display: block; width: 100%; height: var(--space-2); margin: var(--space-3) 0; accent-color: var(--text); }
 #active-status { margin: 0 0 var(--space-3); color: var(--text); font-weight: 600; }
 #active-status:empty { display: none; }
 
@@ -120,3 +119,64 @@ details p { color: var(--quiet); }
 .row.change b.name, .row.mistake .copy > b.name {
   display: block; overflow-wrap: anywhere; }
 .row .address { font-weight: 400; font-variant-numeric: tabular-nums; }
+
+.onboarding .masthead { display: none; }
+.onboarding main { max-width: none; padding: 0; }
+#welcome { display: grid; grid-template-columns: 56fr 44fr; min-height: 100vh; }
+.setup-copy { width: 100%; max-width: var(--width); min-width: 0; margin: auto; padding: var(--space-5) 5vw; }
+#setup-title { margin: var(--space-5) 0 var(--space-3); line-height: 1.1; letter-spacing: -.035em; }
+#setup-title:focus { outline: none; }
+#welcome #setup-name { margin: 0; overflow-wrap: anywhere; }
+#welcome .privacy, #where-to-find, #setup-baseline, #setup-login-hint, #login-hint { color: var(--quiet); font-size: var(--size-small); margin-top: var(--space-3); }
+#welcome .privacy { margin-top: var(--space-5); padding-top: var(--space-3); border-top: 1px solid var(--rule); }
+#welcome label.row { flex-direction: row-reverse; justify-content: flex-end; font-size: var(--size-small); }
+#welcome input { margin: 0; }
+.setup-art { background: var(--go); display: grid; place-items: center; }
+.setup-art img { width: 100%; max-width: var(--width); }
+@media (prefers-reduced-motion: no-preference) {
+  #welcome[data-step="scan"] .setup-art img { animation: drift 3s ease-in-out infinite alternate; }
+  @keyframes drift { to { transform: translateY(-2%); } }
+}
+@media (max-width: 720px) {
+  #welcome { grid-template-columns: 3fr 2fr; }
+  .setup-copy { padding: var(--space-5); }
+}
+@media (max-width: 540px) {
+  #welcome { display: block; }
+  .setup-art { display: none; }
+}
+#welcome .rows { margin-top: var(--space-2); }
+#setup-online { font-size: var(--size-small); }
+#setup-error { margin-bottom: var(--space-3); }
+
+#home-art { display: block; margin-bottom: var(--space-4); }
+#home-choose, #watched, #recent, #preferences .exit-actions {
+  margin-top: var(--space-5); border-top: 1px solid var(--rule); padding-top: var(--space-4);
+}
+#home-choose .lead { margin-top: var(--space-3); font-size: var(--size-small); }
+#watched summary { font-size: var(--size-body); color: var(--text); font-weight: 600; }
+#watched-files { max-height: 40vh; overflow-y: auto; }
+#recent h2 { margin: 0; }
+.file-line { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3);
+  padding: var(--space-2) 0; overflow-wrap: anywhere; }
+.file-line small { display: block; font-size: var(--size-small); color: var(--quiet); }
+.file-line > small { flex: none; }
+#preferences h2 { padding-bottom: var(--space-2); border-bottom: 1px solid var(--rule); }
+#preferences .rows, #preferences > .links:not(.exit-actions) { margin-top: var(--space-2); }
+#preferences .row { padding: var(--space-2) 0; }
+#preferences .exit-actions { justify-content: space-between; }
+#skip-art { margin-bottom: var(--space-3); }
+@media (max-height: 650px) {
+  body:not(.onboarding) main { padding-top: var(--space-3); }
+  #home-art { width: 90px; height: 72px; margin-bottom: var(--space-2); }
+  #watched, #recent, #preferences h2, #preferences .exit-actions {
+    margin-top: var(--space-3); padding-top: var(--space-2);
+  }
+  #preferences .row { padding: var(--space-1) 0; }
+  #preferences h2 { padding-top: 0; }
+}
+/* The pictures are drawn in ink for a light page. On the dark page they sit
+   on the setup screen's yellow, so their outlines and shadows still show. */
+@media (prefers-color-scheme: dark) {
+  #home-art, #skip-art { background: var(--go); border-radius: var(--space-3); padding: var(--space-2); }
+}

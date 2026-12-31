@@ -123,6 +123,7 @@ fn blocking() -> Summary {
             location: "Plan!B3".into(),
             title: "Formula replaced".into(),
         }],
+        mistakes: vec![],
     }
 }
 
@@ -462,6 +463,7 @@ fn switching_from_an_older_installation_to_an_empty_folder() {
     );
     let question = switch_message(Path::new("West/Budget"), Path::new("East/Budget"));
     assert!(question.contains("West") && question.contains("East"));
+    assert!(question.contains("Your spreadsheets stay where they are.") && !question.contains("change list"));
     f.stop().unwrap();
 }
 
@@ -497,6 +499,7 @@ fn worth_reviewing() -> Summary {
         complete: true,
         unchanged: false,
         alerts: vec![],
+        mistakes: vec![],
     }
 }
 
@@ -579,7 +582,95 @@ fn problem(key: &str, location: &str, open_key: &str) -> Summary {
             location: location.into(),
             title: "Formula replaced".into(),
         }],
+        mistakes: vec![open_key.into()],
     }
+}
+
+#[test]
+fn a_possible_mistake_marked_as_reviewed_stays_quiet_while_it_stays() {
+    // "Mark as reviewed? The possible mistake stays in this version.": the
+    // next saves that keep it don't alert again. Once a save is checked
+    // without it, bringing it back does.
+    let (root, mut f) = setup("reviewed-quiet");
+    let path = root.join("Forecast.xlsx");
+    book(&path, 0);
+    f.scan(1, true).unwrap();
+    let open = r#"["stale_result","Sheet1!E11"]"#;
+    let stale = |n: usize| problem(&format!(r#"["stale_result","Sheet1!E11",{n}]"#), "Sheet1!E11", open);
+    let mut at = QUIET;
+    let mut save = |f: &mut Folder, n: usize, summary: Summary| {
+        book(&path, n);
+        f.scan(at, true).unwrap();
+        let job = f.next(at + QUIET).unwrap();
+        f.finish(&job, summary, at + QUIET, false).unwrap();
+        let alerts = f.alerts(at + 2 * QUIET, false, |_| false).len();
+        at += 3 * QUIET;
+        (job, alerts)
+    };
+    let (job, alerts) = save(&mut f, 1, stale(1));
+    assert_eq!(alerts, 1);
+    f.mark(&job).unwrap();
+    assert_eq!(save(&mut f, 2, stale(2)).1, 0);
+    let (job, _) = save(&mut f, 3, stale(3));
+    f.mark(&job).unwrap();
+    let (job, _) = save(&mut f, 4, worth_reviewing());
+    f.mark(&job).unwrap();
+    assert_eq!(save(&mut f, 5, stale(5)).1, 1);
+    f.stop().unwrap();
+}
+
+#[test]
+fn a_possible_mistake_set_aside_in_excel_is_set_aside_in_the_folder() {
+    // "It’s intentional" on Excel's row: the folder's comparison of the same
+    // save no longer counts the file as to check, or alerts for it, also
+    // after a restart and once Excel has closed it. "Restore finding" undoes
+    // it; so does a comparison that no longer finds the mistake.
+    let (root, mut f) = setup("aside");
+    let path = root.join("Forecast.xlsx");
+    book(&path, 0);
+    f.scan(1, true).unwrap();
+    book(&path, 1);
+    f.scan(2, true).unwrap();
+    let open = r#"["formula_replaced","Sheet1!E11"]"#;
+    let folder = r#"["formula_replaced","Sheet1!E11",0,0,"=E10/D10"]"#;
+    let path = f.root.join("Forecast.xlsx");
+    let keys = |k: &[&str]| k.iter().map(|k| k.to_string()).collect::<BTreeSet<_>>();
+    assert!(f.set_aside_in_excel(&path, keys(&[open]), &keys(&[open])));
+    assert!(!f.set_aside_in_excel(&path, keys(&[open]), &keys(&[open])));
+    let job = f.next(2 * QUIET).unwrap();
+    f.finish(&job, problem(folder, "Sheet1!E11", open), 2 * QUIET, false).unwrap();
+    assert!(f.alerts(3 * QUIET, false, |_| false).is_empty());
+    let quiet = |f: &Folder| {
+        let row = f.rows().into_iter().find(|r| r.name == "Forecast.xlsx").unwrap();
+        let c = f.coverage();
+        !row.needs && row.message == "Changed. Marked intentional in Excel." && c.needs == 0 && c.findings.is_empty()
+    };
+    assert!(quiet(&f));
+    // A restart: kept, and Excel's fresh check, which sees no change, says
+    // nothing about it.
+    let mut f = Folder::load(f.dir.clone()).unwrap();
+    f.scan(3 * QUIET, true).unwrap();
+    assert!(!f.set_aside_in_excel(&path, keys(&[]), &keys(&[])));
+    let job = f.next(3 * QUIET).unwrap();
+    f.finish(&job, problem(folder, "Sheet1!E11", open), 3 * QUIET, false).unwrap();
+    assert!(quiet(&f));
+    // Another possible mistake in the same save still counts.
+    let mut two = problem(folder, "Sheet1!E11", open);
+    two.mistakes.push(r#"["formula_replaced","Sheet1!F11"]"#.into());
+    f.finish(&job, two, 3 * QUIET, false).unwrap();
+    assert!(f.rows().into_iter().any(|r| r.needs));
+    f.finish(&job, problem(folder, "Sheet1!E11", open), 3 * QUIET, false).unwrap();
+    assert!(quiet(&f));
+    // "Restore finding": to check again.
+    assert!(f.set_aside_in_excel(&path, keys(&[]), &keys(&[open])));
+    assert!(f.rows().into_iter().any(|r| r.needs) && f.coverage().needs == 1);
+    // Set aside again, then fixed: once it comes back, it counts.
+    assert!(f.set_aside_in_excel(&path, keys(&[open]), &keys(&[open])));
+    assert!(quiet(&f));
+    f.finish(&job, worth_reviewing(), 3 * QUIET, false).unwrap();
+    f.finish(&job, problem(folder, "Sheet1!E11", open), 3 * QUIET, false).unwrap();
+    assert!(f.rows().into_iter().any(|r| r.needs));
+    f.stop().unwrap();
 }
 
 #[test]
@@ -1085,6 +1176,7 @@ fn an_existing_ref_error_is_listed_and_never_alerts() {
         blocking: false,
         unchanged: false,
         alerts: vec![],
+        mistakes: vec![],
     };
     f.finish(&job, quiet, now + QUIET + 2, false).unwrap();
     assert!(f.alerts(now + 3 * QUIET, false, |_| false).is_empty());
@@ -1126,6 +1218,10 @@ fn incomplete_checks_and_online_files_are_counted_as_not_checked() {
     assert!(f.saved(&client).is_err());
     f.first_found(&choice_of(&f, "Large.xlsx"), found(0, false, ""))
         .unwrap();
+    let view = f.view(false);
+    assert_eq!(view.watched.len(), 2);
+    assert!(view.watched.iter().all(|(name, ms)| name != "Client.xlsx" && *ms == 0));
+    assert_eq!(f.coverage().latest_check_ms, 0);
     let l = look(&f);
     assert_eq!(l.unchecked, 2);
     assert_eq!(l.waiting, 1);
@@ -1146,7 +1242,7 @@ fn files_open_in_excel_are_checked_first() {
 }
 
 #[test]
-fn done_hides_the_summary_for_good_until_another_folder() {
+fn done_ends_the_summary_for_good_until_another_folder() {
     let (root, mut f) = setup("first-done");
     workbook(&root.join("Plan.xlsx"), &["Plan"], 1, 1);
     // Not before the first scan has finished.
@@ -1164,9 +1260,19 @@ fn done_hides_the_summary_for_good_until_another_folder() {
     again.scan(clock(), true).unwrap();
     assert_eq!(look(&again).mistakes.len(), 1);
     again.first_done().unwrap();
-    assert!(again.first_look(|_| false).is_none());
+    // What it found stays listed after "Done", also after a restart, until
+    // the file changes; there is no summary any more.
+    assert!(look(&again).done);
+    assert_eq!(look(&again).mistakes.len(), 1);
     let mut third = Folder::load(again.dir.clone()).unwrap();
     third.scan(clock(), true).unwrap();
+    assert!(look(&third).done && look(&third).earlier.is_empty());
+    assert_eq!(look(&third).mistakes.len(), 1);
+    workbook(&root.join("Plan.xlsx"), &["Plan"], 2, 1);
+    third.scan(clock(), true).unwrap();
+    let id = third.books.keys().next().unwrap().clone();
+    let b = third.books.get_mut(&id).unwrap();
+    b.seen = b.current.clone();
     assert!(third.first_look(|_| false).is_none());
     // Another folder starts over.
     let other = root.parent().unwrap().join("other");
@@ -1519,9 +1625,18 @@ fn the_first_look_is_counted_until_it_is_done() {
     f.scan(1, true).unwrap();
     let progress = |f: &Folder| f.coverage().first.map(|p| (p.total, p.left, p.compares));
     assert_eq!(progress(&f), Some((3, 3, 0)));
+    assert_eq!(f.coverage().latest_check_ms, 0);
     let token = choice_of(&f, "0.xlsx");
-    f.first_found(&token, found(0, true, "")).unwrap();
+    f.first_found(&token, found(2, true, "2 cells show #REF!")).unwrap();
     assert_eq!(progress(&f), Some((3, 2, 0)));
+    // Found so far, for setup; too few checks yet to tell the pace.
+    let first = f.coverage().first.unwrap();
+    assert_eq!((first.mistakes, first.eta_ms), (1, None));
+    let checked = f.coverage().latest_check_ms;
+    assert!(checked > 0);
+    let files = f.view(false).watched;
+    assert!(files.contains(&("0.xlsx".into(), checked)));
+    assert!(files.contains(&("1.xlsx".into(), 0)));
     // A restart in the middle: still checking, the same two left.
     let mut f = Folder::load(f.dir.clone()).unwrap();
     assert!(f.coverage().scanning);
@@ -1532,7 +1647,7 @@ fn the_first_look_is_counted_until_it_is_done() {
         let token = choice_of(&f, name);
         f.first_found(&token, found(0, true, "")).unwrap();
     }
-    // Done: nothing left, so "Nothing to check" is true now.
+    // Done: nothing left, so "You’re up to date" is true now.
     assert_eq!(progress(&f), None);
     assert!(!f.coverage().checking());
     f.stop().unwrap();
@@ -1776,5 +1891,180 @@ fn the_tray_lists_the_first_looks_mistakes_in_the_windows_order() {
         .map(|t| Path::new(&t.path).file_name().unwrap().to_string_lossy().into_owned()).collect();
     assert_eq!(tray, window);
     assert_eq!(tray, ["B.xlsx", "D.xlsx", "A.xlsx", "C.xlsx"]);
+    f.stop().unwrap();
+}
+
+#[test]
+fn the_tray_says_the_quiet_headings_in_the_window_s_words() {
+    let words = |c: &Coverage| c.quiet_words();
+    let mut c = Coverage { name: "Clients".into(), ..Default::default() };
+    assert_eq!(words(&c).as_deref(), Some("Waiting for spreadsheets"));
+    c.total = 10;
+    assert_eq!(words(&c), None);
+    c.covered = 10;
+    assert_eq!(words(&c).as_deref(), Some("You’re up to date"));
+    c.missing = 1;
+    assert_eq!(words(&c).as_deref(), Some("Some spreadsheets are missing"));
+    // Saves still settling come first, as in the window.
+    c.settling = true;
+    assert_eq!(words(&c).as_deref(), Some("Waiting for saves to finish"));
+    c.online = 2;
+    assert_eq!(words(&c).as_deref(), Some("Watching 10 spreadsheets"));
+    c.covered = 1;
+    assert_eq!(words(&c).as_deref(), Some("Watching 1 spreadsheet"));
+    assert_eq!(c.limited_words(), "Some checks couldn’t finish");
+    c.offline = true;
+    assert_eq!(c.limited_words(), "Can’t reach Clients");
+    let heading = include_str!("../../../ui/coverage.js");
+    for words in ["Waiting for spreadsheets", "Waiting for saves to finish", "Some spreadsheets are missing",
+        "You’re up to date", "Some checks couldn’t finish", "\"Can’t reach \"", "\"Watching \""] {
+        assert!(heading.contains(words), "{words}");
+    }
+}
+
+#[test]
+fn the_time_left_follows_this_run_s_pace_per_byte() {
+    let started = 1_000_000;
+    // Every 2 s a check of 1000 bytes: 2 ms a byte.
+    let even = |n: u64| (0..n).map(|i| (started + i * 2000, 1000)).collect::<Vec<_>>();
+    // Fewer than 10 checks, or less than 15 s: not yet.
+    assert_eq!(eta(even(9), started, 50_000), None);
+    assert_eq!(eta((0..12).map(|i| (started + i * 100, 1000)).collect(), started, 50_000), None);
+    assert_eq!(eta(even(10), started, 50_000), Some(100_000));
+    // Nothing left: no estimate.
+    assert_eq!(eta(even(10), started, 0), None);
+    // Large files first: the pace per byte holds where a count would be off.
+    // Ten checks of 10 kB, 20 s apart: 2 ms a byte, so 100 small files of
+    // 1 kB left take 200 s, not the 2000 s ten-per-200-s would say.
+    let large: Vec<_> = (0..10).map(|i| (started + i * 20_000, 10_000)).collect();
+    assert_eq!(eta(large, started, 100 * 1000), Some(200_000));
+    // Checks before this run started, such as before a restart, don't count.
+    let mut checks = (0..10).map(|i| (i, 1000)).collect::<Vec<_>>();
+    checks.extend(even(3));
+    assert_eq!(eta(checks, started, 5000), None);
+}
+
+#[test]
+fn after_hide_the_first_look_finishes_quietly() {
+    // "Hide" while checking: no summary and nothing counted as to check,
+    // but the files left are still checked and their possible mistakes
+    // listed. Earlier versions are no longer compared.
+    let (root, mut f) = setup("first-hide");
+    workbook(&root.join("Budget v1.xlsx"), &["Plan"], 1, 2);
+    workbook(&root.join("Budget v2.xlsx"), &["Plan"], 1, 1);
+    workbook(&root.join("Plan.xlsx"), &["Plan"], 1, 1);
+    f.scan(clock(), true).unwrap();
+    assert_eq!(look(&f).earlier.len(), 1);
+    f.first_done().unwrap();
+    let after = look(&f);
+    assert!(after.done && after.earlier.is_empty());
+    assert!(after.next.as_ref().is_some_and(|j| j.older.is_none()));
+    assert_eq!(f.coverage().first.unwrap().compares, 0);
+    f.first_found(&choice_of(&f, "Plan.xlsx"), found(1, true, "1 cell shows #REF!")).unwrap();
+    assert_eq!(look(&f).mistakes.len(), 1);
+    let c = f.coverage();
+    assert!(c.findings.is_empty());
+    assert!(!first_flags(Some(&c), &f.root.join("Plan.xlsx").to_string_lossy()));
+    f.stop().unwrap();
+}
+
+#[test]
+fn a_wrong_earlier_file_can_be_undone() {
+    // Compared with the wrong earlier file: "Not the same file" makes it new
+    // again, with its choices, and removes the copy taken from the other.
+    let (root, mut f) = setup("unpair");
+    book(&root.join("Budget v3.xlsx"), 0);
+    f.scan(100, true).unwrap();
+    book(&root.join("Budget v4.xlsx"), 1);
+    f.scan(200, true).unwrap();
+    let row = f.rows().remove(0);
+    assert!(!row.paired);
+    f.pair(&row.job, row.suggested.as_deref()).unwrap();
+    let row = f.rows().into_iter().find(|r| r.name == "Budget v4.xlsx").unwrap();
+    assert!(row.paired && row.comparable);
+    let copy = f.copy(&row.job.id, &row.job.base);
+    assert!(copy.exists());
+    // Checked since: the choice can still be undone.
+    f.finish(&row.job, blocking(), QUIET + 300, false).unwrap();
+    let row = f.rows().into_iter().find(|r| r.name == "Budget v4.xlsx").unwrap();
+    assert!(row.paired);
+    // A restart keeps it.
+    let mut f = Folder::load(f.dir.clone()).unwrap();
+    f.scan(QUIET + 400, true).unwrap();
+    let row = f.rows().into_iter().find(|r| r.name == "Budget v4.xlsx").unwrap();
+    assert!(row.paired);
+    let before = f.total();
+    f.unpair(&row.job).unwrap();
+    assert!(!copy.exists());
+    assert!(f.total() < before);
+    let again = f.rows().into_iter().find(|r| r.name == "Budget v4.xlsx").unwrap();
+    assert!(again.new_file && !again.paired && !again.comparable);
+    assert!(again.suggested.is_some());
+    // Twice, or for a file that wasn't paired, it's refused.
+    assert!(f.unpair(&row.job).is_err());
+    f.pair(&again.job, None).unwrap();
+    let plain = f.rows().into_iter().find(|r| r.name == "Budget v4.xlsx");
+    assert!(plain.is_none_or(|r| !r.paired));
+    f.stop().unwrap();
+}
+
+#[test]
+fn marking_a_chosen_earlier_file_as_reviewed_ends_the_choice() {
+    let (root, mut f) = setup("unpair-reviewed");
+    book(&root.join("Budget v3.xlsx"), 0);
+    f.scan(100, true).unwrap();
+    book(&root.join("Budget v4.xlsx"), 1);
+    f.scan(200, true).unwrap();
+    let row = f.rows().remove(0);
+    f.pair(&row.job, row.suggested.as_deref()).unwrap();
+    let row = f.rows().into_iter().find(|r| r.name == "Budget v4.xlsx").unwrap();
+    assert!(row.paired);
+    f.mark(&row.job).unwrap();
+    assert!(f.rows().into_iter().all(|r| !r.paired));
+    assert!(f.unpair(&row.job).is_err());
+    f.stop().unwrap();
+}
+
+#[test]
+fn a_first_look_file_changed_with_a_possible_mistake_is_one_row() {
+    // Found by the first look, then changed with a possible mistake: the
+    // change's row speaks for it, before "Done" and after, as in the tray.
+    let (root, mut f) = setup("first-changed");
+    let path = root.join("Plan.xlsx");
+    workbook(&path, &["Plan"], 1, 1);
+    let now = clock();
+    f.scan(now, true).unwrap();
+    f.first_found(&choice_of(&f, "Plan.xlsx"), found(1, true, "1 cell shows #REF!")).unwrap();
+    workbook(&path, &["Plan"], 2, 1);
+    f.scan(now + 1000, true).unwrap();
+    // Changed, not checked yet: still the first look's.
+    assert_eq!(look(&f).mistakes.len(), 1);
+    let job = f.next(now + 3 * QUIET).unwrap();
+    f.finish(&job, blocking(), now + 3 * QUIET, false).unwrap();
+    assert!(look(&f).mistakes.is_empty());
+    let c = f.coverage();
+    assert_eq!(c.findings.len(), 1);
+    assert!(!c.findings[0].first);
+    f.first_done().unwrap();
+    assert!(f.first_look(|_| false).is_none_or(|l| l.mistakes.is_empty()));
+    f.stop().unwrap();
+}
+
+#[test]
+fn a_version_reviewed_during_the_first_look_is_not_listed_again() {
+    let (root, mut f) = setup("first-reviewed");
+    workbook(&root.join("Plan.xlsx"), &["Plan"], 1, 1);
+    f.scan(clock(), true).unwrap();
+    f.first_found(&choice_of(&f, "Plan.xlsx"), found(1, true, "1 cell shows #REF!")).unwrap();
+    assert_eq!(look(&f).mistakes.len(), 1);
+    // A new version, reviewed: no longer the first look's, not checked again
+    // by it, and not counted as a file that couldn't be checked.
+    let id = f.books.keys().next().unwrap().clone();
+    let b = f.books.get_mut(&id).unwrap();
+    b.seen = "reviewed".into();
+    let after = look(&f);
+    assert!(after.mistakes.is_empty() && after.next.is_none());
+    assert_eq!(after.unchecked, 0);
+    assert!(f.coverage().first.is_none());
     f.stop().unwrap();
 }

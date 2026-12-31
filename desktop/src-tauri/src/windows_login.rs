@@ -29,6 +29,12 @@ fn configure(key: &RegKey, exe: &str, enabled: Option<bool>) -> Result<bool, Str
     Ok(enabled.unwrap_or(present))
 }
 
+/// The Run key works wherever the executable is.
+#[tauri::command]
+pub fn can_launch_at_login() -> bool {
+    true
+}
+
 #[tauri::command]
 pub fn launch_at_login(enabled: Option<bool>) -> Result<bool, String> {
     let user = RegKey::predef(HKEY_CURRENT_USER);

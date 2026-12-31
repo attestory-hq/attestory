@@ -50,11 +50,12 @@ assert.equal(h(waiting), "1 spreadsheet waiting to be checked");
 assert.equal(h({...c, awaiting_comparison:2}), "2 spreadsheets waiting to be checked");
 assert.equal(h(waiting,{paused:true}), "Checking paused");
 assert.equal(h(waiting,{mistakes:1}), "1 spreadsheet to check");
-assert.equal(h({...c, changed:1, awaiting_comparison:0}), "Nothing to check");
+assert.equal(h({...c, changed:1, awaiting_comparison:0}), "You’re up to date");
 const first = {total:500, left:3, compares:0};
-// Normal, and it doesn't go away: "Nothing to check".
+// Normal, and it doesn't go away: the heading counts what is watched,
+// and the line under it says why the rest isn't checked.
 for (const calm of [{online:1}, {protected:1}, {large:1}, {online:30, protected:2, large:1}, {unwatched:30}])
-  assert.equal(h({...c, ...calm}), "Nothing to check", JSON.stringify(calm));
+  assert.equal(h({...c, ...calm}), "Watching 10 spreadsheets", JSON.stringify(calm));
 // Real failures.
 for (const failed of [{gaps:true}, {unavailable:1}, {stopped:1}, {online:3, gaps:true}])
   assert.equal(h({...c, ...failed}), "Some checks couldn’t finish", JSON.stringify(failed));
@@ -75,7 +76,7 @@ assert.equal(h({scanning:true}, {partial:true}), "Checking spreadsheets…");
 assert.equal(h({...c, online:1}, {busy:true}), "Checking spreadsheets…");
 assert.equal(h({...c, gaps:true}, {busy:true}), "Some checks couldn’t finish");
 // Without a folder: only what is open in Excel.
-assert.equal(h(null), "Nothing to check");
+assert.equal(h(null), "Ready to check your next save");
 assert.equal(h(null, {partial:true}), "Some checks couldn’t finish");
 """)
 
@@ -95,7 +96,7 @@ s = await screenOf({covered:6, total:6, stopped:1});
 assert.equal(s.heading, "Some checks couldn’t finish");
 s = await screenOf({offline:true});
 assert.equal(s.heading, "Can’t reach Clients");
-assert.equal(s.notice, "We can’t reach Clients. If you moved or renamed it, choose it again with Change in Settings. We’ll keep trying.");
+assert.equal(s.notice, "We can’t reach Clients. If you moved or renamed it, choose it again with Change folder in Settings. We’ll keep trying.");
 """)
 
 

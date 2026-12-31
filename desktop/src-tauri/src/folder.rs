@@ -66,6 +66,15 @@ struct Book {
     seen_sheets: Vec<String>,
     known: BTreeSet<String>,
     new_file: bool,
+    /// The saved copy taken from another file the person chose, until that
+    /// copy is replaced: "Not the same file" can undo the choice.
+    #[serde(default)]
+    chosen: String,
+    /// Possible mistakes set aside with "It’s intentional" in Excel, by rule
+    /// and cell. Kept after the workbook closes, until Excel's check lists one
+    /// again without the mark, or a comparison here no longer finds it.
+    #[serde(default)]
+    aside: BTreeSet<String>,
     /// The fingerprint of a file too large to check when it was first seen,
     /// to tell whether it changed since.
     #[serde(default)]
@@ -92,6 +101,11 @@ pub struct Job {
     base: String,
 }
 impl Book {
+    // A file whose saved copy came from another file, by choice, and wasn't
+    // marked as reviewed since. Checking it doesn't end the choice.
+    fn paired(&self) -> bool {
+        !self.seen.is_empty() && self.chosen == self.seen && self.current != self.seen
+    }
     fn job(&self, id: &str) -> Job {
         Job {
             id: id.into(),
@@ -113,7 +127,16 @@ impl Book {
         })
     }
     fn needs(&self) -> bool {
-        self.displayed().is_some_and(|s| s.blocking)
+        self.displayed().is_some_and(|s| s.blocking && !self.set_aside(s))
+    }
+    // Every possible mistake of this comparison was set aside in Excel.
+    fn set_aside(&self, s: &Summary) -> bool {
+        !s.mistakes.is_empty() && s.mistakes.iter().all(|k| self.aside.contains(k))
+    }
+    // Changed since its saved copy, and that change has a possible mistake:
+    // its own row, in the window and the tray.
+    fn flagged(&self) -> bool {
+        self.ready() && !self.result.as_ref().is_some_and(|r| r.complete && r.unchanged) && self.needs()
     }
 }
 
@@ -147,6 +170,10 @@ pub struct Summary {
     complete: bool,
     blocking: bool,
     alerts: Vec<Alert>,
+    /// Every possible mistake by rule and cell, as the open-workbook check
+    /// names them, to tell when all were set aside there.
+    #[serde(default)]
+    mistakes: Vec<String>,
 }
 fn reviewable(r: &Summary) -> bool {
     r.complete && !r.blocking
@@ -170,6 +197,9 @@ pub struct Row {
     likely: Vec<String>,
     missing: bool,
     bulk: bool,
+    /// Compared with an earlier file the person chose: "Not the same file"
+    /// undoes it.
+    paired: bool,
     /// Too large to check: counted with the files that aren't checked.
     large: bool,
 }
@@ -180,6 +210,7 @@ pub struct View {
     supported: bool,
     name: Option<String>,
     rows: Vec<Row>,
+    watched: Vec<(String, u64)>,
     choices: Vec<(String, String)>,
     notice: String,
     next: Option<Job>,
@@ -188,9 +219,10 @@ pub struct View {
     first: Option<FirstLook>,
 }
 
-/// What the first scan found, kept until "Done": pairs that aren't the same
-/// file, the lint result of each starting copy and the background comparison
-/// of each pair. Only Attestory's own copies are read for it.
+/// What the first scan found: pairs that aren't the same file, the lint
+/// result of each starting copy and the background comparison of each pair.
+/// Only Attestory's own copies are read for it. After "Done" its summary is
+/// gone, but what it found stays listed, quietly, until each file changes.
 #[derive(Serialize, Deserialize, Clone, Default)]
 struct First {
     #[serde(default)]
@@ -205,6 +237,22 @@ struct First {
     failed: BTreeSet<String>,
     #[serde(default)]
     seq: u64,
+    /// "Done" (or "Hide"): no summary, no tray rows, nothing counted as to
+    /// check. The checks still left finish gently in the background.
+    #[serde(default)]
+    done: bool,
+    /// After "Hide": the files still to check then, and only those.
+    #[serde(default)]
+    pending: BTreeSet<String>,
+}
+impl First {
+    // Still to be checked by the first look: each file once. A version the
+    // person has since reviewed isn't listed again; after "Done", nothing it
+    // wasn't waiting for then, such as a new file.
+    fn waits(&self, id: &str, b: &Book) -> bool {
+        b.issue.is_empty() && !b.seen.is_empty() && !self.found.contains_key(id)
+            && (!self.done || self.pending.contains(id))
+    }
 }
 /// The lint of one starting copy: how many possible mistakes, and one short
 /// sentence about them. Warnings aren't counted.
@@ -248,6 +296,9 @@ pub struct Mistake {
     id: String,
     hash: String,
     location: Option<String>,
+    /// Its path as the folder compares paths, to tell it's a spreadsheet
+    /// open in Excel: Excel's own check then speaks for it.
+    key: String,
 }
 /// The next background check: the lint of a copy, or with `older` the
 /// comparison of a pair.
@@ -258,6 +309,8 @@ pub struct FirstJob {
 }
 #[derive(Serialize)]
 pub struct FirstLook {
+    /// After "Done": only the possible mistakes, listed on the home screen.
+    done: bool,
     earlier: Vec<Earlier>,
     mistakes: Vec<Mistake>,
     unchecked: usize,
@@ -1044,6 +1097,29 @@ impl Folder {
 
     // "Remove from list" for a deleted or moved file: its saved copy and its
     // entry go. If it comes back, it is a new file.
+    // "Not the same file": the chosen earlier file was wrong. The file is new
+    // again, with its choices, and the copy taken from the other file goes.
+    fn unpair(&mut self, job: &Job) -> Result<()> {
+        let old = self.valid(job)?.clone();
+        if !old.paired() {
+            return Err(STALE.into());
+        }
+        let b = self.books.get_mut(&job.id).unwrap();
+        b.seen.clear();
+        b.chosen.clear();
+        b.size = 0;
+        b.seen_sheets.clear();
+        b.known.clear();
+        b.result = None;
+        b.pending = None;
+        b.preview = None;
+        if let Err(e) = self.save() {
+            self.books.insert(job.id.clone(), old);
+            return Err(e);
+        }
+        let _ = fs::remove_file(self.copy(&job.id, &old.seen));
+        Ok(())
+    }
     fn remove(&mut self, job: &Job) -> Result<()> {
         let b = self
             .books
@@ -1120,7 +1196,11 @@ impl Folder {
             } else if new_file {
                 "New spreadsheet".into()
             } else if let Some(r) = b.displayed() {
-                r.text.clone()
+                if r.blocking && b.set_aside(r) {
+                    "Changed. Marked intentional in Excel.".into()
+                } else {
+                    r.text.clone()
+                }
             } else {
                 "Changed. Waiting for saves to finish.".into()
             };
@@ -1150,6 +1230,7 @@ impl Folder {
                 likely,
                 missing: b.issue == MISSING,
                 bulk: comparable && b.result.as_ref().is_some_and(reviewable),
+                paired: b.paired(),
                 large: b.issue == TOO_LARGE || b.issue == LARGE_CHANGED,
             });
         }
@@ -1292,12 +1373,24 @@ impl Folder {
         next.seen = digest(&buf);
         next.size = buf.len() as u64;
         next.seen_sheets = sheets(&buf)?;
-        next.known.clear();
+        // Marked as reviewed: a possible mistake that stays in this version
+        // was said, or seen on its screen. While later saves keep it, it
+        // stays quiet; once a save is checked without it, it may alert again.
+        if earlier.is_none() {
+            let said: Vec<String> = old
+                .displayed()
+                .map(|s| s.alerts.iter().flat_map(Alert::keys).cloned().collect())
+                .unwrap_or_default();
+            next.known.extend(said);
+        } else {
+            next.known.clear();
+        }
         next.pending = None;
         next.result = None;
         // A confirmed version is available immediately. Its first comparison
         // is explicitly requested, not a reason to interrupt the user.
         next.new_file = earlier.is_some() && next.current != next.seen;
+        next.chosen = if earlier.is_some() { next.seen.clone() } else { String::new() };
         next.due = 0;
         let copy = self.copy(&job.id, &next.seen);
         write_atomic(&copy, &buf).map_err(|_| STORAGE)?;
@@ -1318,8 +1411,16 @@ impl Folder {
         self.valid(job)?;
         self.bytes(&job.id, false)?;
         let b = self.books.get_mut(&job.id).unwrap();
+        // A possible mistake no longer found: its mark from Excel ends, so
+        // one that comes back counts again.
+        if summary.complete {
+            b.aside.retain(|k| summary.mistakes.contains(k));
+        }
         if summary.complete && now >= b.due {
-            let fresh = summary.alerts.iter().find(|a| !a.known(&b.known));
+            let fresh = summary
+                .alerts
+                .iter()
+                .find(|a| !a.known(&b.known) && !a.keys().any(|k| b.aside.contains(k)));
             if !silent && !b.new_file && summary.blocking && !summary.unchanged {
                 if let Some(alert) = fresh {
                     b.pending = Some(alert.clone());
@@ -1359,10 +1460,10 @@ use tauri_plugin_notification::NotificationExt;
 // full folder view (or wait for a scanner) just to redraw the tray.
 #[derive(Clone, Serialize, PartialEq)]
 pub(crate) struct TrayFinding {
-    path: String,
+    pub(crate) path: String,
     job: Job,
     message: String,
-    first: bool,
+    pub(crate) first: bool,
     checked_ms: u64,
 }
 
@@ -1404,6 +1505,8 @@ pub(crate) struct Coverage {
     /// Checks of the first look that failed or stopped halfway.
     stopped: usize,
     checked: u64,
+    latest_check_ms: u64,
+    settling: bool,
     progress: Option<(usize, usize)>,
     /// The first look, until it is done: "Checking 500 spreadsheets".
     first: Option<FirstProgress>,
@@ -1419,6 +1522,30 @@ pub(crate) struct FirstProgress {
     total: usize,
     left: usize,
     compares: usize,
+    /// Spreadsheets with a possible mistake so far.
+    mistakes: usize,
+    /// About how long the rest takes, at this run's pace per byte.
+    eta_ms: Option<u64>,
+}
+
+/// When this run of the app started: a pace measured across a restart
+/// would count the time the app wasn't running.
+static STARTED: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+
+/// The time the rest takes at this run's pace per byte: a check takes about
+/// as long as the file is large, rests included, so counting files is far
+/// off when the large ones come first. From the first check to the latest,
+/// over the bytes checked after the first; from at least 10 checks and 15 s.
+/// `checks`: (when, bytes) of each check; `left`: the bytes still to check.
+fn eta(mut checks: Vec<(u64, u64)>, started: u64, left: u64) -> Option<u64> {
+    checks.retain(|(t, _)| *t >= started);
+    checks.sort_unstable();
+    let (first, last) = (checks.first()?.0, checks.last()?.0);
+    let bytes: u64 = checks[1..].iter().map(|(_, b)| b).sum();
+    if checks.len() < 10 || last - first < 15_000 || bytes == 0 || left == 0 {
+        return None;
+    }
+    Some(((last - first) as u128 * left as u128 / bytes as u128) as u64)
 }
 
 impl Coverage {
@@ -1431,6 +1558,30 @@ impl Coverage {
     }
     pub(crate) fn limited(&self) -> bool {
         self.offline || self.gaps || self.unavailable > 0 || self.stopped > 0
+    }
+    /// The window's heading for `limited`: the folder out of reach, else a
+    /// check that failed or stopped halfway.
+    pub(crate) fn limited_words(&self) -> String {
+        if self.offline { format!("Can’t reach {}", self.name) } else { "Some checks couldn’t finish".into() }
+    }
+    /// The window's heading when nothing needs a look, in its order
+    /// (coverage.js, folderHeading): an empty folder, files that aren't
+    /// checked, saves still settling, files gone, else up to date.
+    pub(crate) fn quiet_words(&self) -> Option<String> {
+        let excluded = self.online + self.protected + self.large + self.unwatched + self.full;
+        if self.covered == 0 && self.total == 0 {
+            Some("Waiting for spreadsheets".into())
+        } else if self.covered > 0 && excluded > 0 {
+            Some(format!("Watching {} spreadsheet{}", self.covered, if self.covered == 1 { "" } else { "s" }))
+        } else if self.settling {
+            Some("Waiting for saves to finish".into())
+        } else if self.missing > 0 {
+            Some("Some spreadsheets are missing".into())
+        } else if self.covered > 0 {
+            Some("You’re up to date".into())
+        } else {
+            None
+        }
     }
 }
 
@@ -1484,14 +1635,19 @@ impl Folder {
                 c.pending += 1;
             } else {
                 c.covered += 1;
+                c.latest_check_ms = c.latest_check_ms.max(self.completed_check(id, b));
                 if b.ready() && !b.result.as_ref().is_some_and(|r| r.complete && r.unchanged) {
                     c.changed += 1;
                     // Due: the quiet minutes after a save are over, or it
                     // was closed in Excel. Until then it's being edited.
-                    if b.displayed().is_none() && b.due <= now {
-                        c.awaiting_comparison += 1;
+                    if b.displayed().is_none() {
+                        if b.due <= now {
+                            c.awaiting_comparison += 1;
+                        } else {
+                            c.settling = true;
+                        }
                     }
-                    if b.needs() {
+                    if b.flagged() {
                         c.needs += 1;
                         let result = b.displayed().unwrap();
                         saved.push((std::cmp::Reverse(b.changed), TrayFinding {
@@ -1509,7 +1665,7 @@ impl Folder {
                 }
             }
         }
-        if let Some(first) = &self.first {
+        if let Some(first) = self.first.as_ref().filter(|f| !f.done) {
             for (id, b) in &self.books {
                 if b.issue != MISSING && first.found.get(id).is_some_and(|f| f.copy == b.seen && f.blocking > 0) {
                     let path = self.root.join(&b.relative);
@@ -1536,7 +1692,7 @@ impl Folder {
     }
     // The first look's checks that failed or stopped halfway.
     fn first_stopped(&self) -> usize {
-        let Some(first) = self.first.as_ref() else {
+        let Some(first) = self.first.as_ref().filter(|f| !f.done) else {
             return 0;
         };
         let lints = self
@@ -1566,20 +1722,24 @@ impl Folder {
     }
     // The same counts as the first look's summary, without building it.
     fn first_progress(&self) -> Option<FirstProgress> {
+        let started = *STARTED.get_or_init(clock);
         let first = self.first.as_ref()?;
-        let (mut total, mut left) = (0, 0);
+        let (mut total, mut left, mut left_bytes) = (0, 0, 0);
         for (id, b) in &self.books {
             if b.issue == MISSING || b.seen.is_empty() {
                 continue;
             }
             total += 1;
-            if b.issue.is_empty() && !first.found.get(id).is_some_and(|f| f.copy == b.seen) {
+            if first.waits(id, b) {
                 left += 1;
+                left_bytes += b.size;
             }
         }
+        // After "Done" the earlier versions aren't summarized: not compared.
         let compares = self
             .earlier_pairs()
             .iter()
+            .filter(|_| !first.done)
             .filter(|(n, o)| {
                 let (nb, ob) = (&self.books[n], &self.books[o]);
                 !first.not_same.contains(&format!("{n} {o}"))
@@ -1588,10 +1748,22 @@ impl Folder {
                         .contains_key(&format!("{} {}", nb.choice(n), ob.choice(o)))
             })
             .count();
-        (left + compares > 0).then_some(FirstProgress {
+        let mistakes = self
+            .books
+            .iter()
+            .filter(|(id, b)| b.issue != MISSING && first.found.get(*id).is_some_and(|f| f.copy == b.seen && f.blocking > 0))
+            .count();
+        let checks: Vec<(u64, u64)> = first.found.iter()
+            .filter_map(|(id, f)| Some((f.checked_ms, self.books.get(id)?.size)))
+            .collect();
+        // A comparison reads two files: counted as two of the average size.
+        let average = checks.iter().map(|(_, b)| b).sum::<u64>() / (checks.len() as u64).max(1);
+        (left + compares > 0).then(|| FirstProgress {
             total,
             left,
             compares,
+            mistakes,
+            eta_ms: eta(checks, started, left_bytes + 2 * average * compares as u64),
         })
     }
 }
@@ -1602,6 +1774,20 @@ pub(crate) fn tray_coverage(app: &AppHandle) -> Option<Coverage> {
 /// Whether the folder flags this file as a possible mistake.
 pub(crate) fn flags(coverage: Option<&Coverage>, path: &str) -> bool {
     coverage.is_some_and(|c| c.flagged.contains(&key(Path::new(path))))
+}
+#[cfg(test)]
+pub(crate) fn first_finding(path: &str) -> TrayFinding {
+    TrayFinding {
+        path: path.into(),
+        job: Job { id: String::new(), hash: String::new(), base: String::new() },
+        message: String::new(),
+        first: true,
+        checked_ms: 1,
+    }
+}
+/// Whether two paths name the same spreadsheet, as the folder compares them.
+pub(crate) fn same_file(a: &str, b: &str) -> bool {
+    key(Path::new(a)) == key(Path::new(b))
 }
 /// Whether the first look lists this file with a possible mistake.
 pub(crate) fn first_flags(coverage: Option<&Coverage>, path: &str) -> bool {
@@ -1665,6 +1851,24 @@ pub(crate) fn open_alert(app: &AppHandle, path: &Path, problems: &[crate::active
             }
         });
     }
+}
+/// What Excel's check of a workbook sets aside now. Applied off the Excel
+/// path; the window and the tray are redrawn when it changes anything.
+pub(crate) fn excel_aside(app: &AppHandle, path: &Path, keys: Vec<String>, flagged: Vec<String>) {
+    let app = app.clone();
+    let path = path.to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
+        let service = app.state::<Service>();
+        let mut guard = service.folder.lock().unwrap();
+        let Some(f) = guard.as_mut() else { return };
+        if !f.set_aside_in_excel(&path, keys.into_iter().collect(), &flagged.into_iter().collect()) {
+            return;
+        }
+        *service.coverage.lock().unwrap() = Some(f.coverage());
+        drop(guard);
+        crate::checker::refresh(&app);
+        let _ = app.emit_to("main", "folder-update", ());
+    });
 }
 fn excel_busy(app: &AppHandle) -> bool {
     app.state::<crate::checker::Checker>()
@@ -1765,6 +1969,32 @@ impl Folder {
     // Keys of problems the open-workbook check alerted for this file. Folder
     // alerts carry the same key as open_key, so the folder comparison of the
     // same save stays quiet, also after a restart.
+    // "It’s intentional" in Excel, or "Restore finding": Excel's check lists
+    // `flagged` and sets `aside` of them aside. What it doesn't list, it says
+    // nothing about: a fresh check after a restart sees no change. The
+    // folder's comparison follows, and what is set aside doesn't alert.
+    // True when it changed.
+    fn set_aside_in_excel(&mut self, path: &Path, aside: BTreeSet<String>, flagged: &BTreeSet<String>) -> bool {
+        let wanted = key(path);
+        let root = self.root.clone();
+        let Some(book) = self
+            .books
+            .values_mut()
+            .find(|b| key(&root.join(&b.relative)) == wanted)
+        else {
+            return false;
+        };
+        let keys: BTreeSet<String> = book.aside.difference(flagged).cloned().chain(aside).collect();
+        if book.aside == keys {
+            return false;
+        }
+        book.known.extend(keys.iter().cloned());
+        book.aside = keys;
+        if let Err(message) = self.save() {
+            self.notice = message;
+        }
+        true
+    }
     fn remember(&mut self, path: &Path, keys: impl IntoIterator<Item = String>) {
         let wanted = key(path);
         let root = self.root.clone();
@@ -1820,7 +2050,8 @@ impl Folder {
         let away = self.offline || self.interrupted;
         let mut earlier = vec![];
         let mut compare = None;
-        for (newer, older) in self.earlier_pairs() {
+        let pairs = if first.done { vec![] } else { self.earlier_pairs() };
+        for (newer, older) in pairs {
             let key = format!("{newer} {older}");
             if first.not_same.contains(&key) {
                 continue;
@@ -1864,7 +2095,9 @@ impl Folder {
             }
             match first.found.get(id).filter(|f| f.copy == b.seen) {
                 Some(found) => {
-                    if found.blocking > 0 {
+                    // Changed since, with a possible mistake: its own row
+                    // speaks for it, as in the tray. One row per spreadsheet.
+                    if found.blocking > 0 && !b.flagged() {
                         mistakes.push((
                             (found.visible, found.seq),
                             Mistake {
@@ -1875,6 +2108,7 @@ impl Folder {
                                 id: id.clone(),
                                 hash: b.seen.clone(),
                                 location: found.location.clone(),
+                                key: key(&self.root.join(&b.relative)),
                             },
                         ));
                     }
@@ -1882,11 +2116,13 @@ impl Folder {
                         unchecked += 1;
                     }
                 }
-                None if b.issue.is_empty() => waiting.push((
+                None if first.waits(id, b) => waiting.push((
                     !open(&self.root.join(&b.relative)),
                     b.relative.clone(),
                     b.choice(id),
                 )),
+                // Reviewed since, or after "Done": nothing to say about it.
+                None if first.done || first.found.contains_key(id) => {}
                 None => unchecked += 1,
             }
         }
@@ -1905,7 +2141,11 @@ impl Folder {
             .map(lint)
             .or(compare)
             .or_else(|| waiting.first().map(lint));
+        if first.done && mistakes.is_empty() && waiting.is_empty() {
+            return None;
+        }
         Some(FirstLook {
+            done: first.done,
             earlier,
             mistakes: mistakes.into_iter().map(|(_, m)| m).collect(),
             unchecked,
@@ -1960,10 +2200,18 @@ impl Folder {
         self.first_mut()?.not_same.insert(key.into());
         self.save()
     }
+    // The summary ends; its possible mistakes stay listed, no longer counted.
     fn first_done(&mut self) -> Result<()> {
-        let first = self.first.take();
+        let before = self.first.clone();
+        let pending = match &self.first {
+            Some(first) => self.books.iter().filter(|(id, b)| first.waits(id, b)).map(|(id, _)| id.clone()).collect(),
+            None => return Ok(()),
+        };
+        let first = self.first.as_mut().unwrap();
+        first.done = true;
+        first.pending = pending;
         if let Err(e) = self.save() {
-            self.first = first;
+            self.first = before;
             return Err(e);
         }
         Ok(())
@@ -1977,6 +2225,17 @@ impl Folder {
             .map(|_| ())
             .ok_or_else(|| STALE.into())
     }
+    // A scan only discovers files. Only a completed check of this version
+    // can supply a workbook timestamp.
+    fn completed_check(&self, id: &str, b: &Book) -> u64 {
+        if b.ready() {
+            return if b.displayed().is_some_and(|r| r.complete) { b.checked_ms } else { 0 };
+        }
+        self.first.as_ref().and_then(|f| f.found.get(id))
+            .filter(|f| f.complete && f.copy == b.seen)
+            .map_or(0, |f| f.checked_ms)
+    }
+
     fn view(&self, paused: bool) -> View {
         self.view_with(paused, |_| false)
     }
@@ -1987,6 +2246,10 @@ impl Folder {
             supported: true,
             name: Some(crate::active::name_of(&self.root)),
             rows: self.rows(),
+            watched: self.books.iter()
+                .filter(|(_, b)| b.issue.is_empty() && !b.seen.is_empty())
+                .map(|(id, b)| (b.relative.display().to_string(), self.completed_check(id, b)))
+                .collect(),
             choices: self
                 .books
                 .iter()
@@ -2204,7 +2467,9 @@ fn switch_message(previous: &Path, candidate: &Path) -> String {
         old = previous.display().to_string();
         new = candidate.display().to_string();
     }
-    format!("Watch “{new}” instead of “{old}”?\n\nAttestory will delete its saved copies and change list for the previous folder. Your original spreadsheets won’t change. The first check of the new folder won’t send alerts.")
+    // In the words of "Stop watching": what goes, what stays, and when
+    // alerts start.
+    format!("Watch “{new}” instead of “{old}”?\n\nThis deletes the saved copies of “{old}”. Your spreadsheets stay where they are. Alerts start with the next changes in “{new}”.")
 }
 
 // Wait for confirmation without holding the index lock. Recheck the selection
@@ -2317,6 +2582,7 @@ pub async fn folder_action(
                 supported: true,
                 name: broken.then(|| "Unavailable".into()),
                 rows: vec![],
+                watched: vec![],
                 choices: vec![],
                 notice: if broken {
                     "Local index unavailable. Stop watching to remove its copies.".into()
@@ -2338,6 +2604,7 @@ pub async fn folder_action(
             }
             "all" => f.mark_all(&batch.unwrap_or_default())?,
             "remove" => f.remove(&job.ok_or(STALE)?)?,
+            "unpair" => f.unpair(&job.ok_or(STALE)?)?,
             "first-found" => f.first_found(&token.ok_or(STALE)?, found.ok_or(STALE)?)?,
             // Without a text, the comparison failed.
             "first-compared" => match text {
@@ -2380,6 +2647,7 @@ pub async fn folder_action(
                             unchanged: false,
                             blocking: false,
                             alerts: vec![],
+                            mistakes: vec![],
                         });
                     }
                     _ => return Err(STALE.into()),

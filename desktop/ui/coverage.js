@@ -5,11 +5,7 @@ export function coverage(c, paused = false) {
   if (c.index_unavailable) return {text: "We can’t open the saved list. In Settings, stop watching to delete the saved copies, then choose the folder again.",
     label: "Interrupted", limited: true};
   if (paused) return {text: "Checking paused. Resume in Settings.", label: "Paused", limited: true};
-  if (c.scanning) {
-    const text = c.progress ? "Getting started · " + c.progress[0] + " of " + c.progress[1] +
-      (c.progress[1] === 1 ? " spreadsheet" : " spreadsheets") : "Finding spreadsheets…";
-    return {text, label: "Setting up", limited: false};
-  }
+  if (c.scanning) return {text: checkingLine(c), label: "Setting up", limited: false};
   if (c.offline) return {text: unreachable(c), label: "Interrupted", limited: true};
   const limited = !!(c.gaps || c.unavailable);
   const text = noCoverage(c) ? [] : ["Watching " + c.covered + (c.covered === 1 ? " spreadsheet" : " spreadsheets")];
@@ -29,13 +25,13 @@ export function coverage(c, paused = false) {
 // The folder by name, and what to do if it was moved: "Change" is the
 // button next to the folder in Settings.
 const unreachable = c => "We can’t reach " + (c.name || "this folder") +
-  ". If you moved or renamed it, choose it again with Change in Settings. We’ll keep trying.";
+  ". If you moved or renamed it, choose it again with Change folder in Settings. We’ll keep trying.";
 
 const spreadsheets = n => n + (n === 1 ? " spreadsheet" : " spreadsheets");
 
 // How many spreadsheets the first look checks while it runs, 0 while the
 // folder is still being read and the number isn't known; else null. Also
-// right after a restart: until then, "Nothing to check" wouldn't be true.
+// right after a restart: until then, "You’re up to date" wouldn't be true.
 function checking(c) {
   if (!c || c.index_unavailable) return null;
   if (c.scanning) return c.progress?.[1] ?? 0;
@@ -50,7 +46,8 @@ function checking(c) {
 // online, password-protected or too large are normal with OneDrive and
 // don't go away: the list says they weren't checked. `partial`: a check of
 // a spreadsheet open in Excel failed (openFailed).
-export function folderHeading(c, {mistakes = 0, paused = false, partial = false, busy = false, waiting = false, disconnected = false, unavailable = false, closed = false, discovering = false} = {}) {
+export const currentHeading = "You’re up to date";
+export function folderHeading(c, {checked = false, mistakes = 0, paused = false, partial = false, busy = false, waiting = false, disconnected = false, unavailable = false, closed = false, discovering = false} = {}) {
   if (mistakes) return spreadsheets(mistakes) + " to check";
   if (paused) return "Checking paused";
   if (closed) return "Review a closed spreadsheet";
@@ -69,8 +66,10 @@ export function folderHeading(c, {mistakes = 0, paused = false, partial = false,
   if (c?.pending) return spreadsheets(c.pending) + " to review";
   if (noCoverage(c)) return "No spreadsheets checked in this folder";
   if (c?.covered === 0 && c.total === 0) return "Waiting for spreadsheets";
-  if (c?.covered > 0 && c.total > c.covered && exclusions(c)) return "Watching " + spreadsheets(c.covered);
-  return "Nothing to check";
+  if (c?.covered > 0 && exclusions(c)) return "Watching " + spreadsheets(c.covered);
+  if (c?.settling) return "Waiting for saves to finish";
+  if (c?.missing) return "Some spreadsheets are missing";
+  return c?.covered || checked ? currentHeading : "Ready to check your next save";
 }
 
 // A spreadsheet open in Excel whose check failed or stopped halfway. One
@@ -84,8 +83,15 @@ export function noCoverage(c) {
 // A spreadsheet open in Excel with no check yet.
 export const waitingLine = paused => paused ? "Not checked while paused." : "Save it to check it.";
 
-function exclusions(c) {
+export function exclusions(c) {
   return (c.online || 0) + (c.protected || 0) + (c.large || 0) + (c.unwatched || 0) + (c.full || 0);
+}
+
+// Whether the line under the heading gives the reasons files weren't checked:
+// only when nothing else needs saying. The list then names just the files.
+export function leadSaysWhy(c, paused = false, mistakes = 0) {
+  return !!c && !paused && !c.index_unavailable && !c.scanning && !c.offline && !noCoverage(c) && !c.first &&
+    !!(c.covered || c.total) && exclusions(c) + (c.unavailable || 0) > 0 && !c.pending && !mistakes && !c.awaiting_comparison;
 }
 
 // The line under it: how many are left, else what is watched.
@@ -99,22 +105,22 @@ export function folderLead(c, paused = false, mistakes = 0) {
     if (c.pending === c.total) return "Choose earlier versions to compare in " + c.name + ".";
     return coverage(c).text;
   }
-  const first = c.first;
-  if (first && mistakes) {
-    return first.left ? "Still checking: " + first.left + " of " + first.total + " left." : "Still comparing earlier versions.";
-  }
-  if (first) return first.left ? first.left + " left." : "Comparing earlier versions.";
+  // The same line with or without a possible mistake in the heading.
+  if (c.first) return checkingLine(c);
   if (!c.covered && c.total === 0 && !mistakes) return "Add .xlsx or .xlsm files to " + c.name + ".";
-  if (exclusions(c) && !c.pending && !mistakes && !c.awaiting_comparison) {
-    const n = exclusions(c);
+  // Every reason, once: the list below names the files, not the reasons again.
+  const unread = c.unavailable || 0;
+  if (leadSaysWhy(c, paused, mistakes)) {
+    const n = exclusions(c) + unread;
     const files = spreadsheets(n) + (n === 1 ? " is " : " are ");
     if (c.online === n) return files + "only online.";
     if (c.protected === n) return files + "password-protected.";
     if (c.large === n) return files + "too large to check.";
     if ((c.unwatched || 0) + (c.full || 0) === n) return files + "over Attestory’s limits.";
+    if (unread === n) return spreadsheets(n) + " couldn’t be read.";
     // A mix: why, in the list's words, without repeating its row.
     const why = [c.online && "only online", c.protected && "password-protected", c.large && "too large",
-      (c.unwatched || c.full) && "over Attestory’s limits"].filter(Boolean);
+      (c.unwatched || c.full) && "over Attestory’s limits", unread && "couldn’t be read"].filter(Boolean);
     return spreadsheets(n) + (n === 1 ? " wasn’t" : " weren’t") + " checked: " + why.join(", ") + ".";
   }
   return "Watching " + spreadsheets(c.covered) + " in " + c.name + ".";
@@ -131,10 +137,32 @@ export function onlineOnly(c) {
     ", right-click the folder in " + (c.mac ? "Finder" : "File Explorer") + " and choose ‘Always keep on this device’.";
 }
 
+// The scan, from the first file read to the last check, as one line that
+// counts up: "Reading the folder · 56 of 136", then "44 of 134 checked ·
+// about 2 min left". The window, the tray and setup all say it this way.
+export function checkingLine(c) {
+  if (c?.scanning) return c.progress?.[1] ? "Reading the folder · " + c.progress[0] + " of " + c.progress[1] : "Finding spreadsheets…";
+  const f = c?.first;
+  if (!f) return "";
+  const done = f.left ? (f.total - f.left) + " of " + f.total + " checked" : "Comparing earlier versions";
+  return [done, timeLeft(f.eta_ms)].filter(Boolean).join(" · ");
+}
+
+// Rust estimates from the pace of the latest checks; rounded, never exact.
+export function timeLeft(ms) {
+  if (!(ms > 0)) return "";
+  if (ms < 60000) return "less than a minute left";
+  const minutes = Math.round(ms / 60000);
+  return minutes < 90 ? "about " + minutes + " min left" : "about " + Math.round(minutes / 60) + " h left";
+}
+
+// One bar for the whole scan: moving while the folder is read and while
+// earlier versions are compared, then filling as each spreadsheet is checked.
 export function progress(bar, c, paused) {
-  bar.hidden = !c?.scanning || paused;
-  if (!c?.progress?.[1]) bar.removeAttribute("value");
-  else { bar.max = c.progress[1]; bar.value = c.progress[0]; }
+  bar.hidden = paused || !c || c.offline || c.index_unavailable || !(c.scanning || c.first);
+  const f = !c?.scanning && c?.first;
+  if (!f?.left || !f.total) bar.removeAttribute("value");
+  else { bar.max = f.total; bar.value = f.total - f.left; }
 }
 
 export function savedCopies(count, bytes) {

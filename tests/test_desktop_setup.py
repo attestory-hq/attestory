@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import {createSetup} from './ui/setup.js';
 import {coverage, savedCopies} from './ui/coverage.js';
 
-function fixture(platform, denied = false) {
+function fixture(platform, denied = false, installed = true) {
   const nodes = new Map();
   function get(id) {
     if (!nodes.has(id)) nodes.set(id, {checked: id === "setup-login", focus(){}, removeAttribute(){}});
@@ -22,6 +22,8 @@ function fixture(platform, denied = false) {
   globalThis.document = {getElementById:get};
   const calls = [];
   const invoke = async (name, args) => {
+    // Read-only: whether sign-in can work from where the app runs.
+    if (name === 'can_launch_at_login') return installed;
     calls.push([name,args]);
     if (name === 'launch_at_login') {
       if (denied && args.enabled) throw Error('denied');
@@ -36,7 +38,12 @@ const folder = {name:'Reports', covered:47, pending:0, unavailable:0};
 const {setup,get,calls} = fixture('windows');
 assert(!get('setup-folder').hidden);
 setup.update({...folder,scanning:true,progress:[8,47]},false);
-assert.equal(get('setup-progress').value,8);
+// One bar for the whole scan: moving while the folder is read, without a
+// value, then filling as each spreadsheet is checked.
+assert(!get('setup-progress').hidden);
+assert.equal(get('setup-progress').value,undefined);
+assert.equal(get('setup-title').textContent,'Checking your spreadsheets…');
+assert.equal(get('setup-coverage').textContent,'Reading the folder · 8 of 47');
 assert(get('setup-baseline').hidden);
 assert(get('dismiss-welcome').hidden);
 setup.update(folder,false);
@@ -48,6 +55,42 @@ assert.deepEqual(calls.map(([cmd,args])=>args.action ?? cmd),
   ['launch_at_login','launch_at_login','set_preferences','finish-setup']);
 assert.equal(calls[1][1].enabled,true);
 assert.equal(setup.active,false);
+const scan = fixture('macos');
+scan.setup.update({name:'Reports',total:0,covered:0},false);
+assert(!scan.get('setup-change').hidden);
+scan.setup.update({...folder,first:{total:47,left:20}},false);
+assert.equal(scan.get('setup-coverage').textContent,'27 of 47 checked');
+assert.equal(scan.get('setup-title').textContent,'Checking your spreadsheets…');
+assert.equal([scan.get('setup-progress').value,scan.get('setup-progress').max].join(),'27,47');
+assert(scan.get('setup-found').hidden);
+// About how long is left, and what was found so far.
+scan.setup.update({...folder,first:{total:47,left:20,mistakes:2,eta_ms:125000}},false);
+assert.equal(scan.get('setup-coverage').textContent,'27 of 47 checked · about 2 min left');
+assert.equal(scan.get('setup-found').textContent,'2 spreadsheets with a possible mistake so far.');
+assert(!scan.get('setup-found').hidden);
+assert(!scan.get('setup-background').hidden);
+await Promise.all([scan.get('setup-background').onclick(),scan.get('setup-background').onclick()]);
+assert.equal(scan.calls.filter(([cmd])=>cmd==='set_preferences').length,1);
+const partial = fixture('macos');
+partial.setup.update({...folder,online:2,total:49},false);
+assert(!partial.get('setup-review').hidden);
+assert(partial.get('setup-baseline').hidden);
+assert(partial.get('setup-online').textContent.includes("only online"));
+// A Mac app outside Applications can't start at sign-in: the box is
+// cleared with the reason before Done, and Done works the first time.
+const moved = fixture('macos', false, false);
+await new Promise(r => setTimeout(r));
+assert.equal(moved.get('setup-login').checked,false);
+assert(moved.get('setup-login').disabled);
+assert.equal(moved.get('setup-login-hint').textContent,'To start Attestory when you sign in, move it to Applications first.');
+// Not on the first screen, which doesn't ask about sign-in yet.
+assert(moved.get('setup-login-hint').hidden && moved.get('setup-login-row').hidden);
+moved.get('setup-skip').onclick();
+assert(!moved.get('setup-login-hint').hidden && moved.get('setup-login-row').hidden);
+await moved.get('dismiss-welcome').onclick();
+assert(!moved.setup.active);
+assert(!moved.get('setup-error').textContent);
+assert(!moved.calls.some(([cmd])=>cmd==='launch_at_login'));
 const skip=fixture('windows');
 skip.get('setup-skip').onclick();
 skip.get('setup-login').checked=false;
@@ -71,7 +114,7 @@ assert(coverage({...folder,index_unavailable:true}).text.includes("Settings"));
 assert.equal(coverage(folder).label,"Watching");
 assert.equal(coverage({...folder,covered:1,pending:1}).text,"Watching 1 spreadsheet · 1 new file to review");
 assert.equal(coverage({...folder,pending:2}).text,"Watching 47 spreadsheets · 2 new files to review");
-assert.equal(coverage({...folder,scanning:true,progress:[12,47]}).text,"Getting started · 12 of 47 spreadsheets");
+assert.equal(coverage({...folder,scanning:true,progress:[12,47]}).text,"Reading the folder · 12 of 47");
 assert.equal(savedCopies(47,12400000),"47 saved copies · 12.4 MB");
 assert.equal(savedCopies(1,5000),"1 saved copy · <0.1 MB");
 assert.equal(coverage(folder,true).label,'Paused');
@@ -187,15 +230,17 @@ const flagged = {complete:true, review:true, blocking:true};
 workers[0].onmessage({data:{summary:flagged,html:"old report",screen}});
 await tick();
 assert(receipt.innerHTML.includes("old report"));
-// "It's intentional" accepts the whole version, asking once in the same place.
-find("folder-items", "It’s intentional").onclick();
+// "Mark as reviewed" accepts the whole version, asking once in the same
+// place when it keeps a possible mistake.
+assert(!find("folder-items", "It’s intentional"));
+get("folder-seen").onclick();
 assert(!get("folder-confirm").hidden);
-assert.equal(get("folder-confirm-text").textContent, "Accept this version, with its 1 other change?");
+assert.equal(get("folder-confirm-text").textContent, "Mark as reviewed? The possible mistake stays in this version.");
 get("folder-keep").onclick();
 assert(get("folder-confirm").hidden);
 assert.deepEqual(actions.filter(a=>a.action!=="status").map(a=>a.action), ["preview"]);
 assert.equal(actions.find(a=>a.action==="preview").summary, flagged);
-find("folder-items", "It’s intentional").onclick();
+get("folder-seen").onclick();
 hash="b";
 await events["folder-update"]();
 assert.equal(receipt.innerHTML,"");
@@ -213,7 +258,7 @@ get("folder-latest").onclick();
 await tick();
 workers[2].onmessage({data:{summary:flagged,html:"current report",screen}});
 await tick();
-find("folder-items", "It’s intentional").onclick();
+get("folder-seen").onclick();
 await get("folder-accept").onclick();
 assert.equal(actions.at(-1).action,"intentional");
 assert.equal(actions.at(-1).job.hash,"c");
@@ -255,10 +300,12 @@ assert.equal(actions.at(-1).action,"seen");
 assert.equal(actions.at(-1).summary,warnings);
 const mistake = {complete:true, review:true, blocking:true};
 await show(mistake, screen);
-assert(get("folder-seen").hidden);
+// The same button; this time it asks first.
+assert.equal(get("folder-seen").textContent,"Mark as reviewed");
+assert(!get("folder-seen").hidden);
 assert(find("folder-items", "Show in Excel") && find("folder-items", "Copy old formula"));
 const before = actions.length;
-find("folder-items", "It’s intentional").onclick();
+await get("folder-seen").onclick();
 assert(!get("folder-confirm").hidden);
 assert.equal(actions.length,before);
 await get("folder-accept").onclick();
@@ -310,7 +357,7 @@ assert.deepEqual([actions.at(-1).action, actions.at(-1).job.id], ["remove", "old
 assert(!coverage(folder).limited);
 assert(get("folder-retry").hidden);
 // 4. Several files: seen, not reviewed.
-assert.equal(get("folder-all").textContent, "Mark 2 as seen");
+assert.equal(get("folder-all").textContent, "Mark 2 as reviewed");
 assert(bulk.children.includes(get("folder-all")));
 // 6. One line for what wasn't checked, then why, file by file.
 assert.equal(text(unchecked), "40 spreadsheets weren’t checked ›");
@@ -338,7 +385,7 @@ assert.equal(get("setup-online").textContent, message);
 
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node")
 def test_an_unchecked_file_is_always_mentioned():
-    """"Nothing to check" never hides a file that wasn't checked: with nothing
+    """"You’re up to date" never hides a file that wasn't checked: with nothing
     else in the list, with ordinary changes, and with possible mistakes."""
     script = STUB + """
 const cases = [
@@ -372,7 +419,7 @@ for (const [cover, rows, line] of cases) {
 def test_the_first_look_summary():
     """After the first scan: at most two lines, earlier versions then possible
     mistakes, each shown only with something to say. Looking changes nothing:
-    no "Mark as seen" in the summary or in a pair's report."""
+    no "Mark as reviewed" in the summary or in a pair's report."""
     script = """
 import assert from 'node:assert/strict';
 import {createFolder} from './ui/folder.js';
@@ -419,27 +466,33 @@ assert.equal(text(mistaken), "2 spreadsheets have a possible mistake " +
   "Forecast 14 cells show #REF! Cash Q4 1 cell shows #DIV/0!");
 button(earlier, "See what changed").onclick();
 let open = lines.children[0];
+// Open, its button closes it.
+assert(button(open, "Hide") && !button(open, "See what changed"));
 assert.equal(all(open).filter(x => x.textContent === "Not the same file").length, 5);
-assert.match(text(open), /Budget 1 v4\\.xlsx, compared with Budget 1 v3\\.xlsx 2 inputs changed\\./);
+assert.match(text(open), /Budget 1 v4, compared with Budget 1 v3 2 inputs changed\\./);
 button(open, "3 more").onclick();
 open = lines.children[0];
 assert.equal(all(open).filter(x => x.textContent === "Not the same file").length, 8);
-assert.equal(get("first-status").textContent, "2 spreadsheets couldn’t be checked.");
-// Never a word about warnings, and nothing to mark as seen.
+// What couldn't be checked has its own row in the list, with its reasons:
+// not counted a second, different way here.
+assert.equal(get("first-status").textContent, "");
+// Never a word about warnings, and nothing to mark as reviewed.
 const words = text(look);
 assert.doesNotMatch(words, /warning|worth reviewing|Mark /i);
 // "Not the same file" removes the pair.
 await button(open, "Not the same file").onclick();
 assert.deepEqual([actions.at(-1).action, actions.at(-1).key], ["not-same", "k1"]);
-// A click opens the normal report, without "Mark as seen".
-button(lines.children[0], "Budget 2 v4.xlsx, compared with Budget 2 v3.xlsx").onclick();
+// A click opens the normal report, without "Mark as reviewed".
+button(lines.children[0], "Budget 2 v4, compared with Budget 2 v3").onclick();
 await tick(); await tick();
 assert.deepEqual(copies, ["o2.h", "n2.h"]);
 workers.at(-1).onmessage({data:{summary:{complete:true, blocking:true, text:"x"}, html:"report"}});
 await tick();
 assert.match(receipt.innerHTML, /report/);
 assert(get("folder-seen").hidden);
-assert.equal(get("folder-name").textContent, "Budget 2 v4.xlsx, compared with Budget 2 v3.xlsx");
+assert.equal(get("folder-name").textContent, "Budget 2 v4, compared with Budget 2 v3");
+// The full names on hover.
+assert.equal(get("folder-name").title, "Budget 2 v4.xlsx, compared with Budget 2 v3.xlsx");
 assert(!actions.some(a => ["seen", "intentional", "finish", "pair"].includes(a.action)));
 ui.close();
 // One line: possible mistakes only.
@@ -447,8 +500,14 @@ first = {earlier:[], mistakes:mistakes.slice(0, 1), unchecked:0, waiting:3, next
 await ui.refresh();
 assert.equal(get("first-lines").children.length, 1);
 assert.match(text(get("first-lines")), /^1 spreadsheet has a possible mistake Forecast/);
-assert.equal(get("first-status").textContent, "Still checking 3 spreadsheets.");
-assert.notEqual(get("folder-heading").textContent, "Nothing to check");
+// The line under the heading says how far the check is; not again here.
+assert.equal(get("first-status").textContent, "");
+// Still checking: the list can be hidden, not done.
+assert.equal(get("first-done").textContent, "Hide");
+assert.notEqual(get("folder-heading").textContent, "You’re up to date");
+first = {earlier:[], mistakes:mistakes.slice(0, 1), unchecked:0, waiting:0, next:null};
+await ui.refresh();
+assert.equal(get("first-done").textContent, "Done");
 // None: the screen stays as it was.
 first = {earlier:[], mistakes:[], unchecked:1, waiting:0, next:null};
 await ui.refresh();
@@ -478,6 +537,16 @@ first = {earlier:[pair(1)], mistakes:[], unchecked:0, waiting:0, next:null};
 await ui.refresh();
 await get("first-done").onclick();
 assert.equal(actions.at(-1).action, "first-done");
+// After "Done": no summary, and what it found is neither gone nor counted
+// as to check. It waits, folded, under the list.
+first = {done:true, earlier:[], mistakes, unchecked:0, waiting:0, next:null};
+await ui.refresh();
+assert(get("first-look").hidden);
+assert.notEqual(get("folder-heading").textContent, "2 spreadsheets to check");
+const quiet = get("folder-rows").children.find(r => text(r) === "2 spreadsheets already had a possible mistake ›");
+assert(quiet, JSON.stringify(get("folder-rows").children.map(text)));
+quiet.onclick();
+assert.match(text(get("folder-rows")), /already had a possible mistake › Forecast 14 cells show #REF! Cash Q4/);
 """
     subprocess.run(["node", "--input-type=module", "-e", script],
                    cwd=Path(__file__).resolve().parents[1] / "desktop", check=True)

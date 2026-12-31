@@ -572,7 +572,8 @@ fn display(app: &AppHandle) -> (Vec<BookStatus>, Option<&'static str>) {
         let coverage = crate::folder::tray_coverage(app);
         for row in &mut rows {
             row.folder_needs = crate::folder::flags(coverage.as_ref(), &row.path);
-            row.first_needs = crate::folder::first_flags(coverage.as_ref(), &row.path);
+            // Checked in Excel since: Excel's full check speaks for it.
+            row.first_needs = crate::folder::first_flags(coverage.as_ref(), &row.path) && row.last.is_none();
         }
         // The rows stay as they were: Excel keeps the last list it gave.
         let long = snapshot.disconnected && checker.silence.lock().unwrap().long(Instant::now());
@@ -637,11 +638,12 @@ pub fn light(books: &[BookStatus], paused: bool, pinned_only: bool) -> (Light, S
         } else { "Attestory — Some spreadsheets haven’t been checked".into() });
     }
     if !checked.is_empty() {
-        return (Light::Pass, "Attestory — Nothing to check".into());
+        return (Light::Pass, "Attestory — You’re up to date".into());
     }
     let what = match (books.len(), pinned_only) {
         (0, true) => "no pinned workbook".to_string(),
-        (0, false) => "no spreadsheets open".to_string(),
+        // The window's heading without a folder and before any check.
+        (0, false) => "Ready to check your next save".to_string(),
         (1, _) => "1 spreadsheet open".to_string(),
         (n, _) => format!("{n} spreadsheets open"),
     };
@@ -650,6 +652,12 @@ pub fn light(books: &[BookStatus], paused: bool, pinned_only: bool) -> (Light, S
 
 /// Spreadsheets open in Excel whose last check found a possible mistake and
 /// that the folder doesn't list already: each spreadsheet counts once.
+/// The folder's findings the tray lists: a spreadsheet the first look found
+/// that Excel has checked since is Excel's row instead, counted once.
+fn listed<'a>(findings: &'a [crate::folder::TrayFinding], books: &'a [BookStatus]) -> impl Iterator<Item = &'a crate::folder::TrayFinding> {
+    findings.iter().filter(|f| !(f.first && books.iter().any(|b| b.last.is_some() && crate::folder::same_file(&b.path, &f.path))))
+}
+
 fn open_mistakes(books: &[BookStatus]) -> usize {
     books.iter()
         .filter(|b| !b.folder_needs && !b.first_needs && !b.checking && !b.settling && b.unavailable.is_none())
@@ -743,19 +751,24 @@ fn redraw(app: &AppHandle) {
     let (state, tooltip) = match folder.filter(|_| settings.watching()) {
         // The tray's heading counts: the folder's spreadsheets to check, and
         // those open in Excel with a possible mistake the folder doesn't list.
-        Some(c) if !c.findings.is_empty() => {
-            let n = c.findings.len() + open_mistakes(&books) + closed.iter().filter(|o| **o == "FAIL").count();
+        Some(c) if listed(&c.findings, &books).count() > 0 => {
+            let n = listed(&c.findings, &books).count() + open_mistakes(&books) + closed.iter().filter(|o| **o == "FAIL").count();
             (Light::Fail, format!("Attestory — {}", crate::active::to_check(n)))
         }
         _ if state == Light::Fail => (state, tooltip),
         Some(c) if c.checking() => (Light::Busy, "Attestory — Checking folder".into()),
-        Some(c) if c.limited() => (Light::Idle, "Attestory — Some files couldn’t be checked".into()),
+        Some(c) if c.limited() => (Light::Idle, format!("Attestory — {}", c.limited_words())),
         Some(c) if c.awaiting_comparison > 0 && state != Light::Busy =>
             (Light::Idle, format!("Attestory — {}", waiting_to_be_checked(c.awaiting_comparison))),
         Some(c) if c.no_coverage() && state != Light::Busy =>
             (Light::Idle, "Attestory — No spreadsheets checked in this folder".into()),
         _ if settings.watching() && message.is_none() && checker.discovering.load(Ordering::Relaxed) =>
             (Light::Busy, "Attestory — Looking for open spreadsheets…".into()),
+        // Only while the open spreadsheets, if any, are checked and fine.
+        Some(c) if message.is_none() && (books.is_empty() || state == Light::Pass) && c.quiet_words().is_some() => {
+            let light = if state == Light::Pass { Light::Pass } else { Light::Idle };
+            (light, format!("Attestory — {}", c.quiet_words().unwrap_or_default()))
+        }
         Some(_) if books.is_empty() && message.is_none() => (Light::Idle, "Attestory — Watching folder".into()),
         _ => (state, tooltip),
     };
@@ -926,6 +939,8 @@ pub fn finish_check(
     reused_reopen: Option<bool>,
     unverified: Option<bool>,
     compared_outcome: Option<String>,
+    aside: Option<Vec<String>>,
+    flagged: Option<Vec<String>>,
 ) -> Result<(), String> {
     // Numeric counters only. Never log workbook data or paths for profiling.
     if cfg!(debug_assertions) {
@@ -971,6 +986,11 @@ pub fn finish_check(
         }
         done
     };
+    // What this check sets aside with "It’s intentional": the folder's
+    // comparison of the same file follows it.
+    if let (Some(done), Some(keys)) = (&finished, aside) {
+        crate::folder::excel_aside(&app, &done.path, keys, flagged.unwrap_or_default());
+    }
     if let Some(finished) = finished {
         let settings = settings_path(&app).map(|p| load_settings(&p))?;
         if !settings.watching() || settings.alerts_muted {
@@ -999,8 +1019,10 @@ pub fn finish_check(
 
 /// Acknowledging a finding updates the app surfaces, never sends a notification.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub fn review_status(app: AppHandle, path: String, checked_label: String, outcome: String,
-                     headline: String, issues: u32, summary: String) -> Result<(), String> {
+                     headline: String, issues: u32, summary: String, aside: Option<Vec<String>>,
+                     flagged: Option<Vec<String>>) -> Result<(), String> {
     let checker = app.state::<Checker>();
     let mut active = checker.active.lock().unwrap();
     let check = active.books.get_mut(Path::new(&path)).and_then(|b| b.last.as_mut())
@@ -1011,6 +1033,9 @@ pub fn review_status(app: AppHandle, path: String, checked_label: String, outcom
     check.issues = issues;
     check.summary = summary;
     drop(active);
+    if let Some(keys) = aside {
+        crate::folder::excel_aside(&app, Path::new(&path), keys, flagged.unwrap_or_default());
+    }
     refresh(&app);
     Ok(())
 }
@@ -1141,7 +1166,10 @@ pub struct TraySummary {
 #[tauri::command]
 pub fn tray_summary(app: AppHandle) -> TraySummary {
     let mut folder = crate::folder::tray_coverage(&app);
-    let findings = folder.as_mut().map(|c| std::mem::take(&mut c.findings)).unwrap_or_default();
+    let mut findings = folder.as_mut().map(|c| std::mem::take(&mut c.findings)).unwrap_or_default();
+    let (books, _) = display(&app);
+    let shown: Vec<_> = listed(&findings, &books).map(|f| f.path.clone()).collect();
+    findings.retain(|f| !f.first || shown.contains(&f.path));
     TraySummary { findings, active: status_with_folder(app, folder.as_ref()), folder }
 }
 
@@ -1220,7 +1248,15 @@ pub fn tray_action(app: AppHandle, action: String, path: Option<String>) -> Resu
         ("finish-setup", None) => {
             if app.state::<crate::HasTray>().0 {
                 if let Some(main) = app.get_webview_window("main") {
+                    #[cfg(target_os = "linux")]
                     main.hide().map_err(|e| e.to_string())?;
+                    #[cfg(not(target_os = "linux"))]
+                    if let Some(icon) = visible_tray_icon(&app) {
+                        main.hide().map_err(|e| e.to_string())?;
+                        if !show_popover(&app, icon) {
+                            crate::show_main_window(&app);
+                        }
+                    }
                 }
             }
             Ok(())
@@ -1249,6 +1285,27 @@ pub fn tray_action(app: AppHandle, action: String, path: Option<String>) -> Resu
     }
 }
 
+// If the system hides the icon (including Windows overflow), keep the
+// workspace visible instead of opening a floating panel at a guessed point.
+#[cfg(not(target_os = "linux"))]
+fn visible_tray_icon(app: &AppHandle) -> Option<TrayRect> {
+    let rect = app.tray_by_id("main")?.rect().ok()??;
+    let window = app.get_webview_window("popover")?;
+    let scale = window.scale_factor().ok()?;
+    let p = rect.position.to_physical::<f64>(scale);
+    let s = rect.size.to_physical::<f64>(scale);
+    if s.width <= 0.0 || s.height <= 0.0 { return None; }
+    let (x, y) = (p.x + s.width / 2.0, p.y + s.height / 2.0);
+    let monitor = window.monitor_from_point(x, y).ok()??;
+    let area = monitor.work_area();
+    let (left, top) = (f64::from(area.position.x), f64::from(area.position.y));
+    if (left..left + f64::from(area.size.width)).contains(&x)
+        && (top..top + f64::from(area.size.height)).contains(&y) {
+        return None;
+    }
+    Some((p.x, p.y, s.width, s.height))
+}
+
 /// Show the popover next to the tray icon, or hide it if it's showing.
 /// `icon` is the icon's position and size on screen, in physical pixels.
 pub fn toggle_popover(app: &AppHandle, icon: (f64, f64, f64, f64)) {
@@ -1257,15 +1314,24 @@ pub fn toggle_popover(app: &AppHandle, icon: (f64, f64, f64, f64)) {
         let _ = popover.hide();
         return;
     }
+    show_popover(app, icon);
+}
+
+fn show_popover(app: &AppHandle, icon: TrayRect) -> bool {
+    let Some(popover) = app.get_webview_window("popover") else { return false };
     let state = app.state::<PopoverLayout>();
     *state.icon.lock().unwrap() = Some(icon);
     let height = state.height.lock().unwrap().unwrap_or(254);
     if let Err(error) = layout(&popover, icon, height) {
         eprintln!("Attestory: could not position menu: {error}");
+        return false;
     }
     let _ = app.emit_to("popover", "status-changed", ());
-    let _ = popover.show();
-    let _ = popover.set_focus();
+    if popover.show().and_then(|_| popover.set_focus()).is_err() {
+        let _ = popover.hide();
+        return false;
+    }
+    true
 }
 
 /// Centred on the icon, below it when the icon is in the top half of the
@@ -1296,7 +1362,7 @@ mod tests {
         assert_eq!(say(&[pass.clone()], &["FAIL"]), (Light::Fail, "Attestory — 1 spreadsheet to check".into()));
         assert_eq!(say(&[pass.clone(), fail.clone()], &["FAIL", "REVIEW"]).1, "Attestory — 2 spreadsheets to check");
         assert_eq!(say(std::slice::from_ref(&fail), &["REVIEW"]).1, "Attestory — 1 spreadsheet to check");
-        assert_eq!(say(std::slice::from_ref(&pass), &[]), (Light::Pass, "Attestory — Nothing to check".into()));
+        assert_eq!(say(std::slice::from_ref(&pass), &[]), (Light::Pass, "Attestory — You’re up to date".into()));
         assert_eq!(overall(std::slice::from_ref(&pass), true, &["FAIL"]).1, "Attestory — Paused");
         assert_eq!(say(&[book("C.xlsx", true, None)], &["FAIL"]).0, Light::Busy);
     }
@@ -1392,6 +1458,19 @@ mod tests {
     }
 
     #[test]
+    fn a_first_look_file_checked_in_excel_since_is_one_row() {
+        // The first look listed it; open in Excel, waiting for its check, it
+        // stays the first look's. Once Excel checked it, Excel's row speaks
+        // for it and the tray lists and counts it once.
+        let found = [crate::folder::first_finding("/w/Plan.xlsx"), crate::folder::first_finding("/w/Other.xlsx")];
+        let waiting = book("plan.xlsx", true, None);
+        assert_eq!(listed(&found, &[waiting]).count(), 2);
+        let checked = book("Plan.xlsx", false, Some(("FAIL", 1, 3)));
+        assert_eq!(listed(&found, std::slice::from_ref(&checked)).count(), 1);
+        assert_eq!(open_mistakes(&[checked]), 1);
+    }
+
+    #[test]
     fn pending_save_supersedes_previous_pass() {
         let mut row = book("A.xlsx", false, Some(("PASS", 0, 1)));
         row.settling = true;
@@ -1429,11 +1508,12 @@ mod tests {
 
     #[test]
     fn the_tray_shows_checking_then_problems_then_passes() {
-        assert_eq!(light(&[], false, false), (Light::Idle, "Attestory — no spreadsheets open".into()));
+        assert_eq!(light(&[], false, false), (Light::Idle, "Attestory — Ready to check your next save".into()));
+        assert!(include_str!("../../ui/coverage.js").contains("\"Ready to check your next save\""));
         assert_eq!(light(&[book("A.xlsx", false, None)], false, false).1, "Attestory — 1 spreadsheet open");
         assert_eq!(light(&[book("A.xlsx", true, None)], true, false).0, Light::Idle, "paused");
         let pass = book("Q4.xlsx", false, Some(("PASS", 0, 5)));
-        assert_eq!(light(std::slice::from_ref(&pass), false, false), (Light::Pass, "Attestory — Nothing to check".into()));
+        assert_eq!(light(std::slice::from_ref(&pass), false, false), (Light::Pass, "Attestory — You’re up to date".into()));
         let fail = book("Budget.xlsx", false, Some(("FAIL", 2, 3)));
         let error = book("Other.xlsx", false, Some(("ERROR", 0, 2)));
         assert_eq!(
@@ -1453,7 +1533,7 @@ mod tests {
         let other_fail = book("Other.xlsx", false, Some(("FAIL", 1, 6)));
         let both = [pinned_pass.clone(), other_fail.clone()];
         assert_eq!(light(&both, false, false).0, Light::Fail);
-        assert_eq!(light(&both, false, true), (Light::Pass, "Attestory — Nothing to check".into()));
+        assert_eq!(light(&both, false, true), (Light::Pass, "Attestory — You’re up to date".into()));
         assert_eq!(light(std::slice::from_ref(&other_fail), false, true), (Light::Idle, "Attestory — no pinned workbook".into()));
         // A pinned workbook whose comparison with its baseline failed is red,
         // even when the comparison with the version as opened passed.

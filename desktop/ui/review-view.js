@@ -6,7 +6,7 @@ export const esc = v => String(v ?? "").replace(/[&<>"']/g, c =>
 export function jumpButton(location, canNavigate) {
   const match = /^(.+)!([A-Z]{1,3}[1-9][0-9]{0,6})$/.exec(location);
   if (!match || !canNavigate) return "";
-  return `<button type="button" class="jump" data-cell="${match[2]}" data-sheet="${esc(match[1])}">Go to cell</button>`;
+  return `<button type="button" class="jump" data-cell="${match[2]}" data-sheet="${esc(match[1])}">Show in Excel</button>`;
 }
 
 const value = v => v == null ? '<i>Empty</i>' : esc(typeof v === "string" && v === "" ? '""' : v);
@@ -47,7 +47,7 @@ function finding(f, canNavigate) {
     ${f.affected?.length ? `<details><summary>${f.chain ? "Dependent" : "Other affected"} cells (${f.affected.length})</summary>
       ${f.affected.map(address => `<div class="lineup">${esc(address)} ${jumpButton(address, canNavigate)}</div>`).join("")}</details>` : ""}
     <div class="lineup">${jumpButton(f.location, canNavigate)}
-    ${f.signature ? `<button title="Applies until this cell changes or the spreadsheet closes" data-toggle="${f.index}">${f.ignored ? "Restore finding" : "Mark as intentional"}</button>` : ""}</div>
+    ${f.signature ? `<button title="Applies until this cell changes or the spreadsheet closes" data-toggle="${f.index}">${f.ignored ? "Restore finding" : "It’s intentional"}</button>` : ""}</div>
     ${RULE.test(f.code ?? "") && !resolved && f.section !== "other" ? `<p class="feedback"><button type="button" class="textlink" data-feedback="false_alarm" data-rule="${esc(f.code)}">Report a false alarm</button></p>` : ""}
     ${f.related?.length ? `<details><summary>Related observations (${f.related.length})</summary>
       ${f.related.map(item => finding(item, canNavigate)).join("")}</details>` : ""}

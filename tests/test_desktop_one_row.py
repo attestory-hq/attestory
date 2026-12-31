@@ -162,7 +162,8 @@ ui.reviewTarget({job:{...job,id:"6"},first:true});
 assert.match(focused,/Plan6/);
 ui.reviewTarget({job,first:false});
 await tick();
-assert.equal(get("folder-name").textContent,"Plan.xlsx");
+// Named as everywhere else, without ".xlsx".
+assert.equal(get("folder-name").textContent,"Plan");
 assert.equal(actions.length,2);
 for (const request of actions) assert.deepEqual(request.job, job);
 ui.close();

@@ -32,6 +32,25 @@ fn login_xml(executable: &Path) -> Result<String, String> {
     ))
 }
 
+/// An app in Applications or ~/Applications. A mounted DMG or Gatekeeper's
+/// translocated copy disappears after launch, so it can't start at sign-in.
+fn installed(executable: &Path) -> bool {
+    let place = executable.starts_with("/Applications")
+        || std::env::var_os("HOME").is_some_and(|home| {
+            executable.starts_with(PathBuf::from(home).join("Applications"))
+        });
+    place && executable.ancestors().nth(3).is_some_and(|bundle| {
+        bundle.extension().is_some_and(|ext| ext == "app")
+            && executable.parent() == Some(bundle.join("Contents/MacOS").as_path())
+    })
+}
+
+/// Whether "Start when I sign in" can work from where Attestory runs.
+#[tauri::command]
+pub fn can_launch_at_login() -> bool {
+    std::env::current_exe().is_ok_and(|exe| installed(&exe))
+}
+
 fn configure(file: &Path, executable: &Path, enabled: Option<bool>) -> Result<bool, String> {
     let contents = login_xml(executable)?;
     let existing = match fs::symlink_metadata(file) {
@@ -43,8 +62,10 @@ fn configure(file: &Path, executable: &Path, enabled: Option<bool>) -> Result<bo
     if existing.as_ref().is_some_and(|s| !s.contains(MARK)) {
         return Err("A different login item already uses this name.".into());
     }
+    let stable = installed(executable);
     match enabled {
-        None => Ok(existing.is_some()),
+        None => Ok(stable && existing.as_ref() == Some(&contents)),
+        Some(true) if !stable => Err("To start at sign-in, move Attestory to Applications, open it there and turn this on in Settings.".into()),
         Some(false) => {
             if existing.is_some() {
                 fs::remove_file(file).map_err(|e| e.to_string())?;
@@ -87,16 +108,42 @@ mod tests {
     fn opt_in_and_out_only_manage_our_own_file() {
         let path =
             std::env::temp_dir().join(format!("attestory-login-{}.plist", std::process::id()));
-        let set = |enabled| configure(&path, Path::new("/Applications/A & B/Attestory"), enabled);
+        let set = |enabled| configure(&path, Path::new("/Applications/A & B.app/Contents/MacOS/Attestory"), enabled);
         assert!(!set(None).unwrap());
         assert!(set(Some(true)).unwrap());
         let xml = fs::read_to_string(&path).unwrap();
         assert!(xml.contains("A &amp; B") && xml.contains("--background"));
         assert!(set(None).unwrap());
+        for exe in [
+            "/Volumes/Attestory/Attestory.app/Contents/MacOS/Attestory",
+            "/private/var/AppTranslocation/id/d/Attestory.app/Contents/MacOS/Attestory",
+        ] {
+            assert!(configure(&path, Path::new(exe), Some(true)).is_err());
+            assert_eq!(fs::read_to_string(&path).unwrap(), xml);
+        }
+        let moved = Path::new("/Applications/Attestory.app/Contents/MacOS/Attestory");
+        assert!(!configure(&path, moved, None).unwrap());
+        assert!(configure(&path, moved, Some(true)).unwrap());
+        assert!(configure(&path, moved, None).unwrap());
         assert!(!set(Some(false)).unwrap());
         fs::write(&path, "unrelated").unwrap();
         assert!(set(Some(false)).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "unrelated");
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn only_an_app_in_applications_can_start_at_sign_in() {
+        let home = std::env::var("HOME").unwrap();
+        for (exe, ok) in [
+            ("/Applications/Attestory.app/Contents/MacOS/Attestory".to_string(), true),
+            (format!("{home}/Applications/Attestory.app/Contents/MacOS/Attestory"), true),
+            ("/Volumes/Attestory/Attestory.app/Contents/MacOS/Attestory".into(), false),
+            ("/private/var/AppTranslocation/id/d/Attestory.app/Contents/MacOS/Attestory".into(), false),
+            (format!("{home}/Downloads/Attestory.app/Contents/MacOS/Attestory"), false),
+            ("/Applications/Attestory".into(), false),
+        ] {
+            assert_eq!(installed(Path::new(&exe)), ok, "{exe}");
+        }
     }
 }

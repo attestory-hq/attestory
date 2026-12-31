@@ -16,6 +16,7 @@ const ui = fileURLToPath(new URL("../ui/", import.meta.url));
 const temp = mkdtempSync(join(tmpdir(), "attestory-screens-"));
 
 const test = `
+import {createSetup} from "./setup.js";
 import {createFolder} from "./folder.js";
 const $ = id => document.getElementById(id);
 const problems = [];
@@ -79,12 +80,19 @@ const mistake = $("folder-items").querySelector(".row.mistake");
 check(box(mistake.querySelector("b")).width >= 120, "mistake name too narrow");
 inside(mistake, "a possible mistake");
 
-// Setup: space above "Choose folder…".
-$("workspace").hidden = true;
-$("welcome").hidden = false;
-$("setup-folder").hidden = false;
+// Exercise the same first-run transitions as the main window.
+const setup = createSetup(async () => {}, ui, () => {});
+setup.start("windows");
+inside($("setup-skip"), "Skip for now");
 const sentence = $("setup-folder").querySelector("p");
 check(box($("setup-choose")).top - box(sentence).bottom >= 18, "no space above Choose folder…");
+
+setup.update({name:word,scanning:true,progress:[3,40]}, false);
+inside($("setup-background"), "Continue in background");
+setup.update({name:word,total:40,covered:37,online:3}, false);
+inside($("setup-name"), "folder name");
+inside($("setup-review"), "review details");
+check(document.documentElement.scrollWidth <= width + 1, "setup scrolls sideways");
 
 document.body.dataset.result = problems.length ? "failed: " + problems.join("; ") : "passed";
 `;

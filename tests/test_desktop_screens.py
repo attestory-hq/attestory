@@ -193,16 +193,19 @@ def test_settings_are_as_minimal_as_the_other_screens():
     about = settings[settings.index('id="about-data"'):]
     shown = settings[:settings.index('id="about-data"')]
     # One row for the folder, three switches, then quiet links.
-    assert 'id="folder-settings" class="row"' in shown and ">Change<" in shown
+    assert 'id="folder-settings" class="row"' in shown and ">Change folder…<" in shown
     assert shown.count('role="switch"') == 3
     links = re.findall(r'<button[^>]*class="link"[^>]*>([^<]+)</button>', shown)
-    assert links[:4] == ["Pause", "Stop watching", "Feedback", "Check for updates"], links
+    # The tray's words: "Resume checking" there, "Pause checking" here.
+    assert links[:3] == ["Pause checking", "Feedback", "Check for updates"], links
+    assert re.findall(r"<h2>(.*?)</h2>", shown) == ["Monitoring", "Preferences", "About Attestory"]
+    assert settings.index('id="stop-folder"') > settings.index('id="about-data"')
     assert "About your data" in links
     # The long texts wait behind "About your data".
     for text in ("Unsaved edits aren’t checked", "Up to 500 spreadsheets", 'id="folder-storage"',
                  "deletes the saved copies and change list"):
         assert text in about and text not in shown, text
-    # Black only for the one safe next step: "Mark 2 as seen" is plain.
+    # Black only for the one safe next step: "Mark 2 as reviewed" is plain.
     assert re.search(r'<button id="folder-all" class="plain"', page)
 
 
@@ -210,9 +213,9 @@ def test_setup_is_one_sentence():
     page = (UI / "index.html").read_text(encoding="utf-8")
     step = page[page.index('<div id="setup-folder"'):page.index('<div id="setup-result"')]
     sentences = re.findall(r'<p[^>]*>([^<]*)</p>', step)
-    assert sentences == [("Choose the folder where finished spreadsheets land. Attestory keeps a copy of each "
-                          "on this computer. Nothing is uploaded.")]
-    assert re.findall(r'<button[^>]*>([^<]+)</button>', step) == ["Choose folder…", "Skip"]
+    assert sentences == ["Choose a folder of finished spreadsheets to see what changes when a new version arrives."]
+    assert "on this computer. Nothing is uploaded." in step
+    assert re.findall(r'<button[^>]*>([^<]+)</button>', step) == ["Choose a folder…", "Skip for now"]
 
 
 @needs_node
@@ -324,8 +327,31 @@ assert.deepEqual(rows().slice(0, 5), [
   "DEFS!F5 A formula was deleted Show in Excel Copy old formula",
   "DEFS!F6 A formula was deleted Show in Excel Copy old formula",
   "DEFS!F7 A formula was deleted Show in Excel Copy old formula"]);
-assert(find("folder-items", "It’s intentional"));
+// The whole version is reviewed with one button under the list.
+assert(!find("folder-items", "It’s intentional"));
+assert(!get("folder-seen").hidden);
 // Five or fewer: one row each, as before.
 await show({...many, mistakes: many.mistakes.slice(0, 5)});
 assert.equal(rows().length, 5);
 """)
+
+
+def test_one_way_to_say_each_thing_across_the_screens():
+    """Headings have no full stop; a folder is chosen with "Choose a
+    folder…" and changed with "Change folder…"; times say "Last checked"."""
+    ui = {p.name: p.read_text(encoding="utf-8") for p in UI.glob("*.*") if p.suffix in {".html", ".js"}}
+    headings = re.findall(r"<h1[^>]*>([^<]+)</h1>", ui["index.html"])
+    setup = ui["setup.js"]
+    title = setup[setup.index('$("setup-title").textContent ='):]
+    headings += re.findall(r'"([^"]+)"', title[:title.index(";")])
+    coverage = ui["coverage.js"]
+    heading = coverage[coverage.index("export function folderHeading"):]
+    headings += re.findall(r'return "([^"]+)"', heading[:heading.index("\n}\n")])
+    assert len(headings) > 20 and "Trust the numbers you work with" in headings
+    for text in headings:
+        assert not text.rstrip().endswith("."), text
+    labels = re.findall(r"<button[^>]*>([^<]+)</button>", ui["index.html"])
+    for words in ("Choose folder…", "Choose another folder…", "Change"):
+        assert words not in labels, words
+    assert {"Choose a folder…", "Change folder…"} <= set(labels)
+    assert "Latest completed check" not in "".join(ui.values())

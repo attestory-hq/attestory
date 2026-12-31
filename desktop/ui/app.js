@@ -220,6 +220,14 @@ function showReport(path, keepPosition = false) {
   if (keepPosition) window.scrollTo(0, scroll);
 }
 
+// The possible mistakes this check lists, by rule and cell, and those set
+// aside with "It’s intentional": the folder's comparison of the same file
+// follows them. What a check doesn't list, it says nothing about.
+const flaggedKeys = review => [...new Set(review.items
+  .filter(f => f.signature && f.severity === "blocking").map(alertKey))];
+const asideKeys = (review, ignored) => [...new Set(review.items
+  .filter(f => f.signature && f.severity === "blocking" && ignored.has(f.signature)).map(alertKey))];
+
 // Mark one finding intentional, or restore it.
 async function toggle(path, signature) {
   const data = reports.get(path);
@@ -229,7 +237,8 @@ async function toggle(path, signature) {
   if (!ignored.delete(signature)) ignored.add(signature);
   const status = describeReview(review, ignored);
   const headline = openSentence(openModel(review, ignored));
-  await invoke("review_status", {path, checkedLabel, outcome: status.outcome, headline, issues: status.issues, summary: status.summary});
+  await invoke("review_status", {path, checkedLabel, outcome: status.outcome, headline, issues: status.issues, summary: status.summary,
+    aside: asideKeys(review, ignored), flagged: flaggedKeys(review)});
   if (reports.get(path) !== data) return;
   exceptions.set(path, ignored);
   unresolved.remember(path, review, ignored);
@@ -370,6 +379,7 @@ async function checkSave({id, path, name}, queued) {
     const profile = t && [t.queueMs, t.fileMs, t.bridgeMs, t.unpackMs, t.readMs, t.inflateMs,
       t.xmlMs, t.lintMs, t.compareMs, t.reviewMs, t.inflateCalls].map(ms => Math.max(0, Math.round(ms || 0)));
     await invoke("finish_check", {...status, id, checkedLabel, profile, report: fits ? path : null,
+      aside: review ? asideKeys(review, ignored) : null, flagged: review ? flaggedKeys(review) : null,
       workerStartMs: t?.startupMs == null ? null : Math.round(t.startupMs),
       reusedReopen: !!t?.reusedReopen, unverified: !!review?.unverified});
     if (!live()) return;
@@ -412,7 +422,7 @@ async function renderActive() {
   if (revision !== activeRevision) return;
   const list = status.workbooks;
   order = stableRows(list, order);
-  $("pause").textContent = status.paused ? "Resume" : "Pause";
+  $("pause").textContent = status.paused ? "Resume checking" : "Pause checking";
   activeLabel = status.paused ? "Paused" : status.excel_message ? "Waiting" :
     list.some(w => w.unavailable) ? "Some files couldn’t be checked" : phases.size ? "Checking…" : "Watching";
   updateMonitoring();
@@ -470,6 +480,8 @@ function reveal() {
 
 function closeSettings() {
   if ($("preferences").hidden) return;
+  // A message belongs to the screen it was said on.
+  $("active-status").textContent = "";
   $("preferences").hidden = true;
   $("workspace").hidden = false;
   $("settings").setAttribute("aria-expanded", "false");
@@ -483,7 +495,8 @@ async function openSettings() {
   $("alerts").checked = !settings.alerts_muted;
   $("private").checked = settings.private_alerts;
   $("private").disabled = settings.alerts_muted;
-  $("pause").textContent = settings.paused ? "Resume" : "Pause";
+  $("pause").textContent = settings.paused ? "Resume checking" : "Pause checking";
+  $("active-status").textContent = "";
   $("preferences").hidden = false;
   $("workspace").hidden = true;
   $("settings").setAttribute("aria-expanded", "true");
@@ -491,9 +504,15 @@ async function openSettings() {
   $("about-data").hidden = true;
   $("about-data-link").setAttribute("aria-expanded", "false");
   $("preferences").querySelector("h1").focus();
+  window.scrollTo(0, 0);
   if (["macos", "windows"].includes(settings.platform)) {
-    $("login").checked = await invoke("launch_at_login", {enabled: null});
-    $("login-row").hidden = false;
+    // As in setup: outside Applications, no switch that can't work, but
+    // what to do instead.
+    const can = await invoke("can_launch_at_login").catch(() => true) !== false;
+    $("login-hint").textContent = can ? "" : "To start Attestory when you sign in, move it to Applications first.";
+    $("login-hint").hidden = can;
+    $("login-row").hidden = !can;
+    if (can) $("login").checked = await invoke("launch_at_login", {enabled: null});
   }
 }
 
@@ -503,15 +522,16 @@ $("about-data-link").onclick = () => {
   $("about-data-link").setAttribute("aria-expanded", String(!$("about-data").hidden));
 };
 $("quit").onclick = () => invoke("tray_action", {action: "quit", path: null}).catch(showError);
-$("pause").onclick = async () => {
-  $("pause").disabled = true;
+async function setPaused(button, paused) {
+  button.disabled = true;
   try {
-    const {paused} = await invoke("get_settings");
-    await invoke("set_paused", {paused: !paused});
+    await invoke("set_paused", {paused: paused ?? !(await invoke("get_settings")).paused});
     await renderActive();
   } catch (error) { showError(error); }
-  finally { $("pause").disabled = false; }
-};
+  finally { button.disabled = false; }
+}
+$("pause").onclick = () => setPaused($("pause"));
+$("home-resume").onclick = () => setPaused($("home-resume"), false);
 for (const id of ["alerts", "private", "login"]) {
   const box = $(id);
   box.onchange = async () => {
@@ -523,10 +543,17 @@ for (const id of ["alerts", "private", "login"]) {
     finally { box.disabled = false; $("private").disabled = !$("alerts").checked; }
   };
 }
+// Escape closes the innermost thing: a question asked in place first
+// ("Stop watching?", "Mark as reviewed?"), then the screen.
 document.addEventListener("keydown", event => {
   if (event.key !== "Escape") return;
-  if (!$("preferences").hidden) closeSettings();
-  else if (!$("folder-details").hidden) closeReport();
+  if (!$("preferences").hidden) {
+    if (!$("stop-confirm").hidden) $("stop-keep").click();
+    else closeSettings();
+  } else if (!$("folder-details").hidden) {
+    if (!$("folder-confirm").hidden) $("folder-keep").click();
+    else closeReport();
+  }
 });
 await listen("show-settings", () => openSettings().catch(showError));
 
