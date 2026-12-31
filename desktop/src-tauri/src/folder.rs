@@ -66,6 +66,10 @@ struct Book {
     seen_sheets: Vec<String>,
     known: BTreeSet<String>,
     new_file: bool,
+    /// The saved copy taken from another file the person chose, until that
+    /// copy is replaced: "Not the same file" can undo the choice.
+    #[serde(default)]
+    chosen: String,
     /// The fingerprint of a file too large to check when it was first seen,
     /// to tell whether it changed since.
     #[serde(default)]
@@ -92,9 +96,10 @@ pub struct Job {
     base: String,
 }
 impl Book {
-    // A new file whose saved copy came from another file, by choice.
+    // A file whose saved copy came from another file, by choice, and wasn't
+    // marked as reviewed since. Checking it doesn't end the choice.
     fn paired(&self) -> bool {
-        self.new_file && !self.seen.is_empty() && self.current != self.seen
+        !self.seen.is_empty() && self.chosen == self.seen && self.current != self.seen
     }
     fn job(&self, id: &str) -> Job {
         Job {
@@ -1083,6 +1088,7 @@ impl Folder {
         }
         let b = self.books.get_mut(&job.id).unwrap();
         b.seen.clear();
+        b.chosen.clear();
         b.size = 0;
         b.seen_sheets.clear();
         b.known.clear();
@@ -1351,6 +1357,7 @@ impl Folder {
         // A confirmed version is available immediately. Its first comparison
         // is explicitly requested, not a reason to interrupt the user.
         next.new_file = earlier.is_some() && next.current != next.seen;
+        next.chosen = if earlier.is_some() { next.seen.clone() } else { String::new() };
         next.due = 0;
         let copy = self.copy(&job.id, &next.seen);
         write_atomic(&copy, &buf).map_err(|_| STORAGE)?;

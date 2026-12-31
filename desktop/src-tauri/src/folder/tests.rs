@@ -1892,6 +1892,15 @@ fn a_wrong_earlier_file_can_be_undone() {
     assert!(row.paired && row.comparable);
     let copy = f.copy(&row.job.id, &row.job.base);
     assert!(copy.exists());
+    // Checked since: the choice can still be undone.
+    f.finish(&row.job, blocking(), QUIET + 300, false).unwrap();
+    let row = f.rows().into_iter().find(|r| r.name == "Budget v4.xlsx").unwrap();
+    assert!(row.paired);
+    // A restart keeps it.
+    let mut f = Folder::load(f.dir.clone()).unwrap();
+    f.scan(QUIET + 400, true).unwrap();
+    let row = f.rows().into_iter().find(|r| r.name == "Budget v4.xlsx").unwrap();
+    assert!(row.paired);
     let before = f.total();
     f.unpair(&row.job).unwrap();
     assert!(!copy.exists());
@@ -1904,6 +1913,23 @@ fn a_wrong_earlier_file_can_be_undone() {
     f.pair(&again.job, None).unwrap();
     let plain = f.rows().into_iter().find(|r| r.name == "Budget v4.xlsx");
     assert!(plain.is_none_or(|r| !r.paired));
+    f.stop().unwrap();
+}
+
+#[test]
+fn marking_a_chosen_earlier_file_as_reviewed_ends_the_choice() {
+    let (root, mut f) = setup("unpair-reviewed");
+    book(&root.join("Budget v3.xlsx"), 0);
+    f.scan(100, true).unwrap();
+    book(&root.join("Budget v4.xlsx"), 1);
+    f.scan(200, true).unwrap();
+    let row = f.rows().remove(0);
+    f.pair(&row.job, row.suggested.as_deref()).unwrap();
+    let row = f.rows().into_iter().find(|r| r.name == "Budget v4.xlsx").unwrap();
+    assert!(row.paired);
+    f.mark(&row.job).unwrap();
+    assert!(f.rows().into_iter().all(|r| !r.paired));
+    assert!(f.unpair(&row.job).is_err());
     f.stop().unwrap();
 }
 
