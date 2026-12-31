@@ -187,3 +187,31 @@ def test_details_use_the_screens_words():
     view = (UI / "review-view.js").read_text(encoding="utf-8")
     assert "Go to cell" not in view and "Mark as intentional" not in view
     assert ">Show in Excel</button>" in view and '"It’s intentional"' in view
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node")
+def test_escape_cancels_a_question_before_leaving_its_screen():
+    """Escape closes the innermost thing: "Stop watching?" and "Mark as
+    reviewed?" are cancelled first, the screen closes on the next Escape."""
+    app = (UI / "app.js").read_text(encoding="utf-8")
+    start = app.index('document.addEventListener("keydown", event => {')
+    handler = app[start:app.index("\n});", start) + 4]
+    script = """
+import assert from 'node:assert/strict';
+const shown = {}, log = [];
+const $ = id => ({get hidden() { return !shown[id]; }, click() { log.push("cancel " + id); shown[id.replace("-keep", "-confirm")] = false; }});
+const closeSettings = () => { log.push("close settings"); shown.preferences = false; };
+const closeReport = () => { log.push("close file"); shown["folder-details"] = false; };
+let listener;
+const document = {addEventListener(kind, f) { listener = f; }};
+HANDLER
+const escape = () => listener({key: "Escape"});
+Object.assign(shown, {preferences: true, "stop-confirm": true});
+escape(); escape();
+Object.assign(shown, {"folder-details": true, "folder-confirm": true});
+escape(); escape();
+listener({key: "Enter"});
+assert.deepEqual(log, ["cancel stop-keep", "close settings", "cancel folder-keep", "close file"]);
+""".replace("HANDLER", handler)
+    out = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True, timeout=60, check=False)
+    assert out.returncode == 0, out.stderr

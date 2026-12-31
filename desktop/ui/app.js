@@ -533,10 +533,17 @@ for (const id of ["alerts", "private", "login"]) {
     finally { box.disabled = false; $("private").disabled = !$("alerts").checked; }
   };
 }
+// Escape closes the innermost thing: a question asked in place first
+// ("Stop watching?", "Mark as reviewed?"), then the screen.
 document.addEventListener("keydown", event => {
   if (event.key !== "Escape") return;
-  if (!$("preferences").hidden) closeSettings();
-  else if (!$("folder-details").hidden) closeReport();
+  if (!$("preferences").hidden) {
+    if (!$("stop-confirm").hidden) $("stop-keep").click();
+    else closeSettings();
+  } else if (!$("folder-details").hidden) {
+    if (!$("folder-confirm").hidden) $("folder-keep").click();
+    else closeReport();
+  }
 });
 await listen("show-settings", () => openSettings().catch(showError));
 

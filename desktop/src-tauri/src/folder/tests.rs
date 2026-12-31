@@ -462,6 +462,7 @@ fn switching_from_an_older_installation_to_an_empty_folder() {
     );
     let question = switch_message(Path::new("West/Budget"), Path::new("East/Budget"));
     assert!(question.contains("West") && question.contains("East"));
+    assert!(question.contains("Your spreadsheets stay where they are.") && !question.contains("change list"));
     f.stop().unwrap();
 }
 

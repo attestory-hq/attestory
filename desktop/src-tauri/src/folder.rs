@@ -2398,7 +2398,9 @@ fn switch_message(previous: &Path, candidate: &Path) -> String {
         old = previous.display().to_string();
         new = candidate.display().to_string();
     }
-    format!("Watch “{new}” instead of “{old}”?\n\nAttestory will delete its saved copies and change list for the previous folder. Your original spreadsheets won’t change. The first check of the new folder won’t send alerts.")
+    // In the words of "Stop watching": what goes, what stays, and when
+    // alerts start.
+    format!("Watch “{new}” instead of “{old}”?\n\nThis deletes the saved copies of “{old}”. Your spreadsheets stay where they are. Alerts start with the next changes in “{new}”.")
 }
 
 // Wait for confirmation without holding the index lock. Recheck the selection
