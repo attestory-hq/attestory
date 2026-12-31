@@ -2,10 +2,20 @@
 
 ## Unreleased
 
+- Desktop, a quieter and more precise window:
+  - **Each possible mistake shows its edit**, old → new, under its sentence: "=(I10+J10)/2 → 32.5". A long formula is cut at 40 characters and shown in full on hover. A saved result that is only out of date has no such line, since its formula didn't change; nor does a comparison where rows, columns or sheets moved.
+  - **"Show in Excel" is plain text**, like every action but the one safe next step, instead of a lime button on each finding. Details' "Show in Excel" too. A cell without a name is named by its address in the same type as a name, not in a code font.
+  - **Nothing said twice:** a file listed above isn't repeated under Recent activity; a save waiting to be compared is one quiet line, "1 waiting to be checked" with "Origination summary" under it, not a row to open; under "Can’t reach Clients" the line only says what to do; and a spreadsheet open in Excel checked before its first save says "No possible mistakes. Save to see what changed" instead of "Checked." above "Checked 11s ago".
+  - **One clock:** "Last checked" is the latest check, in the folder or in Excel, instead of "Last folder check" beside other times. Nothing while the folder can't be reached.
+  - **Progress while a file opens:** the moving bar under "Comparing with your saved copy…".
+  - **Quieter home:** "5 watched spreadsheets ›" and "Recent activity" are small, quiet text without lines or bold headings of their own. **Check now** sits on the time's line, quiet and underlined.
+  - **Settings:** each preference is a switch, ink when on, instead of the words "On" and "Off"; **Pause checking** reads as an action, as **Change folder…** does.
+  - Smaller fixes: "Mark as reviewed?" has room between the file, the question and the buttons; text buttons have a softly rounded focus ring; headings wrap evenly; the tray keeps its space above the line when nothing is listed.
+
 - Desktop, quieter and quicker reviews:
-  - **A save in the folder is compared 15 seconds after the last one**, not ten minutes. A spreadsheet open in Excel waits until it closes, since Excel checks each save meanwhile, and doesn't hold the heading at "Waiting for saves to finish". Until it is compared, a save is listed apart from the changes, as "2 waiting to be checked", each "Saved. Waiting to be checked.", with **Check now** beside the last check's time. A save that left the workbook's contents as they were drops out of the changes and Recent activity.
+  - **A save in the folder is compared 15 seconds after the last one**, not ten minutes. A spreadsheet open in Excel waits until it closes, since Excel checks each save meanwhile, and doesn't hold the heading at "Waiting for saves to finish". Until it is compared, a save is listed apart from the changes, in one quiet line naming them, "2 waiting to be checked", with **Check now** beside the last check's time. A save that left the workbook's contents as they were drops out of the changes and Recent activity.
   - **Which file:** a file's screen and its "Mark as reviewed?" show its folder above its name, "Board / West / Plan", so two files with one name can be told apart.
-  - **Out of reach:** when the folder can't be reached, what was found before is listed under **Last known findings**, and Attestory tries again after 2 seconds, then less often, up to every 30 seconds. A file's screen says "We can’t reach Clients. We’ll keep trying.", as the line under the heading does.
+  - **Out of reach:** when the folder can't be reached, what was found before is listed under **Last known findings**, and Attestory tries again after 2 seconds, then less often, up to every 30 seconds. A file's screen says "We can’t reach Clients. We’ll keep trying."; under the heading "Can’t reach Clients", the line says what to do.
   - **A shorter SUM range** says which row or column it leaves out: "The total now excludes row 10 (A1:A10 → A1:A9)", for a single SUM range that lost one edge; other cases keep "A formula’s range got shorter".
   - **Alerts hide details by default** on a new install: no file names, cells or findings in the notification. A choice already saved is kept.
   - A review keeps its place on the finding you were on when it redraws, and never moves a click to the finding next to it.

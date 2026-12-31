@@ -200,9 +200,10 @@ const s = await screenOf({index_unavailable:true, offline:true, name:"Folder una
   "Local index unavailable. Stop watching to remove its copies.");
 assert.doesNotMatch(s.notice + " " + s.lines.join(" "), /can’t reach/);
 assert.equal(s.notice, "We can’t open the saved list. In Settings, stop watching to delete the saved copies, then choose the folder again.");
-// A folder that really is gone still says so.
+// A folder that really is gone still says so, once: in the heading.
 const gone = await screenOf({offline:true});
-assert.equal(gone.notice, "We can’t reach Clients. If you moved or renamed it, choose it again with Change folder in Settings. We’ll keep trying.");
+assert.equal(gone.heading, "Can’t reach Clients");
+assert.equal(gone.notice, "If you moved or renamed it, choose it again with Change folder in Settings. We’ll keep trying.");
 """)
 
 
@@ -236,8 +237,9 @@ assert.match(text(get("recent-files").children[0]), /^D \d+s ago$/);
 assert.match(text(get("recent-files")), /West\/B.*East\/B/);
 assert.doesNotMatch(text(get("recent-files")), /\.xlsx/);
 // Open in Excel and in the folder: listed once, with the open check's words.
+// One clock: the latest check, here Excel's, not a second "folder" time.
 ui.setOpen([{id:"d", title:"D", place:"", checked:Date.now(), sentence:"No problems found"}]);
-assert.match(text(get("home-time")), /^Last folder check /);
+assert.match(text(get("home-time")), /^Last checked just now$/);
 const listed = get("recent-files").children.map(text);
 assert.equal(listed.filter(line => /^D\b/.test(line)).length, 0, listed.join(" | "));
 assert.match(text(get("folder-rows")), /D No problems found/);

@@ -99,12 +99,14 @@ export function freshness(node, c, open, paused, findings = false) {
   const folder = !c?.offline && !c?.index_unavailable && !c?.scanning;
   const scan = folder && c?.checked;
   const checked = folder && c?.latest_check_ms;
-  // Excel rows carry their own times. A folder time never describes an
-  // open workbook outside the folder, or an as-yet unchecked save. No
-  // countdown while a save settles: the heading says it, quietly.
-  node.hidden = paused || !!c?.awaiting_comparison || findings || !(checked || scan);
+  // One clock: the latest check, in the folder or of a spreadsheet open in
+  // Excel. Never an as-yet unchecked save. No countdown while a save
+  // settles: the heading says it, quietly.
+  const latest = Math.max(checked || 0, ...open.map(r => r.checked || 0));
+  // Out of reach, reading the folder or without its saved list: no time
+  // at all, not even Excel's, which would read as the folder's.
+  node.hidden = paused || (!!c && !folder) || !!c?.awaiting_comparison || findings || !(latest || scan);
   if (node.hidden) return;
   node.replaceChildren();
-  const label = open.length ? "Last folder check " : "Last checked ";
-  showTime(node, {checked: checked || scan}, checked ? label : "Folder scanned ");
+  showTime(node, {checked: latest || scan}, latest ? "Last checked " : "Folder scanned ");
 }

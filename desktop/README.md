@@ -63,8 +63,8 @@ still come first, since the folder is still checked.
 The heading says what needs you, in this order: possible mistakes ("2
 spreadsheets to check"), "Checking paused", "Checking 500 spreadsheets"
 during the first look, "Can’t reach Clients" when the folder can't be
-reached (the line below says to choose it again with Change folder in Settings if
-it was moved or renamed), then "Some checks couldn’t finish" only for a real failure: a
+reached (the line below only says what to do: choose it again with Change
+folder in Settings if it was moved or renamed), then "Some checks couldn’t finish" only for a real failure: a
 comparison or first-look check that failed or stopped halfway, a file that
 can't be read, or a saved list that can't be opened. After those come "2
 spreadsheets waiting to be checked" for saved changes in the folder due to
@@ -121,8 +121,12 @@ checked, one line says so, also when nothing else needs a look. At most five
 rows of a kind are shown, then "8 more".
 
 The review shows the workbook name and each cell’s sheet and address,
-alongside its row label and column heading when available. **Show in Excel**
-selects the cell. **Copy old formula** is available when a formula was lost.
+alongside its row label and column heading when available; a cell without
+them is named by its address. Under each possible mistake, the edit itself,
+old → new, such as "=(I10+J10)/2 → 32.5", with a long formula cut at 40
+characters and shown in full on hover; a saved result that is only out of
+date has no such line, as its formula didn't change. **Show in Excel**, in
+plain text like every action but the one safe next step, selects the cell. **Copy old formula** is available when a formula was lost.
 When rows, columns or sheets move, the old formula may point at different
 cells. Attestory withholds the copy button for affected comparisons. If the
 same formula text returns after a layout change, check its references before
@@ -172,14 +176,17 @@ line under the heading says "Nothing is checked until you resume." Click a sprea
 review in the window: a folder's review opens only for the same version, else
 the window says the review has changed. **Check now** starts a pending check. In the main
 window, beside the last check's time, it also compares the folder's saves
-waiting to be checked. Press Escape to dismiss the tray or go back.
+waiting to be checked, listed in one quiet line, "1 waiting to be checked",
+with their names. A file listed above, whether it needs a look, changed or
+waits to be checked, isn't repeated under **Recent activity**. Press Escape to dismiss the tray or go back.
 The main window and tray show the same review status. **You’re up to date**
 means there’s nothing waiting for review. Expand **watched spreadsheets**
 to see the files and available check times. **Folder scanned** means
-Attestory looked for files. **Last checked** refers to the most recent
-completed folder check, which can be older than the folder scan. With Excel
-workbooks also open, **Last folder check** distinguishes that time from
-the check times on individual Excel rows.
+Attestory looked for files. **Last checked** is the most recent completed
+check, in the folder or of a spreadsheet open in Excel: one clock, which can
+be newer than the folder scan. While the folder can't be reached, no time is
+shown. A spreadsheet open in Excel and checked before its first save says
+"No possible mistakes. Save to see what changed".
 
 The review and its confirmation show the folder so you can tell two files
 with the same name apart. If the watched folder becomes unavailable,
@@ -193,7 +200,8 @@ Attestory keeps no separate activity log. If you skipped folder setup, save a
 spreadsheet in Excel to start checking or choose a folder from the main window.
 
 Open **Settings** from the tray or main window. It opens at its top.
-**Monitoring** contains folder controls and **Pause checking**.
+**Monitoring** contains folder controls and **Pause checking**. Each
+preference is a switch.
 **Preferences** controls alerts, privacy and sign-in; on a Mac outside
 Applications it says "To start Attestory when you sign in, move it to
 Applications first." in place of the switch, as setup does.

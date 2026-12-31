@@ -7,7 +7,7 @@ import {LINT_TIME_LIMIT, reportHtml} from "./report.js";
 import {sameWorkbook} from "./session.js";
 import {alertKey as openKey, changedLayout} from "./review.js";
 import {cellName, shown} from "./names.js";
-import {changePhrase, changeValues, hiddenFirst, mistakeSentence, typedKind, visible} from "./words.js";
+import {changePhrase, changeValues, hiddenFirst, mistakeEdit, mistakeSentence, typedKind, visible} from "./words.js";
 import {arrange, relative, where} from "./changes.js";
 import {hiddenSheets, onHiddenSheet} from "./sheets.js";
 
@@ -128,7 +128,9 @@ export function fileModel(report, before, after, origin, complete, alignment, hi
     if (edits.has(edit)) continue;
     edits.add(edit);
     mistakes.push({...named(f.location), kind: f.kind, sentence: mistakeSentence(f), hiddenSheet: onHiddenSheet(f.location, hidden),
-      oldFormula: !layoutChanged && f.before?.formula && !f.after?.formula ? f.before.formula : null});
+      oldFormula: !layoutChanged && f.before?.formula && !f.after?.formula ? f.before.formula : null,
+      ...(!layoutChanged && f.before && f.after ? mistakeEdit(f.before.formula, f.before, f.after.formula, f.after)
+        : {edit: null, editHover: null})});
   }
   const taken = new Set(mistakes.map(m => m.location));
   const phrases = new Map();

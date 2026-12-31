@@ -5,7 +5,7 @@
 import {consolidate} from "./review.js";
 import {onHiddenSheet} from "./sheets.js";
 import {arrange, changeCount, relative} from "./changes.js";
-import {changePhrase, count, changeValues, hiddenFirst, mistakeSentence, typedKind} from "./words.js";
+import {changePhrase, count, changeValues, hiddenFirst, mistakeEdit, mistakeSentence, typedKind} from "./words.js";
 
 // A review item keeps the old and new content as plain values.
 const isFormula = v => typeof v === "string" && v.startsWith("=");
@@ -39,7 +39,10 @@ export function openModel(review, ignored = new Set()) {
     taken.add(edit);
     mistakes.push({...named(f.location), kind: f.kind, sentence: mistakeSentence(asFinding(f)), signature: f.signature,
       hiddenSheet: onHiddenSheet(f.location, hidden),
-      oldFormula: !f.layoutChanged && isFormula(f.from) && !isFormula(f.to) ? f.from : null});
+      oldFormula: !f.layoutChanged && isFormula(f.from) && !isFormula(f.to) ? f.from : null,
+      ...(!f.layoutChanged && f.from !== undefined && f.to !== undefined
+        ? mistakeEdit(isFormula(f.from) ? f.from : null, state(f.from), isFormula(f.to) ? f.to : null, state(f.to))
+        : {edit: null, editHover: null})});
   }
   const mistaken = new Set(mistakes.map(m => m.location));
   const rows = [];
@@ -72,7 +75,7 @@ export function openSentence(model) {
   if (model.unverified) return "Previous changes couldn’t be verified";
   if (model.allResolved) return "All issues resolved";
   const edits = changeCount(model.changes);
-  const changed = !model.compared && !edits ? "Checked. Save to see what changed"
+  const changed = !model.compared && !edits ? "No possible mistakes. Save to see what changed"
     : edits ? count(edits, "change", "changes") : "No changes";
   return model.complete ? changed : changed + ". Some checks couldn’t finish";
 }

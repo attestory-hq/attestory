@@ -4,7 +4,7 @@
    One background. Two text colours, both WCAG AA on it: --text 17.1:1,
    --quiet 5.7:1. Three text sizes. The only other colours: the orange tile,
    which marks a possible mistake and nothing else (3.2:1 against the page,
-   always with a text alternative), lime for "Show in Excel" (text on it
+   always with a text alternative), lime behind the pictures (text on it
    15.9:1), and black for the one safe next step (white on it 18.5:1). */
 :root {
   --page: #f6f6ef;
@@ -47,15 +47,15 @@ input { accent-color: var(--text); }
 select { font: inherit; font-size: var(--size-small); color: var(--text); background: var(--page);
   border: 1px solid var(--quiet); border-radius: var(--corner); padding: var(--space-2); max-width: 100%; }
 
-/* The buttons. Lime only for "Show in Excel"; black only for the one safe
-   next step; every other action is plain text. */
-button.go { background: var(--go); }
-button.go:hover:enabled { background: var(--go-hover); }
+/* The buttons. Black only for the one safe next step; every other action,
+   "Show in Excel" included, is plain text. */
 button.dark { background: var(--text); color: var(--on-dark); }
 button.dark:hover:enabled { background: var(--dark-hover); }
 button.plain { padding: 11px 0; border-radius: 0; }
 button.plain:hover:enabled, button.link:hover:enabled { text-decoration: underline; text-underline-offset: 3px; }
 button.link { padding: 0; border-radius: 0; font-weight: 400; color: var(--quiet); text-decoration: underline; text-underline-offset: 3px; }
+/* Text buttons keep a softly rounded focus ring, as the filled ones. */
+button.plain:focus-visible, button.link:focus-visible { border-radius: var(--corner-tile); }
 
 /* Rows on the background, thin lines between them. */
 .rows:empty { display: none; }
@@ -106,7 +106,6 @@ progress:not([value])::-moz-progress-bar { background: transparent; }
     --dark-hover: #dfe0d7;
   }
   img[src="attestory.svg"] { filter: invert(1) hue-rotate(180deg); }
-  button.go { color: var(--on-dark); }
 }
 #welcome[data-step="choose"] { --size-title: 36px; }
 .fresh { margin: var(--space-1) 0 0; color: var(--quiet); }

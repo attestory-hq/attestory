@@ -118,7 +118,10 @@ export function createFolder(invoke, listen, back, notify) {
       }
     } catch (e) {
       if (task !== run) return;
-      if (show) $("folder-progress").textContent = String(e);
+      if (show) {
+        $("folder-progress").textContent = String(e);
+        $("file-progress").hidden = true;
+      }
       // Without a text: the comparison failed.
       else if (pair) await action("first-compared", {token: pair.newer, earlier: pair.older}).catch(() => {});
       else await action("failed", {job}).catch(() => {});
@@ -167,7 +170,8 @@ export function createFolder(invoke, listen, back, notify) {
       }
     }
   }
-  // A spreadsheet's screen: each possible mistake with "Show in Excel", then
+  // A spreadsheet's screen: each possible mistake, what it was and what it
+  // is now, with "Show in Excel" as quiet text, then
   // every other change in one line. Only a file without a possible mistake
   // offers "Mark as reviewed"; accepting one with a possible mistake asks
   // once, in the same place.
@@ -226,8 +230,14 @@ export function createFolder(invoke, listen, back, notify) {
       const copy = el("div", "copy");
       row.dataset.reviewKey = JSON.stringify([m.location, m.kind, m.sentence]);
       copy.append(cellLabel(m), el("small", "", m.sentence + hiddenNote(m)));
+      // The edit itself, old → new: "=(I10+J10)/2 → 32.5".
+      if (m.edit) {
+        const edit = el("small", "edit", m.edit[0] + " → " + m.edit[1]);
+        edit.title = m.editHover;
+        copy.append(edit);
+      }
       const actions = el("div", "actions");
-      if (canShow && where(m.location)) actions.append(textButton("Show in " + appName, () => showCell(m), "go"));
+      if (canShow && where(m.location)) actions.append(textButton("Show in " + appName, () => showCell(m)));
       if (m.oldFormula) {
         const copyButton = textButton("Copy old formula", () => copyFormula(copyButton, m.oldFormula));
         actions.append(copyButton);
@@ -259,7 +269,7 @@ export function createFolder(invoke, listen, back, notify) {
       copy.append(addressLabel(group.sheet + " · " + range, "b", " · "),
         el("small", "", group.sentence + " · " + n + " cells" + hiddenNote(group.items[0])));
       const actions = el("div", "actions");
-      if (canShow) actions.append(textButton("Show in " + appName, () => showCell(group.items[0]), "go"));
+      if (canShow) actions.append(textButton("Show in " + appName, () => showCell(group.items[0])));
       const label = n <= pageSize ? "Show all " + n : "Review cells";
       const toggle = textButton(expanded ? "Hide" : label, () => navigate(group, expanded ? -1 : 0), "plain family");
       toggle.setAttribute("aria-expanded", String(expanded));
@@ -316,6 +326,7 @@ export function createFolder(invoke, listen, back, notify) {
       items.push(undo);
     }
     $("folder-items").replaceChildren(...items);
+    $("file-progress").hidden = true;
     const lead = screen.allResolved ? "All issues resolved." : mistakes.length ? plural(mistakes.length, "possible mistake", "possible mistakes") + "."
       : changes.length ? plural(edits, "change", "changes") + (canShow ? (changes.length === 1 ? ". Click it" : ". Click one") + " to see it in " + appName + "." : ".")
       : open && !screen.compared ? "Save it to see what changed." : "No changes to show.";
@@ -375,6 +386,7 @@ export function createFolder(invoke, listen, back, notify) {
     paired = !!row.paired;
     showScreen(fileTitle(row.name), row.name, breadcrumb(folderName, row.parent));
     $("folder-progress").textContent = "Comparing with your saved copy…";
+    $("file-progress").hidden = false;
     $("folder-name").focus();
     window.scrollTo(0, 0);
     compare(review, true);
@@ -387,6 +399,7 @@ export function createFolder(invoke, listen, back, notify) {
     review = null;
     showScreen(pairName(pair), pair.name + ", compared with " + pair.older_name, breadcrumb(folderName, pair.parent));
     $("folder-progress").textContent = "Comparing…";
+    $("file-progress").hidden = false;
     $("folder-name").focus();
     window.scrollTo(0, 0);
     return compare(null, true, pair);
@@ -662,17 +675,14 @@ export function createFolder(invoke, listen, back, notify) {
     else $("watched-files").replaceChildren();
 
     const recent = [];
-    const add = (name, checked, message) => {
-      if (checked > 0) recent.push({name, checked, message});
+    const add = (name, checked) => {
+      if (checked > 0) recent.push({name, checked});
     };
-    // What needs a look is listed above, with its own words: never here
-    // as if it had simply been checked. Names as the window shows them.
+    // A file listed above, with its own words, is never repeated here:
+    // what needs a look, a change, a save waiting. Names as the window
+    // shows them.
     const title = (...parts) => fileTitle(parts.filter(Boolean).join("/").replaceAll("\\", "/"));
-    const changes = new Map(), names = new Set();
-    for (const r of rows) {
-      if (r.needs || r.incomplete) names.add(title(r.parent, r.name));
-      else if (r.checked_ms) changes.set([r.parent, r.name].filter(Boolean).join("/"), r.message);
-    }
+    const names = new Set(rows.map(r => title(r.parent, r.name)));
     for (const m of first?.mistakes ?? []) names.add(title(m.parent, m.name));
     // Open books already have a live row. Don’t echo them in Recent activity.
     for (const r of openRows) names.add(title(r.place, r.title));
@@ -680,15 +690,13 @@ export function createFolder(invoke, listen, back, notify) {
       if (unchanged) continue;
       const key = path.replaceAll("\\", "/");
       const name = fileTitle(key);
-      if (!names.has(name)) add(name, checked, changes.get(key) || "Checked");
+      if (!names.has(name)) add(name, checked);
     }
     recent.sort((a, b) => b.checked - a.checked);
     $("recent").hidden = paused || !recent.length;
-    const lines = recent.slice(0, 3).map(({name, checked, message}) => {
+    const lines = recent.slice(0, 3).map(({name, checked}) => {
       const line = el("div", "file-line");
-      const label = el("span", "", name);
-      if (message && message !== "Checked") label.append(el("small", "", message));
-      line.append(label);
+      line.append(el("span", "", name));
       showTime(line, {checked}, "");
       return line;
     });
@@ -786,17 +794,16 @@ export function createFolder(invoke, listen, back, notify) {
       }
     }
     if (waiting.length) {
-      // As "2 changed": the same words as the heading's "waiting to be checked".
-      const title = waiting.length + " waiting to be checked";
-      const fold = linkRow({title, quiet: true, onClick: () => {
-        home.waitingOpen = !home.waitingOpen;
-        drawHome(...homeArgs);
-      }});
-      fold.dataset.key = "waiting";
-      fold.setAttribute("aria-expanded", String(!!home.waitingOpen));
-      items.push(fold);
-      if (home.waitingOpen) items.push(...capped(waiting, r => rowNode(r, labels), home.waitingAll,
-        () => { home.waitingAll = true; drawHome(...homeArgs); }));
+      // One quiet line, nothing to open: how many, in the heading's words,
+      // and which. Check now sits beside the time.
+      const line = el("div", "row quiet");
+      line.dataset.key = "waiting";
+      const copy = el("div", "copy");
+      const names = waiting.slice(0, 3).map(r => breadcrumb(r.parent, fileTitle(r.name)));
+      copy.append(el("b", "", waiting.length + " waiting to be checked"),
+        el("small", "", names.join(", ") + (waiting.length > 3 ? " and " + (waiting.length - 3) + " more" : "")));
+      line.append(copy);
+      items.push(line);
     }
     if (others.length) {
       items.push(linkRow({title: othersTitle(others, total), quiet: true,

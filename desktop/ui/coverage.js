@@ -24,8 +24,10 @@ export function coverage(c, paused = false) {
 
 // The folder by name, and what to do if it was moved: "Change" is the
 // button next to the folder in Settings.
-const unreachable = c => "We can’t reach " + (c.name || "this folder") +
-  ". If you moved or renamed it, choose it again with Change folder in Settings. We’ll keep trying.";
+// Under the heading "Can’t reach Clients", only what to do: the heading
+// already says it.
+const whatToDo = "If you moved or renamed it, choose it again with Change folder in Settings. We’ll keep trying.";
+const unreachable = c => "We can’t reach " + (c.name || "this folder") + ". " + whatToDo;
 
 const spreadsheets = n => n + (n === 1 ? " spreadsheet" : " spreadsheets");
 
@@ -99,7 +101,7 @@ export function folderLead(c, paused = false, mistakes = 0) {
   if (!c) return "";
   if (paused) return "";
   if (c.index_unavailable || c.scanning) return coverage(c).text;
-  if (c.offline) return unreachable(c);
+  if (c.offline) return whatToDo;
   if (noCoverage(c)) {
     if (c.online === c.total) return c.online === 1 ? "The spreadsheet is only online." : "All " + c.online + " spreadsheets are only online.";
     if (c.pending === c.total) return "Choose earlier versions to compare in " + c.name + ".";
