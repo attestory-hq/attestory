@@ -222,16 +222,16 @@ assert.deepEqual(log, ["cancel stop-keep", "close settings", "cancel folder-keep
 
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node")
 def test_a_save_waiting_for_the_folder_is_excels_row_while_open():
-    """Saved in Excel and checked there: no second row for the same file
-    saying "Changed. Waiting for saves to finish." in the folder's list.
-    A change still waiting in a file not open keeps its row."""
+    """Saved in Excel and checked there: no second row for the same file in
+    the folder's list, waiting or checked, and "Mark 1 as reviewed" counts
+    only the rows shown. A file not open keeps its row."""
     _node("""
 const waiting = (name, id) => ({name, path:"/w/" + name, job:{id, base:"b", hash:"h"}, comparable:true, changed:1,
   message:"Changed. Waiting for saves to finish."});
+let rows = [waiting("Q3 Forecast.xlsx", "q"), waiting("Plan.xlsx", "p")];
 const invoke = async (cmd, args) => {
   actions.push(args);
-  return {name:"Board", coverage:{covered:2, total:2}, choices:[],
-    rows:[waiting("Q3 Forecast.xlsx", "q"), waiting("Plan.xlsx", "p")]};
+  return {name:"Board", coverage:{covered:2, total:2}, choices:[], rows};
 };
 const ui = createFolder(invoke, async () => {}, () => ui.close(), () => {});
 await ui.start();
@@ -239,6 +239,12 @@ assert(find("folder-rows", "2 changed"));
 ui.setOpen([{id:1, path:"/W/Q3 Forecast.xlsx", title:"Q3 Forecast", name:"Q3 Forecast.xlsx", mistake:true, result:true,
   message:"A formula was replaced by a number", checked:true}]);
 assert(find("folder-rows", "1 other changed"));
+// Checked by the folder since, with nothing to confirm: still Excel's row.
+const checked = r => ({...r, checked_ms:5, bulk:true, message:"1 cell changed."});
+rows = [checked(waiting("Q3 Forecast.xlsx", "q")), checked(waiting("Plan.xlsx", "p"))];
+await ui.refresh();
+assert(find("folder-rows", "1 other changed"));
+assert.equal(get("folder-all").textContent, "Mark 1 as reviewed");
 """)
 
 

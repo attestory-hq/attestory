@@ -697,11 +697,17 @@ export function createFolder(invoke, listen, back, notify) {
     const {needs, ordinary} = reviewRows(openRows, rows.filter(r => r.needs)
       .map(r => ({...r, title: fileTitle(r.name), place: r.parent})));
     const issues = rows.filter(r => !r.needs && !r.comparable && !r.new_file && !r.missing && !r.suggested);
-    // Open in Excel, a change still waiting for the folder's comparison is
-    // Excel's row: not also "Changed. Waiting for saves to finish." below it.
+    // Open in Excel, a change is Excel's row: not a second row below it, as
+    // "Changed. Waiting for saves to finish.". A row asking something stays.
     const inExcel = new Set(openRows.map(r => pathKey(r.path ?? r.hover)));
-    const waiting = r => !r.checked_ms && !r.incomplete && !r.new_file && !r.suggested && !r.missing;
-    const others = rows.filter(r => !r.needs && !issues.includes(r) && !(waiting(r) && inExcel.has(pathKey(r.path))));
+    const asks = r => r.new_file || r.suggested || r.missing;
+    const others = rows.filter(r => !r.needs && !issues.includes(r) && (asks(r) || !inExcel.has(pathKey(r.path))));
+    // Only the rows shown: nobody opened these, accepted with the same words
+    // as one file.
+    const batch = others.filter(r => r.bulk).map(r => r.job);
+    $("folder-all").hidden = !batch.length;
+    $("folder-all").textContent = batch.length === rows.length ? "Mark all as reviewed" : "Mark " + batch.length + " as reviewed";
+    $("folder-all").onclick = () => refresh("all", {batch});
     const openMistakes = openRows.filter(r => r.mistake);
     // Listed by the first look until Excel has checked it (firstNeeds).
     const openOthers = first ? ordinary.filter(r => !r.firstNeeds) : ordinary;
@@ -821,11 +827,6 @@ export function createFolder(invoke, listen, back, notify) {
     $("stop-folder").hidden = !name;
     folderName = name;
     $("folder-storage").textContent = name ? name + " · " + savedCopies(count, bytes) : "";
-    const batch = rows.filter(r => r.bulk).map(r => r.job);
-    $("folder-all").hidden = !batch.length;
-    // Nobody opened these: accepted with the same words as one file.
-    $("folder-all").textContent = batch.length === rows.length ? "Mark all as reviewed" : "Mark " + batch.length + " as reviewed";
-    $("folder-all").onclick = () => refresh("all", {batch});
     if (view.coverage || notice) paused = notice === "Checking paused";
     health(view.coverage, view.coverage?.scanning ? "" : notice);
     const c = view.coverage;
