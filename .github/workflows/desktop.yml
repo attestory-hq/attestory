@@ -141,7 +141,7 @@ jobs:
         with:
           targets: ${{ matrix.target }}
       - name: Cache Cargo dependencies and build outputs
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -226,7 +226,7 @@ jobs:
         with:
           targets: ${{ matrix.rust_targets }}
       - name: Cache Cargo dependencies and build outputs
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
