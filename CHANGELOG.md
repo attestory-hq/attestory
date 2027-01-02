@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The HTML report's header shows the new Attestory mark, a workbook with a check. The report's findings and layout are unchanged.
+
+## Desktop preview 0.5.0 - 2027-01-01
+
 - Desktop, a new look:
   - **A new mark:** a workbook with a check, in the app icon, the tray, the window's pictures and its logo. The website header, its icon, the report header and the quiz page show the same mark; the website itself is unchanged.
   - **Light only:** the window and the tray menu keep one light appearance. The tray icon follows the menu bar or taskbar so it stays visible; its circular arrow turns when a check takes longer than a second, and an exclamation mark means there's something to review.
