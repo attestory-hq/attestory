@@ -1,7 +1,7 @@
 {
   "name": "attestory-desktop",
   "private": true,
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Attestory desktop app: checks saved workbooks with the same checks as the browser checker.",
   "type": "module",
   "scripts": {

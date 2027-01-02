@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The HTML report's header shows the new Attestory mark, a workbook with a check. The report's findings and layout are unchanged.
+
+## Desktop preview 0.5.0 - 2027-01-01
+
 - Desktop, a new look:
   - **A new mark:** a workbook with a check, in the app icon, the tray, the window's pictures and its logo. The website header, its icon, the report header and the quiz page show the same mark; the website itself is unchanged.
   - **Light only:** the window and the tray menu keep one light appearance. The tray icon follows the menu bar or taskbar so it stays visible; its circular arrow turns when a check takes longer than a second, and an exclamation mark means there's something to review.
@@ -87,7 +91,7 @@
   - **No alert again for a mistake you accepted:** after **Mark as reviewed** ("The possible mistake stays in this version."), the next save that keeps it no longer alerts for it again. Once a save is checked without it, bringing it back alerts as before.
   - **Messages** are cleared with the screen they were said on: an error in Settings no longer stays on the home screen. Settings opens at its top. "See what changed" says "Hide" once open. **Change folder** asks in the words of Stop watching: "Watch “Solo” instead of “Alerts”? This deletes the saved copies of “Alerts”. Your spreadsheets stay where they are. Alerts start with the next changes in “Solo”.", not about a "change list", which is another feature's name. A file with one change says "Click it to see it in Excel.". **Escape** cancels "Stop watching?" or "Mark as reviewed?" first, where it used to leave the screen with the question still open behind it.
 - Desktop, Mac installer: the disk image shows the app and the Applications folder side by side on a background. `desktop/scripts/verify-macos-release.sh` checks a signed image: it mounts it read-only and checks the Applications link, the signature, the notarization ticket and Gatekeeper.
-- Findings, severities, codes and JSON are unchanged. Alert rules are unchanged except that a possible mistake marked as reviewed, or set aside in Excel, doesn't alert again while it stays. The shared core is unchanged.
+- Findings, severities, codes and JSON are unchanged. Alert rules are unchanged except that a possible mistake marked as reviewed, or set aside in Excel, doesn't alert again while it stays. The shared core's rules and comparison are unchanged. It changed in two ways: the desktop app can keep the formula syntax it worked out between saves of one workbook, so repeated saves check faster, and the report header shows the new mark in both the Python and JavaScript cores.
 
 ## 0.7.0 - 2026-12-30
 
